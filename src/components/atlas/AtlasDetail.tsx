@@ -45,7 +45,7 @@ import { appendStateRecords, buildStateRecord, evolutionOf, readStateRecords, ty
 import { getCurrentProjectId } from '@/lib/db/core'
 
 interface Props {
-  scrollRef?: RefObject<HTMLDivElement>
+  scrollRef?: RefObject<HTMLDivElement | null>
   /**
    * 所属页签 ID（OPT-010）：内置下拉要接「自定义选项」存储
    * （键 = customOption::<pid>::<tabId>::<列名>），必须与表格侧同一个 tabId

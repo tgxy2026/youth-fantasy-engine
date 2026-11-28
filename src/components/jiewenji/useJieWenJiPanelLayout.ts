@@ -48,7 +48,7 @@ export interface JieWenJiPanelLayout {
   /** 浮动模式的内联几何；停靠时为 null */
   floatingStyle: React.CSSProperties | null
   dragging: boolean
-  panelRef: React.RefObject<HTMLDivElement>
+  panelRef: React.RefObject<HTMLDivElement | null>
   toggleMode: () => void
   switchSide: () => void
   reset: () => void

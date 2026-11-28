@@ -37,9 +37,9 @@ export interface EditorWorkspaceViewArgs {
   enabled: boolean
   /** 当前章 id */
   activeId: string | null
-  taRef: RefObject<HTMLTextAreaElement>
+  taRef: RefObject<HTMLTextAreaElement | null>
   /** 正文壳（短窗时它才是滚动容器），用于外层的滚动位置 */
-  scrollRef: RefObject<HTMLDivElement>
+  scrollRef: RefObject<HTMLDivElement | null>
   /**
    * 🔴 当前章的**数据侧**正文（`active.content`）。判「内容是不是还是那一份」必须以它为准，
    *    不能读 textarea —— 同页切章时受控值要等下一次提交才写回，effect 里读到的还是上一章的正文。

@@ -52,7 +52,7 @@ export default function InspireTools() {
   const [aiNameLoading, setAiNameLoading] = useState(false)
   const [aiNameErr, setAiNameErr] = useState('')
   const [streamText, setStreamText] = useState('')
-  const copiedTimer = useRef<ReturnType<typeof setTimeout>>()
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(copiedTimer.current), [])
 
   const load = useCallback(async () => {

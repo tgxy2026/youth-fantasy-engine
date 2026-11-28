@@ -30,11 +30,11 @@ type HighlightArgs = {
   focusMode: boolean
   showSearch: boolean
   /** 正文 textarea（滚动锚点） */
-  taRef: RefObject<HTMLTextAreaElement>
+  taRef: RefObject<HTMLTextAreaElement | null>
   /** 伴写 ghost 叠层（与高亮层同层，必须同步滚动） */
-  ghostRef: RefObject<HTMLDivElement>
+  ghostRef: RefObject<HTMLDivElement | null>
   /** 编辑区滚动容器（ResizeObserver 观察对象） */
-  scrollRef: RefObject<HTMLDivElement>
+  scrollRef: RefObject<HTMLDivElement | null>
 }
 
 export function useNovelEditorHighlight({

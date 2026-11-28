@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 
 /** A local overlay keeps global navigation reachable while its covered card wall is inert. */
 export function useAtlasDetailFocus(overlay: boolean, selectedId: string | null,
-  listRef: RefObject<HTMLDivElement>, detailRef: RefObject<HTMLDivElement>) {
+  listRef: RefObject<HTMLDivElement | null>, detailRef: RefObject<HTMLDivElement | null>) {
   const frame = useRef(0)
   useEffect(() => () => cancelAnimationFrame(frame.current), [])
   useLayoutEffect(() => {

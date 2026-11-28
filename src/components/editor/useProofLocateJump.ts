@@ -17,7 +17,7 @@ import { subscribeProofLocate, type ProofLocateRequest, type ProofLocateReturnPr
 export interface ProofLocateJumpArgs {
   /** 当前活动章节 ID；为空（未选章）时不接受定位 */
   chapterId: string | null
-  taRef: RefObject<HTMLTextAreaElement>
+  taRef: RefObject<HTMLTextAreaElement | null>
   /** 定位成功后同步编辑器的选区状态（`selRef` / 伴写光标），与手工点击同口径 */
   onLocated?: (range: { start: number; end: number }) => void
 }

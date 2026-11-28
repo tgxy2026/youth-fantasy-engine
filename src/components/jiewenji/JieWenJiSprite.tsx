@@ -37,7 +37,7 @@ export default function JieWenJiSprite({ isEditor, onNavigate, onOpenHelp }: Pro
   const dragRef = useRef<null | { startY: number; origTop: number; moved: boolean }>(null)
   const lastClick = useRef(0)
   const clickTimer = useRef(0)
-  const bounceTimer = useRef<ReturnType<typeof setTimeout>>()
+  const bounceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const spriteRef = useRef<HTMLDivElement>(null)
   const firstChoiceRef = useRef<HTMLButtonElement>(null)
 

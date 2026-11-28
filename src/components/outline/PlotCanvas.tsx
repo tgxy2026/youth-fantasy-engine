@@ -117,7 +117,7 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
     | null
   >(null)
   const loadedRef = useRef(false)
-  const saveTimer = useRef<ReturnType<typeof setTimeout>>()
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   /** 最新待落库快照 + 是否有未落库改动 —— 卸载冲刷用（不能读卸载那一刻闭包里的 state，那是旧值） */
   const snapRef = useRef<PlotPersist>({ selected: [], cards: [], conns: [] })
   const dirtyRef = useRef(false)

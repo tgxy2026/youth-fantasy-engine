@@ -14,7 +14,7 @@
  * 用法：`const { shortBody, minHeight } = useShortWritingArea(scrollRef, loaded)`
  *   · shortBody 为 true 时：壳改 `overflow-y-auto`、内容层 `shrink-0` + `minHeight` 保底。
  */
-import { useEffect, useState, type MutableRefObject, type RefObject } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
 
 /** 太矮时给正文区的保底高度（CSS px，随界面缩放一起放大） */
 export const WRITING_MIN_H = 240
@@ -22,7 +22,7 @@ export const WRITING_MIN_H = 240
 const SHORT_THRESHOLD = 260
 
 export function useShortWritingArea(
-  scrollRef: RefObject<HTMLDivElement> | MutableRefObject<HTMLDivElement | null>,
+  scrollRef: RefObject<HTMLDivElement | null>,
   loaded: boolean,
 ): { shortBody: boolean; minHeight: number } {
   const [bodyH, setBodyH] = useState<number | null>(null)

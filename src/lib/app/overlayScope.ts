@@ -2,8 +2,8 @@ import { createContext, useContext, useEffect, useRef, type RefObject } from 're
 import { Z } from './zLayer'
 
 export interface OverlayScope {
-  panel: RefObject<HTMLDivElement>
-  ancestors: RefObject<HTMLDivElement>[]
+  panel: RefObject<HTMLDivElement | null>
+  ancestors: RefObject<HTMLDivElement | null>[]
   layer: number
 }
 export const OverlayContext = createContext<OverlayScope | null>(null)
@@ -18,7 +18,7 @@ interface DialogEntry {
 interface PopupEntry {
   scope: OverlayScope | null
   close: () => void
-  trigger: RefObject<HTMLElement>
+  trigger: RefObject<HTMLElement | null>
 }
 const dialogs: DialogEntry[] = []
 const popups: PopupEntry[] = []
@@ -146,7 +146,7 @@ export function registerDialog(scope: OverlayScope, close: () => void, canClose:
 }
 
 /** Portals stay outside the scrolling body, but inside their owning dialog's focus and z-order. */
-export function usePopupLayer(open: boolean, close: () => void, trigger: RefObject<HTMLElement>) {
+export function usePopupLayer(open: boolean, close: () => void, trigger: RefObject<HTMLElement | null>) {
   const scope = useContext(OverlayContext)
   const closeRef = useRef(close)
   closeRef.current = close

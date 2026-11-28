@@ -106,7 +106,7 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
   const [saved, setSaved] = useState(false)
   const [saveErrorId, setSaveErrorId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const savedTimer = useRef<ReturnType<typeof setTimeout>>()
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(savedTimer.current), [])
   const [tplOpen, setTplOpen] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)

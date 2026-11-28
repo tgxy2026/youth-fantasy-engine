@@ -45,7 +45,7 @@ export interface PanScrollHandlers {
 export function usePanScroll<T extends HTMLElement = HTMLElement>(
   opts: UsePanScrollOptions = {},
 ): {
-  ref: RefObject<T>
+  ref: RefObject<T | null>
   handlers: PanScrollHandlers
   /** 是否正在拖拽（调用方用来切光标 / 禁选中） */
   dragging: boolean

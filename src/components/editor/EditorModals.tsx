@@ -1049,7 +1049,7 @@ export function FocusLock({ chapter, initialContent, onSave, onExit }: {
   const [startCount, setStartCount] = useState(0)
   const [elapsed, setElapsed] = useState(0)
   const [showPwd, setShowPwd] = useState(false)
-  const timerRef = useRef<ReturnType<typeof setInterval>>()
+  const timerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
 
   useEffect(() => () => clearInterval(timerRef.current), [])
 

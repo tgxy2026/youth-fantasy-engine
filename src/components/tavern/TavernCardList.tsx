@@ -36,7 +36,7 @@ interface Props {
   onAiDraft: () => void
   onInterview: () => void
   onImportNovel: () => void
-  fileRef: RefObject<HTMLInputElement>
+  fileRef: RefObject<HTMLInputElement | null>
   onExportCard: () => void
   onExportAll: () => void
   onImportCards: (files: File[]) => void

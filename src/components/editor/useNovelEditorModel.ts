@@ -213,9 +213,9 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   const scrollRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const mirrorRef = useRef<HTMLDivElement>(null)
-  const autosaveTimer = useRef<ReturnType<typeof setTimeout>>()
-  const flashTimer = useRef<ReturnType<typeof setTimeout>>()
-  const metaTimer = useRef<ReturnType<typeof setTimeout>>()
+  const autosaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const metaTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // 🔴 待冲刷的元信息（标题/摘要）落库任务，**按章节 id 分别记账**（审计 2026-09-18 P2-8）。
   //    原先只存一个「最新那笔」的 metaFlush：改本章标题后 600ms 内切到别章再改标题，
   //    clearTimeout 会把前一次待落库的补丁**直接丢掉** —— 它只活在 chapters 状态里，

@@ -150,7 +150,7 @@ export default function AITemplateFill({
   const [draftText, setDraftText] = useState('')
   const [draftOpen, setDraftOpen] = useState(false)
   const [draftSaved, setDraftSaved] = useState(false)
-  const draftTimer = useRef<ReturnType<typeof setTimeout>>()
+  const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   /** 草稿是否已被带进输入框（只影响按钮文案；重复点「带入」会覆盖，不追加） */
   const [brought, setBrought] = useState(false)
 

@@ -62,7 +62,7 @@ export default function HelpPopover({
   const portalHost = usePopupLayer(open, () => setOpen(false), btnRef)
   const popRef = useRef<HTMLDivElement>(null)
   const popupId = useId()
-  const closeTimer = useRef<ReturnType<typeof setTimeout>>()
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const closeContent = useCallback(() => {
     // A selected action may mount a Modal in the same commit; save a connected return target first.
     btnRef.current?.focus({ preventScroll: true })

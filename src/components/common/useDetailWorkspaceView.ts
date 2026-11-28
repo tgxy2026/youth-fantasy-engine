@@ -37,7 +37,7 @@ export interface DetailWorkspaceArgs {
   /** 默认展开的分组 id（基础组 / 首组）——没有记录时用它 */
   defaultGroups: string[]
   /** 详情滚动容器 */
-  scrollRef: RefObject<HTMLDivElement>
+  scrollRef: RefObject<HTMLDivElement | null>
 }
 
 const groupsEqual = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every(item => b.has(item))

@@ -62,7 +62,7 @@ export default function CheckTools() {
   const [scanResult, setScanResult] = useState<{ title: string; hits: ReturnType<typeof scanText> }[]>([])
   const [scanning, setScanning] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const copiedTimer = useRef<ReturnType<typeof setTimeout>>()
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(copiedTimer.current), [])
 
   // ---- 数据体检：被用户忽略的冲突 id（持久化，下次体检仍隐藏）----

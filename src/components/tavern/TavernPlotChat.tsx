@@ -42,7 +42,7 @@ export function PlotChat({
   input: string
   setInput: (v: string) => void
   dialogChars: number
-  scrollRef: RefObject<HTMLDivElement>
+  scrollRef: RefObject<HTMLDivElement | null>
   atBottom: boolean
   updateAtBottom: () => void
   scrollToBottom: (smooth?: boolean) => void

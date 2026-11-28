@@ -337,7 +337,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     committed: next => setRows(prev => prev.map(row => row.id === next.id ? next : row)),
   }), [recordProjectId, tab.id, isRecordCurrent, rowsRef, setRows])
   // 保存闪烁定时器（卸载时清理，防止组件卸载后仍触发 setState）
-  const savedTimer = useRef<ReturnType<typeof setTimeout>>()
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // 跨组件跳转聚焦：数据体检「跳转修复」/ 地图「跳到地理风物」带 rowId 时，滚动到该行并高亮。
   // 只挂视口附近的行之后，目标行可能还没挂载 ⇒ 实现里带**有界轮询**（见 useRowFocusHighlight）。
   const hlRowId = useRowFocusHighlight({ focusRowId, rowRefs, rows, onFocusConsumed })

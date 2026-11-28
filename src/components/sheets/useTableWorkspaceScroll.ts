@@ -9,7 +9,7 @@ import { useListWorkspaceView } from '@/components/common/useListWorkspaceView'
 
 interface Args {
   tabId: string; ready: boolean; ids: readonly string[]; filters: Record<string, string>
-  scrollRef: RefObject<HTMLDivElement>; revealId: (id: string) => void; focusRowId?: string | null
+  scrollRef: RefObject<HTMLDivElement | null>; revealId: (id: string) => void; focusRowId?: string | null
   pinRestore: (id: string | null) => void
 }
 const filterKey = (value: Record<string, string>) => JSON.stringify(Object.entries(value).filter(([, v]) => v).sort(([a], [b]) => a.localeCompare(b)))

@@ -246,7 +246,7 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
 
   const stop = () => t.stop()
 
-  const copiedTimer = useRef<ReturnType<typeof setTimeout>>()
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(copiedTimer.current), [])
 
   const copyMsg = (id: string, content: string) => {

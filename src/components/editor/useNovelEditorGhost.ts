@@ -46,9 +46,9 @@ type GhostArgs = {
   setCaret: Dispatch<SetStateAction<number>>
   /** 选区缓存（textarea 的 onSelect/onKeyUp 时同步，面板聚焦后仍可读取） */
   selRef: MutableRefObject<{ start: number; end: number } | null>
-  taRef: RefObject<HTMLTextAreaElement>
+  taRef: RefObject<HTMLTextAreaElement | null>
   /** ghost 叠层容器（与高亮叠层同层，必须同步滚动） */
-  ghostRef: RefObject<HTMLDivElement>
+  ghostRef: RefObject<HTMLDivElement | null>
   /** Esc 抑制：记下「光标位置 + 当时正文长度」，只有真的动了才允许再次自动请求 */
   ghostDismissed: MutableRefObject<{ at: number; len: number } | null>
   /** 最新草稿镜像（ghost 取前文 / 记长度都读它，保证拿到本帧最新值） */

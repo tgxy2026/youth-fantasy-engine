@@ -10,7 +10,7 @@ export interface EditorOpenOffsetArgs {
   openChapterId: string | null
   offset: number | null
   matchLength?: number | null
-  taRef: RefObject<HTMLTextAreaElement>
+  taRef: RefObject<HTMLTextAreaElement | null>
   requestId?: number
   expectedRevision?: string
   content: string | null

@@ -8,7 +8,7 @@ import { scrollRatio } from '@/lib/editor/editorViewMath'
 interface Args {
   pageId: string; detailPageId?: string; ownerKey: string; generation: number; ready: boolean; query: string
   selectedId: string | null; objectId: string | null; targetId: string | null; requestId?: number
-  listRef: RefObject<HTMLDivElement>; detailRef: RefObject<HTMLDivElement>; isCurrent: () => boolean
+  listRef: RefObject<HTMLDivElement | null>; detailRef: RefObject<HTMLDivElement | null>; isCurrent: () => boolean
 }
 const nodes = (el: HTMLElement, attribute: string) => [...el.querySelectorAll<HTMLElement>(`[${attribute}]`)]
 const find = (el: HTMLElement, attribute: string, id: string) => nodes(el, attribute).find(node => node.getAttribute(attribute) === id)
