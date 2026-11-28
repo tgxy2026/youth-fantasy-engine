@@ -27,45 +27,36 @@ import { restoreChapter } from '@/components/editor/restoreChapter'
 import { registerEditorDraftFlush, flushEditorDraftNow } from '@/lib/editor/draftFlush'
 import { useEditorLeaveBarrier } from '@/components/editor/useEditorLeaveBarrier'
 import { useAgentWriteSync } from '@/components/editor/useAgentWriteSync'
-import { useShortWritingArea } from '@/components/editor/useShortWritingArea'
 import { captureWorkspaceView } from '@/lib/settings/workspaceRuntime'
-import { todayKey } from '@/lib/app/date'
-import { useResizable } from '@/lib/app/useResizable'
 import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
 import { saveFailureMessage } from '@/lib/app/saveFailureHint'
-import { foldPendingAi, type AiSourceKind, type PendingAiNote } from '@/lib/ai/aiAssist'
 
 // 导出模块（zip/EPUB/DOCX 打包器较重）——改为按需动态导入，避免拖入首屏主包
 
 import { computeAdviceInsert, computeAdviceClear } from '@/components/editor/adviceBlock'
-import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
-import { type VisCtx, refreshVolumeTabs } from '@/lib/schema'
-import { chapterSeqOf, chapterSeqMap, flattenAll } from '@/lib/outline/chapterSeq'
+import { showToast } from '@/components/dialogs/dialogs'
+import { type VisCtx } from '@/lib/schema'
+import { chapterSeqMap, flattenAll } from '@/lib/outline/chapterSeq'
 import { syncChapterMaster } from '@/lib/outline/chapterMaster'
 import { useAIReady } from '@/lib/ai/useAIReady'
-import { readSetPref, writeSetPref, readStringPref, writeStringPref, usePersistedBool, usePersistedEnum } from '@/lib/settings/uiPrefs'
+import { writeSetPref, writeStringPref, usePersistedBool, usePersistedEnum } from '@/lib/settings/uiPrefs'
 import { DEFAULT_INDENT_UNIT, INDENT_UNIT_IDS, type IndentUnit } from '@/lib/editor/indent'
-import { aiChapterSummary } from '@/lib/ai/aiTasks'
-import { useTaskRunner } from '@/lib/ai/aiTaskCenter'
 import { DESKTOP, getDesktopState, subscribeDesktop } from '@/lib/app/desktop'
 import { getPortableState, subscribePortable } from '@/lib/storage/fileBackend'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
-import { autoIndexChapter, chapterFingerprint } from '@/lib/semantic/indexer'
-import {
-  reorderVolumes, reorderChapters, moveChapterToVolume, resyncChapterMasterNumbers,
-  GHOST_CONTEXT_CHARS, orderedChapters,
-} from '@/components/editor/novelEditorHelpers'
-import { isFreeVolume, realVolumes } from '@/lib/outline/freeVolume'
+import { GHOST_CONTEXT_CHARS, orderedChapters, resyncChapterMasterNumbers } from '@/components/editor/novelEditorHelpers'
 import { latestChapterTarget } from '@/lib/outline/chapterAppend'
 import { useEditorChapterTarget } from '@/components/editor/useEditorChapterTarget'
-import { useChapterCrud } from '@/components/editor/useChapterCrud'
-import { runRegenSummaries, regenSummaryText, type RegenOutcome } from '@/components/editor/regenSummaries'
-import { createEditorKeyboardReorder } from '@/components/editor/editorKeyboardReorder'
 import { useNovelEditorHighlight } from '@/components/editor/useNovelEditorHighlight'
 import { useNovelEditorGhost } from '@/components/editor/useNovelEditorGhost'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
-import { createRegenAcpSend } from '@/components/editor/regenAcp'
 import { useManualSummary } from '@/components/editor/useManualSummary'
+import { useEditorLayout } from '@/components/editor/useEditorLayout'
+import { useEditorAiNoteQueue } from '@/components/editor/useEditorAiNoteQueue'
+import { useEditorSummaryRegen } from '@/components/editor/useEditorSummaryRegen'
+import { useEditorDragDrop } from '@/components/editor/useEditorDragDrop'
+import { useEditorVolumesLoad } from '@/components/editor/useEditorVolumesLoad'
+import { useEditorPromptOps } from '@/components/editor/useEditorPromptOps'
 
 type Args = {
   /** 项目名（导出文件名 / 提示词里用） */
@@ -85,48 +76,25 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  // ---- 卷展开/折叠态的持久化（2.6.1 社区反馈：新增章节会把已折叠的卷强制展开）----
-  // 现状病灶：load() 每次都 setExpanded(全部卷)，而增删卷章 / 改名都走 load()，
-  // 用户手动折叠的卷会被整体掀开；切页签（编辑器卸载重挂）也一样中招。
-  // 修法：折叠偏好按项目存 localStorage（uiPrefs 红线：存「偏离默认的那一侧」＝已折叠集合），
-  // 重载只并入新出现的卷，绝不整体重置。
+  // ---- 卷展开/折叠态的持久化 ----
   const expandedRef = useRef<Set<string>>(new Set())
   const volumesRef = useRef<Volume[]>([])
   volumesRef.current = volumes
-  /** 见过的卷 id 集合：区分「新出现的卷」（应默认展开）与「用户手动折叠的卷」（必须保留折叠）。
-   *  null = load 首跑还没完成，展开态初始化交给 load。 */
   const seenVolIdsRef = useRef<Set<string> | null>(null)
-  // 挂载即锁定项目 id（App.tsx 以 key={proj-${projectId}} 挂整树，切项目必重挂 ⇒ 键不会串项目）
   const projectId = db.getCurrentProjectId()
-  // 挂载即捕获存储归属：迟到的正文/元信息落库不得写进切换后的账号或存储空间（与角色卡、表格同口径）。
   const [storageOwner] = useState(() => captureOwnedOperation(projectId))
   const collapsedPrefKey = `editor-vol-collapsed:${projectId}`
   const lastChapterPrefKey = `editor-last-chapter:${projectId}`
-  /** 把最终展开态写回持久化（写的是补集＝已折叠集合，死卷 id 顺手清掉） */
   const persistCollapsed = useCallback((next: Set<string>, allVolIds: string[]) => {
     writeSetPref(collapsedPrefKey, allVolIds.filter(id => !next.has(id)))
   }, [collapsedPrefKey])
-  /** setExpanded 的持久化包装：签名保持 Dispatch 兼容，树组件的折叠按钮零改动。
-   *  用 expandedRef 镜像而非 updater 内写盘 —— load 场景下 volumes state 尚未提交，拿不到全集。 */
   const setExpandedPersist = useCallback((action: Set<string> | ((prev: Set<string>) => Set<string>)) => {
     const next = typeof action === 'function' ? action(expandedRef.current) : action
     expandedRef.current = next
     setExpanded(next)
     persistCollapsed(next, volumesRef.current.map(v => v.id))
   }, [persistCollapsed])
-  // 拖拽排序状态：分卷 / 章节拖动时记录源与目标位置（v1.6.3）
-  const [dragKind, setDragKind] = useState<null | 'vol' | 'ch'>(null)
-  const [dragId, setDragId] = useState<string | null>(null)
-  const [overKey, setOverKey] = useState<null | { kind: 'vol' | 'ch'; id: string; pos: 'before' | 'after' }>(null)
   const [savedFlash, setSavedFlash] = useState(false)
-  /**
-   * 🔴 3.2.2 · 审计 D4（P2）：底部状态栏**不能只看"内存提交成功"就说「已保存」**。
-   *
-   * 现场：把数据文件设为只读后，全局存储栏显示「保存出错」（EPERM），而正文底部仍亮着绿色
-   * 「已保存」—— 同一个界面两种结论，作者不知道信哪个。根因是这两处读的不是同一个事实：
-   * `savedFlash` 只代表「已交给存储层（内存/IDB）」，真正落盘是之后的防抖写。
-   * ⇒ 这里订阅**真实落盘状态**：有错就压过「已保存」，还在写就显示「正在写入」。
-   */
   const [diskError, setDiskError] = useState('')
   const [diskPending, setDiskPending] = useState(false)
   useEffect(() => {
@@ -145,32 +113,11 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     return DESKTOP ? subscribeDesktop(sync) : subscribePortable(sync)
   }, [])
   const [focusMode, setFocusMode] = useState(false)
-  /**
-   * 设定检索栏显隐（编辑器右上「面板」按钮）。
-   *
-   * 🔴 3.0.4：从 `useState(true)` 改成**持久化**（走 uiPrefs 的 `yfe-ui:` 命名空间）。
-   *    原先它只是内存 state，而编辑器会随**页签切换**整体卸载 ⇒ 作者点「隐藏检索栏」后，
-   *    一旦切到别的页签再回来，那一栏又冒出来了（社区反馈）。
-   *    这里存的语义是「检索栏**是否显示**」，默认显示；与同文件 `editor-paste-normalize`
-   *    等偏好同一套读写法（localStorage，只服务本机这个人的界面习惯，不进项目数据、
-   *    不随导出 / 云同步走）。
-   *    ⚠️ 默认值必须给 `true`：老用户没有这条记录时要落到「显示」，
-   *    不能因为"记录里没有"就变成隐藏。
-   */
   const [showSearch, setShowSearch] = usePersistedBool('editor-show-search', true)
   const [loaded, setLoaded] = useState(false)
   const [modal, setModal] = useState<null | 'sensitive' | 'history' | 'trash' | 'search' | 'lock' | 'foreshadow' | 'continuity' | 'typo' | 'style' | 'format'>(null)
-  /**
-   * 编辑器的缩进单位（2.4.0 · A5）：按 Tab 缩进一级、回车继承缩进、粘贴归一、以及
-   * 「统一为段首缩进」都用它。走 uiPrefs（`yfe-ui:` 命名空间）⇒ 只服务"这台机器上这个人的排版习惯"，
-   * 不进项目数据、不随导出 / 云同步走。
-   */
   const [indentUnit, setIndentUnit] = usePersistedEnum<IndentUnit>('editor-indent-unit', INDENT_UNIT_IDS, DEFAULT_INDENT_UNIT)
-  // 粘贴归一开关（A5 遗留补全）：默认开 —— 从网页 / Word 粘进来的 2 空格会按当前单位归一；
-  // 关掉则**原样保留**（总有作者希望粘贴内容一字不动，尤其是要贴代码或表格时）。
   const [pasteNormalize, setPasteNormalize] = usePersistedBool('editor-paste-normalize', true)
-  // 段首缩进参考线（A5 遗留补全）：默认关 —— 它只是视觉辅助，多数时候写作不需要；
-  // 开启后在每级缩进处画一条极淡的竖线，方便对齐多级缩进（对白 / 补充说明那一类）。
   const [indentGuides, setIndentGuides] = usePersistedBool('editor-indent-guides', false)
 
   /** 光标位置（state 版）：点击/按键把光标挪到新位置时也要重新触发一次伴写 */
@@ -249,57 +196,10 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     }))
     return { ok: errors.length === 0, errors }
   })
-  // 章节树 / 设定检索栏宽度可拖拽调整（持久化）
-  // 🔴 3.1.2 视觉巡检 A 条：1440 视口下「章节树 320 + 检索栏 480」把正文列挤到只剩 317px（一行约 25 字）。
-  //    两栏默认值同步收窄（检索栏 360→320 / 大屏 480→400；章节树大屏 300→280），先把码字区还回来。
-  const chapterPane = useResizable({ key: 'yfe-chapter-w', initial: 224, initialWide: 280, min: 200, max: 560, side: 'right' })
-  const searchPane = useResizable({ key: 'yfe-search-w', initial: 320, initialWide: 400, min: 280, max: 760, side: 'right' })
-
-  /**
-   * 正文列保底（A 条真正的一劳永逸解法）：
-   *   只改默认值对**已经拖过/存过宽度的老用户不生效**（localStorage 里躺着 480），
-   *   所以这里按「三栏容器实测宽度」给检索栏算一个**可用额度**：
-   *     检索栏实际宽度 = min(用户设定值, max(检索栏下限 280, 容器宽 − 章节树 − 正文保底 560))
-   *   宽屏下额度充裕 ⇒ 与用户设定值逐像素一致（**不改任何人的既有布局**）；
-   *   窄屏下才把检索栏压回去，优先保住码字区不被挤成一条缝。
-   * ⚠️ 压的只是**渲染宽度**，不写回 localStorage —— 用户拖出来的偏好原样留着，窗口一放大它自己就回来了。
-   */
-  const MAIN_MIN_W = 560
-  const SEARCH_MIN_W = 280
-  const [wrapW, setWrapW] = useState(0)
-  const wrapRef = useRef<HTMLDivElement>(null)
-  // 🔴 依赖必须带 `loaded`：本组件的 JSX 在 `!loaded` 时走 LoadingState，**那时 wrapRef 还没挂上**
-  //    （.current === null）。依赖写成 [] 的话，effect 只在挂载时白跑一趟、之后再也不重跑
-  //    ⇒ wrapW 恒为 0 ⇒ 正文列保底与铺满开关判断全部失效（2026-10-18 实测踩到）。
-  useEffect(() => {
-    const el = wrapRef.current
-    if (!el) return
-    const read = () => setWrapW(el.clientWidth)
-    read()
-    if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(read)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [loaded])
-  const { shortBody, minHeight: BODY_MIN_H } = useShortWritingArea(scrollRef, loaded) // 🔴 量正文壳，不是三栏区
-  const sideW = focusMode ? 0 : chapterPane.size
-  const chapterCompact = wrapW > 0 && wrapW < 760
-  const searchFits = wrapW === 0 || wrapW - (chapterCompact ? 0 : sideW) >= MAIN_MIN_W + SEARCH_MIN_W
-  const searchPaneW = (focusMode || !showSearch)
-    ? 0
-    : (wrapW > 0
-      ? Math.min(searchPane.size, Math.max(SEARCH_MIN_W, wrapW - sideW - MAIN_MIN_W))
-      : searchPane.size)
-  /** 正文列实际宽度（用于判断「铺满 / 限宽」开关是否还有意义） */
-  const mainColW = wrapW > 0 ? Math.max(0, wrapW - sideW - searchPaneW) : 0
-  /**
-   * 「铺满 / 限宽」开关是否显示：
-   *   限宽的实现是给正文列挂 `max-w-3xl`(768px) / `max-w-5xl`(1024px) ——
-   *   **正文列本身就窄于 768px 时这个上限根本不生效**，点了界面纹丝不动（死开关，只会让人以为坏了）。
-   *   故只在正文列 ≥ 900px（比 768 留一档余量，保证切换看得出差别）时才把它显示出来；
-   *   其余情况一律「默认铺满」——与主人拍板的方向一致，且不砍掉宽屏用户的能力。
-   */
-  const showPageWide = mainColW >= 900
+  const {
+    chapterPane, searchPane, wrapRef, wrapW, shortBody, BODY_MIN_H,
+    chapterCompact, searchFits, searchPaneW, showPageWide,
+  } = useEditorLayout(loaded, focusMode, showSearch, scrollRef)
 
   // ---- 引用名内联高亮（D4-2 拆出，同名解构接回；下游代码一个字没改）----
   const {
@@ -309,104 +209,11 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     draftContent, activeId, fontSize, pageWide, focusMode, showSearch, taRef, ghostRef, scrollRef,
   })
 
-
-  // 重载卷与章节（初始化与跨视图卷变更事件共用）；返回最新数据供调用方做额外处理
-  const reloadVolumes = useCallback(async (): Promise<[Volume[], Chapter[]]> => {
-    const [vols, chs] = await Promise.all([db.getAllVolumes(), db.getAllChapters()])
-    setVolumes(vols)
-    setChapters(chs)
-    await refreshVolumeTabs() // 同步卷台账缓存，让侧栏「章节总表」下的各卷子项保持最新
-    return [vols, chs]
-  }, [])
-
-  /** 打开项目时的落点章：上次编辑位置 > 最近更新的章 > null（调用方兜底第一卷第一章）。
-   *  2.6.1 社区反馈：每次打开项目都落在第一卷第一章，写到第三卷的作者每次都得手动翻回去。 */
-  const pickInitialChapter = useCallback((chs: Chapter[]): Chapter | null => {
-    if (chs.length === 0) return null
-    const remembered = readStringPref(lastChapterPrefKey)
-    if (remembered) {
-      const hit = chs.find(c => c.id === remembered)
-      if (hit) return hit
-    }
-    let latest = chs[0]
-    for (const c of chs) if (c.updatedAt > latest.updatedAt) latest = c
-    return latest
-  }, [lastChapterPrefKey])
-
-  const load = useCallback(async () => {
-    const [vols, chs] = await reloadVolumes()
-    if (vols.length > 0) {
-      const allVolIds = vols.map(v => v.id)
-      const targetCh = pickInitialChapter(chs)
-      const targetVolId = targetCh?.volumeId ?? null
-      // 🔴 展开态分两条路（2.6.1 社区反馈：新增章节会把已折叠的卷强制展开）：
-      //   · 首次加载（挂载后第一跑）→ 以持久化的「已折叠集合」为准（没记录 = 全展开，
-      //     与旧版首次行为一致）；落点章所在卷强制展开，保证树上看得到高亮；
-      //   · 后续重载（增删卷章 / 改名都会走这里）→ **保留当前展开态**，只把新出现的卷
-      //     默认展开，绝不整体重置 —— 否则用户手动折叠的卷会被 load 无条件掀开。
-      if (!seenVolIdsRef.current) {
-        const collapsed = new Set(readSetPref(collapsedPrefKey) ?? [])
-        const next = new Set(allVolIds.filter(id => !collapsed.has(id)))
-        if (targetVolId) next.add(targetVolId)
-        expandedRef.current = next
-        setExpanded(next)
-        persistCollapsed(next, allVolIds)
-      } else {
-        // 重载只展开「新出现的卷」；落点章所在卷**不**在此处强制展开 ——
-        // 否则「折叠当前编辑章所在卷 → 改名别的卷 → load」会把刚折叠的卷又掀开（同一 bug 换入口复发）。
-        // 需要定位展开的场景（新建章 / 跨页签跳转）由各自入口显式处理。
-        const seen = seenVolIdsRef.current
-        const fresh = allVolIds.filter(id => !seen.has(id))
-        if (fresh.length > 0) {
-          const next = new Set(expandedRef.current)
-          for (const id of fresh) next.add(id)
-          expandedRef.current = next
-          setExpanded(next)
-          persistCollapsed(next, allVolIds)
-        }
-      }
-      seenVolIdsRef.current = new Set(allVolIds)
-      if (chs.length > 0) {
-        // 函数式更新：避免闭包中的过期 activeId 导致新增卷后当前章节被重置
-        setActiveId(cur => cur ?? targetCh?.id ?? null)
-      }
-    }
-    setLoaded(true)
-  }, [reloadVolumes, pickInitialChapter, collapsedPrefKey, persistCollapsed])
-
-  // 跨视图联动：在「章节总表」侧栏增/删/改卷后，本编辑器章节管理需同步刷新卷列表
-  useEffect(() => {
-    const onVol = (event: Event) => {
-      if ((event as CustomEvent<{ agentSource?: boolean }>).detail?.agentSource) return
-      void reloadVolumes().then(([vols]) => {
-        // 总表侧新增的卷在树里默认展开（seen 里没有 = 新卷）。用 seen 而非 expandedRef 判定，
-        // 否则「用户在树里折叠了卷 → 总表改个名」会把折叠的卷误判成新卷再掀开。
-        const seen = seenVolIdsRef.current
-        if (!seen) return // load 首跑还没完成，初始化交给 load
-        const fresh = vols.filter(v => !seen.has(v.id))
-        if (fresh.length > 0) {
-          for (const v of fresh) seen.add(v.id)
-          setExpandedPersist(prev => {
-            const n = new Set(prev)
-            for (const v of fresh) n.add(v.id)
-            return n
-          })
-        }
-      })
-    }
-    window.addEventListener('yfe:volumes-changed', onVol)
-    return () => window.removeEventListener('yfe:volumes-changed', onVol)
-  }, [reloadVolumes, setExpandedPersist])
-
-  // 今日码字量（保存后刷新）
-  const loadTodayWords = useCallback(async () => {
-    const stats = await db.getDailyStats()
-    setTodayWords(stats.find(s => s.date === todayKey())?.words ?? 0)
-  }, [])
-
-  // load / loadTodayWords 均为「依赖链上全是空依赖」的稳定 useCallback
-  // （load → reloadVolumes → []），补进依赖数组不会引发重复执行，仅让 lint 有据可依。
-  useEffect(() => { load(); loadTodayWords() }, [load, loadTodayWords])
+  const { load, loadTodayWords } = useEditorVolumesLoad({
+    lastChapterPrefKey, collapsedPrefKey, seenVolIdsRef, expandedRef,
+    setVolumes, setChapters, setActiveId, setExpanded, setExpandedPersist,
+    persistCollapsed, setLoaded, setTodayWords,
+  })
 
 
   // 从其他页签跳转进来时，直接打开目标章节
@@ -457,68 +264,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   // 而是改草稿 → 由本文件各条保存路径统一落库。所以在**采纳那一刻**先把账挂起（带章节 id），
   // 到保存这一章时再用 withAiAssist 合并进去。
   //
-  // 🔴 口径＝「本次 AI 产出的字数」，不是"当前正文里有多少 AI 字"：
-  //    作者随后怎么删改无法反推 —— 与整章改写 / 续写同一口径，界面上也如实写明。
-  const aiPendingRef = useRef<PendingAiNote[]>([])
-
-  /**
-   * 章节 → 上次自动索引时的内容指纹（台账 #013「保存后自动更新本章索引」用）。
-   * 🔴 存**哈希**不存正文：这个 map 会随项目章节数一直长（几千章），存原文就是几 MB 常驻内存。
-   * 🔴 也不是"记住已索引状态"的权威 —— 真权威在索引库里（`autoIndexChapter` 会逐块比对哈希）。
-   *    这里只是**省一次查库**的首道闸：没变就压根不发起。
-   */
-  const indexedFpRef = useRef(new Map<string, string>())
-
-  /** 挂一笔 AI 产出（供伴写采纳 / 选区改稿调用） */
-  const noteAiAssist = (kind: AiSourceKind, chars: number) => {
-    const id = activeRef.current?.id
-    if (!id || chars <= 0) return
-    aiPendingRef.current.push({ chapterId: id, kind, chars })
-  }
-
-  /**
-   * 落库章节 —— **本文件所有保存路径都走它**（原先 10 处 `db.saveChapter` 已统一改名）。
-   * 顺手把该章挂起的 AI 记账合并进去并消费掉。
-   * 🔴 之所以包一层而不是各处手写：以后新增保存路径也自动带上记账，
-   *    不会出现"新增一条路忘了记"的静默漏账。
-   * 2.8.0 起还在这里顺带触发「保存后自动更新本章索引」（默认关，见 `autoIndexChapter`）。
-   */
-  const saveChapterWithAi = useCallback((ch: Chapter): Promise<void> => {
-    const { chapter, rest } = foldPendingAi(aiPendingRef.current, ch)
-    // 只在真的消费掉了记账时才换数组（没消费就保持原引用，省一次分配）
-    if (rest.length !== aiPendingRef.current.length) aiPendingRef.current = rest
-    const p = db.saveChapter(chapter, storageOwner)
-
-    // 自动索引：先记指纹再发起（同一份内容只在第一次发起，防抖窗口内的重复保存不重复触发）。
-    // 🔴 必须挂在 `db.saveChapter` **之后** —— `autoIndexChapter` 是从库里回读这一章的，
-    //    抢在落库前跑会读到改动前的旧正文，索引就停在上一版。
-    // 🔴 绝不 await：索引是"顺手做的事"，让它拖慢甚至阻断存稿是本末倒置；
-    //    发生任何差错都由 `autoIndexChapter` 内部吞掉（只留一行 console.warn）。
-    const fp = chapterFingerprint(chapter)
-    if (indexedFpRef.current.get(chapter.id) !== fp) {
-      indexedFpRef.current.set(chapter.id, fp)
-      void p.then(() => autoIndexChapter(chapter.id)).catch(() => { /* 存稿失败由调用方提示，这里不重复报 */ })
-    }
-    return p
-  }, [storageOwner])
-
-  /**
-   * 🔴 章保存串行队列（2026-10-17 全量审计 P1/P2）：
-   *   同一章的多次落库按**调用顺序**执行。正文自动保存（2s 防抖）、标题/摘要防抖（600ms）、
-   *   Ctrl+S、切章冲刷可能同刻触发，原先并发读-改-写同一行 ⇒ 后写者用旧快照覆盖前者：
-   *   · 改标题后 2s 内自动保存 ⇒ 标题跳回旧值；
-   *   · 反向则正文倒回旧稿（且界面仍显示新稿 ⇒ 库与界面分叉，重启即丢）；
-   *   · 当日码字增量双计/少计（另在 `addDailyWords` 内做全局串行）。
-   */
-  const saveChain = useRef(new Map<string, Promise<unknown>>())
-  const enqueueSave = useCallback(<T,>(id: string, fn: () => Promise<T>): Promise<T> => {
-    const prev = saveChain.current.get(id) ?? Promise.resolve()
-    // 前一笔失败也要继续跑这一笔（用同一个回调当 onRejected）
-    const run = prev.then(fn, fn)
-    // 链上存「已消化失败」的版本，避免一次写库失败把该章后续保存全部堵死
-    saveChain.current.set(id, run.then(() => undefined, () => undefined))
-    return run
-  }, [])
+  const { noteAiAssist, saveChapterWithAi, enqueueSave } = useEditorAiNoteQueue(activeRef, storageOwner)
 
   /** 章节定位：序号取全局派生序号（与标题无关），0 = 不计入序号 */
   const locate = (ch: Chapter) => {
@@ -845,48 +591,9 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
    *    最后落库的是谁取决于谁后跑完）。`startTask` 对同 (ownerTab, kind) 的 running
    *    天然忽略重复发起，任务还跨页签存活、可中止。
    */
-  const regenT = useTaskRunner<RegenOutcome>({
-    ownerTab: 'editor', kind: 'regen-summaries', title: '批量重生成章节摘要', writes: ['chapters'],
-  })
-  /** 视图侧仍叫 `regenAll`（按钮禁用 + 转圈）—— 语义没变，只是来源换成了任务中心的 running */
-  const regenAll = regenT.running
-  /** 上一批逐章失败清单（页面据此显示「哪几章还是旧摘要」；新一批发起时自然被替换） */
-  const regenFailures = regenT.result?.failed ?? []
-  /** 中止批量重生成（UX13：长等待必须能由作者叫停，已更新的章节保持已更新） */
-  const stopRegenAll = () => regenT.stop()
-  const regenAllSummaries = async () => {
-    if (!writingReady || regenT.running) return
-    const ok = await confirmDialog({
-      title: '批量重生成章节摘要',
-      message: '将对全书所有「有正文」的章节，用 AI 重新生成约 1/10 长度的压缩摘要（覆盖现有摘要）。章节较多时耗时较长、会消耗较多调用，确定继续吗？',
-    })
-    if (!ok) return
-    regenT.run(async ctx => {
-      const all = await db.getAllChapters()
-      const vols = await db.getAllVolumes()
-      // 3.5.6：ACP 就绪时整批走 Agent；`askOnce` 让一批只确认一次，取消沿用任务中心的 signal。
-      const acpSend = acpWriting?.ready ? createRegenAcpSend(acpWriting, ctx.signal) : null
-      // 🔴 逐章计账抽到 `regenSummaries.ts`：原先单章失败被 `catch {}` 静默跳过、结果只报 {done,total}，
-      //    完成提示却写「全书…完成（共 total 章）」⇒ 部分失败被说成全部成功（UX09 生成部分失败）。
-      const outcome = await runRegenSummaries(all, {
-        signal: ctx.signal,
-        isAborted: () => ctx.isAborted(),
-        summarize: (text, opts) => acpSend
-          ? aiChapterSummary(text, { ...opts, acpText: prompt => acpSend(prompt) })
-          : aiChapterSummary(text, opts),
-        // 两步分开传：写章节与同步总表**各自**记账（摘要落库了但总表没跟上，也得如实说）
-        save: async next => { await saveChapterWithAi(next) },
-        syncMaster: async next => { await syncChapterMaster(next, chapterSeqOf(vols, all, next.id), undefined, storageOwner) },
-        onProgress: (attempted, total) => ctx.progress({ attempted, total }),
-        onBatch: (attempted, total) => showToast(`已重生成摘要 ${attempted}/${total}`, 'info'),
-      })
-      return outcome
-    }, info => {
-      if (info.status === 'done' && info.result) return regenSummaryText(info.result)
-      if (info.status === 'aborted') return { text: '批量重生成已中止 —— 已完成的部分保持已更新', kind: 'info' as const }
-      return { text: '批量重生成失败：' + (info.error || '未知原因'), kind: 'error' as const }
-    })
-  }
+  const { regenAll, regenFailures, stopRegenAll, regenAllSummaries } = useEditorSummaryRegen(
+    writingReady, acpWriting, saveChapterWithAi, storageOwner,
+  )
 
   // 摘要框自适应高度：内容变多时自动展开，完整显示 AI 压缩摘要（不再是一行窄框）
   const summaryRef = useRef<HTMLTextAreaElement>(null)
@@ -988,59 +695,12 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     return flat.slice(0, 3).map(c => `${c.title}\n${c.content}`).join('\n\n')
   }, [volumes, chapters])
 
-  // 卷 / 章的增删改名外抽到 useChapterCrud（模型层已顶到 1200 行硬上限）。
-  // 🔴 这里只传 setter 与「保存 + 重载」两个依赖：卷章 state 仍由本 hook 持有，避免两处 state 漂。
-  const {
-    doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doRenameVolume, doRenameChapter,
-  } = useChapterCrud({
-    volumes, chapters, saveChapterWithAi, owner: storageOwner, setExpandedPersist, setChapters, setActiveId, load, locate,
+  const { submitNamePrompt, removeVolume, removeChapter, applyChapterContent } = useEditorPromptOps({
+    volumes, chapters, active, activeId, chaptersRef, draftRef, skipFlushRef,
+    saveChapterWithAi, storageOwner, setExpandedPersist, setChapters, setActiveId,
+    setDraftContent, setDeferredContent, load, locate, namePrompt, setNamePrompt, onStatsChange,
   })
 
-  const submitNamePrompt = async (v: string) => {
-    const p = namePrompt
-    setNamePrompt(null)
-    if (!v || !p) return
-    // 🔴 PromptModal.onSubmit 不 await 本函数，归属切换/落库失败若直接抛出会变成未捕获 rejection 且无提示。
-    //    卷章 CRUD 已接归属，这里兜住并按现有失败口径弹 toast（与 commitContent 一致）。
-    try {
-      if (p.kind === 'addVol') await doAddVolume(v)
-      else if (p.kind === 'addCh') await doAddChapter(p.payload as string, v)
-      else if (p.kind === 'addFreeCh') await doAddFreeChapter(v)
-      else if (p.kind === 'addLastCh') await doAddLatestChapter(v)
-      else if (p.kind === 'renVol') await doRenameVolume(p.payload as Volume, v)
-      else if (p.kind === 'renCh') await doRenameChapter(p.payload as Chapter, v)
-    } catch (e) {
-      showToast(saveFailureMessage('保存失败：', e), 'error')
-    }
-  }
-
-  const removeVolume = async (vol: Volume) => {
-    // 🔴 自由卷是系统保留的托管卷：删它会级联把里面的自由章节全推进回收站（卷删除在存储层是级联的）
-    if (isFreeVolume(vol)) { showToast('「自由章节」是托管未归类章节的系统保留卷，不能删除', 'error'); return }
-    const count = chapters.filter(c => c.volumeId === vol.id).length
-    if (!await confirmDialog({ title: '删除分卷', message: `此操作会同时删除【正文编辑·章节管理】与【章节总表】两处的分卷「${vol.title}」及其全部 ${count} 章，数据将移入回收站（可恢复）。确定要删除吗？`, danger: true })) return
-    await db.deleteVolume(vol.id)  // 内部级联移入回收站、删除总表联动行
-    if (active && active.volumeId === vol.id) setActiveId(null)
-    await load()
-    window.dispatchEvent(new Event('yfe:volumes-changed')) // 通知章节总表侧栏同步删除
-    onStatsChange?.()
-  }
-
-  const removeChapter = async (ch: Chapter) => {
-    if (!await confirmDialog({ title: '删除章节', message: `删除「${ch.title}」？会移入回收站，可随时恢复。`, danger: true })) return
-    // 标记「这一章正在被删」：下面置空 activeId 会触发切章冲刷，必须跳过它（见切章 effect 的注释）
-    skipFlushRef.current = ch.id
-    await db.deleteChapter(ch.id)
-    if (activeId === ch.id) setActiveId(null)
-    await load()
-    skipFlushRef.current = null
-    onStatsChange?.()
-  }
-
-  /**
-   * 时光机恢复（3.4.0 · C）—— 事务体在 `restoreChapter.ts`（单文件 1200 行闸，见 structureGates ①）。
-   * 这里只做装配：把 ref 与落库/回写动作交过去，**顺序与失败分支全在那个模块里**。
-   */
   const restoreSnapshot = (
     chapterId: string,
     snapshotId: string,
@@ -1068,90 +728,12 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     },
   }, chapterId, snapshotId, content)
 
-  /** 全文替换后的回写（只同步内存态与草稿镜像；落库由调用方 `db.patchChapter` 统一负责） */
-  const applyChapterContent = (id: string, content: string) => {
-    const ch = chaptersRef.current.find(c => c.id === id)
-    if (!ch) return
-    const wc = countWords(content)
-    const next = { ...ch, content, wordCount: wc, updatedAt: Date.now() }
-    setChapters(prev => prev.map(c => (c.id === id ? next : c)))
-    // 🔴 活动章的草稿镜像必须同步（2026-10-17 审计 P2）：原先只改 chapters state，
-    //    draftRef 仍是替换前的文本 ⇒ 下一条保存路径比较 draftRef !== content 成立，
-    //    把**替换前**的稿子整章写回（界面提示 N 处已替换，当前章一处没生效）。
-    if (activeId === id) {
-      draftRef.current = content
-      setDraftContent(content)
-      setDeferredContent(content)
-    }
-    const { no } = locate(next)
-    syncChapterMaster(next, no, undefined, storageOwner)
-    onStatsChange?.()
-  }
-
-  // ---- v1.6.3：卷/章拖拽排序 ----
-  const resetDrag = () => { setDragKind(null); setDragId(null); setOverKey(null) }
-
-  const handleDrop = async () => {
-    if (!dragKind || !dragId || !overKey) { resetDrag(); return }
-    let dirty = false
-    try {
-      if (dragKind === 'vol' && overKey.kind === 'vol') {
-        // 🔴 自由卷不参与卷序重排：它的 order 是哨兵值，而 reorderVolumes 会把传入的卷重编成 0..n-1，
-        //    一并传进去就会把哨兵冲掉、自由章节被排进正文序列中段（导出 / 正文序号 / 上下章全乱）
-        // 🔴 自由卷恒排最前（2.6.4 起）：先拼自由卷，再接重排后的真卷
-        const next = [
-          ...volumes.filter(v => isFreeVolume(v)),
-          ...reorderVolumes(realVolumes(volumes), dragId, overKey.id, overKey.pos),
-        ]
-        dirty = next.some(v => v.order !== (volumes.find(x => x.id === v.id)?.order ?? -1))
-        setVolumes(next)
-        if (dirty) {
-          await Promise.all(next.map(v => db.saveVolume(v, storageOwner)))
-          await resyncChapterMasterNumbers(next, chapters, storageOwner)
-        }
-      } else if (dragKind === 'ch') {
-        const ch = chapters.find(c => c.id === dragId)
-        if (!ch) { resetDrag(); return }
-        let nextChapters: Chapter[] = chapters
-        if (overKey.kind === 'ch') {
-          const overCh = chapters.find(c => c.id === overKey.id)
-          if (!overCh) { resetDrag(); return }
-          if (overCh.volumeId === ch.volumeId) {
-            const reordered = reorderChapters(chapters.filter(c => c.volumeId === ch.volumeId), dragId, overKey.id, overKey.pos)
-            nextChapters = chapters.map(c => { const r = reordered.find(x => x.id === c.id); return r ? r : c })
-          } else {
-            const moved = moveChapterToVolume(ch, overCh.volumeId, chapters.filter(c => c.volumeId === overCh.volumeId), overKey.id, overKey.pos)
-            const srcChs = chapters.filter(c => c.volumeId === ch.volumeId && c.id !== ch.id).sort((a, b) => a.order - b.order).map((c, i) => ({ ...c, order: i }))
-            nextChapters = chapters.map(c => { const m = moved.find(x => x.id === c.id); if (m) return m; const s = srcChs.find(x => x.id === c.id); if (s) return s; return c })
-          }
-        } else {
-          // overKey.kind === 'vol'：把章追加到该卷末尾（含空卷「+ 新建第一章」占位区）
-          const moved = moveChapterToVolume(ch, overKey.id, chapters.filter(c => c.volumeId === overKey.id), null, 'after')
-          if (ch.volumeId === overKey.id) {
-            nextChapters = chapters.map(c => { const m = moved.find(x => x.id === c.id); return m ? m : c })
-          } else {
-            const srcChs = chapters.filter(c => c.volumeId === ch.volumeId && c.id !== ch.id).sort((a, b) => a.order - b.order).map((c, i) => ({ ...c, order: i }))
-            nextChapters = chapters.map(c => { const m = moved.find(x => x.id === c.id); if (m) return m; const s = srcChs.find(x => x.id === c.id); if (s) return s; return c })
-          }
-        }
-        setChapters(nextChapters)
-        const changed = nextChapters.filter((c, i) => c.order !== chapters[i].order || c.volumeId !== chapters[i].volumeId)
-        dirty = changed.length > 0
-        if (dirty) {
-          await Promise.all(changed.map(c => saveChapterWithAi(c)))
-          await resyncChapterMasterNumbers(volumes, nextChapters, storageOwner)
-        }
-      }
-      if (dirty) showToast('排序已保存', 'success')
-    } catch (err) {
-      console.error('拖拽排序失败', err)
-      showToast('排序失败：' + (err instanceof Error ? err.message : String(err)), 'error')
-    }
-    resetDrag()
-  }
-
-  // UX12 键盘替代入口：Alt+↑/↓ 在同卷内移动章节、在真卷之间移动分卷（拖拽仍保留）
-  const { moveByKeyboard } = createEditorKeyboardReorder({ volumes, chapters, setVolumes, setChapters, saveChapter: saveChapterWithAi, owner: storageOwner })
+  const {
+    dragKind, setDragKind, setDragId, overKey, setOverKey,
+    resetDrag, handleDrop, moveByKeyboard,
+  } = useEditorDragDrop({
+    volumes, chapters, setVolumes, setChapters, saveChapterWithAi, storageOwner,
+  })
 
   // 相邻章导航（全书叙事序：卷序 → 章序 → 孤儿章垫底，唯一真源）
   const flat = flattenAll(volumes, chapters)

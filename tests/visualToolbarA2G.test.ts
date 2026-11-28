@@ -31,7 +31,7 @@ const ok = (name: string, cond: boolean, extra = '') => {
 
 // ---------- A 正文列保底 + 铺满开关 ----------
 {
-  const model = read('src/components/editor/useNovelEditorModel.ts')
+  const model = read('src/components/editor/useEditorLayout.ts')
   ok('A 正文列保底常量在位（MAIN_MIN_W=560 / SEARCH_MIN_W=280）',
     model.includes('const MAIN_MIN_W = 560') && model.includes('const SEARCH_MIN_W = 280'))
   ok('🔴 A 检索栏只压渲染宽度、不写回 localStorage（偏好原样保留）',
@@ -41,11 +41,13 @@ const ok = (name: string, cond: boolean, extra = '') => {
   ok('🔴 A wrapRef 测宽 effect 依赖必须带 loaded（[] 会在 LoadingState 阶段拿空 ref 后永久失效）',
     /const ro = new ResizeObserver\(read\)\s+ro\.observe\(el\)\s+return \(\) => ro\.disconnect\(\)\s+\}, \[loaded\]\)/.test(model))
 
-  const editor = read('src/components/editor/NovelEditor.tsx')
+  const editor = read('src/components/editor/NovelEditor.tsx') + '\n' + read('src/components/editor/NovelEditorSidePanes.tsx') + '\n' + read('src/components/editor/NovelEditorStatusBar.tsx')
+  const sidePanes = read('src/components/editor/NovelEditorSidePanes.tsx')
+  const statusBar = read('src/components/editor/NovelEditorStatusBar.tsx')
   ok('A 三栏容器挂上 wrapRef', /<div ref=\{wrapRef\} className="flex h-full page-enter overflow-hidden">/.test(editor))
-  ok('A 检索栏渲染宽度用保底后的 searchPaneW', editor.includes('width: searchPaneW, minWidth: searchPaneW'))
+  ok('A 检索栏渲染宽度用保底后的 searchPaneW', sidePanes.includes('width: searchPaneW, minWidth: searchPaneW'))
   ok('🔴 A 铺满按钮包在 showPageWide 条件里（窄列不渲染）',
-    /\{showPageWide && \(\s*<Button variant="bare"\s+onClick=\{\(\) => \{ const v = !pageWide/.test(editor))
+    /\{showPageWide && \(\s*<Button variant="bare"\s+onClick=\{\(\) => \{ const v = !pageWide/.test(statusBar))
 }
 
 // ---------- B 更多菜单 ----------
@@ -163,7 +165,7 @@ const ok = (name: string, cond: boolean, extra = '') => {
   const app = read('src/App.tsx')
   const nav = read('src/components/app/WorkspaceSidebar.tsx')
   const sidebar = read('src/components/app/Sidebar.tsx')
-  const editor = read('src/components/editor/NovelEditor.tsx')
+  const editor = read('src/components/editor/NovelEditor.tsx') + '\n' + read('src/components/editor/NovelEditorSidePanes.tsx') + '\n' + read('src/components/editor/NovelEditorStatusBar.tsx')
   const css = read('src/index.css')
   ok('H 主内容允许缩小并提供实际宽度容器', app.includes('@container/workspace min-w-0'))
   ok('H 窄窗口导航同时考虑界面缩放', nav.includes('window.innerWidth / currentUiZoom()') && nav.includes('width < 900'))

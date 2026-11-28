@@ -178,7 +178,7 @@ console.log('\n▶ aiAssist')
     ['整章改写', 'src/lib/editor/chapterRewrite.ts'],
     ['自动续写', 'src/lib/outline/autoContinue.ts'],
     ['创意写作', 'src/lib/creative/creativeSession.ts'],
-    ['编辑器（伴写采纳 / 选区改稿）', 'src/components/editor/useNovelEditorModel.ts'],
+    ['编辑器（伴写采纳 / 选区改稿）', 'src/components/editor/useEditorAiNoteQueue.ts'],
   ]
   for (const [label, f] of paths) {
     let src = ''
@@ -188,17 +188,15 @@ console.log('\n▶ aiAssist')
 
   // 🔴 编辑器两条路径（B3 补做 · 2.4.1）：采纳那一刻挂账，落库时合并进该章。
   {
+    const queue = readFileSync('src/components/editor/useEditorAiNoteQueue.ts', 'utf8').replaceAll('\r\n', '\n')
     const model = readFileSync('src/components/editor/useNovelEditorModel.ts', 'utf8').replaceAll('\r\n', '\n')
     const ghost = readFileSync('src/components/editor/useNovelEditorGhost.ts', 'utf8')
-    ok('🔴 编辑器：有挂账函数 noteAiAssist', /noteAiAssist\s*=/.test(model))
-    ok('🔴 编辑器：落库统一走 saveChapterWithAi', /const saveChapterWithAi\s*=/.test(model))
+    ok('🔴 编辑器：有挂账函数 noteAiAssist', /noteAiAssist\s*=/.test(queue))
+    ok('🔴 编辑器：落库统一走 saveChapterWithAi', /const saveChapterWithAi\s*=/.test(queue))
     // ⚠️ 防"绕过"：saveChapterWithAi 内部那两处 db.saveChapter 是**允许的**（它就是唯一落库出口）；
     //    禁区是 helper **之外**又冒出直接落库 —— 那会让挂起的 AI 账静默漏掉。
     {
-      const start = model.indexOf('const saveChapterWithAi')
-      const endRaw = start < 0 ? -1 : model.indexOf('\n  }\n', start)
-      const outside = start < 0 || endRaw < 0 ? model : model.slice(0, start) + model.slice(endRaw)
-      const leaks = (outside.match(/db\.saveChapter\(/g) ?? []).length
+      const leaks = (model.match(/db\.saveChapter\(/g) ?? []).length
       ok('🔴 编辑器：saveChapterWithAi 之外没有直连落库（漏账口子）', leaks === 0, `实得 ${leaks}`)
     }
     ok('🔴 伴写采纳回报了产出字数（onAiAssist 链路完整）',

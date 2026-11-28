@@ -38,14 +38,14 @@ try {
 ok('ACP 空输出明确报错', /没有返回可用章节摘要/.test(emptyError))
 
 // ---------- 接线静态契约 ----------
-const model = read('src/components/editor/useNovelEditorModel.ts')
+const model = read('src/components/editor/useEditorSummaryRegen.ts')
 const regenAcp = read('src/components/editor/regenAcp.ts')
 ok('批量摘要走 ACP 闸门', regenAcp.includes('task: \'batch-summary\'') && regenAcp.includes('acpGatedText'))
 ok('整批只确认一次', /askOnce:\s*true/.test(regenAcp))
 ok('取消信号沿用任务中心', model.includes('createRegenAcpSend(acpWriting, ctx.signal)'))
 ok('只有 ACP 就绪才注入（否则保持 API 路径）', /acpWriting\?\.ready \? createRegenAcpSend/.test(model))
 ok('逐章计账执行体未被改写（仍用 runRegenSummaries）', model.includes('runRegenSummaries(all'))
-const editor = read('src/components/editor/NovelEditor.tsx')
+const editor = read('src/components/editor/NovelEditorSummaryBar.tsx')
 ok('按钮按写作就绪判断', /disabled=\{!writingReady \|\| !active\}/.test(editor))
 // 3.5.6 复核：提示语统一成可操作的一句（见 aiScope.ACP_NOT_CONNECTED_HINT）
 ok('未连接时提示去连 Agent', /acpWriting \? '请先在模型设置中连接 ACP Agent'/.test(editor))

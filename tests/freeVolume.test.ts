@@ -67,7 +67,7 @@ const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'ut
 
 // ---------- 5. 接线断言：自由卷不可删除（先拦后删） ----------
 {
-  const src = read('src/components/editor/useNovelEditorModel.ts')
+  const src = read('src/components/editor/useEditorPromptOps.ts')
   const rmAt = src.indexOf('const removeVolume = async')
   const guardAt = src.indexOf('isFreeVolume(vol)', rmAt)
   const delAt = src.indexOf('db.deleteVolume', rmAt)
@@ -142,7 +142,7 @@ const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'ut
 
 // ---------- 10. 接线断言：卷拖拽重排排除自由卷 ----------
 {
-  const src = read('src/components/editor/useNovelEditorModel.ts')
+  const src = read('src/components/editor/useEditorDragDrop.ts')
   const at = src.indexOf("dragKind === 'vol'")
   const seg = src.slice(at, at + 700)
   // reorderVolumes 会把传入的卷重编成 0..n-1 —— 自由卷一并传进去，哨兵值就被冲掉了

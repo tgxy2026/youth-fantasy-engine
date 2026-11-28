@@ -1,57 +1,46 @@
-import ResizeHandle from '@/components/common/ResizeHandle'
 import '@/components/editor/editorMobile.css'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ClipboardEvent as ReactClipboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { foldVh, foldZoomLength } from '@/lib/settings/theme'
-import { Z } from '@/lib/app/zLayer'
 
 import type { Chapter, Volume, ChapterStatus } from '@/lib/types'
-import { countWords } from '@/lib/editor/textStats'
-import { useWordCountWithPunct, wordCountModeOf } from '@/lib/editor/wordCountMode'
-import SettingSearch from '@/components/settings/SettingSearch'
+import { useWordCountWithPunct } from '@/lib/editor/wordCountMode'
 import { auxiliaryLeaveGuardDirty, runAuxiliaryLeaveGuards } from '@/lib/editor/leaveBarrier'
-import { SensitiveCheck, VersionHistory, TrashBin, GlobalSearch, FocusLock, ProofreadCheck } from '@/components/editor/EditorModals'
+import { GlobalSearch } from '@/components/editor/EditorModals'
 // 3.3.1 · P7：校对结果的「定位原文」—— 请求通道 + 正文消费 + 返回入口
 import { ProofLocateReturnBar } from '@/components/editor/ProofLocateReturnBar'
 import { useProofLocateJump } from '@/components/editor/useProofLocateJump'
 import { requestProofLocate, type ProofLocateTarget } from '@/components/editor/proofLocateChannel'
 // 3.3.1 · P2：首次进入正文页的分步引导
 import { usePageGuide } from '@/components/help/usePageGuide'
-import GuideOverlay from '@/components/help/GuideOverlay'
 import { registerSelfGuide } from '@/lib/help/selfGuideRegistry'
-import { ForeshadowBoard, ContinuityCheck, StyleAudit } from '@/components/audit/AuditModals'
 // 导出模块（zip/EPUB/DOCX 打包器较重）——改为按需动态导入，避免拖入首屏主包
 // 排版（含缩进单位设置）收进独立弹窗；缩进纯函数在 lib/indent.ts（有单测）
-import FormatModal from '@/components/dialogs/FormatModal'
-import { Modal } from '@/components/dialogs/Modal'
-import { INDENT_UNITS, indentBlock, outdentBlock, indentForNewLine, normalizePastedText } from '@/lib/editor/indent'
+import { INDENT_UNITS } from '@/lib/editor/indent'
+import { useEditorTextFormat } from '@/components/editor/useEditorTextFormat'
 // 3.2.0：中文标点自动配对（原先完全依赖输入法 ⇒ 微信有、搜狗没有，见 punctPair 文件头）
 import { planPunctPair, planPunctPairAtCaret, planPunctPairFromClose, planPunctPairFromCloseAtCaret } from '@/lib/editor/punctPair'
 import { nextVolumeNo } from '@/lib/outline/freeVolume'
 import {
   FolderPlus, Trash2, PenLine,
   Save, ArrowLeft, ArrowRight, Maximize2, Minimize2, PanelRightClose, PanelRightOpen,
-  ShieldAlert, History, Search, Lock, AlignLeft, Hash, AlignCenter, Flame,
-  GitBranch, Link2, SpellCheck, Feather, PanelsTopLeft,
-  Command, Highlighter, BookOpen, Users, Sparkles, Loader2, Wand2, Layers, PenTool,
-  Undo2, Redo2, FilePlus2, FileText, FileUp, Globe2, ChevronDown, AlertTriangle, Square
+  ShieldAlert, History, Search, Lock, AlignLeft,
+  GitBranch, Link2, SpellCheck, Feather,
+  Command, Highlighter, BookOpen, Users, Wand2,
+  Undo2, Redo2, FilePlus2, ChevronDown
 } from 'lucide-react'
 import HelpPopover from '@/components/common/HelpPopover'
-import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
-import PromptModal from '@/components/dialogs/PromptModal'
-import JieWenJi, { } from '@/components/jiewenji/JieWenJi'
 import { showToast } from '@/components/dialogs/dialogs'
 import { type VisCtx, EDITOR_ID } from '@/lib/schema'
-import { INLINE_SUGGEST_LIMITS, type InlineSuggestLength } from '@/lib/ai/aiTasks'
 import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import NovelEditorChapterTree from '@/components/editor/NovelEditorChapterTree'
-import ExportFormatDialog from '@/components/dialogs/ExportFormatDialog'
-import WcpExportModal from '@/components/wcp/WcpExportModal'
-import WcpImportModal from '@/components/wcp/WcpImportModal'
 import type { WcpSceneId } from '@/lib/wcp/wcpTypes'
-import ChapterImportDialog from '@/components/editor/ChapterImportDialog'
-import { CompanionStyleDialog } from '@/components/tavern/CompanionStyleDialog'
-import { dimLabels } from '@/lib/tavern/companionStyle'
+import { NovelEditorCompanionMenu } from '@/components/editor/NovelEditorCompanionMenu'
+import { NovelEditorStatusBar } from '@/components/editor/NovelEditorStatusBar'
+import { NovelEditorOverlays } from '@/components/editor/NovelEditorOverlays'
+import { NovelEditorSummaryBar } from '@/components/editor/NovelEditorSummaryBar'
+import { NovelEditorSidePanes } from '@/components/editor/NovelEditorSidePanes'
+import { NovelEditorWcpMenu } from '@/components/editor/NovelEditorWcpMenu'
 
 interface Props {
   onStatsChange?: () => void
@@ -249,105 +238,11 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     [chapterCompact, chapterPane],
   )
 
+  const { replaceAllText, applyIndent, insertNewlineWithIndent, handlePaste } = useEditorTextFormat({
+    taRef, selRef, indentUnit, pasteNormalize, updateContent, onContentChange,
+  })
+
   if (!loaded) return <LoadingState />
-
-  /**
-   * 用「原生编辑命令」整体替换正文（一键排版这类整篇重写走它）。
-   *
-   * 🔴 为什么不直接 `updateContent(next)`：那是改 React state → 改 textarea 的 value，
-   *    浏览器**不把程序化赋值记进撤销栈**，作者按 Ctrl+Z 回不来（还常会跳掉好几步）。
-   *    先把选区铺成全文、再 `execCommand('insertText')` ⇒ 算一次真实编辑，Ctrl+Z 能整体撤销。
-   *    ⚠️ 受控组件：插完必须主动把 DOM 里的新值同步回 state，
-   *    否则 React 下次渲染会拿旧 state 把 DOM 改回去（正文"闪一下又变回来"）。
-   */
-  const replaceAllText = (next: string) => {
-    const ta = taRef.current
-    if (!ta) { updateContent(next); return }
-    const caretBefore = ta.selectionStart ?? 0
-    ta.focus()
-    ta.setSelectionRange(0, ta.value.length)
-    let ok = false
-    try { ok = document.execCommand('insertText', false, next) } catch { ok = false }
-    // 兜底：个别环境禁用了 execCommand —— 宁可牺牲撤销栈，也要保证内容真的写进去
-    if (!ok) ta.setRangeText(next, 0, ta.value.length, 'end')
-    // 光标尽量留在原处（排版后行首变化不大），并夹在新长度内
-    const pos = Math.min(caretBefore, ta.value.length)
-    ta.setSelectionRange(pos, pos)
-    selRef.current = { start: pos, end: pos }
-    onContentChange(ta.value)
-  }
-
-  /**
-   * 缩进 / 反缩进（2.4.0 · A5）：Tab 进一级，Shift+Tab 退一级；选中多行时整块处理。
-   *
-   * 🔴 与伴写的分工：伴写键位已让开（采纳改 `Ctrl+Enter`），所以 Tab **无条件**归缩进 ——
-   *    不再有"有建议时 Tab 是采纳、没建议时才是缩进"这种作者无法预判的双态。
-   * 走 execCommand ⇒ 一次缩进 = 一次撤销单元，Ctrl+Z 整块回退、不跳段。
-   */
-  const applyIndent = (dir: 'in' | 'out') => {
-    const ta = taRef.current
-    if (!ta) return
-    const v = ta.value
-    const s0 = ta.selectionStart, s1 = ta.selectionEnd
-    // 涉及的行范围：选区起点所在行的行首 → 选区终点所在行的行尾
-    const blockStart = v.lastIndexOf('\n', s0 - 1) + 1
-    let blockEnd = v.indexOf('\n', s1)
-    if (blockEnd === -1) blockEnd = v.length
-    // 选区终点正好落在某行行首时不带上那一行（与主流编辑器一致：选中到行尾不会多缩一行）
-    if (s1 > s0 && v[s1 - 1] === '\n') blockEnd = s1 - 1
-    const block = v.slice(blockStart, blockEnd)
-    const next = dir === 'in' ? indentBlock(block, indentUnit) : outdentBlock(block, indentUnit)
-    if (next === block) return   // 已经顶格，或已无缩进可删 —— 不白记一次撤销
-    ta.focus()
-    ta.setSelectionRange(blockStart, blockEnd)
-    let ok = false
-    try { ok = document.execCommand('insertText', false, next) } catch { ok = false }
-    if (!ok) ta.setRangeText(next, blockStart, blockEnd, 'end')
-    // 整块选中：便于连按 Tab 继续加深，也让作者看清这次动的是哪几行
-    ta.setSelectionRange(blockStart, blockStart + next.length)
-    selRef.current = { start: blockStart, end: blockStart + next.length }
-    onContentChange(ta.value)
-  }
-
-  /**
-   * 回车自动继承缩进（2.4.0 · A5）。
-   * 判定只看**光标之前的那一段**（在缩进行中间回车，新行同样继承该级），
-   * 而"当前行没有正文时回到段首层"的规则在 `indentForNewLine` 里（防止连按回车越缩越右）。
-   */
-  const insertNewlineWithIndent = () => {
-    const ta = taRef.current
-    if (!ta) return
-    const v = ta.value
-    const s0 = ta.selectionStart, s1 = ta.selectionEnd
-    const lineStart = v.lastIndexOf('\n', s0 - 1) + 1
-    const indent = indentForNewLine(v.slice(lineStart, s0))
-    const text = '\n' + indent
-    ta.focus()
-    let ok = false
-    try { ok = document.execCommand('insertText', false, text) } catch { ok = false }
-    if (!ok) ta.setRangeText(text, s0, s1, 'end')
-    onContentChange(ta.value)
-  }
-
-  /**
-   * 粘贴归一（2.4.0 · A5）：多行粘贴时把行首空白按当前缩进单位统一，
-   * 免得从网页 / Word 粘进来的 2 空格与作者自己的全角缩进混在一章里。
-   * 单行不拦 —— 随手粘一句话不该被改动。
-   */
-  const handlePaste = (e: ReactClipboardEvent<HTMLTextAreaElement>) => {
-    if (!pasteNormalize) return // 开关关掉 → 粘什么就是什么，一个字符都不动
-    const text = e.clipboardData.getData('text/plain')
-    if (!text || !text.includes('\n')) return
-    const ta = taRef.current
-    if (!ta) return
-    const normalized = normalizePastedText(text, indentUnit)
-    if (normalized === text) return
-    e.preventDefault()
-    let ok = false
-    try { ok = document.execCommand('insertText', false, normalized) } catch { ok = false }
-    if (!ok) ta.setRangeText(normalized, ta.selectionStart, ta.selectionEnd, 'end')
-    onContentChange(ta.value)
-  }
 
   /**
    * 编辑器按键总入口：**伴写先挑**（采纳 / 丢弃 / 手动触发，它处理时会 preventDefault），
@@ -409,96 +304,23 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
    *   能力不变：点开仍是 建议长度 / 去 AI 味 / 参考写作规范 / 文风补充 / 总开关。
    */
   const companionTools = (
-    <HelpPopover
-      title="AI 伴写"
-      width="22rem"
-      triggerVariant="secondary"
-      triggerClassName="shrink-0 !bg-transparent !border-transparent hover:!bg-ink-800/70 hover:!border-ink-700/60 !shadow-none"
-      triggerDisabled={!writingReady}
-      triggerTitle={!writingReady
-        ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '未配置模型')
-        : companion ? 'AI 伴写已开启（默认关闭），点击调整或关闭' : '点击开启 AI 伴写'}
-      trigger={<>
-        {ghostBusy ? <Loader2 size={14} className="animate-spin" /> : <PenTool size={14} />} AI 伴写
-        <span className="text-10 text-ink-500">{!writingReady ? (acpWriting ? '未连接' : '未配置') : companion ? '已开启' : '已关闭'}</span>
-        <ChevronDown size={12} />
-      </>}
-    >
-      {() => (
-      <div data-editor-companion className="whitespace-pre-wrap text-11 leading-relaxed text-ink-200">
-        <div className="mt-1.5 space-y-1.5">
-          <div className="flex items-center gap-1.5">
-            <span className="text-ink-400 shrink-0">建议长度</span>
-            {(['short', 'sentence', 'two'] as InlineSuggestLength[]).map(k => (
-              <Button variant="toggle" size="xs" key={k} selected={companionLen === k} aria-pressed={companionLen === k}
-                onClick={() => { setCompanionLen(k); localStorage.setItem('novel-companion-len', k) }}
-                title={`不超过 ${INLINE_SUGGEST_LIMITS[k].chars} 字`}>
-                {INLINE_SUGGEST_LIMITS[k].label}
-              </Button>
-            ))}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-ink-400 shrink-0">去 AI 味</span>
-            <Button variant="toggle" size="xs" selected={companionDeAi} aria-pressed={companionDeAi}
-              onClick={() => { const v = !companionDeAi; setCompanionDeAi(v); localStorage.setItem('novel-companion-deai', v ? '1' : '0') }}
-              title="约束模型不用「仿佛 / 不禁 / 然而」这类套话开头、不堆四字成语与排比、不写空泛升华（默认开）">
-              {companionDeAi ? '已开启' : '已关闭'}
-            </Button>
-            <span className="text-ink-500 text-10">压制套话与排比，默认开</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-ink-400 shrink-0">参考写作规范</span>
-            <Button variant="toggle" size="xs" selected={companionStyleSpec} aria-pressed={companionStyleSpec}
-              onClick={() => { const v = !companionStyleSpec; setCompanionStyleSpec(v); localStorage.setItem('novel-companion-stylespec', v ? '1' : '0') }}
-              title="把《写作规范》里登记的坏习惯词 / 标点偏好 / 视角规则锚进伴写；关掉后只靠前文样本与下面的文风补充">
-              {companionStyleSpec ? '已开启' : '已关闭'}
-            </Button>
-            <span className="text-ink-500 text-10">负面清单，默认开</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-ink-400 shrink-0">文风补充</span>
-            <Button variant="toggle" size="xs" selected={!!companionStyleNote || companionStyleDims.length > 0}
-              onClick={() => setStyleNotePrompt(true)}
-              className="max-w-[13rem]"
-              title={companionStyleDims.length
-                ? `已选 ${companionStyleDims.length} 项：${dimLabels(companionStyleDims)}${companionStyleNote ? '\n原话：' + companionStyleNote : ''}`
-                : (companionStyleNote || '点开勾选本次想补的方面（可多选），也可一句话描述，例如「冷硬白描，少心理活动，多用短对白」')}>
-              <span className="truncate">{companionStyleDims.length
-                ? `已选 ${companionStyleDims.length} 项${companionStyleNote ? ' + 原话' : ''}`
-                : (companionStyleNote || '未设置（点击选择）')}</span>
-            </Button>
-          </div>
-          {/* 总开关：按老大要求放在设置下面，并掉与它重复的那个独立开关图标 */}
-          <div className="flex items-center gap-2 mt-1 pt-2 border-t border-ink-700">
-            <span className="text-ink-200 shrink-0">总开关</span>
-            <Button variant="toggle" size="xs" selected={companion} aria-pressed={companion} disabled={!writingReady}
-              onClick={() => setCompanion(o => { const v = !o; localStorage.setItem('novel-companion', v ? '1' : '0'); if (!v) dismissGhost(); return v })}
-              title={!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '未配置模型') : companion ? '点击关闭 AI 伴写（默认关闭）' : '点击开启 AI 伴写'}>
-              {companion ? '已开启' : '已关闭'}
-            </Button>
-            <span className="text-ink-500 text-10">{!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '需先接入模型') : companion ? '停笔即续写一句话' : '默认关闭'}</span>
-          </div>
-          <div className="text-ink-500 text-10 leading-relaxed">
-            全部为本机记忆，换章不重置。
-            {/* 🔴 3.5.5：ACP 模式下正文的接收方**不是**「当前选定的模型」，而是 Agent。
-                2026-11-14 真机看面板时发现的破绽 —— 这句是作者唯一能看到「正文发给谁」的地方，
-                说错了等于外发告知失效。 */}
-            {acpWriting
-              ? `伴写正文会发给当前连接的 ACP Agent（${acpWriting.name}），由它转交给该 Agent 登录的账号；首次触发时会说明接收方与范围，随时可关掉本开关。`
-              : '伴写正文只发给你当前选定的模型：本地不出本机，云端会上传到该服务商。'}
-          </div>
-        </div>
-        <AIDataSourceNote feature="inline-suggest" />
-        <details className="mt-2 border-t border-ink-700 pt-2">
-          <summary className="cursor-pointer text-ink-400">伴写使用说明</summary>
-          <div className="mt-1 whitespace-pre-wrap">
-            {'停笔约 0.8 秒后自动感知前文，在光标处透出一句「浅灰色」续写建议。\n· Ctrl+Enter 采纳 → 文字正式落进正文（→ 在末尾时也可采纳）；\n· 继续打字 / Esc / 移动光标 → 建议悄悄消失，正文一个字都没被改过；\n· 对建议不满意 → 按 Alt+/ 换一句（会避开刚才那句，不会给你同一句）；\n· Alt+\\ 可随时手动触发一次；\n· Tab / Shift+Tab 归编辑器缩进，与伴写无关。\n\n文风不靠「选风格」，而是三层自动锚定：①光标前约 2000 字正文（最准的风格样本）②《写作规范》里你登记的坏习惯词 / 标点偏好（可关）③下面的文风补充（可勾选本次想补的方面，也可一句话描述）。\n\n'}
-          </div>
-        </details>
-
-      </div>
-      )}
-    </HelpPopover>
+    <NovelEditorCompanionMenu
+      writingReady={writingReady}
+      acpWriting={acpWriting}
+      ghostBusy={ghostBusy}
+      companion={companion}
+      setCompanion={setCompanion}
+      dismissGhost={dismissGhost}
+      companionLen={companionLen}
+      setCompanionLen={setCompanionLen}
+      companionDeAi={companionDeAi}
+      setCompanionDeAi={setCompanionDeAi}
+      companionStyleSpec={companionStyleSpec}
+      setCompanionStyleSpec={setCompanionStyleSpec}
+      companionStyleNote={companionStyleNote}
+      companionStyleDims={companionStyleDims}
+      setStyleNotePrompt={setStyleNotePrompt}
+    />
   )
   const secondaryTools = (
     <HelpPopover title="编辑工具" triggerTitle="编辑工具" triggerVariant="secondary" triggerClassName="shrink-0 !bg-transparent !border-transparent hover:!bg-ink-800/70 aria-expanded:!bg-ink-800/80 aria-expanded:!border-ink-700 !shadow-none"
@@ -536,32 +358,23 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     // 🔴 ref 供「正文列保底」测量容器宽度（检索栏压多少、铺满开关显示与否都按它算）
     <div ref={wrapRef} className="flex h-full page-enter overflow-hidden">
       {!focusMode && !chapterCompact && chapterTree}
-      <Modal open={chapterCompact && chapterDrawer} onClose={() => setChapterDrawer(false)}
-        title="章节目录" align="left" width={280} maxHeight="100vh"
-        className="!rounded-none" bodyClassName="!p-0 min-h-0 !overflow-hidden flex [&>div]:flex-1">
-        {chapterTree}
-      </Modal>
-      <Modal open={(!searchFits && searchDrawer) || dirtySearch === 'drawer'} onClose={() => afterSearchSubmit(() => setSearchDrawer(false))}
-        title="设定检索" align="left" width={360} maxHeight="100vh"
-        className="!rounded-none" bodyClassName="!p-0 min-h-0 !overflow-hidden flex flex-col">
-        <SettingSearch onNavigate={onNavigate} ctx={ctx} onDraftPendingChange={pending => searchDraftPending('drawer', pending)} />
-      </Modal>
-
-      {/* 左侧 1/3：设定检索栏 */}
-      {searchVisible && (
-        <div
-          className="relative shrink-0 flex flex-col"
-          // 🔴 用**保底后的** searchPaneW（窄窗口下自动让位给码字区）；用户拖出来的偏好仍留在 localStorage 里
-          style={dirtySearch === 'inline' && !searchFits
-            ? { width: searchPaneW, minWidth: 0, maxWidth: '100%' }
-            : { width: searchPaneW, minWidth: searchPaneW }}
-        >
-          {/* 拖拽调整设定检索栏宽度 */}
-          {searchFits && <ResizeHandle pane={searchPane} label="检索栏宽度" layer={Z.pageHandle} />}
-          {!searchFits && <div role="status" className="px-3 py-2 text-11 text-amber">设定尚未提交，暂时保留编辑面板；保存或取消后恢复布局。</div>}
-          <SettingSearch onNavigate={onNavigate} ctx={ctx} onDraftPendingChange={pending => searchDraftPending('inline', pending)} />
-        </div>
-      )}
+      <NovelEditorSidePanes
+        chapterCompact={chapterCompact}
+        chapterDrawer={chapterDrawer}
+        setChapterDrawer={setChapterDrawer}
+        chapterTree={chapterTree}
+        searchFits={searchFits}
+        searchDrawer={searchDrawer}
+        dirtySearch={dirtySearch}
+        afterSearchSubmit={afterSearchSubmit}
+        setSearchDrawer={setSearchDrawer}
+        onNavigate={onNavigate}
+        ctx={ctx}
+        searchDraftPending={searchDraftPending}
+        searchVisible={searchVisible}
+        searchPaneW={searchPaneW}
+        searchPane={searchPane}
+      />
 
       {/* 右侧 2/3：编辑区 */}
       <div className="flex-1 flex flex-col min-w-0 bg-ink-950/96 relative">
@@ -651,31 +464,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               <div className="w-px h-4 bg-ink-700/60 mx-0.5" />
               {/* 3.7.3 · WCP：正文续写 / 片段润色两个就近入口 + 回流。
                   用带文字的 secondary 按钮（不使用幽灵样式），与工具栏其余入口同高。 */}
-              <HelpPopover title="WCP 网页资料包" width="22rem" size={14} pin focusOnOpen
-                triggerVariant="secondary" triggerSize="sm"
-                triggerClassName="shrink-0 !bg-transparent !border-transparent hover:!bg-ink-800/70 aria-expanded:!bg-ink-800/80 aria-expanded:!border-ink-700 !shadow-none"
-                trigger={<><Globe2 size={14} /> WCP 接力 <ChevronDown size={12} /></>}
-                triggerTitle="WCP 网页资料包：导出给网页模型 / 粘回回复">
-                {(close: () => void) => (
-                  <div className="space-y-2">
-                    <p className="text-11 text-ink-400 leading-relaxed">
-                      不需要 API Key。导出资料包交给 Gemini / Claude 网页版，再把回复粘回来；正文与变动候选都要你确认后才生效。
-                    </p>
-                    <Button variant="secondary" size="sm" className="w-full !justify-start"
-                      onClick={() => { close(); openWcpExport('chapter-continue') }}>
-                      <FileUp size={12} /> 导出续写包
-                    </Button>
-                    <Button variant="secondary" size="sm" className="w-full !justify-start"
-                      onClick={() => { close(); openWcpExport('chapter-polish') }}>
-                      <FileUp size={12} /> 导出润色包（优先用选中文字）
-                    </Button>
-                    <Button variant="secondary" size="sm" className="w-full !justify-start"
-                      onClick={() => { close(); openWcpImport('chapter-continue') }}>
-                      <FileText size={12} /> 粘贴网页回复
-                    </Button>
-                  </div>
-                )}
-              </HelpPopover>
+              <NovelEditorWcpMenu openWcpExport={openWcpExport} openWcpImport={openWcpImport} />
               <Button variant="bare" aria-pressed={showRefs} data-refs-trigger onClick={() => afterSearchSubmit(() => setShowRefs(o => !o))} className={`h-8 px-3 text-12 border shrink-0 ${showRefs ? 'bg-amber/12 text-amber border-amber/30' : 'border-transparent text-ink-300 hover:text-amber hover:bg-ink-800/70'}`} title="本章资料：查看细纲、固定资料与正文引用">
                 <Users size={14} /> 本章资料
               </Button>
@@ -705,56 +494,20 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
             </div>
             </div>
 
-            {/* 摘要行：自适应高度，内容多时自动展开完整显示 AI 压缩摘要 */}
-            <div data-editor-summary className="px-5 py-1.5 border-b border-ink-700/50 bg-ink-900/30 shrink-0 flex items-start gap-1.5">
-              <textarea
-                ref={summaryRef}
-                value={active.summary}
-                aria-label="章节压缩摘要"
-                onChange={e => updateMeta({ summary: e.target.value })}
-                placeholder="章节摘要（AI 约 1/10，供诊断与推演）…"
-                rows={1}
-                className="!bg-transparent !border-transparent !px-0 py-1 text-11 leading-relaxed text-ink-300 hover:!border-ink-700 focus:!border-amber/50 flex-1 min-w-0 resize-none overflow-hidden box-border appearance-none"
-              />
-              <Button onClick={() => (summarizing ? stopSummary() : void genSummary())}
-                disabled={!summarizing && (!writingReady || !active)}
-                title={summarizing ? '中止摘要生成（已生成的结果不写入）' : !writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '未配置模型') : '让 AI 根据正文自动生成压缩摘要（约原文 1/10）'} variant="ghost" iconOnly size="xs" className="shrink-0">
-                {summarizing ? <Square size={12} /> : <Sparkles size={12} />}
-              </Button>
-              {/* 🔴 UX13：长等待必须能叫停。跑起来后这个键变「中止」（同一位置、同一尺寸），
-                  已更新的章节保持已更新（中止不是回滚），未处理的章节仍是旧摘要。 */}
-              {regenAll ? (
-                <Button onClick={stopRegenAll}
-                  title="中止批量重生成（已更新的章节保持已更新）" aria-label="中止批量重生成"
-                  variant="ghost" iconOnly size="xs" className="shrink-0">
-                  <Square size={12} />
-                </Button>
-              ) : (
-                <Button onClick={regenAllSummaries}
-                  disabled={!writingReady || !active}
-                  title={!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '未配置模型') : '批量重生成全书各章压缩摘要（约原文 1/10，覆盖现有摘要）'} variant="ghost" iconOnly size="xs" className="shrink-0">
-                  <Layers size={12} />
-                </Button>
-              )}
-              <HelpPopover title="章节压缩摘要" width="22rem" size={12} className="shrink-0 mt-0.5">
-                {'用 AI 把本章正文压缩成约 1/10 长度的连贯摘要（保留关键情节/人物/伏笔/转折/设定），例如「陈渊借雷劫破境，引动青铜小塔吞噬雷池，被苍澜宗执法长老察觉，妹妹陈瑶以桂花糖安抚其经脉反噬」。\n\n· 摘要保存后同步到「章节总表」的一句话事件列；\n· 摘要出现后还会回填《章节细纲》卡的本章事件（原本为空才填 —— 你手写过的计划不会被覆盖）；\n· 它是「综合诊断 / 情节推演」的【简略模式】数据源——用它能大幅加快 AI 调用、省 token；想让 AI 看完整正文时，在这些功能的「完整（正文）」模式里切换即可；\n· 连续性校验与伏笔看板也会读取它来做提示。\n· 桌面 ACP 已连接时可手动生成本章摘要，先确认发送本章正文；批量重生成在 ACP 已连接时整批走 Agent（一批只确认一次），未连接则用 API 模型。'}
-                <AIDataSourceNote feature="chapter-summary" />
-              </HelpPopover>
-            </div>
-
-            {/* 上一批「批量重生成摘要」的逐章失败（UX09）：有失败就必须能看见是哪几章，
-                否则完成提示说「完成」、章节总表却还是旧摘要，作者永远查不到。 */}
-            {regenFailures.length > 0 && (
-              <div data-regen-failures="" className="px-5 py-1.5 border-b border-ink-700/50 bg-danger/10 text-11 text-danger shrink-0 flex items-start gap-1.5">
-                <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
-                <span className="min-w-0 flex-1">
-                  上一批摘要有 {regenFailures.length} 章没走完：{regenFailures.slice(0, 3).map(item => item.title).join('、')}{regenFailures.length > 3 ? ` 等 ${regenFailures.length} 章` : ''}。
-                  {regenFailures.some(item => !item.summarySaved)
-                    ? '这些章节仍是旧摘要，可再次点「批量重生成」重试。'
-                    : '摘要已更新，但章节总表没同步成功。'}
-                </span>
-              </div>
-            )}
+            <NovelEditorSummaryBar
+              summaryRef={summaryRef}
+              active={active}
+              updateMeta={updateMeta}
+              summarizing={summarizing}
+              stopSummary={stopSummary}
+              genSummary={genSummary}
+              writingReady={writingReady}
+              acpWriting={acpWriting}
+              regenAll={regenAll}
+              stopRegenAll={stopRegenAll}
+              regenAllSummaries={regenAllSummaries}
+              regenFailures={regenFailures}
+            />
 
             {/* 3.3.1 · P7：刚把正文定位到某条校对结果时留下的返回入口（弹窗已为定位收起） */}
             {locatePrompt && (
@@ -902,70 +655,22 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               </div>
             </div>
 
-            {/* 底部状态栏：实时字数 / 今日码字 / 保存状态 / 打字机模式 / 字号
-                🔴 h-10 与检索栏底条（SettingSearch）/ 侧栏左下角把手（Sidebar）统一高度，三条上边框对齐 */}
-            <div className="h-10 shrink-0 border-t border-ink-700/60 bg-ink-900/80 flex items-center gap-3 px-4 text-11 text-ink-400 overflow-x-auto overflow-y-hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-              {/* 本章实时字数：跟随「字数口径」偏好（#004）—— 与写作面板共用同一个开关 */}
-              <span className="flex items-center gap-1" title={`本章字数（${withPunct ? '文字＋标点' : '文字'}口径 · 可在写作面板的「字数口径」里切换）`}>
-                <Hash size={10} /><span className="ws-num text-ink-200 font-medium">{countWords(draftContent, wordCountModeOf(withPunct))}</span> 字
-              </span>
-              <span className="flex items-center gap-1 text-amber/80" title="今日码字量（按增删自动累计，固定「文字」口径 —— 它记的是当天净增量，换口径也无法重算历史）">
-                <Flame size={10} />今日 <span className="ws-num font-medium">{todayWords}</span> 字
-              </span>
-              {/**
-                * 🔴 3.2.2（审计 D4）：**磁盘结论优先**。
-                * 只有真落盘确认（或至少没有错误、没有待写）时才说「已保存」；
-                * 有错就说「未写入磁盘」，还在写就说「正在写入」——
-                * 不许再出现「全局栏说保存出错、这里还说已保存」的两种结论。
-                */}
-              <span
-                className={`flex items-center gap-1 transition-colors ${diskError ? 'text-red-400' : savedFlash ? 'text-success' : ''}`}
-                title={diskError ? `尚未写入磁盘：${diskError}` : undefined}
-              >
-                <Save size={10} />
-                {diskError
-                  ? '未写入磁盘'
-                  : saving ? '保存中…' : diskPending ? '正在写入…' : savedFlash ? '已保存' : '自动保存已开启'}
-              </span>
-              <div className="flex-1" />
-              {/* 「铺满 / 限宽」：只在正文列宽到能看出差别时才出现（窄列下 max-w 不生效 = 点了没反应） */}
-              {showPageWide && (
-              <Button variant="bare"
-                onClick={() => { const v = !pageWide; setPageWide(v); localStorage.setItem('novel-page-wide', v ? '1' : '0') }}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
-                  ${pageWide ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
-                title={pageWide ? '当前：码字区铺满窗口（点击改为限宽阅读）' : '当前：限宽阅读（点击改为铺满窗口）'}
-              >
-                <PanelsTopLeft size={11} /> {pageWide ? '铺满' : '限宽'}
-              </Button>
-              )}
-              <Button variant="bare"
-                onClick={() => { const v = !typewriter; setTypewriter(v); localStorage.setItem('novel-typewriter', v ? '1' : '0') }}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
-                  ${typewriter ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
-                title="打字机模式：输入行自动保持在屏幕中部"
-              >
-                <AlignCenter size={11} /> 打字机
-              </Button>
-              <div className="flex items-center gap-0.5 px-1 py-0.5 rounded-md border border-ink-700/75 bg-ink-800/70 ws-control">
-                <Button variant="bare"
-                  onClick={() => changeFontSize(-1)}
-                  className="w-5 flex items-center justify-center rounded text-ink-400 hover:text-amber transition-colors"
-                  title="减小字号">
-                  −
-                </Button>
-                <span className="w-6 text-center text-ink-300 tabular-nums text-11">{fontSize}</span>
-                <Button variant="bare"
-                  onClick={() => changeFontSize(1)}
-                  className="w-5 flex items-center justify-center rounded text-ink-400 hover:text-amber transition-colors"
-                  title="增大字号">
-                  +
-                </Button>
-              </div>
-              <HelpPopover title="状态栏 · 码字体验设置" width="23rem" size={12} className="shrink-0">
-                {'左侧三项是实时状态：\n· 字数：本章当前字数（所有语言文字的字母、数字逐字符计）；跟随「字数口径」设置 —— 默认「文字」，可在写作面板切到「文字＋标点」（含所有标点符号）；\n· 今日 xx 字：今天的净产出，按增删自动累计（固定「文字」口径，历史增量无法换口径重算），写作面板的码字日历用的就是它；\n· 自动保存已开启：停止输入 2 秒自动保存，也可 Ctrl+S 立即保存。\n\n右侧三项是可调设置（本机记忆，换章不重置）：\n· 铺满 / 限宽：铺满 = 码字区宽度跟随窗口铺满；限宽 = 回到舒适阅读宽度居中显示；\n· 打字机：开启后当前输入行始终保持在屏幕中部，眼睛不用一直往下追；\n· 字号 −/＋：正文字号 14–28px。'}
-              </HelpPopover>
-            </div>
+            <NovelEditorStatusBar
+              draftContent={draftContent}
+              withPunct={withPunct}
+              todayWords={todayWords}
+              diskError={diskError}
+              saving={saving}
+              diskPending={diskPending}
+              savedFlash={savedFlash}
+              showPageWide={showPageWide}
+              pageWide={pageWide}
+              setPageWide={setPageWide}
+              typewriter={typewriter}
+              setTypewriter={setTypewriter}
+              fontSize={fontSize}
+              changeFontSize={changeFontSize}
+            />
 
             {/* A1 本章资料抽屉复用原右侧栏位置；层号走 zLayer，不遮挡弹窗层。 */}
             {showRefs && active && (
@@ -1010,15 +715,6 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
       </div>
 
       {/* ============ 功能弹窗 ============ */}
-      {modal === 'sensitive' && active && (
-        <SensitiveCheck content={draftContent} onApply={updateContent} onClose={() => setModal(null)} />
-      )}
-      {modal === 'history' && active && (
-        <VersionHistory projectId={active.projectId} chapterId={active.id} current={draftContent} onRestore={(snapshotId, content) => restoreSnapshot(active.id, snapshotId, content)} onClose={() => setModal(null)} />
-      )}
-      {modal === 'trash' && (
-        <TrashBin onChanged={() => { load(); onStatsChange?.() }} onClose={() => setModal(null)} />
-      )}
       {modal === 'search' && (
         <GlobalSearch
           chapters={chapters}
@@ -1029,154 +725,59 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
           owner={storageOwner}
         />
       )}
-      {modal === 'lock' && active && (
-        <FocusLock
-          chapter={active}
-          initialContent={draftContent}
-          onSave={content => updateContent(content)}
-          onExit={() => setModal(null)}
-        />
-      )}
-      {modal === 'foreshadow' && !isLite && (
-        <ForeshadowBoard onNavigateTab={id => onNavigate?.(id)} onClose={() => setModal(null)} />
-      )}
-      {modal === 'continuity' && !isLite && (
-        <ContinuityCheck
-          onNavigateTab={id => onNavigate?.(id)}
-          onOpenChapter={id => openChapter(id)}
-          onClose={() => setModal(null)}
-        />
-      )}
-      {modal === 'typo' && active && (
-        <ProofreadCheck content={draftContent} chapterId={active.id} onApply={updateContent} onClose={() => setModal(null)}
-          onLocate={locateToEditor} locateReturn={locateReturn} />
-      )}
-      {modal === 'style' && active && !isLite && (
-        <StyleAudit content={draftContent} chapterId={active.id} onClose={() => setModal(null)} />
-      )}
-      {/* 排版：缩进单位设置 + 一键排版（2.4.0 · A5）。
-          排版结果走 replaceAllText 而不是 updateContent —— 前者用原生编辑命令写回，
-          作者按 Ctrl+Z 能整体撤销（后者直接改 state，撤销栈里没有这一步）。
-          ⚠️ active 判空不能省：排版最终要写回正文。 */}
-      {modal === 'format' && active && (
-        <FormatModal
-          content={draftContent}
-          unit={indentUnit}
-          onUnitChange={setIndentUnit}
-          pasteNormalize={pasteNormalize}
-          onPasteNormalizeChange={setPasteNormalize}
-          indentGuides={indentGuides}
-          onIndentGuidesChange={setIndentGuides}
-          onApply={replaceAllText}
-          onClose={() => setModal(null)}
-        />
-      )}
-      {/* 3.7.3 · WCP 导出 / 回流弹窗：正文续写与片段润色共用 */}
-      {active && (
-        <>
-          <WcpExportModal
-            open={wcpExportOpen}
-            onClose={() => setWcpExportOpen(false)}
-            scene={wcpScene}
-            chapterId={active.id}
-            chapterTitle={active.title}
-            chapterNo={chapterSeqs.get(active.id) ?? 0}
-            draft={draftContent}
-            selectedText={wcpSelected}
-            onOpenImport={() => setWcpImportOpen(true)}
-          />
-          <WcpImportModal
-            open={wcpImportOpen}
-            onClose={() => setWcpImportOpen(false)}
-            scene={wcpScene}
-            chapterId={active.id}
-            chapterTitle={active.title}
-            chapterNo={chapterSeqs.get(active.id) ?? 0}
-            content={draftContent}
-            onAppendBody={text => {
-              const head = draftContent.trimEnd()
-              updateContent(head ? `${head}\n\n${text}` : text)
-            }}
-            onReplaceBody={text => updateContent(text)}
-            onReplaceSelection={text => {
-              const sel = selRef.current
-              if (!sel || sel.end <= sel.start) {
-                showToast('没有选中片段，无法替换。', 'error')
-                return false
-              }
-              updateContent(draftContent.slice(0, sel.start) + text + draftContent.slice(sel.end))
-              return true
-            }}
-          />
-        </>
-      )}
-      {/* 颉文姬 · AI 编辑抽屉（v1.6 收官功能） */}
-      {jieWenJiOpen && active && (
-          <JieWenJi
-            content={draftContent}
-            openingText={openingText}
-            focusChapterId={active.id}
-          summary={active?.summary ?? ''}
-          chapterTitle={active?.title ?? ''}
-          onClose={() => setJieWenJiOpen(false)}
-          getSelectionText={getSelText}
-          getSelectionRange={() => selRef.current}
-          onApplyAdvice={insertAdvice}
-          onClearAdvice={clearAdvice}
-          onApplyContent={updateContent}
-        />
-      )}
-      {/* 3.3.1 · P2：正文页分步引导（讲目录 → 正文 → 工具 → 颉文姬，不创建任何内容） */}
-      {pageGuide.running && pageGuide.guide && (
-        <GuideOverlay
-          guide={pageGuide.guide}
-          startStep={pageGuide.startStep}
-          onClose={pageGuide.close}
-          onDisableAuto={pageGuide.disableAuto}
-        />
-      )}
-      {/* v1.6：应用内输入弹窗（替代浏览器 prompt，桌面端可用） */}
-      <PromptModal
-        open={!!namePrompt}
-        title={namePrompt?.title ?? ''}
-        defaultValue={namePrompt?.def ?? ''}
-        onSubmit={submitNamePrompt}
-        onCancel={() => setNamePrompt(null)}
-      />
-      {/* 2.6.4 伴写：文风补充 = 多维多选 + 一句话自定义（本机记忆，只影响 AI 伴写的建议口吻） */}
-      <CompanionStyleDialog
-        open={styleNotePrompt}
-        value={{ dims: companionStyleDims, note: companionStyleNote }}
-        onSave={v => {
-          const note = v.note.trim()
-          setCompanionStyleDims(v.dims)
-          setCompanionStyleNote(note)
-          if (note) localStorage.setItem('novel-companion-style', note)
-          else localStorage.removeItem('novel-companion-style')
-          setStyleNotePrompt(false)
-          showToast(v.dims.length || note ? '已保存伴写文风补充' : '已清空伴写文风补充', 'success')
-        }}
-        onClose={() => setStyleNotePrompt(false)}
-      />
-      {/* C6（2.4.2）导出格式：平台粘贴版参数 + Markdown 标题层级 */}
-      <ExportFormatDialog
-        open={exportFormatTab !== null}
-        onClose={() => setExportFormatTab(null)}
+      <NovelEditorOverlays
+        modal={modal}
+        setModal={setModal}
+        active={active}
+        draftContent={draftContent}
+        updateContent={updateContent}
+        restoreSnapshot={restoreSnapshot}
+        load={load}
+        onStatsChange={onStatsChange}
+        isLite={isLite}
+        onNavigate={onNavigate}
+        openChapter={openChapter}
+        locateToEditor={locateToEditor}
+        locateReturn={locateReturn}
+        indentUnit={indentUnit}
+        setIndentUnit={setIndentUnit}
+        pasteNormalize={pasteNormalize}
+        setPasteNormalize={setPasteNormalize}
+        indentGuides={indentGuides}
+        setIndentGuides={setIndentGuides}
+        replaceAllText={replaceAllText}
+        wcpExportOpen={wcpExportOpen}
+        setWcpExportOpen={setWcpExportOpen}
+        wcpImportOpen={wcpImportOpen}
+        setWcpImportOpen={setWcpImportOpen}
+        wcpScene={wcpScene}
+        wcpSelected={wcpSelected}
+        chapterSeqs={chapterSeqs}
+        selRef={selRef}
+        jieWenJiOpen={jieWenJiOpen}
+        setJieWenJiOpen={setJieWenJiOpen}
+        openingText={openingText}
+        getSelText={getSelText}
+        insertAdvice={insertAdvice}
+        clearAdvice={clearAdvice}
+        pageGuide={pageGuide}
+        namePrompt={namePrompt}
+        setNamePrompt={setNamePrompt}
+        submitNamePrompt={submitNamePrompt}
+        styleNotePrompt={styleNotePrompt}
+        setStyleNotePrompt={setStyleNotePrompt}
+        companionStyleDims={companionStyleDims}
+        setCompanionStyleDims={setCompanionStyleDims}
+        companionStyleNote={companionStyleNote}
+        setCompanionStyleNote={setCompanionStyleNote}
+        exportFormatTab={exportFormatTab}
+        setExportFormatTab={setExportFormatTab}
         projectName={projectName}
         volumes={volumes}
         chapters={chapters}
-        initialTab={exportFormatTab ?? 'platform'}
+        importOpen={importOpen}
+        setImportOpen={setImportOpen}
       />
-      {/* 3.0.1：正文批量导入。导入后 load() 重载卷章列表（与回收站恢复同一口径），
-          并通知父级刷新统计。 */}
-      {importOpen && (
-        <ChapterImportDialog
-          projectName={projectName}
-          onDone={() => { void load(); onStatsChange?.() }}
-          onClose={() => setImportOpen(false)}
-          onNavigate={onNavigate}
-        />
-      )}
     </div>
   )
 }

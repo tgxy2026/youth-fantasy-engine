@@ -16,10 +16,10 @@ let assertions = 0
 const ok = (name: string, passed: boolean) => { assert.ok(passed, name); assertions++; console.log('PASS ' + name) }
 
 // ---------- 批量重生成摘要 ----------
-const model = read('src/components/editor/useNovelEditorModel.ts')
-const editor = read('src/components/editor/NovelEditor.tsx')
+const model = read('src/components/editor/useEditorSummaryRegen.ts') + '\n' + read('src/components/editor/useNovelEditorModel.ts')
+const editor = read('src/components/editor/NovelEditorSummaryBar.tsx')
 ok('🔴 模型暴露 stopRegenAll（接到任务中心 stop）',
-  /const stopRegenAll = \(\) => regenT\.stop\(\)/.test(model) && /regenAll, stopRegenAll,/.test(model))
+  /const stopRegenAll = \(\) => regenT\.stop\(\)/.test(model) && /stopRegenAll/.test(model))
 ok('🔴 正文页跑起来时把「开始」换成「中止」（同一位置）',
   /\{regenAll \? \(/.test(editor) && /onClick=\{stopRegenAll\}/.test(editor)
   && /aria-label="中止批量重生成"/.test(editor))

@@ -62,7 +62,7 @@ const ok = (name: string, cond: boolean, extra = '') => {
 
 // ---------- ③ 时光机空态弹窗 ----------
 {
-  const f = 'src/components/editor/EditorModals.tsx'
+  const f = 'src/components/editor/EditorExtraModals.tsx'
   const src = read(f)
   ok('③ 时光机空态有最小高度（min-h-[220px]）', src.includes('min-h-[220px]'))
   ok('③ 空态居中（flex flex-col items-center justify-center）',

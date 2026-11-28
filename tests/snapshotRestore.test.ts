@@ -85,7 +85,7 @@ ok('章在、当前就是这章、版本在、内容一致 → 放行', checkRes
   })())
   ok('取消挂起的自动保存（否则恢复后旧稿会被写回）', run.includes('clearTimeout(hooks.autosaveTimer.current)'))
 
-  const modals = read('src/components/editor/EditorModals.tsx')
+  const modals = read('src/components/editor/EditorExtraModals.tsx')
   ok('🔴 恢复按钮 await 真实结果，成功才关弹窗',
     modals.includes('const r = await onRestore(preview.id, preview.content)') && modals.includes('if (r.ok)'))
   ok('恢复中禁止重复提交', modals.includes('if (!preview || restoring) return') && modals.includes('disabled={restoring || creatingSnapshot}'))

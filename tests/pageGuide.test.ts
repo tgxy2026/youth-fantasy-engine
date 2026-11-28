@@ -152,7 +152,7 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
   const hook = read('src/components/help/usePageGuide.ts')
   const prefs = read('src/lib/settings/guidePrefs.ts')
   const form = read('src/components/sheets/FormSheet.tsx')
-  const editor = read('src/components/editor/NovelEditor.tsx')
+  const editor = read('src/components/editor/NovelEditor.tsx') + '\n' + read('src/components/editor/NovelEditorOverlays.tsx')
   const table = read('src/components/sheets/TableSheet.tsx')
   const guidePage = read('src/components/app/GuidePage.tsx')
 

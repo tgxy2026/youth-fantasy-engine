@@ -530,7 +530,7 @@ async function run() {
   //    在 ACP 模式下是假的（正文发给 Agent，再由 Agent 转给它登录的账号）。
   //    这是作者唯一能看到「正文发给谁」的地方，说错等于外发告知失效。
   {
-    const editorSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/editor/NovelEditor.tsx'), 'utf8')
+    const editorSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/editor/NovelEditorCompanionMenu.tsx'), 'utf8')
     ok('🔴 伴写面板的「发给谁」按模式分支（不再一律说发给选定模型）',
       /acpWriting\s*\n?\s*\?/.test(editorSrc) || /\{acpWriting[\s\S]{0,80}ACP Agent/.test(editorSrc))
     ok('ACP 分支写明接收方取自当前 Agent 名称', /\$\{acpWriting\.name\}/.test(editorSrc))

@@ -1,0 +1,100 @@
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
+import type { Chapter, Volume } from '@/lib/types'
+import * as db from '@/lib/db'
+import type { OwnedOperation } from '@/lib/storage/ownedOperation'
+import { countWords } from '@/lib/editor/textStats'
+import { isFreeVolume } from '@/lib/outline/freeVolume'
+import { syncChapterMaster } from '@/lib/outline/chapterMaster'
+import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
+import { saveFailureMessage } from '@/lib/app/saveFailureHint'
+import { useChapterCrud } from '@/components/editor/useChapterCrud'
+
+interface Opts {
+  volumes: Volume[]
+  chapters: Chapter[]
+  active: Chapter | null
+  activeId: string | null
+  chaptersRef: MutableRefObject<Chapter[]>
+  draftRef: MutableRefObject<string>
+  skipFlushRef: MutableRefObject<string | null>
+  saveChapterWithAi: (ch: Chapter) => Promise<void>
+  storageOwner: OwnedOperation
+  setExpandedPersist: (action: SetStateAction<Set<string>>) => void
+  setChapters: Dispatch<SetStateAction<Chapter[]>>
+  setActiveId: Dispatch<SetStateAction<string | null>>
+  setDraftContent: (v: string) => void
+  setDeferredContent: (v: string) => void
+  load: () => Promise<void>
+  locate: (ch: Chapter) => { volTitle: string; no: number }
+  namePrompt: { kind: string; title: string; def: string; payload?: unknown } | null
+  setNamePrompt: (v: null) => void
+  onStatsChange?: () => void
+}
+
+/** 编辑器卷章命名提交、删除与全文替换回写 */
+export function useEditorPromptOps({
+  volumes, chapters, active, activeId, chaptersRef, draftRef, skipFlushRef,
+  saveChapterWithAi, storageOwner, setExpandedPersist, setChapters, setActiveId,
+  setDraftContent, setDeferredContent, load, locate, namePrompt, setNamePrompt, onStatsChange,
+}: Opts) {
+  const {
+    doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doRenameVolume, doRenameChapter,
+  } = useChapterCrud({
+    volumes, chapters, saveChapterWithAi, owner: storageOwner, setExpandedPersist, setChapters, setActiveId, load, locate,
+  })
+
+  const submitNamePrompt = async (v: string) => {
+    const p = namePrompt
+    setNamePrompt(null)
+    if (!v || !p) return
+    try {
+      if (p.kind === 'addVol') await doAddVolume(v)
+      else if (p.kind === 'addCh') await doAddChapter(p.payload as string, v)
+      else if (p.kind === 'addFreeCh') await doAddFreeChapter(v)
+      else if (p.kind === 'addLastCh') await doAddLatestChapter(v)
+      else if (p.kind === 'renVol') await doRenameVolume(p.payload as Volume, v)
+      else if (p.kind === 'renCh') await doRenameChapter(p.payload as Chapter, v)
+    } catch (e) {
+      showToast(saveFailureMessage('保存失败：', e), 'error')
+    }
+  }
+
+  const removeVolume = async (vol: Volume) => {
+    if (isFreeVolume(vol)) { showToast('「自由章节」是托管未归类章节的系统保留卷，不能删除', 'error'); return }
+    const count = chapters.filter(c => c.volumeId === vol.id).length
+    if (!await confirmDialog({ title: '删除分卷', message: `此操作会同时删除【正文编辑·章节管理】与【章节总表】两处的分卷「${vol.title}」及其全部 ${count} 章，数据将移入回收站（可恢复）。确定要删除吗？`, danger: true })) return
+    await db.deleteVolume(vol.id)
+    if (active && active.volumeId === vol.id) setActiveId(null)
+    await load()
+    window.dispatchEvent(new Event('yfe:volumes-changed'))
+    onStatsChange?.()
+  }
+
+  const removeChapter = async (ch: Chapter) => {
+    if (!await confirmDialog({ title: '删除章节', message: `删除「${ch.title}」？会移入回收站，可随时恢复。`, danger: true })) return
+    skipFlushRef.current = ch.id
+    await db.deleteChapter(ch.id)
+    if (activeId === ch.id) setActiveId(null)
+    await load()
+    skipFlushRef.current = null
+    onStatsChange?.()
+  }
+
+  const applyChapterContent = (id: string, content: string) => {
+    const ch = chaptersRef.current.find(c => c.id === id)
+    if (!ch) return
+    const wc = countWords(content)
+    const next = { ...ch, content, wordCount: wc, updatedAt: Date.now() }
+    setChapters(prev => prev.map(c => (c.id === id ? next : c)))
+    if (activeId === id) {
+      draftRef.current = content
+      setDraftContent(content)
+      setDeferredContent(content)
+    }
+    const { no } = locate(next)
+    syncChapterMaster(next, no, undefined, storageOwner)
+    onStatsChange?.()
+  }
+
+  return { submitNamePrompt, removeVolume, removeChapter, applyChapterContent }
+}

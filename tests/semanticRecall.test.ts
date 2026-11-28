@@ -758,7 +758,7 @@ function row(input: {
 
 // ============ 源码断言：保存路径挂钩（自动索引）============
 {
-  const hook = read('src/components/editor/useNovelEditorModel.ts')
+  const hook = read('src/components/editor/useEditorAiNoteQueue.ts')
   ok('保存路径已接自动索引', hook.includes('autoIndexChapter(chapter.id)'))
   // P1-A：saveChapter 现带挂载归属参数（chapter, storageOwner），原「索引挂钩在落库之后」的保证不变，
   // 故按调用前缀匹配而非整行字面量；归属隔离的行为验证见 frontend-async-chapter-owner 专项。
