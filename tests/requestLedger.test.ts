@@ -198,7 +198,7 @@ async function main() {
   {
     const rewriteSrc = readFileSync('src/lib/aiTasks/rewrite.ts', 'utf8')
     const ticketSrc = readFileSync('src/lib/app/optimizeTicket.ts', 'utf8')
-    // 3.8.1：改写预算已下沉到 rewriteSession.ts
+    // 3.8.0 拆分收尾：改写预算已下沉到 rewriteSession.ts
     const creativeSrc = readFileSync('src/lib/creative/creativeSession.ts', 'utf8') + readFileSync('src/lib/creative/rewriteSession.ts', 'utf8')
     const autoSrc = readFileSync('src/lib/outline/autoContinue.ts', 'utf8')
       + '\n' + readFileSync('src/lib/outline/autoContinueSettings.ts', 'utf8')

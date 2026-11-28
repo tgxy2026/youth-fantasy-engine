@@ -1,5 +1,5 @@
 /**
- * 图鉴字段配置与图片配额（从 `useTableSheetModel.ts` 拆出的，2026-11-28 · 3.8.1）。
+ * 图鉴字段配置与图片配额（从 `useTableSheetModel.ts` 拆出的，2026-11-28 · 3.8.0 拆分收尾）。
  *
  * 【为什么拆】3.8.0 收官后 `useTableSheetModel.ts` 仍是 1162 行，处在 structureGates
  *   800–1200 软上限区间。本文件只搬「`atlasSchema::<tabId>` 的读写 + 项目级图片占用」这一块：

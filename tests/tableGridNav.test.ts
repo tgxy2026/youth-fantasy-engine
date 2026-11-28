@@ -61,7 +61,7 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
 
 // ---------- 界面接线 ----------
 {
-  // 3.8.1：方向键处理已下沉到 useTableGridNav.ts —— 合并视图保持原断言强度
+  // 3.8.0 拆分收尾：方向键处理已下沉到 useTableGridNav.ts —— 合并视图保持原断言强度
   const sheet = read('src/components/sheets/TableSheet.tsx') + '\n' + read('src/components/sheets/useTableGridNav.ts')
   ok('🔴 表格容器上挂了方向键处理', /data-guide="table-body"\s*\n\s*onKeyDown=\{onGridKeyDown\}/.test(sheet))
   ok('🔴 组合输入期间不抢（中文打字不会打一半跳行）', /event\.nativeEvent\.isComposing\) return/.test(sheet))

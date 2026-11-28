@@ -114,7 +114,7 @@ console.log('\n—— creativeModes 用例开始 ——')
 
   const session = read('src/lib/creative/creativeSession.ts')
   ok('会话层存在（切页签不丢状态的根）', session.length > 0)
-  // 3.8.1：整章改写 / 运行账本已下沉到同域的 rewriteSession.ts 与 runLedger.ts ——
+  // 3.8.0 拆分收尾：整章改写 / 运行账本已下沉到同域的 rewriteSession.ts 与 runLedger.ts ——
   // 结构断言改读「会话域合并视图」，避免文件搬家后断言静默失明（同 readSchema 的口径）。
   const sessionDomain = [session, read('src/lib/creative/rewriteSession.ts'), read('src/lib/creative/runLedger.ts')].join('\n')
 

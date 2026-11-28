@@ -45,7 +45,7 @@ function ok(name: string, cond: boolean, extra = '') {
 
 const ROOT = process.cwd()
 /**
- * 3.8.1：表格模型的实现已按职责拆到 useTableSheetModel / useTableAtlasConfig /
+ * 3.8.0 拆分收尾：表格模型的实现已按职责拆到 useTableSheetModel / useTableAtlasConfig /
  * useTableAiWriteback / useTableTree / useTableCalendars / useTableSheetIO 六个文件。
  * 结构断言改读「表格域合并视图」，与 readSchema 同口径 —— 文件再搬也不会静默失明。
  */
@@ -262,7 +262,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   ok('⑩ 行渲染：自定义字段走 AtlasCellInput 分流', row.includes('col.atlasField') && row.includes('AtlasCellInput'))
   ok('⑩ 行渲染：列来源是 effectiveColumns（不再直接读 tab.columns）', row.includes('effectiveColumns.map'))
 
-  // 3.8.1：导入导出已下沉到 useTableSheetIO.tsx
+  // 3.8.0 拆分收尾：导入导出已下沉到 useTableSheetIO.tsx
   const sheet = read('src/components/sheets/TableSheet.tsx') + readSheetDomain() + '\n' + read('src/components/sheets/useTableSheetIO.tsx')
   ok('⑩ 表头有「字段」设置入口且只在图鉴页签出现',
     sheet.includes('setShowFieldMgr') && /isAtlasCapable && !templateDef && \(\s*<Button variant="secondary" onClick=\{\(\) => setShowFieldMgr\(true\)\}/.test(sheet))
@@ -292,7 +292,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
 
 // ---------- ⑫ AI 接入与多选控件（源码闸） ----------
 {
-  // 3.8.1：AI 写回已下沉到 useTableAiWriteback.ts —— 合并视图保持断言强度
+  // 3.8.0 拆分收尾：AI 写回已下沉到 useTableAiWriteback.ts —— 合并视图保持断言强度
   const model = readSheetDomain() + '\n' + read('src/components/sheets/useTableAiWriteback.ts')
   // 3.1.3 · R12：清单改为按 `purpose:'aiWrite'` 独立解析（不再从"表格可见列"派生）
   // WT2 起解析在 useSheetTemplate 里做（模型只消费解析结果），源码闸跟着看真源。
@@ -515,7 +515,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   const planReuse = planAtlasImport(pkg, cfg, () => 'cf_new')
   ok('⑲ 同名字段复用时不重复建字段', planReuse.created.length === 0 && planReuse.fieldMap.cf_diet === 'cf_diet')
 
-  // 源码闸（3.8.1：导入导出已下沉到 useTableSheetIO.tsx）
+  // 源码闸（3.8.0 拆分收尾：导入导出已下沉到 useTableSheetIO.tsx）
   const sheet = read('src/components/sheets/TableSheet.tsx') + readSheetDomain() + '\n' + read('src/components/sheets/useTableSheetIO.tsx')
   ok('⑲ 导入先校验再落库（parse → 预览确认 → import）',
     sheet.indexOf('parseAtlasPackage') < sheet.indexOf('importAtlasPackage(r.pkg)'))

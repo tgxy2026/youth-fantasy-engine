@@ -31,7 +31,7 @@ import { sectionOf } from '@/lib/ai/contextSections'
 import { buildChapterDigest, findRelatedChapters, idsUpToAnchor } from '@/lib/ai/chapterContext'
 import type { AiContextSnapshot } from '@/lib/ai/aiRunTypes'
 
-// 3.8.1：章节清单 / 正文取用 / 角色名单 / 续写素材 / 相关章节召回已下沉到 chapterContext，
+// 3.8.0 拆分收尾：章节清单 / 正文取用 / 角色名单 / 续写素材 / 相关章节召回已下沉到 chapterContext，
 // 这里原样 re-export，既有 import 路径（组件 / 测试）保持不变。
 export {
   buildChapterDigest, getChapterTexts, getRecentChapterTexts,

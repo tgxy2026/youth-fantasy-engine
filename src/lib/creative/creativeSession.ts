@@ -53,7 +53,7 @@ import type { LedgerItem } from '@/lib/settings/settingLedger'
 import { startCreativeLedger, settleCreativeLedger } from '@/lib/creative/runLedger'
 import { installRewriteHost } from '@/lib/creative/rewriteSession'
 
-// 3.8.1：整章改写下沉到 rewriteSession（同一个模块级会话，通过宿主端口读写）
+// 3.8.0 拆分收尾：整章改写下沉到 rewriteSession（同一个模块级会话，通过宿主端口读写）
 export {
   startChapterRewrite, stopChapterRewrite, applyRewrite, discardRewrite,
 } from '@/lib/creative/rewriteSession'
@@ -771,7 +771,7 @@ export function clearCreativeSession() {
   set({ result: null, log: [], progress: null, summaries: {}, resume: null, resumeNeedsReview: false, resumeBlockedReason: '', resumeState: 'resumable', resumeClassification: null })
 }
 
-// ============ 整章改写宿主装配（3.8.1） ============
+// ============ 整章改写宿主装配（3.8.0 拆分收尾） ============
 // 改写链路与本文件共享同一份模块级快照；这里把端口装进去，避免 lib 层反向 import 造成循环依赖。
 installRewriteHost({
   getSnap: () => snap,
