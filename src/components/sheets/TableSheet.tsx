@@ -5,12 +5,11 @@
  * 下面那行同名解构是刻意的 —— 让 JSX 保持原样、零改动，把「搬家」与「改造」分开做。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { TabDef } from '@/lib/types'
 import { Z } from '@/lib/app/zLayer'
-import { addCustomItem, deleteTableRow, getCurrentProjectId, saveTableRow } from '@/lib/db'
+import { getCurrentProjectId, saveTableRow } from '@/lib/db'
 import { SABC_LABELS, type VisCtx } from '@/lib/schema'
-import { Plus, Trash2, Save, Check, Calendar, CalendarClock, Table2, AlertTriangle, Network, Sparkles, GitBranch, FileDown, FileUp, BookOpen, Settings2, LayoutTemplate } from 'lucide-react'
+import { Plus, Trash2, Save, Check, AlertTriangle, Sparkles, Settings2, LayoutTemplate } from 'lucide-react'
 import HistoryTimeline from '@/components/outline/HistoryTimeline'
 import StoryTimeline from '@/components/outline/StoryTimeline'
 import StorylineView from '@/components/outline/StorylineView'
@@ -22,10 +21,7 @@ import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import AITemplateFill from '@/components/ai/AITemplateFill'
 import AIOrganize from '@/components/ai/AIOrganize'
 import TableImportDialog from '@/components/sheets/TableImportDialog'
-import { exportRowsCsv } from '@/lib/storage/tableIO'
-import { downloadBlob } from '@/lib/storage/zip'
 // 3.3.1 · P2：首次进入的分步引导（空态样板走这张表）
-import { neighborRowIndex, nativeConsumesVerticalArrow } from '@/lib/table/gridNav'
 import { usePageGuide } from '@/components/help/usePageGuide'
 import GuideOverlay from '@/components/help/GuideOverlay'
 import { registerSelfGuide } from '@/lib/help/selfGuideRegistry'
@@ -35,7 +31,7 @@ import TermDedupPanel from '@/components/tools/TermDedupPanel'
 import CalendarRuleModal from '@/components/common/CalendarRuleModal'
 import FieldAliasButton, { tableAliasTargets } from '@/components/sheets/FieldAliasButton'
 import { useFieldRenames } from '@/lib/templates/useFieldRenames'
-import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
+import { showToast } from '@/components/dialogs/dialogs'
 import MentionPanel from '@/components/app/MentionPanel'
 import { Button } from '@/components/common/Button'
 import { SaveFab } from '@/components/common/SaveFab'
@@ -46,17 +42,15 @@ import { findIdeaDuplicates } from '@/lib/forms/ideasConvert'
 import type { IdeaDupHint } from '@/lib/forms/ideasConvert'
 import TableRelationGroups from '@/components/sheets/TableRelationGroups'
 import { useTableSheetModel, ROW_ACTION_COL_W } from '@/components/sheets/useTableSheetModel'
-import TableMoreMenu, { type MoreMenuItem } from '@/components/sheets/TableMoreMenu'
+import { useTableSheetIO } from '@/components/sheets/useTableSheetIO'
+import { useTableGridNav } from '@/components/sheets/useTableGridNav'
+import TableSheetViewModes from '@/components/sheets/TableSheetViewModes'
+import TableMoreMenu from '@/components/sheets/TableMoreMenu'
 import AtlasView from '@/components/atlas/AtlasView'
 import AtlasFieldManager from '@/components/atlas/AtlasFieldManager'
 import TemplateManagerDialog from '@/components/templates/TemplateManagerDialog'
 import { isTemplateTab } from '@/lib/templates/eligible'
 import type { AtlasColumn } from '@/lib/atlas/columns'
-import type { CustomFieldType } from '@/lib/atlas/types'
-import { atlasDisplayValue } from '@/lib/atlas/schema'
-import { buildAtlasPackage, parseAtlasPackage, previewAtlasImport, typeLabelsOf } from '@/lib/atlas/packageIO'
-import { ATLAS_FIELD_TYPE_LABEL } from '@/lib/atlas/values'
-import { atlasCategoryOptions } from '@/lib/atlas/schema'
 import { usePanScroll } from '@/lib/app/usePanScroll'
 import { useRowWindow } from '@/components/sheets/useRowWindow'
 import { captureWorkspaceView } from '@/lib/settings/workspaceRuntime'
@@ -138,6 +132,12 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
     tableFields, showFill, setShowFill, showOrganize, setShowOrganize, showImport, setShowImport, fillRow, setFillRow, showFeedbackAI, setShowFeedbackAI, showDedupAI, setShowDedupAI, handleFill, handleFillRow, handleOrganize, handleImport,
   } = model
   const setViewMode: typeof storeViewMode = next => { captureWorkspaceView(); storeViewMode(next) }
+  /** 导入 / 导出 / 清空（见 useTableSheetIO） */
+  const { atlasFieldTypes, exportAtlasPackage, importAtlasPackageFile, moreItems, canClear, clearAll } = useTableSheetIO({
+    tab, rows, setRows, setDrafts, sortedRows, effectiveColumns, atlasConfig,
+    isAtlasCapable, isMaster, importAtlasPackage, beginOperation: model.beginOperation,
+    colLabelOf, setShowImport,
+  })
 
   // ── 3.3.3 · B4：灵感素材的重复提示与「转目标条目」 ──────────────────
   const [ideaConvert, setIdeaConvert] = useState<IdeaSource | null>(null)
@@ -193,179 +193,6 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
     if (!pageGuide.guide) return
     return registerSelfGuide(tab.id, () => guideStartRef.current())
   }, [pageGuide.guide, tab.id])
-
-  /**
-   * 自定义字段的**类型信息**（存储键 → 类型 / 单位）—— CSV 导入回导用（3.1.3 · R09）。
-   * 导出写的是给人看的值（多选→顿号、布尔→是/否、带单位数字→"18 级"），
-   * 导入时必须按这份类型表还原成库里存的值，否则控件全部回显不出来。
-   */
-  const atlasFieldTypes = useMemo(() => {
-    const out: Record<string, { customType?: CustomFieldType; unit?: string }> = {}
-    for (const c of effectiveColumns) {
-      if (!c.atlasField) continue
-      out[c.name] = { customType: c.atlasField.customType, unit: c.atlasField.unit }
-    }
-    return out
-  }, [effectiveColumns])
-
-  /**
-   * 导出本表为 CSV（UTF-8 BOM，Excel 直接打开不乱码）。
-   * 🔴 用 `sortedRows` 而不是 `rows`（2026-10-02 六维审计 P2）：它才是屏幕上这份视图 ——
-   *    与表格排序一致、且已并入未保存草稿。旧实现导出的是裸库数据：作者刚改完还没保存就导出，
-   *    导出的文件里**看不到自己的改动**，而屏幕上明明有。
-   * 🔴 3.1.3：列清单走 `effectiveColumns`（含自定义字段），列头用**字段名**（不暴露 cf_ 键），
-   *    自定义字段的值按显示形态导出（多选→顿号、布尔→是/否）；内置列一律原值，否则导不回来。
-   */
-  const exportCsv = () => {
-    const columns = effectiveColumns.map(col => ({ name: col.name, label: colLabelOf(col) }))
-    const textOf = (name: string, raw: string) => {
-      const col = effectiveColumns.find(c => c.name === name)
-      return col?.atlasField ? atlasDisplayValue(col.atlasField, raw) : raw
-    }
-    const csv = exportRowsCsv(tab, sortedRows, { columns, textOf })
-    downloadBlob(`${tab.name}.csv`, new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }))
-    // 🔴 3.1.3 · R09（主人 2026-10-19 拍板）：只对**自有格式**承诺无损。
-    //    CSV 是给 Excel 看的通用交换格式 —— 多维候选会被铺成一段纯文本、主图与附件根本不在里面、
-    //    换行以外的排版还原不回来。导出后必须把这条边界说出来，
-    //    否则作者会以为"导出的 CSV 就是完整备份"，换台机器导回来才发现少了东西。
-    showToast(
-      isAtlasCapable
-        ? `已导出 CSV（${sortedRows.length} 条）· 通用交换格式：多维候选与主图不在里面，要完整保真请用「导出资料包」`
-        : `已导出 CSV（${sortedRows.length} 条）· 只保文字：多维值按顿号铺平，格式与附件不跟着走`,
-      'info', 6000,
-    )
-  }
-
-  /**
-   * 图鉴资料包 · 导出（方案 §8.2）：字段定义 + 全部条目 + 主图。
-   * 🔴 用 `sortedRows`（含未保存草稿），与 CSV 同口径 —— 作者看到什么就带走什么。
-   */
-  const exportAtlasPackage = () => {
-    const pkg = buildAtlasPackage(tab, atlasConfig, sortedRows)
-    downloadBlob(
-      `${tab.name}-图鉴资料包.json`,
-      new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' }),
-    )
-    showToast(`已导出 ${pkg.rows.length} 条（自定义字段 ${pkg.schema.fields.length} 个）`, 'success')
-  }
-
-  /**
-   * 图鉴资料包 · 导入（方案 §8.3）：**先校验、再预览确认、最后才动库**。
-   * 不完整/超限的包在动目标项目之前就被拒绝；页签不一致会额外问一次。
-   */
-  const importAtlasPackageFile = async (file: File) => {
-    let owner: ReturnType<typeof model.beginOperation>
-    try { owner = model.beginOperation() } catch { return }
-    let text: string
-    try {
-      text = await file.text()
-    } catch {
-      if (owner.current()) showToast('文件读取失败', 'error')
-      return
-    }
-    if (!owner.current()) return
-    const r = parseAtlasPackage(text)
-    if (!r.ok) { showToast(r.reason, 'error'); return }
-
-    if (r.pkg.tabId !== tab.id) {
-      const go = await confirmDialog({
-        title: '页签不一致',
-        message: `这份资料包来自「${r.pkg.tabName}」，当前页签是「${tab.name}」。\n\n继续导入会把它的字段与条目并入当前页签（不会删除现有内容），确定吗？`,
-        danger: true,
-      })
-      if (!go) return
-      if (!owner.current()) return
-    }
-
-    const p = previewAtlasImport(r.pkg, atlasConfig, atlasCategoryOptions(tab))
-    // 这份包涉及哪些字段类型：单选 / 多选导入后需要配选项，作者提前知道能少一次意外
-    const pkgTypes = typeLabelsOf(r.pkg.schema.fields)
-    const typeNote = pkgTypes.length > 0
-      ? `（类型：${pkgTypes.map(t => ATLAS_FIELD_TYPE_LABEL[t]).join(' / ')}）`
-      : ''
-    // 🔴 R08：名字撞车但定义不同的字段会另建并改名 —— **导入前**就要说清楚，
-    //    否则导完凭空多一个「食性（2）」，作者只会以为是 bug。
-    const conflictNote = p.conflicts.length > 0
-      ? `\n\n有 ${p.conflicts.length} 个字段与现有字段同名但定义不同，不会硬合并，将「另建并改名」：${p.conflicts.slice(0, 3).map(c => `「${c.label}」→「${c.label}（新）」(${c.reason})`).join('；')}`
-      : ''
-    const catNote = p.unknownCategories.length > 0
-      ? `\n\n类别值里有 ${p.unknownCategories.length} 个目标表还没有（${p.unknownCategories.slice(0, 3).join('、')}${p.unknownCategories.length > 3 ? '…' : ''}）—— 导入后会自动登记成「类别」列的自定义选项，不会丢值。`
-      : ''
-    // 🔴 3.6.0 · H1：包里适用类别为空的字段 —— 原样保留（不静默改成「不限类别」），但必须提前说清楚它不会显示
-    const scopeNote = p.emptyScopeFields.length > 0
-      ? `\n\n有 ${p.emptyScopeFields.length} 个字段的「适用类别」是空的（${p.emptyScopeFields.slice(0, 3).join('、')}${p.emptyScopeFields.length > 3 ? '…' : ''}）—— 导入后表格里可见，图鉴与详情里不会显示。这个空范围会按原样保留，不会自动改成「不限类别」；需要的话可在字段设置里手动放宽。`
-      : ''
-    const ok = await confirmDialog({
-      title: '导入图鉴资料包',
-      message: `将导入 ${p.rows} 条条目；字段：复用 ${p.reusedFields} 个、新建 ${p.createdFields} 个${typeNote}；其中 ${p.images} 条带主图。\n\n导入只「新增」、不覆盖现有条目；图片受项目容量限制（装不下会跳过图片并在结果里说明）。${catNote}${conflictNote}${scopeNote}`,
-    })
-    if (!ok) return
-    if (!owner.current()) return
-
-    try {
-      const res = await importAtlasPackage(r.pkg)
-      owner.assertCurrent()
-      // 未知类别值登记为「类别」列的自定义选项 —— 否则行内下拉显示空白，作者会以为值丢了
-      for (const v of p.unknownCategories) {
-        owner.assertCurrent()
-        try { await addCustomItem(tab.id, '类别', v) } catch { /* 登记失败不影响条目本身 */ }
-        owner.assertCurrent()
-      }
-      const strip = res.strippedImages > 0 ? `；容量不足，有 ${res.strippedImages} 条图片未导入` : ''
-      // 🔴 R11：如实报"部分成功"—— 已入库的已并入列表，失败的那几条没进来；
-      //    同一份包再导一次只会补上缺的（条目 id 由包指纹算出，重试幂等，不会翻倍）。
-      const partial = res.failed > 0 ? `；${res.failed} 条落库失败（${res.failure}）—— 已导入的已在列表里，可再导一次补齐` : ''
-      const level = res.failed > 0 ? 'error' : (strip ? 'error' : 'success')
-      showToast(`已导入 ${res.added} 条，新建字段 ${res.createdFields} 个${strip}${partial}`, level)
-    } catch (e) {
-      if (!owner.current()) return
-      showToast('导入失败：' + (e instanceof Error ? e.message : String(e)), 'error')
-    }
-  }
-
-  /**
-   * 「导入导出」菜单的项（3.1.2 B 条起；2026-10-18 起菜单里**只剩导入/导出**）。
-   * 母表（章节总表）不提供导入导出 —— 它的行由各卷台账驱动，手填会打架，故整份菜单为空 ⇒ 组件自动不渲染。
-   *
-   * 🔴 「清空全部」已从这个菜单里挪出去（见下方 `canClear`）：它一在里面，菜单就只能叫「更多」，
-   *    而主人反馈「点开才知道是导入导出」。现在菜单永远只有导入导出 ⇒ 按钮名可以如实叫「导入导出」，
-   *    清空变成旁边一个**常态中性、hover 才红**的图标键（危险色不常驻，见项目红线）。
-   */
-  const moreItems: MoreMenuItem[] = isMaster ? [] : [
-    {
-      key: 'import',
-      label: '批量导入',
-      icon: <FileDown size={13} />,
-      title: '批量导入：粘贴表格 / CSV / 纯文本并上传文件；散文式设定可用「AI 智能拆分」自动解析成多条',
-      onClick: () => setShowImport(true),
-    },
-    {
-      key: 'export',
-      label: '导出 CSV',
-      icon: <FileUp size={13} />,
-      title: '导出本表数据为 CSV（Excel 可直接打开）· 通用交换格式，多维候选与图片不在里面',
-      onClick: exportCsv,
-    },
-  ]
-
-  /** 只有人物关系 / 历史事件支持清空（与原来菜单项的可见条件逐字一致，功能不增减） */
-  const canClear = ['relations', 'history'].includes(tab.id) && rows.length > 0
-
-  /**
-   * 清空本表全部记录。
-   * 🔴 串行 await（2026-10-10 六维审计）：原先 forEach + void 是**并发发起且不等待**，
-   *    失败被静默吞掉 ⇒ 界面已清空、库里可能残留（重开这一页它们又冒出来）。
-   */
-  const clearAll = async () => {
-    if (!await confirmDialog({ title: `清空「${tab.name}」`, message: `确定清空「${tab.name}」中所有 ${rows.length} 条记录？`, danger: true })) return
-    let failedCount = 0
-    for (const row of rows) {
-      try { await deleteTableRow(row.id) } catch { failedCount++ }
-    }
-    setRows([])
-    setDrafts({})
-    if (failedCount) showToast(`有 ${failedCount} 条没能删掉（其余已清除）—— 请再试一次`, 'error')
-  }
 
   /**
    * 宽表格「左键按住拖动平移」（2026-10-17 主人反馈）＋ **表头冻结**。
@@ -477,60 +304,8 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
     // eslint-disable-next-line react-hooks/exhaustive-deps -- rows/totalWidth 变化会改变 scrollWidth，需重算
   }, [syncScrollHint, rows.length, totalWidth, tab.id])
 
-  /**
-   * 设定表的方向键（3.3.1 · §8）：在**同一列的上下行**之间移动焦点。
-   *
-   * 🔴 只接管「控件自己不会用掉上下箭头」的情形（单行输入框 / 没折行的单元格文本域 / 按钮）。
-   *    数字框（上下＝加减）、原生下拉（上下＝换选项）、折了行的长文本（上下＝在行间移光标）
-   *    一律让给原生行为 —— 判据只看控件此刻的事实，不按页签或列名写例外表，见 `lib/table/gridNav`。
-   *
-   * 表格是窗口化渲染的（只有近处几十行在 DOM 里），所以「到头」就交回浏览器：
-   * 不在这里硬翻页，也不去猜尚未渲染的行长什么样。
-   */
-  const onGridKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    if (event.nativeEvent.isComposing) return
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-    const target = event.target
-    if (!(target instanceof HTMLElement)) return
-    const isTextarea = target instanceof HTMLTextAreaElement
-    const style = isTextarea ? getComputedStyle(target) : null
-    const lineHeightRaw = style ? Number.parseFloat(style.lineHeight) : Number.NaN
-    const fontSize = style ? Number.parseFloat(style.fontSize) : 0
-    if (nativeConsumesVerticalArrow({
-      tagName: target.tagName,
-      type: target instanceof HTMLInputElement ? target.type : null,
-      scrollHeight: isTextarea ? target.scrollHeight : undefined,
-      clientHeight: isTextarea ? target.clientHeight : undefined,
-      // `line-height: normal` 解析不出像素：按 1.4 倍字号估一个，够判「一行还是两行」
-      lineHeight: Number.isFinite(lineHeightRaw) ? lineHeightRaw : (fontSize > 0 ? fontSize * 1.4 : 0),
-      paddingY: style
-        ? (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0)
-        : 0,
-    })) return
-    const cell = target.closest('td')
-    const row = cell?.parentElement
-    if (!cell || !row || !(row instanceof HTMLTableRowElement) || !row.dataset.workspaceRecord) return
-    const rendered = [...(row.parentElement?.querySelectorAll<HTMLTableRowElement>('tr[data-workspace-record]') ?? [])]
-    const nextAt = neighborRowIndex(rendered.indexOf(row), rendered.length, event.key)
-    if (nextAt === null) return
-    const nextCell = rendered[nextAt]?.cells[cell.cellIndex]
-    const focusable = nextCell?.querySelector<HTMLElement>(
-      'textarea, input:not([type="hidden"]), select, button, [tabindex]:not([tabindex="-1"])',
-    )
-    if (!focusable) return
-    event.preventDefault()
-    focusable.focus({ preventScroll: true })
-    // 目标行可能在可视区外：按容器实滚高度换算后滚过去（界面缩放时 rect 是屏幕像素，offset 是布局单位）
-    const list = event.currentTarget
-    const bounds = list.getBoundingClientRect()
-    const headHeight = list.querySelector('thead')?.getBoundingClientRect().height ?? 0
-    const rect = focusable.getBoundingClientRect()
-    const scale = list.offsetHeight > 0 ? bounds.height / list.offsetHeight : 1
-    const topEdge = bounds.top + headHeight
-    if (rect.top < topEdge) list.scrollTop -= (topEdge - rect.top) / (scale || 1)
-    else if (rect.bottom > bounds.bottom) list.scrollTop += (rect.bottom - bounds.bottom) / (scale || 1)
-  }
+  /** 设定表方向键（见 useTableGridNav） */
+  const onGridKeyDown = useTableGridNav()
 
   if (model.loadError) return <div role="alert" className="rounded-xl border border-danger/40 p-5 text-13 text-ink-200">
     <h1 className="mb-2 font-semibold">暂时无法读取{tab.name}</h1>
@@ -652,90 +427,16 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
               <Trash2 size={13} /> 清空
             </Button>
           )}
-          {/* 3.1.3：种族生物 / 物品资源的「表格 ⇄ 图鉴」（方案 §3.1；入口只开放 races / items） */}
-          {isAtlasCapable && (
-            <div className="h-9 flex items-center yfe-surface-2 border border-ink-700/75 rounded-lg p-0.5 ws-control">
-              <Button variant="bare"
-                onClick={() => setViewMode('table')}
-                className={`flex items-center gap-1 px-3 h-7 rounded text-12 transition-colors
-                  ${viewMode === 'table' ? 'bg-amber/15 text-amber' : 'text-ink-400 hover:text-ink-200'}`}
-              >
-                <Table2 size={11} /> 表格
-              </Button>
-              <Button variant="bare"
-                onClick={() => setViewMode('atlas')}
-                className={`flex items-center gap-1 px-3 h-7 rounded text-12 transition-colors
-                  ${viewMode === 'atlas' ? 'bg-amber/15 text-amber' : 'text-ink-400 hover:text-ink-200'}`}
-                title="图鉴视图：卡片墙浏览，点卡片看完整资料，可就地编辑（与表格共用同一份草稿）"
-              >
-                <BookOpen size={11} /> 图鉴
-              </Button>
-            </div>
-          )}
-          {isTimelineCapable && (
-            <div className="h-9 flex items-center yfe-surface-2 border border-ink-700/75 rounded-lg p-0.5 ws-control">
-              <Button variant="bare"
-                onClick={() => setViewMode('table')}
-                className={`flex items-center gap-1 px-3 h-7 rounded text-12 transition-colors
-                  ${viewMode === 'table' ? 'bg-amber/15 text-amber' : 'text-ink-400 hover:text-ink-200'}`}
-              >
-                <Table2 size={11} /> 表格
-              </Button>
-              <Button variant="bare"
-                onClick={() => setViewMode('timeline')}
-                className={`flex items-center gap-1 px-3 h-7 rounded text-12 transition-colors
-                  ${viewMode === 'timeline' ? 'bg-amber/15 text-amber' : 'text-ink-400 hover:text-ink-200'}`}
-              >
-                <Calendar size={11} /> 时间轴
-              </Button>
-            </div>
-          )}
-          {/* 历法规则：只有带「故事内时间」列的表（历史事件 / 时间脉络）才需要它。
-              ⚠️ 刻意挂在时间轴切换旁边 —— 这两件事本来就是同一件事的两半（排序口径）。 */}
-          {isTimelineCapable && (
-            <Button variant="secondary" onClick={() => setShowCalRule(true)}
-              className="flex items-center gap-1.5 font-medium shrink-0"
-              title={`当前：一年 ${calendarRule.monthsPerYear} 个月 × 每月 ${calendarRule.daysPerMonth} 天（共 ${calendarRule.monthsPerYear * calendarRule.daysPerMonth} 天）。点这里修改 —— 月份与日期的下拉、时间轴的持续时长都按它算`}
-            >
-              <CalendarClock size={12} /> 历法规则
-            </Button>
-          )}
-          {isGraphCapable && (
-            <div className="h-9 flex items-center yfe-surface-2 border border-ink-700/75 rounded-lg p-0.5 ws-control">
-              <Button variant="bare"
-                onClick={() => setViewMode('table')}
-                className={`flex items-center gap-1 px-3 h-7 rounded text-12 transition-colors
-                  ${viewMode === 'table' ? 'bg-amber/15 text-amber' : 'text-ink-400 hover:text-ink-200'}`}
-              >
-                <Table2 size={11} /> 表格
-              </Button>
-              <Button variant="bare"
-                onClick={() => setViewMode('graph')}
-                className={`flex items-center gap-1 px-3 h-7 rounded text-12 transition-colors
-                  ${viewMode === 'graph' ? 'bg-amber/15 text-amber' : 'text-ink-400 hover:text-ink-200'}`}
-              >
-                <Network size={11} /> 关系图
-              </Button>
-            </div>
-          )}
-          {isStorylineCapable && (
-            <div className="h-9 flex items-center yfe-surface-2 border border-ink-700/75 rounded-lg p-0.5 ws-control">
-              <Button variant="bare"
-                onClick={() => setViewMode('table')}
-                className={`flex items-center gap-1 px-3 h-7 rounded text-12 transition-colors
-                  ${viewMode === 'table' ? 'bg-amber/15 text-amber' : 'text-ink-400 hover:text-ink-200'}`}
-              >
-                <Table2 size={11} /> 表格
-              </Button>
-              <Button variant="bare"
-                onClick={() => setViewMode('storyline')}
-                className={`flex items-center gap-1 px-3 h-7 rounded text-12 transition-colors
-                  ${viewMode === 'storyline' ? 'bg-amber/15 text-amber' : 'text-ink-400 hover:text-ink-200'}`}
-              >
-                <GitBranch size={11} /> 剧情线
-              </Button>
-            </div>
-          )}
+          <TableSheetViewModes
+            viewMode={viewMode}
+            setViewMode={setViewMode}
+            isAtlasCapable={isAtlasCapable}
+            isTimelineCapable={isTimelineCapable}
+            isGraphCapable={isGraphCapable}
+            isStorylineCapable={isStorylineCapable}
+            onShowCalRule={() => setShowCalRule(true)}
+            calendarRule={calendarRule}
+          />
           {/* 2026-11-15：入口统一到左下角「本页指引」（已登记给侧栏），页头不再重复 */}
           {!isMaster && (
           <Button onClick={handleAddRow} variant="primary" size="md" data-guide="table-new" className="flex items-center shrink-0">
