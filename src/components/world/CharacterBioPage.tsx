@@ -6,8 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, ExternalLink, FileUp, History, Globe2,
-  Loader2, Pencil, Plus, Save, ScrollText, Search, Sparkles, Tags, Trash2, Undo2, UserRound,
+  ExternalLink, FileUp, History, Globe2, Loader2, Plus, Save, ScrollText, Sparkles, Tags, Undo2,
 } from 'lucide-react'
 import * as db from '@/lib/db'
 import type { CustomOptionPayload } from '@/lib/db'
@@ -15,20 +14,17 @@ import type { NavigateToReference } from '@/lib/app/navigation'
 import { TABS } from '@/lib/schema'
 import type { CardRecord, Chapter, Volume } from '@/lib/types'
 import { chapterSeqMap } from '@/lib/outline/chapterSeq'
-import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
-import { downloadText } from '@/lib/storage/zip'
+import { tierLabelOf } from '@/lib/settings/charBioText'
 import { readAliases } from '@/lib/settings/aliases'
 import { resolveOptions } from '@/lib/settings/customOptions'
 import { evolutionOf, readStateRecords, type StateRecord } from '@/lib/settings/stateTrack'
 import {
-  appendBioNodes, BIO_NODE_TAGS, BIO_TAG_COL_NAME, deleteBiography, deleteBioNode, emptyBiography,
-  formatBiographyMarkdown, isDuplicateBioNode, readAllBiographies, renameBioNodeTag,
-  reorderCharacterPrequelNode, saveBiographyProse, sortBioNodes, upsertBioNode,
-  type BioEventNode, type BioNodeSource, type CharacterBiography,
+  BIO_NODE_TAGS, BIO_TAG_COL_NAME, emptyBiography,
+  readAllBiographies, renameBioNodeTag,
+  saveBiographyProse, sortBioNodes,
+  type BioEventNode, type CharacterBiography,
 } from '@/lib/settings/charBiography'
-import { aiComposeBiography, aiExtractBioNodes } from '@/lib/aiTasks/charBiographyAI'
 import { useWritingReady } from '@/lib/agentHost/useWritingReady'
-import { acpStructuredText } from '@/lib/agentHost/acpStructured'
 import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
 import { Button } from '@/components/common/Button'
 import CustomSelect, { CUSTOM_OPTIONS_EVENT } from '@/components/common/CustomSelect'
@@ -45,39 +41,16 @@ import WcpImportModal from '@/components/wcp/WcpImportModal'
 import {
   AddBioCharacterModal, BatchScanPanel, BioNodeForm, ComposePreviewPanel, StatePromotePanel, type ScanCandidate,
 } from '@/components/world/CharacterBioPanels'
+import CharacterBioMasterList from '@/components/world/CharacterBioMasterList'
+import CharacterBioNodeCard from '@/components/world/CharacterBioNodeCard'
+import { useCharacterBioNodes } from '@/components/world/useCharacterBioNodes'
+import { useCharacterBioCards } from '@/components/world/useCharacterBioCards'
 
 interface Props {
   focusRowId?: string | null
   onFocusConsumed?: () => void
   onNavigate?: (id: string, chapterId?: string, rowId?: string) => void
   onNavigateReference?: NavigateToReference
-}
-
-const SOURCE_LABEL: Record<BioNodeSource, string> = {
-  manual: '手写',
-  'post-process': '章后整理',
-  'batch-scan': '正文整理',
-  'state-promote': '状态演变引入',
-}
-
-function tierLabelOf(tabId: string): string {
-  if (tabId === 'char-main') return '主要角色'
-  if (tabId === 'char-secondary') return '次要角色'
-  return 'NPC 角色'
-}
-
-function summarizeCardData(rec: CardRecord): string {
-  const skip = new Set(['姓名', '别称', '保密等级'])
-  const lines: string[] = []
-  for (const [k, v] of Object.entries(rec.data)) {
-    const val = String(v ?? '').trim()
-    if (!val) continue
-    const label = k.includes('::') ? k.split('::').pop()! : k
-    if (skip.has(label)) continue
-    lines.push(`${label}：${val}`)
-    if (lines.length >= 16) break
-  }
-  return lines.join('\n')
 }
 
 export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNavigate, onNavigateReference }: Props) {
@@ -233,6 +206,12 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
     [cards, bioCardIdsSet, activeId],
   )
 
+  /** 卡片级动作：导出 Markdown / 新建或切换小传 / 删除小传（见 useCharacterBioCards） */
+  const { handleExportMd, handlePickCharacterForBio, handleDeleteBiography } = useCharacterBioCards({
+    cards, selectedCard, selectedBio, proseDraft, proseDirty, activeId, bios, bioCardIdsSet,
+    addingBio, setBios, setActiveId, setAddingBio, setAddModalOpen, setQuery, switchCharacter,
+  })
+
   const filteredCards = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return bioCards
@@ -291,6 +270,17 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
   const prequelNodes = useMemo(() => visibleNodes.filter(n => n.phase === 'prequel'), [visibleNodes])
   const storyNodes = useMemo(() => visibleNodes.filter(n => n.phase === 'story'), [visibleNodes])
   const allPrequelCount = useMemo(() => sortedNodes.filter(n => n.phase === 'prequel').length, [sortedNodes])
+  /** 节点 CRUD 与两条 AI 链路（见 useCharacterBioNodes） */
+  const {
+    refreshSelectedBio, handleSaveNode, handleDeleteNode, handleReorderPrequel, handlePromoteStates,
+    handleScanChapters, handleApplyScan, handleCompose,
+  } = useCharacterBioNodes({
+    selectedCard, selectedBio, sortedNodes, chapters, resolvedTagNames, proseDraft, charStates,
+    writingReady, viaAcp, agentName, generation, allPrequelCount,
+    scanCandidates, scanPicked, scanMaxChapterNo, scanning, composing, nodeSaving, editingNode, abortRef,
+    setBios, setFormOpen, setEditingNode, setNodeSaving, setScanning, setScanCandidates,
+    setScanPicked, setScanMaxChapterNo, setComposing, setComposePreview, setScanOpen,
+  })
 
   const handleRenameTag = async (oldName: string, newName: string) => {
     const next = newName.trim()
@@ -310,266 +300,6 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
     setTagFilter(prev => (prev === oldName || prev === prevDisplay ? next : prev))
   }
 
-  const refreshSelectedBio = async (characterId: string) => {
-    const fresh = await readAllBiographies()
-    setBios(fresh)
-    if (!fresh[characterId]) {
-      setBios(prev => ({ ...prev, [characterId]: emptyBiography(characterId) }))
-    }
-  }
-
-  const handleSaveNode = async (node: BioEventNode) => {
-    if (!selectedCard || nodeSaving) return
-    setNodeSaving(true)
-    try {
-      const r = await upsertBioNode(selectedCard.id, node)
-      if (!r.ok) { showToast('保存节点失败，请重试', 'error'); return }
-      await refreshSelectedBio(selectedCard.id)
-      setFormOpen(false)
-      setEditingNode(null)
-      showToast(editingNode ? '已更新重要节点' : '已添加重要节点', 'success')
-    } finally {
-      setNodeSaving(false)
-    }
-  }
-
-  const handleDeleteNode = async (node: BioEventNode) => {
-    if (!selectedCard) return
-    const okDel = await confirmDialog({
-      title: '删除重要节点',
-      message: `确定删除节点「${node.title}」吗？删除后不会影响小传正文或章节正文。`,
-      confirmText: '确认删除',
-    })
-    if (!okDel) return
-    const r = await deleteBioNode(selectedCard.id, node.id)
-    if (!r.ok) { showToast('删除节点失败，请重试', 'error'); return }
-    await refreshSelectedBio(selectedCard.id)
-    showToast('已删除该节点', 'success')
-  }
-
-  const handleReorderPrequel = async (nodeId: string, dir: -1 | 1) => {
-    if (!selectedCard) return
-    const r = await reorderCharacterPrequelNode(selectedCard.id, nodeId, dir)
-    if (!r.ok) { showToast('调整顺序失败', 'error'); return }
-    await refreshSelectedBio(selectedCard.id)
-  }
-
-  const handlePromoteStates = async (nodes: BioEventNode[]) => {
-    if (!selectedCard || nodes.length === 0) return
-    setNodeSaving(true)
-    try {
-      const r = await appendBioNodes(selectedCard.id, nodes)
-      if (!r.ok) { showToast('引入状态记录失败', 'error'); return }
-      await refreshSelectedBio(selectedCard.id)
-      showToast(`已引入 ${r.appended} 条节点${r.skippedDup ? `（跳过 ${r.skippedDup} 条重复）` : ''}`, 'success')
-    } finally {
-      setNodeSaving(false)
-    }
-  }
-
-  const buildAcpText = (owner: ReturnType<typeof captureOwnedOperation>, signal: AbortSignal) => {
-    if (!viaAcp || !generation) return undefined
-    return acpStructuredText({
-      task: 'char-bio',
-      generation,
-      agentName: agentName ?? 'ACP Agent',
-      signal,
-      assertCurrent: () => owner.assertCurrent(),
-      ask: confirmDialog,
-      askOnce: true,
-    })
-  }
-
-  const handleScanChapters = async (fromNo: number, toNo: number) => {
-    if (!selectedCard || scanning || !writingReady) return
-    const slice = chapters.filter(x => x.chapterNo >= fromNo && x.chapterNo <= toNo && x.chapter.content.trim())
-    if (slice.length === 0) {
-      showToast('所选章号范围内没有可扫描的正文', 'info')
-      return
-    }
-    const ctrl = new AbortController()
-    abortRef.current = ctrl
-    const owner = captureOwnedOperation(db.getCurrentProjectId())
-    setScanning(true)
-    setScanCandidates(null)
-    setScanPicked(new Set())
-    try {
-      const acpText = buildAcpText(owner, ctrl.signal)
-      const res = await aiExtractBioNodes(
-        {
-          characterName: selectedCard.name,
-          aliases: readAliases(selectedCard.tabId, selectedCard.data),
-          chapters: slice.map(x => ({ chapterNo: x.chapterNo, title: x.chapter.title, content: x.chapter.content })),
-          existingTitles: sortedNodes.map(n => n.title),
-          allowedTags: resolvedTagNames,
-        },
-        { signal: ctrl.signal, ...(acpText ? { acpText } : {}) },
-      )
-      owner.assertCurrent()
-      if (res.outcome === 'cancelled') { showToast('已取消抽取', 'info'); return }
-      if (res.outcome !== 'completed') { showToast(res.error || '抽取失败，请重试', 'error'); return }
-
-      const existing = selectedBio?.nodes ?? []
-      const candidates: ScanCandidate[] = res.nodes.map((node, i) => {
-        const dup = isDuplicateBioNode(existing, {
-          phase: node.chapterNo > 0 ? 'story' : 'prequel',
-          chapterNo: node.chapterNo,
-          title: node.title,
-          summary: node.summary,
-        })
-        return { key: `scan-${i}-${node.chapterNo}-${node.title}`, node, duplicate: dup }
-      })
-      setScanCandidates(candidates)
-      setScanMaxChapterNo(toNo)
-      setScanPicked(new Set(candidates.filter(c => !c.duplicate).map(c => c.key)))
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : '抽取失败', 'error')
-    } finally {
-      setScanning(false)
-    }
-  }
-
-  const handleApplyScan = async () => {
-    if (!selectedCard || !scanCandidates) return
-    const chosen = scanCandidates.filter(c => !c.duplicate && scanPicked.has(c.key))
-    if (chosen.length === 0) return
-    const chByNo = new Map(chapters.map(x => [x.chapterNo, x.chapter.id]))
-    const toAppend = chosen.map(c => ({
-      phase: (c.node.chapterNo > 0 ? 'story' : 'prequel') as 'story' | 'prequel',
-      chapterId: chByNo.get(c.node.chapterNo),
-      chapterNo: c.node.chapterNo,
-      title: c.node.title,
-      summary: c.node.summary,
-      tag: c.node.tag,
-      source: 'batch-scan' as const,
-      evidence: c.node.evidence,
-    }))
-    const built = toAppend.map((x, idx) => ({
-      id: `bio-scan-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-      phase: x.phase,
-      ...(x.chapterId ? { chapterId: x.chapterId } : {}),
-      chapterNo: x.phase === 'story' ? x.chapterNo : 0,
-      order: allPrequelCount + idx,
-      title: x.title,
-      summary: x.summary,
-      tag: x.tag,
-      source: x.source,
-      evidence: x.evidence,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    }))
-    const r = await appendBioNodes(selectedCard.id, built, { lastScannedChapterNo: scanMaxChapterNo })
-    if (!r.ok) { showToast('追加节点失败，请重试', 'error'); return }
-    await refreshSelectedBio(selectedCard.id)
-    setScanCandidates(null)
-    setScanPicked(new Set())
-    setScanOpen(false)
-    showToast(`已追加 ${r.appended} 条重要节点${r.overflow ? `（超出上限未保留 ${r.overflow} 条）` : ''}`, 'success')
-  }
-
-  const handleCompose = async (mode: 'draft' | 'continue') => {
-    if (!selectedCard || composing || !writingReady) return
-    const ctrl = new AbortController()
-    abortRef.current = ctrl
-    const owner = captureOwnedOperation(db.getCurrentProjectId())
-    setComposing(true)
-    try {
-      const acpText = buildAcpText(owner, ctrl.signal)
-      const res = await aiComposeBiography(
-        {
-          characterName: selectedCard.name,
-          tierLabel: tierLabelOf(selectedCard.tabId),
-          mode,
-          cardSummary: summarizeCardData(selectedCard),
-          existingProse: proseDraft,
-          nodes: sortedNodes.map(n => ({
-            phase: n.phase, chapterNo: n.chapterNo, storyTime: n.storyTime,
-            title: n.title, summary: n.summary, tag: n.tag,
-          })),
-          stateLines: charStates.map(s => `第${s.chapterNo || '?'}章：${s.state}${s.previous ? `（原：${s.previous}）` : ''}`),
-        },
-        { signal: ctrl.signal, ...(acpText ? { acpText } : {}) },
-      )
-      owner.assertCurrent()
-      if (res.outcome === 'cancelled') { showToast('已取消生成', 'info'); return }
-      if (res.outcome !== 'completed' || !res.text) {
-        showToast(res.error || '未能生成有效小传内容，请重试', 'error')
-        return
-      }
-      setComposePreview({ mode, text: res.text })
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : '生成小传失败', 'error')
-    } finally {
-      setComposing(false)
-    }
-  }
-
-  const handleExportMd = () => {
-    if (!selectedCard || !selectedBio) return
-    const tier = tierLabelOf(selectedCard.tabId)
-    const md = formatBiographyMarkdown(selectedCard.name, tier, { ...selectedBio, prose: proseDraft })
-    downloadText(`${selectedCard.name}-角色小传.md`, md, 'text/markdown;charset=utf-8')
-    showToast('已导出 Markdown 角色小传', 'success')
-  }
-
-  const handlePickCharacterForBio = async (card: CardRecord) => {
-    if (addingBio) return
-    if (bioCardIdsSet.has(card.id)) {
-      setAddModalOpen(false)
-      setQuery('')
-      await switchCharacter(card.id)
-      return
-    }
-    if (proseDirty && selectedCard) {
-      const leave = await confirmDialog({
-        title: '小传正文尚未保存',
-        message: `「${selectedCard.name}」的小传正文有未保存改动，切换角色会丢弃这些改动。是否继续？`,
-        confirmText: '放弃改动并切换',
-        cancelText: '留在本角色',
-      })
-      if (!leave) return
-    }
-    setAddingBio(true)
-    try {
-      const r = await saveBiographyProse(card.id, '')
-      if (!r.ok || !r.bio) {
-        showToast('创建角色小传失败，请重试', 'error')
-        return
-      }
-      setBios(prev => ({ ...prev, [card.id]: r.bio! }))
-      setQuery('')
-      setActiveId(card.id)
-      setAddModalOpen(false)
-      showToast(`已为「${card.name}」建立角色小传，可开始编写`, 'success')
-    } finally {
-      setAddingBio(false)
-    }
-  }
-
-  const handleDeleteBiography = async (card: CardRecord) => {
-    const hasSavedBio = bioCardIdsSet.has(card.id)
-    if (!hasSavedBio) {
-      if (activeId === card.id) setActiveId(cards.find(c => c.id !== card.id && bioCardIdsSet.has(c.id))?.id ?? null)
-      return
-    }
-    const okDel = await confirmDialog({
-      title: '删除角色小传',
-      message: `确定删除「${card.name}」的角色小传正文与全部重要节点吗？\n此操作不会删除原角色卡档案。`,
-      confirmText: '确认删除小传',
-      danger: true,
-    })
-    if (!okDel) return
-    const r = await deleteBiography(card.id)
-    if (!r.ok) { showToast('删除角色小传失败，请重试', 'error'); return }
-    const nextMap = { ...bios }
-    delete nextMap[card.id]
-    setBios(nextMap)
-    if (activeId === card.id) {
-      setActiveId(cards.find(c => c.id !== card.id && (c.id in nextMap))?.id ?? null)
-    }
-    showToast(`已删除「${card.name}」的角色小传`, 'success')
-  }
-
   const toggleTier = (title: string) => {
     setCollapsedTiers(prev => {
       const next = new Set(prev)
@@ -578,126 +308,6 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
       return next
     })
   }
-
-  const renderGroupList = (title: string, list: CardRecord[]) => {
-    if (list.length === 0) return null
-    const isCollapsed = !query.trim() && collapsedTiers.has(title)
-    return (
-      <div className="space-y-1.5">
-        <button
-          type="button"
-          onClick={() => toggleTier(title)}
-          aria-expanded={!isCollapsed}
-          className="w-full flex items-center gap-1 px-1 py-0.5 text-11 font-medium text-ink-400 hover:text-ink-100 transition-colors text-left"
-        >
-          {isCollapsed ? <ChevronRight size={12} className="shrink-0" /> : <ChevronDown size={12} className="shrink-0" />}
-          <span>{title}</span>
-          <span className="text-10 text-ink-500 ws-num">（{list.length}）</span>
-        </button>
-        {!isCollapsed && list.map(c => {
-          const isActive = c.id === activeId
-          const bio = bios[c.id]
-          const nodeCount = bio?.nodes.length ?? 0
-          const hasProse = !!bio?.prose.trim()
-          return (
-            <div
-              key={c.id}
-              onClick={() => void switchCharacter(c.id)}
-              title={c.name}
-              className={`group cursor-pointer rounded-lg border px-3 py-2.5 transition-all duration-150 ${
-                isActive
-                  ? 'bg-amber/12 border-amber/30 text-amber ws-control'
-                  : 'bg-ink-850/90 border-ink-700/75 text-ink-300 hover:border-ink-600 hover:bg-ink-800/60'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="bare"
-                  className="min-w-0 flex-1 !justify-start"
-                  onClick={e => { e.stopPropagation(); void switchCharacter(c.id) }}
-                  aria-pressed={isActive}
-                  aria-label={`选择角色：${c.name}`}
-                >
-                  <UserRound size={13} className="shrink-0" />
-                  <span className="text-13 font-medium truncate">{c.name}</span>
-                </Button>
-                {isActive && proseDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber shrink-0" />}
-                <Button
-                  variant="bare"
-                  iconOnly
-                  size="xs"
-                  title={`查看「${c.name}」在正文中的提及`}
-                  onClick={e => {
-                    e.stopPropagation()
-                    setMention({ id: c.id, name: c.name, aliases: readAliases(c.tabId, c.data) })
-                  }}
-                  className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
-                >
-                  <Search size={12} />
-                </Button>
-                <Button
-                  variant="icon-danger"
-                  iconOnly
-                  size="xs"
-                  title={`删除「${c.name}」的角色小传`}
-                  onClick={e => { e.stopPropagation(); void handleDeleteBiography(c) }}
-                  className="opacity-40 group-hover:opacity-100 transition-all"
-                >
-                  <Trash2 size={12} />
-                </Button>
-              </div>
-              <div className="text-10 text-ink-500 mt-0.5 truncate ws-num">
-                {nodeCount} 个节点 · {hasProse ? '已有正文' : '待写正文'}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    )
-  }
-
-  const renderNodeCard = (node: BioEventNode, idx: number, totalInGroup: number) => (
-    <div key={node.id} className="rounded-lg border border-ink-700/75 border-l-2 border-l-amber/50 yfe-surface-3 p-3 space-y-1.5 ws-control">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span className="px-1.5 py-px rounded-md text-10 font-medium bg-amber/15 text-amber border border-amber/25 ws-num">
-            {node.phase === 'prequel' ? '开篇前' : `第 ${node.chapterNo} 章`}
-          </span>
-          <span className="px-1.5 py-px rounded text-10 bg-ink-800 border border-ink-700 text-ink-300">{displayTagOf(node.tag)}</span>
-          {node.storyTime && <span className="text-10 text-ink-500">{node.storyTime}</span>}
-          <span className="text-13 font-medium text-ink-100">{node.title}</span>
-        </div>
-        <div className="flex items-center gap-0.5 shrink-0">
-          {node.phase === 'prequel' && (
-            <>
-              <Button variant="bare" iconOnly size="xs" disabled={idx === 0} onClick={() => void handleReorderPrequel(node.id, -1)} title="上移">
-                <ArrowUp size={12} />
-              </Button>
-              <Button variant="bare" iconOnly size="xs" disabled={idx === totalInGroup - 1} onClick={() => void handleReorderPrequel(node.id, 1)} title="下移">
-                <ArrowDown size={12} />
-              </Button>
-            </>
-          )}
-          {node.chapterId && (
-            <Button variant="bare" size="xs" onClick={() => onNavigate?.('editor', node.chapterId)} title="跳转到对应章节正文">
-              <BookOpen size={11} /> 原文
-            </Button>
-          )}
-          <Button variant="bare" iconOnly size="xs" onClick={() => { setEditingNode(node); setFormOpen(true) }} title="编辑节点">
-            <Pencil size={12} />
-          </Button>
-          <Button variant="icon-danger" iconOnly size="xs" onClick={() => void handleDeleteNode(node)} title="删除节点">
-            <Trash2 size={12} />
-          </Button>
-        </div>
-      </div>
-      {node.summary && <p className="text-12 text-ink-300 leading-relaxed whitespace-pre-wrap">{node.summary}</p>}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-10 text-ink-500">
-        {node.evidence ? <span className="border-l-2 border-ink-700 pl-1.5">「{node.evidence}」</span> : <span />}
-        <span>来源：{SOURCE_LABEL[node.source]}</span>
-      </div>
-    </div>
-  )
 
   if (!loaded) return <div className="page-enter h-full min-h-0 flex flex-col"><LoadingState /></div>
 
@@ -784,9 +394,45 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
             emptyHint="没有匹配的角色"
           >
             <div className="space-y-3">
-              {renderGroupList('主要角色', mainCards)}
-              {renderGroupList('次要角色', secCards)}
-              {renderGroupList('NPC 角色', npcCards)}
+              <CharacterBioMasterList
+                title="主要角色"
+                list={mainCards}
+                activeId={activeId}
+                bios={bios}
+                proseDirty={proseDirty}
+                searching={!!query.trim()}
+                collapsed={collapsedTiers}
+                onToggleTier={toggleTier}
+                onSelect={id => void switchCharacter(id)}
+                onMention={setMention}
+                onDelete={c => void handleDeleteBiography(c)}
+              />
+              <CharacterBioMasterList
+                title="次要角色"
+                list={secCards}
+                activeId={activeId}
+                bios={bios}
+                proseDirty={proseDirty}
+                searching={!!query.trim()}
+                collapsed={collapsedTiers}
+                onToggleTier={toggleTier}
+                onSelect={id => void switchCharacter(id)}
+                onMention={setMention}
+                onDelete={c => void handleDeleteBiography(c)}
+              />
+              <CharacterBioMasterList
+                title="NPC 角色"
+                list={npcCards}
+                activeId={activeId}
+                bios={bios}
+                proseDirty={proseDirty}
+                searching={!!query.trim()}
+                collapsed={collapsedTiers}
+                onToggleTier={toggleTier}
+                onSelect={id => void switchCharacter(id)}
+                onMention={setMention}
+                onDelete={c => void handleDeleteBiography(c)}
+              />
             </div>
           </MasterList>
 
@@ -995,7 +641,19 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
                         <div className="space-y-2">
                           <div className="text-11 font-medium text-ink-400">开篇前（前传 · {prequelNodes.length}）</div>
                           <div className="space-y-2">
-                            {prequelNodes.map((n, idx) => renderNodeCard(n, idx, prequelNodes.length))}
+                            {prequelNodes.map((n, idx) => (
+                              <CharacterBioNodeCard
+                                key={n.id}
+                                node={n}
+                                idx={idx}
+                                totalInGroup={prequelNodes.length}
+                                displayTag={displayTagOf(n.tag)}
+                                onNavigateChapter={id => onNavigate?.('editor', id)}
+                                onEdit={() => { setEditingNode(n); setFormOpen(true) }}
+                                onDelete={() => void handleDeleteNode(n)}
+                                onReorder={dir => void handleReorderPrequel(n.id, dir)}
+                              />
+                            ))}
                           </div>
                         </div>
                       )}
@@ -1003,7 +661,19 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
                         <div className="space-y-2">
                           <div className="text-11 font-medium text-ink-400">正文阶段（按章升序 · {storyNodes.length}）</div>
                           <div className="space-y-2">
-                            {storyNodes.map((n, idx) => renderNodeCard(n, idx, storyNodes.length))}
+                            {storyNodes.map((n, idx) => (
+                              <CharacterBioNodeCard
+                                key={n.id}
+                                node={n}
+                                idx={idx}
+                                totalInGroup={storyNodes.length}
+                                displayTag={displayTagOf(n.tag)}
+                                onNavigateChapter={id => onNavigate?.('editor', id)}
+                                onEdit={() => { setEditingNode(n); setFormOpen(true) }}
+                                onDelete={() => void handleDeleteNode(n)}
+                                onReorder={dir => void handleReorderPrequel(n.id, dir)}
+                              />
+                            ))}
                           </div>
                         </div>
                       )}
