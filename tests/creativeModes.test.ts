@@ -114,6 +114,9 @@ console.log('\n—— creativeModes 用例开始 ——')
 
   const session = read('src/lib/creative/creativeSession.ts')
   ok('会话层存在（切页签不丢状态的根）', session.length > 0)
+  // 3.8.1：整章改写 / 运行账本已下沉到同域的 rewriteSession.ts 与 runLedger.ts ——
+  // 结构断言改读「会话域合并视图」，避免文件搬家后断言静默失明（同 readSchema 的口径）。
+  const sessionDomain = [session, read('src/lib/creative/rewriteSession.ts'), read('src/lib/creative/runLedger.ts')].join('\n')
 
   // ---------- 产出目标（2026-09-19 起：开口就分清"只要规划"还是"连正文一起写"）----------
   const panel = readCwp()
@@ -137,7 +140,7 @@ console.log('\n—— creativeModes 用例开始 ——')
     /target === 'draft' && !probe\.hasOutline/.test(read('src/lib/ai/aiWorkflow.ts')))
   ok('🔴 闸门②不再问「只保存大纲」（目标已在起点定，闸门只做确认/放弃）',
     !/outline-only/.test(panel) && !/outline-only/.test(read('src/lib/ai/aiWorkflow.ts')))
-  ok('CreativeInputs 带 target 字段', /target: CreativeTarget/.test(session))
+  ok('CreativeInputs 带 target 字段', /target: CreativeTarget/.test(sessionDomain))
   ok('aiWorkflow 按 target 决定是否跑正文阶段', /opts\.target \?\? 'full'/.test(read('src/lib/ai/aiWorkflow.ts')))
 
   // ---------- 整章改写（2026-09-19）----------
@@ -154,7 +157,7 @@ console.log('\n—— creativeModes 用例开始 ——')
   ok('🔴 只改 content/wordCount/updatedAt，不动标题与卷属',
     /content: body, wordCount: words, updatedAt: Date.now\(\)/.test(rwLib))
   ok('改字数后同步章节台账', /syncChapterMaster/.test(rwLib))
-  const sess = read('src/lib/creative/creativeSession.ts')
+  const sess = sessionDomain
   ok('🔴 写入后的提示指向「时光机 · 本章版本历史」（旧稿可恢复要告诉作者）',
     /时光机/.test(sess))
   ok('🔴 上一章衔接样本取尾部（不是开头）', /slice\(-1200\)/.test(rw))
@@ -201,7 +204,7 @@ console.log('\n—— creativeModes 用例开始 ——')
     && /export function expectedRewriteWords/.test(rwLib)
     && /export function isSuspectRewrite/.test(rwLib))
   ok('🔴 会话层不 import 组件（lib → components 是反向依赖，会被 importCycles 拦）',
-    !/from '(?:\.\.\/components\/|@\/components\/)/.test(session))
+    !/from '(?:\.\.\/components\/|@\/components\/)/.test(sessionDomain))
   ok('会话层用 useSyncExternalStore 订阅（React 18 标准姿势）',
     session.includes('useSyncExternalStore'))
 
@@ -291,7 +294,7 @@ console.log('\n—— creativeModes 用例开始 ——')
   ok('🔴 字数校准失败要如实上报（补写 / 压缩没生效都要 onLog，不许静默）',
     /onLog\?: \(msg: string\) => void/.test(wr) && /补写未生效/.test(wr) && /压缩结果异常/.test(wr))
   ok('🔴 改写链路把校准日志接到界面提示（否则作者只看到"字数没变"）',
-    /onLog: msg => notice\(msg, 'info'\)/.test(sess))
+    /onLog: msg => (?:H\(\)\.)?notice\(msg, 'info'\)/.test(sess))
   ok('🔴 逐章连写也把校准日志接进逐章日志（两条链路都不静默）',
     (cont.match(/onLog: cb\.onLog/g) ?? []).length >= 2)
   // 2026-09-20 实机抓到：把「整章改写」的 system 传给了 enforceWordRange 的补写，

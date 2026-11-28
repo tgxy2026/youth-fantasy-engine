@@ -88,8 +88,10 @@ ok('三阶段各取自己的 ACP 发送器',
 ok('三阶段都在调用点注入 acpText',
   (workflow.match(/acpText: acp(Bible|Outline|Continue)/g) ?? []).length === 3)
 const session = read('src/lib/creative/creativeSession.ts')
+// 3.8.1：整章改写已下沉到同域的 rewriteSession.ts（仍由会话层装配宿主）
+const sessionDomain = session + read('src/lib/creative/rewriteSession.ts')
 ok('创意会话可注入 ACP 工厂', session.includes('setCreativeAcpTextFor') && session.includes('acpTextFor'))
-ok('整章改写也走同一工厂', session.includes("'chapter-rewrite'") && session.includes('aiRewriteChapter({'))
+ok('整章改写也走同一工厂', sessionDomain.includes("'chapter-rewrite'") && sessionDomain.includes('aiRewriteChapter({'))
 ok('工厂不落盘（模块级变量）', !/localStorage|putSetting|db\.save/.test(session.slice(session.indexOf('let creativeAcpTextFor'), session.indexOf('let creativeAcpTextFor') + 400)))
 const hook = read('src/components/creative/useCreativeWritingModel.ts')
 ok('界面按 ACP 就绪注册工厂', hook.includes('setCreativeAcpTextFor') && hook.includes('acpGatedText'))
