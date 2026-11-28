@@ -238,7 +238,8 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
 
 // ---------- ⑩ 源码闸：配置面板与单元格分流 ----------
 {
-  const mgr = read('src/components/atlas/AtlasFieldManager.tsx')
+  // 3.8.0 拆分收尾：列表 / 摘要区已拆成组件 —— 合并视图保持断言强度
+  const mgr = read('src/components/atlas/AtlasFieldManager.tsx') + read('src/components/atlas/AtlasFieldList.tsx') + read('src/components/atlas/AtlasFieldMetaSections.tsx')
   ok('⑩ 配置面板有归档与恢复（推荐的隐藏方式）', mgr.includes('归档') && mgr.includes('恢复'))
   // 3.3.3 · B6：永久删除已开放，但必须先出影响数/依赖、执行前备份，且删值在删定义之后
   ok('⑩ 永久删除入口存在（3.3.3 · B6）', /requestDeleteField/.test(mgr) && /永久删除/.test(mgr))
@@ -1225,8 +1226,8 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
     JSON.stringify(imported?.appliesTo))
   ok('㉛ 负向：导入后不是通配（否则会让字段在所有条目上突然冒出来）', imported?.appliesTo !== '*')
 
-  // 源码闸：配置侧必须有拦截与可见提示，不能只靠文档纪律
-  const mgr = read('src/components/atlas/AtlasFieldManager.tsx')
+  // 源码闸：配置侧必须有拦截与可见提示，不能只靠文档纪律（列表/摘要区已拆组件）
+  const mgr = read('src/components/atlas/AtlasFieldManager.tsx') + read('src/components/atlas/AtlasFieldList.tsx') + read('src/components/atlas/AtlasFieldMetaSections.tsx')
   ok('㉛ 保存时拦截空适用范围', mgr.includes('至少要选一个适用类别'))
   ok('㉛ 列表里标出死状态字段并可单条修复', mgr.includes('不适用于任何条目') && mgr.includes('改为不限类别'))
   ok('㉛ 「不限类别」开关不再依赖类别候选是否存在',
