@@ -14,7 +14,8 @@
  * 【只读】本模块**只读**存储，不改任何数据；落库在 W4-1b/c。
  */
 import { uid } from '@/lib/app/id'
-import { hashOf } from '@/lib/semantic/chunk'
+import { runComputeTask } from '@/lib/workers/computeBridge'
+import { stableWorldFingerprint } from '@/lib/workers/computeKernel'
 import * as db from '@/lib/db'
 // 🔴 世界包的**形状**集中在 `worldTypes.ts`（无依赖）—— 存储层 `db/worlds.ts` 也要用它，
 //    留在这里会让 `db → worldPack` 成环。此处只 re-export，既有 import 路径一字不变。
@@ -67,17 +68,9 @@ export function worldPackTabSpecs(): WorldPackTabSpec[] {
 
 // 形状定义见 `./worldTypes.ts`（本文件 re-export，既有 import 路径不变）。
 
-/** 稳定序列化：键名排序 ⇒ 同一份内容无论键序如何，指纹一致 */
-function stableStringify(v: unknown): string {
-  if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null'
-  if (Array.isArray(v)) return `[${v.map(stableStringify).join(',')}]`
-  const o = v as Record<string, unknown>
-  return `{${Object.keys(o).sort().map(k => `${JSON.stringify(k)}:${stableStringify(o[k])}`).join(',')}}`
-}
-
 /** 内容指纹（不含 id / name / origin） */
 export function worldPackFingerprint(pack: Pick<WorldPack, 'tables' | 'activeSubs'>): string {
-  return hashOf(stableStringify({ tables: pack.tables ?? [], activeSubs: pack.activeSubs ?? {} }))
+  return stableWorldFingerprint(pack)
 }
 
 /**
@@ -164,7 +157,7 @@ export async function collectWorldPack(opts: { name: string; projectName?: strin
     activeSubs,
     fingerprint: '',
   }
-  pack.fingerprint = worldPackFingerprint(pack)
+  pack.fingerprint = await runComputeTask('world:fingerprint', { tables, activeSubs })
   return pack
 }
 

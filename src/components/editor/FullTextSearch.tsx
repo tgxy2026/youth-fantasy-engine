@@ -45,13 +45,23 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
   const listRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    engine.build(ctx).then(() => setReady(true))
+    let alive = true
+    engine.buildInWorker(ctx).then(() => { if (alive) setReady(true) })
     setTimeout(() => inputRef.current?.focus(), 0)
+    return () => {
+      alive = false
+      engine.dispose()
+    }
   }, [engine, ctx])
 
   useEffect(() => {
-    setResults(engine.search(query))
-    setSel(0)
+    let cancelled = false
+    void engine.searchAsync(query).then(res => {
+      if (cancelled) return
+      setResults(res)
+      setSel(0)
+    })
+    return () => { cancelled = true }
   }, [query, engine, ready])
 
   const groups = useMemo(() => {

@@ -59,16 +59,30 @@ export function scanDeadExports(root, opts = {}) {
     ...walkCode(path.join(root, 'scripts')).filter(f => !/[\\/]scripts[\\/]audit[\\/]/.test(f)),
   ]
 
+  const countTokens = s => {
+    const map = new Map()
+    for (const m of s.matchAll(/[A-Za-z0-9_]+/g)) {
+      const k = m[0]
+      map.set(k, (map.get(k) ?? 0) + 1)
+    }
+    return map
+  }
+
   const buckets = files.map(f => {
     const file = rel(root, f)
-    const raw = stripComments(readFile(f))
-    const text = referenceText(readFile(f))
+    const content = readFile(f)
+    const raw = stripComments(content)
+    const text = referenceText(content)
     const tier = file.startsWith('src/') ? 'production'
       : file.startsWith('tests/') ? 'test'
         : 'tooling'
     // raw 与 text 的差 = 被吞掉的**再导出清单**行。门面靠再导出对外提供 API，
     // 这些名字删了会让门面直接编译不过（实测：isOllamaProtocol 被 lib/ai 门面再导出）。
-    return { file, tier, text, raw }
+    return {
+      file, tier, text, raw,
+      textTokens: countTokens(text),
+      rawTokens: countTokens(raw),
+    }
   })
 
   const findings = []
@@ -78,15 +92,19 @@ export function scanDeadExports(root, opts = {}) {
     if (unit.tier !== 'production') continue
     for (const { name, kind } of exportedSymbols(unit.text)) {
       exports++
-      const re = new RegExp(`\\b${name}\\b`, 'g')
+      const wordSafe = /^\w+$/.test(name)
+      const re = wordSafe ? null : new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\b`, 'g')
       const hits = { production: 0, test: 0, tooling: 0 }
       let facadeHits = 0
       for (const other of buckets) {
         if (other.file === unit.file) continue
-        const inBody = (other.text.match(re) ?? []).length
+        const inBody = wordSafe ? (other.textTokens.get(name) ?? 0) : (other.text.match(re) ?? []).length
         hits[other.tier] += inBody
         // 只出现在再导出清单里的引用：不是「有人用」，但删了会打断门面
-        if (other.tier === 'production') facadeHits += (other.raw.match(re) ?? []).length - inBody
+        if (other.tier === 'production') {
+          const inRaw = wordSafe ? (other.rawTokens.get(name) ?? 0) : (other.raw.match(re) ?? []).length
+          facadeHits += inRaw - inBody
+        }
       }
       // 同文件自用不算死：它确实在跑，只是导出面可以收窄（那属于风格问题，不进候选）
       const line = definitionLine(unit.text, name)
@@ -96,10 +114,11 @@ export function scanDeadExports(root, opts = {}) {
        *    一起跳过，结果把活代码判成死代码（本扫描器的首版就踩了，夹具用例抓到）。
        */
       const selfUse = (() => {
+        const selfRe = re ?? new RegExp(`\\b${name}\\b`, 'g')
         const lines = unit.text.split(/\r?\n/)
         let n = 0
         for (let i = 0; i < lines.length; i++) {
-          const hits = (lines[i].match(re) ?? []).length
+          const hits = (lines[i].match(selfRe) ?? []).length
           n += (line && i === line - 1) ? Math.max(0, hits - 1) : hits
         }
         return n

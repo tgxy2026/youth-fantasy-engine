@@ -11,7 +11,12 @@ import * as db from '@/lib/db'
 import { TABS } from '@/lib/schema'
 import { isWorldSetTab, isParallelSetTab, splitActive } from '@/lib/world/worldSets'
 import { ZipBuilder, downloadBlob } from '@/lib/storage/zip'
-import { chapterSeqMap, flattenAll } from '@/lib/outline/chapterSeq'
+import { flattenAll } from '@/lib/outline/chapterSeq'
+import { runComputeTask } from '@/lib/workers/computeBridge'
+import {
+  renderBookToMarkdown, renderBookToPlatformText, renderChaptersToTxt,
+  splitExportParagraphs as splitParagraphs,
+} from '@/lib/workers/computeKernel'
 import { isAtlasTab } from '@/lib/atlas/schema'
 import { loadAtlasSchema } from '@/lib/atlas/persistence'
 import { formatCustomValue } from '@/lib/atlas/values'
@@ -33,21 +38,7 @@ function sanitize(name: string): string {
 
 // ============ TXT（原有） ============
 export function chaptersToTxt(chapters: Chapter[], volumes: Volume[]): string {
-  const parts: string[] = []
-  for (const vol of volumes) {
-    const chs = chapters.filter(c => c.volumeId === vol.id).sort((a, b) => a.order - b.order)
-    if (chs.length === 0) continue
-    parts.push(`\n\n─────────────\n${vol.title}\n─────────────\n`)
-    for (const ch of chs) {
-      parts.push(`\n${ch.title}\n\n${ch.content || '（本章暂无内容）'}\n`)
-    }
-  }
-  const orphan = chapters.filter(c => !volumes.some(v => v.id === c.volumeId))
-  if (orphan.length > 0) {
-    parts.push(`\n\n─────────────\n未分卷章节\n─────────────\n`)
-    for (const ch of orphan) parts.push(`\n${ch.title}\n\n${ch.content || '（本章暂无内容）'}\n`)
-  }
-  return parts.join('').trim() + '\n'
+  return renderChaptersToTxt(chapters, volumes)
 }
 
 export function exportWholeBook(projectName: string, volumes: Volume[], chapters: Chapter[]) {
@@ -66,29 +57,6 @@ export function exportChapter(projectName: string, ch: Chapter) {
 
 // ============ Markdown 整书 ============
 
-/**
- * Markdown 正文行首缩进的**防御性转换**。
- *
- * 🔴 问题：Markdown 把「行首 4 个半角空格」或「Tab」当作**代码块** ——
- *    作者若把缩进单位设成「半角×4 / Tab」，整章正文在 Markdown 里会被渲染成大段代码
- *    （字体变等宽、换行全保留），完全没法读。
- *
- * 策略（**按需转换 + 头部注释明示**，默认路径一个字符都不动）：
- *   · 默认单位是「全角空格」—— Markdown 不把它当缩进，因此**如实导出**（守住验收⑥）；
- *   · 只有某行确实以「Tab」或「≥4 个半角空格」开头时才转成**视觉等宽的全角空格**
- *     （1 个全角 ≈ 2 个半角宽度）；
- *   · 发生过转换就在文件顶部留一行注释 —— 作者需要知道这里被动过。
- */
-function mdIndentSafe(line: string): string {
-  const m = /^[ \t]+/.exec(line)
-  if (!m) return line
-  const raw = m[0]
-  // 1–3 个纯半角空格：Markdown 不当代码块，保持原样 —— 少动一处，就少一分不一致
-  if (!raw.includes('\t') && raw.length < 4) return line
-  const width = raw.replace(/\t/g, '    ').length
-  return '　'.repeat(Math.floor(width / 2)) + ' '.repeat(width % 2) + line.slice(raw.length)
-}
-
 /** 整书 Markdown 正文（纯计算、不触发下载 —— 导出便于单测断言缩进等格式约定） */
 export interface MarkdownOptions {
   /** 标题层级整体下移：0（默认）= # 书 / ## 卷 / ### 章；1 = ## 书 / ### 卷 / #### 章，上限 3。用于把导出稿并进别的文档时避免层级冲突 */
@@ -96,45 +64,18 @@ export interface MarkdownOptions {
 }
 
 export function bookToMarkdown(projectName: string, volumes: Volume[], chapters: Chapter[], opts: MarkdownOptions = {}): string {
-  const off = Math.min(3, Math.max(0, opts.headingOffset ?? 0))
-  const h = (level: number) => '#'.repeat(level + off)
-  let converted = false
-  /** 章正文 → MD 安全正文（折叠多余空行 + 行首缩进防御性转换） */
-  const mdBody = (content: string): string =>
-    (content || '（本章暂无内容）')
-      .replace(/\n{3,}/g, '\n\n')
-      .split('\n')
-      .map(l => {
-        const safe = mdIndentSafe(l)
-        if (safe !== l) converted = true
-        return safe
-      })
-      .join('\n')
-
-  const parts = [`${h(1)} ${projectName}`, '']
-  for (const vol of volumes) {
-    const chs = chapters.filter(c => c.volumeId === vol.id).sort((a, b) => a.order - b.order)
-    if (chs.length === 0) continue
-    parts.push(`${h(2)} ${vol.title}`, '')
-    for (const ch of chs) parts.push(`${h(3)} ${ch.title}`, '', mdBody(ch.content), '')
-  }
-  const orphan = chapters.filter(c => !volumes.some(v => v.id === c.volumeId))
-  if (orphan.length) {
-    parts.push(`${h(2)} 未分卷章节`, '')
-    for (const ch of orphan) parts.push(`${h(3)} ${ch.title}`, '', mdBody(ch.content), '')
-  }
-  if (converted) {
-    // 插在书名之后（不能放第一行 —— 那会被当成正文）；HTML 注释不影响 Markdown 渲染
-    parts.splice(2, 0,
-      '<!-- 本文件的正文行首缩进已转为全角空格：Markdown 会把「4 个半角空格 / Tab」渲染成代码块，' +
-      '转换只为保住阅读版式。原始缩进请以 TXT、平台粘贴版或软件内正文为准。 -->',
-      '')
-  }
-  return parts.join('\n')
+  return renderBookToMarkdown(projectName, volumes, chapters, opts)
 }
 
-export function exportBookMD(projectName: string, volumes: Volume[], chapters: Chapter[], opts: MarkdownOptions = {}) {
-  downloadFile(sanitize(`${projectName}-全书.md`), bookToMarkdown(projectName, volumes, chapters, opts))
+export async function exportBookMDAsync(projectName: string, volumes: Volume[], chapters: Chapter[], opts: MarkdownOptions = {}): Promise<void> {
+  const md = await runComputeTask('export:renderBook', {
+    format: 'md',
+    projectName,
+    volumes,
+    chapters,
+    headingOffset: opts.headingOffset,
+  })
+  downloadFile(sanitize(`${projectName}-全书.md`), md)
 }
 
 /** Markdown → 可读纯文本（给「粘贴版附设定集」用）：去掉行首 # 与加粗星号，其余原样 */
@@ -148,22 +89,6 @@ function markdownToPlain(md: string): string {
 // ============ 段落切分（TXT / MD / 平台粘贴 / EPUB / DOCX 共用口径） ============
 
 /**
- * 章节正文 → 规范段落数组：折叠连续空行、清掉行尾空白，**保留行首缩进**。
- *
- * 🔴 2.4.0 · A5 修正：此前这段逻辑（以及 EPUB / DOCX 里各自的副本）用的是 `s.trim()` ——
- *    行首缩进被整段抹掉，导出的 TXT / 平台粘贴版 / EPUB / DOCX 与编辑器里看到的样子对不上。
- *    缩进是作者的排版主权，多级缩进可能是有意为之（对白、补充说明），导出必须如实带上。
- *    ⚠️ 判空仍然用 trim：整行只有空白的，不该被当成一个段落。
- */
-function splitParagraphs(text: string): string[] {
-  return text
-    .replace(/\r\n/g, '\n')
-    .split(/\n+/)
-    .map(s => s.replace(/[ \t\u3000]+$/, ''))
-    .filter(s => s.trim() !== '')
-}
-
-/**
  * EPUB 专用：HTML 会把**连续半角空格**折叠成一个、Tab 直接吃掉，
  * 行首缩进得靠 `&nbsp;` 才能如实呈现（全角空格「　」不折叠，原样即可）。
  */
@@ -175,64 +100,18 @@ function indentToNbsp(line: string): string {
 
 /**
  * 平台粘贴版格式选项。全都有默认值 —— 不传时行为与 2.4.1 完全一致（老调用零回归）。
- * 各家平台后台的粘贴表现随时会变，这里只提供「格式怎么排」的开关，不断言某平台必须怎样。
  */
 export interface PlatformTextOptions {
-  /** 章节标题行：`as-is`=原样（默认）；`numbered`=补「第N章 」前缀（按叙事序派生，标记「不计入序号」的章保留原题）；`none`=不带标题行 */
   chapterTitle?: 'as-is' | 'numbered' | 'none'
-  /** 段落间距：`blank`=段间空一行（默认）；`compact`=单换行 */
   paragraphGap?: 'blank' | 'compact'
-  /** 是否输出卷标题行（默认 true） */
   includeVolumeTitle?: boolean
-}
-
-function normalizeParagraphs(text: string, gap: 'blank' | 'compact'): string {
-  return splitParagraphs(text).join(gap === 'compact' ? '\n' : '\n\n')
 }
 
 /** 平台粘贴版正文（纯计算、不触发下载 —— 同样为了可单测） */
 export function bookToPlatformText(volumes: Volume[], chapters: Chapter[], opts: PlatformTextOptions = {}): string {
-  const title = opts.chapterTitle ?? 'as-is'
-  const gap = opts.paragraphGap ?? 'blank'
-  const withVolTitle = opts.includeVolumeTitle ?? true
-  // 序号只在 numbered 模式才需要：与编辑器/连续性检查同一权威来源（chapterSeq 派生，永不解析标题）
-  const seqMap = title === 'numbered' ? chapterSeqMap(volumes, chapters) : null
-
-  const titleLine = (ch: Chapter): string | null => {
-    if (title === 'none') return null
-    if (title === 'numbered') {
-      const no = seqMap?.get(ch.id) ?? 0
-      return no > 0 ? `第${no}章 ${ch.title}` : ch.title
-    }
-    return ch.title
-  }
-
-  const emitChapter = (parts: string[], ch: Chapter) => {
-    const t = titleLine(ch)
-    if (t) parts.push(t, '')
-    parts.push(normalizeParagraphs(ch.content, gap), '')
-  }
-
-  const parts: string[] = []
-  for (const vol of volumes) {
-    const chs = chapters.filter(c => c.volumeId === vol.id).sort((a, b) => a.order - b.order)
-    if (chs.length === 0) continue
-    if (withVolTitle) parts.push(vol.title, '')
-    for (const ch of chs) emitChapter(parts, ch)
-  }
-  const orphan = chapters.filter(c => !volumes.some(v => v.id === c.volumeId))
-  if (orphan.length) {
-    if (withVolTitle) parts.push('未分卷章节', '')
-    for (const ch of orphan) emitChapter(parts, ch)
-  }
-  return parts.join('\n')
+  return renderBookToPlatformText(volumes, chapters, opts)
 }
 
-/**
- * 导出平台粘贴版（下载文件）。
- * 🔴 C6 起**变 async**：可选项「附设定集」需要读库生成 —— 旧调用方（不带附录）结果不变，
- * 只是多了个可 await 的 Promise。
- */
 export async function exportBookPlatformText(
   projectName: string,
   volumes: Volume[],
@@ -240,7 +119,13 @@ export async function exportBookPlatformText(
   opts: PlatformTextOptions = {},
   includeAppendix = false,
 ): Promise<void> {
-  let text = bookToPlatformText(volumes, chapters, opts)
+  let text = await runComputeTask('export:renderBook', {
+    format: 'platform',
+    projectName,
+    volumes,
+    chapters,
+    platformOpts: opts,
+  })
   if (includeAppendix) {
     const compendium = markdownToPlain(await buildSettingCompendium(projectName))
     text += `\n\n${'═'.repeat(20)}\n附录 · 设定集\n${'═'.repeat(20)}\n\n${compendium}`

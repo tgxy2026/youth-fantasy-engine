@@ -178,11 +178,15 @@ const CFG: EmbedConfig = { type: 'ollama', baseUrl: 'http://localhost:11434', mo
   const blankCh = collectIndexDocs({ chapters: [{ id: 'c9', title: '  ', content: '' }], tables: [], cards: [] })
   ok('空章节不产索引条目', blankCh.length === 0)
 
-  // 🔴🔴 源码断言：剔除必须在切块之前
+  // 🔴🔴 源码断言：剔除必须在切块之前（切块已下沉到 computeKernel 的 semantic:prepareChunks）
   const idxSrc = read('src/lib/semantic/indexer.ts')
+  const kernelSrc = read('src/lib/workers/computeKernel.ts')
   const pruneAt = idxSrc.indexOf('isPrunedForAI(r.data)')
-  const chunkCallAt = idxSrc.indexOf('chunkChapter(doc.text)')
-  ok('🔴 源码：isPrunedForAI 出现在切块调用之前', pruneAt > 0 && chunkCallAt > 0 && pruneAt < chunkCallAt,
+  const directChunkAt = idxSrc.indexOf('chunkChapter(doc.text)')
+  const workerChunkAt = idxSrc.indexOf("runComputeTask('semantic:prepareChunks'")
+  const chunkCallAt = directChunkAt > 0 ? directChunkAt : workerChunkAt
+  ok('🔴 源码：isPrunedForAI 出现在切块调用之前',
+    pruneAt > 0 && chunkCallAt > 0 && pruneAt < chunkCallAt && kernelSrc.includes('chunkChapter(doc.text)'),
     `prune@${pruneAt} chunk@${chunkCallAt}`)
   ok('🔴 源码：collectIndexDocs 是 D 级剔除的唯一入口（有注释声明）',
     idxSrc.includes('S / D 剔除') && idxSrc.includes('唯一入口'))

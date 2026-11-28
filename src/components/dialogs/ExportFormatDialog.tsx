@@ -380,7 +380,7 @@ export default function ExportFormatDialog({
         await mod.exportBookPlatformText(projectName, volumes, exportChapters, platformOpts, prefs.platform.includeAppendix)
         showToast(`已导出 ${projectName}-粘贴版.txt`)
       } else if (prefs.tab === 'markdown') {
-        mod.exportBookMD(projectName, volumes, exportChapters, { headingOffset: prefs.headingOffset })
+        await mod.exportBookMDAsync(projectName, volumes, exportChapters, { headingOffset: prefs.headingOffset })
         showToast(`已导出 ${projectName}-全书.md`)
       } else {
         const layout: DocxLayoutOptions | undefined = prefs.docxPreset === 'default' ? undefined : prefs.docxLayout

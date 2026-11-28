@@ -41,6 +41,7 @@ import { loadEmbeddingSettings, resolveEmbedConfig } from '@/lib/semantic/settin
 // 这里**原样再导出**，既有的 `from './indexer'` 调用点一个都不用改。
 import { indexOneDoc, type IndexDoc } from '@/lib/semantic/indexDoc'
 import { semanticCapability } from '@/lib/semantic/capability'
+import { runComputeTask } from '@/lib/workers/computeBridge'
 export { indexOneDoc }
 export type { IndexDoc }
 
@@ -535,20 +536,15 @@ async function rebuildIndexInner(opts: RebuildOptions): Promise<RebuildResult> {
     }
   }
 
-  // 切块 + 增量比对（🔴 切块只在过滤之后发生，见文件头说明）
-  const pending: { doc: IndexDoc; chunks: Chunk[] }[] = []
-  const liveRefs = new Set<string>()
-  let skipped = 0
-  for (const doc of docs) {
-    const chunks = chunkChapter(doc.text)
-    if (chunks.length === 0) continue
-    liveRefs.add(refKeyOf(doc.kind, doc.refId))
-    if (!full && sameAsOld(old, doc, chunks)) {
-      skipped += chunks.length
-      continue
-    }
-    pending.push({ doc, chunks })
-  }
+  // 切块 + 增量比对下沉 Worker（🔴 切块只在过滤之后发生，见文件头说明）
+  const prepared = await runComputeTask('semantic:prepareChunks', {
+    docs,
+    oldHashes: Array.from(old.hashes.entries()),
+    full,
+  })
+  const pending: { doc: IndexDoc; chunks: Chunk[] }[] = prepared.pending
+  const liveRefs = new Set<string>(prepared.liveRefs)
+  const skipped = prepared.skipped
 
   // 孤儿清理：旧索引里有、本次已不存在的来源（章节被删 / 条目被删）
   // 🔴 不清理的后果是**召回已删除的内容** —— 那是真 bug，不是浪费空间。

@@ -595,8 +595,12 @@ app.whenReady().then(async () => {
     try {
       const abs = resolveBlobPath(store, id)
       if (!abs) return { ok: false, error: '外置记录的 store / id 不合法' }
-      if (!fs.existsSync(abs)) return { ok: true, missing: true }
-      return { ok: true, value: JSON.parse(fs.readFileSync(abs, 'utf-8')) }
+      try {
+        return { ok: true, value: JSON.parse(await fsp.readFile(abs, 'utf-8')) }
+      } catch (readErr) {
+        if (readErr && readErr.code === 'ENOENT') return { ok: true, missing: true }
+        throw readErr
+      }
     } catch (err) {
       // 单条损坏只该丢这一条，不该掀翻整块功能
       return { ok: false, error: String(err) }
@@ -612,7 +616,7 @@ app.whenReady().then(async () => {
       // 🔴 必须先建目录：`writeAtomic` 是给主 JSON 写的（那个目录启动时已存在），
       //    而外置目录是按需生成的 —— 漏掉这一步会让**第一次写备份载荷必然 ENOENT**
       //    （2026-10-11 真 Electron 实机抓到：write 一律失败，恢复备份时才是"载荷缺失"）。
-      fs.mkdirSync(path.dirname(abs), { recursive: true })
+      await fsp.mkdir(path.dirname(abs), { recursive: true })
       await writeAtomic(abs, String(text))
       return { ok: true }
     } catch (err) {
@@ -625,7 +629,7 @@ app.whenReady().then(async () => {
     try {
       const abs = resolveBlobPath(store, id)
       if (!abs) return { ok: false, error: '外置记录的 store / id 不合法' }
-      try { fs.unlinkSync(abs) } catch { /* 已不存在视为成功（删除幂等） */ }
+      try { await fsp.unlink(abs) } catch { /* 已不存在视为成功（删除幂等） */ }
       return { ok: true }
     } catch (err) {
       return { ok: false, error: String(err) }
@@ -636,8 +640,14 @@ app.whenReady().then(async () => {
     try {
       if (typeof store !== 'string' || !BLOB_STORES.has(store)) return { ok: false, error: '未知的外置 store', ids: [] }
       const dir = path.join(blobRoot(), store)
-      if (!fs.existsSync(dir)) return { ok: true, ids: [] }
-      const ids = fs.readdirSync(dir)
+      let entries
+      try {
+        entries = await fsp.readdir(dir)
+      } catch (readErr) {
+        if (readErr && readErr.code === 'ENOENT') return { ok: true, ids: [] }
+        throw readErr
+      }
+      const ids = entries
         .filter(f => f.endsWith('.json'))
         .map(f => f.slice(0, -5))
         .filter(x => BLOB_ID_RE.test(x))

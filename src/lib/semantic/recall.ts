@@ -16,6 +16,7 @@ import { tokenize } from '@/lib/editor/tokenize'
 import { fromVectorBuffer } from '@/lib/semantic/chunk'
 import { embedOne, type EmbedConfig } from '@/lib/semantic/embed'
 import { loadVectors, vectorIndex, type VecIndex, type VecKind, type VecRow, type VecBasis } from '@/lib/semantic/store'
+import { runComputeTask } from '@/lib/workers/computeBridge'
 
 export interface RecallHit {
   kind: VecKind
@@ -229,21 +230,38 @@ export async function recallRelevant(query: string, opts: RecallOptions): Promis
 
   const narrowed = prefilter(candidates, q, prefilterAt)
 
-  const qv = Float32Array.from(queryVec)
   const scored: RecallHit[] = []
-  for (const r of narrowed) {
-    let score = 0
-    try {
-      score = cosine(qv, fromVectorBuffer(r.vec))
-    } catch {
-      continue // 单行损坏（buffer 形状不对）→ 跳过它，不影响其他行
-    }
-    if (score < minScore) continue
-    scored.push({
-      kind: r.kind, refId: r.refId, chunkIdx: r.chunkIdx,
-      text: r.text, title: r.title ?? '', score, secret: r.secret,
-      ...(r.basis ? { basis: r.basis } : {}),
+  if (narrowed.length >= 120 && typeof Worker !== 'undefined') {
+    const hits = await runComputeTask('semantic:scoreVectors', {
+      queryVec,
+      items: narrowed.map((r, idx) => ({ idx, vec: r.vec })),
+      minScore,
     })
+    for (const h of hits) {
+      const r = narrowed[h.idx]
+      if (!r) continue
+      scored.push({
+        kind: r.kind, refId: r.refId, chunkIdx: r.chunkIdx,
+        text: r.text, title: r.title ?? '', score: h.score, secret: r.secret,
+        ...(r.basis ? { basis: r.basis } : {}),
+      })
+    }
+  } else {
+    const qv = Float32Array.from(queryVec)
+    for (const r of narrowed) {
+      let score = 0
+      try {
+        score = cosine(qv, fromVectorBuffer(r.vec))
+      } catch {
+        continue // 单行损坏（buffer 形状不对）→ 跳过它，不影响其他行
+      }
+      if (score < minScore) continue
+      scored.push({
+        kind: r.kind, refId: r.refId, chunkIdx: r.chunkIdx,
+        text: r.text, title: r.title ?? '', score, secret: r.secret,
+        ...(r.basis ? { basis: r.basis } : {}),
+      })
+    }
   }
 
   scored.sort((a, b) => b.score - a.score || a.refId.localeCompare(b.refId) || a.chunkIdx - b.chunkIdx)

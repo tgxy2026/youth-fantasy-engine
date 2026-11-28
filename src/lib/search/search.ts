@@ -19,6 +19,11 @@ import { loadTemplateDef } from '@/lib/templates/store'
 import { resolveTemplateForTab } from '@/lib/templates/resolve'
 import { atlasFieldOfTemplate } from '@/lib/templates/render'
 import { resolveRowTitle } from '@/lib/settings/rowTitle'
+import { runComputeTask } from '@/lib/workers/computeBridge'
+import {
+  buildSearchIndexData, computeChapterHitOffsets, querySearchIndexData,
+  type SearchIndexData,
+} from '@/lib/workers/computeKernel'
 
 // 🔬 分词口径的**单一真源**已移到 `./tokenize`（纯函数，不 import db）——
 //    好让「知识库」的关键词降级召回也能用它而不与 db 成环。
@@ -65,56 +70,10 @@ export interface SearchResult extends SearchDoc {
 
 
 /**
- * 找第一个命中位置（整段短语优先，找不到再退到「任一二元组」）。
- * 摘要与定位共用它 —— 两处各写一套时，摘要指向的句子和真正跳过去的句子就会不一致。
- */
-function firstMatchPos(body: string, query: string): number {
-  const ql = query.trim().toLowerCase()
-  if (!ql) return -1
-  const lower = body.toLowerCase()
-  const exact = lower.indexOf(ql)
-  if (exact >= 0) return exact
-  let pos = -1
-  const runs = ql.match(/[㐀-䶿ㆠ-㏿一-鿿豈-﫿]+/g)
-  if (runs) {
-    for (const run of runs) {
-      for (let i = 0; i + 1 < run.length; i++) {
-        const p = lower.indexOf(run[i] + run[i + 1])
-        if (p >= 0 && (pos < 0 || p < pos)) pos = p
-      }
-    }
-  }
-  return pos
-}
-
-/** 从命中位置截取带上下文的摘要（`pos` 缺省用首个命中） */
-function makeSnippet(body: string, query: string, pos = firstMatchPos(body, query)): string {
-  if (!body) return ''
-  if (pos < 0) return body.slice(0, 60) + (body.length > 60 ? '…' : '')
-  const start = Math.max(0, pos - 30)
-  const end = Math.min(body.length, pos + 60)
-  return (start > 0 ? '…' : '') + body.slice(start, end).replace(/\n/g, ' ') + (end < body.length ? '…' : '')
-}
-
-/** 一章内最多拆几行结果（再多只是把列表刷屏，作者要的是「跳过去看」） */
-const MAX_HITS_PER_CHAPTER = 3
-
-/**
  * 章节文档里「整段短语」出现的全部位置，并换算成**正文坐标**。
- *
- * 🔴 只认整段短语：二元组那套近似匹配拿来定位，会把作者丢到只含其中一个字的句子。
- *    命中落在标题/摘要段（`contentStart` 之前）时直接丢弃 —— 那一处没法在正文里定位。
  */
 export function chapterHitOffsets(doc: SearchDoc, query: string): number[] {
-  const ql = query.trim().toLowerCase()
-  if (!ql || doc.type !== 'chapter' || doc.contentStart == null) return []
-  const lower = doc.body.toLowerCase()
-  const out: number[] = []
-  for (let at = lower.indexOf(ql); at >= 0 && out.length < MAX_HITS_PER_CHAPTER; at = lower.indexOf(ql, at + ql.length)) {
-    const inContent = at - doc.contentStart
-    if (inContent >= 0) out.push(inContent)
-  }
-  return out
+  return computeChapterHitOffsets(doc, query)
 }
 
 /** 采集当前项目的全部可搜索文档
@@ -212,77 +171,60 @@ async function buildDocs(ctx: VisCtx = { type: 'full', features: [] }): Promise<
   return docs
 }
 
+let nextSearchSessionSeq = 0
+
 export class SearchEngine {
-  private docs: SearchDoc[] = []
-  private inv = new Map<string, Map<number, number>>()
-  private titleTok = new Map<number, Set<string>>()
+  private indexData: SearchIndexData | null = null
+  private workerSessionId: string | null = null
   private _built = false
   private _building: Promise<void> | null = null
 
   get built() { return this._built }
 
-  /** 构建索引（可重复调用，内部去重）
-   * @param ctx 可见性上下文；精简 / 极简项目下被隐藏的页签数据不纳入检索，自定义项目按启用功能集过滤
-   */
+  /** 构建索引（可重复调用，内部去重；保留同步查询兼容单测） */
   build(ctx: VisCtx = { type: 'full', features: [] }): Promise<void> {
     if (this._building) return this._building
     this._building = (async () => {
       const docs = await buildDocs(ctx)
-      this.docs = docs
-      this.inv.clear()
-      this.titleTok.clear()
-      docs.forEach((d, i) => {
-        const tt = new Set(tokenize(d.title))
-        this.titleTok.set(i, tt)
-        const tf = new Map<string, number>()
-        for (const t of tokenize(d.body)) tf.set(t, (tf.get(t) ?? 0) + 1)
-        for (const [t, c] of tf) {
-          let m = this.inv.get(t)
-          if (!m) { m = new Map(); this.inv.set(t, m) }
-          m.set(i, (m.get(i) ?? 0) + c)
-        }
-      })
+      this.indexData = buildSearchIndexData(docs)
       this._built = true
     })()
     return this._building
   }
 
-  /** 检索：返回按相关度降序排列的结果（OR 语义，命中任一 token 即召回） */
+  /** 将文档倒排建索引与分词评分下沉到 Web Worker（无 Worker 环境自动透明直调降级） */
+  buildInWorker(ctx: VisCtx = { type: 'full', features: [] }): Promise<void> {
+    if (this._building) return this._building
+    this._building = (async () => {
+      const docs = await buildDocs(ctx)
+      const sessionId = `search-${++nextSearchSessionSeq}`
+      this.workerSessionId = sessionId
+      await runComputeTask('search:build', { sessionId, docs })
+      this._built = true
+    })()
+    return this._building
+  }
+
+  /** 同步检索（供 Node 基线测试与离线直调） */
   search(raw: string, limit = 60): SearchResult[] {
-    const q = raw.trim()
-    if (!q || !this._built) return []
-    const qTok = tokenize(q)
-    if (qTok.length === 0) return []
-    const scoreMap = new Map<number, number>()
-    for (const t of qTok) {
-      const m = this.inv.get(t)
-      if (!m) continue
-      for (const [i, tf] of m) {
-        let s = tf
-        if (this.titleTok.get(i)?.has(t)) s += 5 // 标题命中加权
-        scoreMap.set(i, (scoreMap.get(i) ?? 0) + s)
-      }
+    if (!this._built || !this.indexData) return []
+    return querySearchIndexData(this.indexData, raw, limit)
+  }
+
+  /** 异步 Worker 检索（UI 面板使用；未走 Worker 构建时自动退回同步检索） */
+  async searchAsync(raw: string, limit = 60): Promise<SearchResult[]> {
+    if (!this._built) return []
+    if (!this.workerSessionId) return this.search(raw, limit)
+    return runComputeTask('search:query', { sessionId: this.workerSessionId, query: raw, limit })
+  }
+
+  /** 释放 Worker 内缓存的倒排索引 */
+  dispose(): void {
+    if (this.workerSessionId) {
+      const sid = this.workerSessionId
+      this.workerSessionId = null
+      void runComputeTask('search:dispose', { sessionId: sid })
     }
-    const out: SearchResult[] = []
-    for (const [i, score] of scoreMap) {
-      const d = this.docs[i]
-      const hits = chapterHitOffsets(d, q)
-      // 一章命中多次 ⇒ 拆成多行：作者要能选「第 2 处」，否则还得自己在整章里翻
-      if (hits.length > 1) {
-        hits.forEach((at, n) => out.push({
-          ...d, id: `${d.id}#${n + 1}`, score,
-          snippet: makeSnippet(d.body, q, d.contentStart! + at),
-          matchAt: at, matchLength: q.trim().length, hitIndex: n + 1, hitCount: hits.length,
-        }))
-        continue
-      }
-      out.push({
-        ...d, score, snippet: makeSnippet(d.body, q),
-        ...(hits.length === 1 ? { matchAt: hits[0], matchLength: q.trim().length } : {}),
-      })
-    }
-    out.sort((a, b) => b.score - a.score)
-    return out.slice(0, limit)
   }
 }
 
