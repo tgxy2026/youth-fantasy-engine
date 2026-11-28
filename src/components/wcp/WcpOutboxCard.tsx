@@ -41,7 +41,7 @@ export default function WcpOutboxCard({
         </Button>
       </div>
       <p className="mt-1 text-11 text-ink-500 leading-relaxed">
-        本地 Agent 写入 outbox/ 的成果会列在这里。载入 `.wcp.json` 会先校验契约与 projectId，再直接比对候选；同名 `.md` 可预览或载入。
+        本地 Agent 写入 outbox/ 的成果会列在这里。载入 .wcp.json 会先校验契约与 projectId，再直接比对候选；同名 .md 可预览或载入。
       </p>
 
       {error && (

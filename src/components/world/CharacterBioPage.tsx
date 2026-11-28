@@ -716,7 +716,7 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
             <div className="space-y-1.5">
               <p>· 分上下两层：上层写角色生平小传长文，下层按「开篇前 → 正文章号」记重要里程碑节点。</p>
               <p>· 前传节点可手动上下调序；正文节点按章号升序，并可直接点「原文」回正文。</p>
-              <p>· 节点类型支持自定义增、改、删（含预填类型）；可从 3.7.0「状态演变」零消耗引入，或在「颉文姬 · 整理」自动抽取。</p>
+              <p>· 节点类型支持自定义增、改、删（含预填类型）；可从「状态演变」零消耗引入，或在「颉文姬 · 整理」自动抽取。</p>
               <AIDataSourceNote feature="char-bio" />
             </div>
           </HelpPopover>

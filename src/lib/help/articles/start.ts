@@ -80,7 +80,7 @@ export const START_ARTICLES: HelpArticle[] = [
   },
   {
     id: 'start-without-ai',
-    revision: 3,
+    revision: 4,
     title: '不配模型也能用哪些功能',
     summary: '本地功能与 AI 增强的界线；哪些按钮在没配置模型时会变灰。',
     aliases: ['没模型能用吗', '不充值能用', '离线可用'],
@@ -94,7 +94,7 @@ export const START_ARTICLES: HelpArticle[] = [
         id: 'local-first',
         heading: '本地就能用的',
         body: [
-          '手动填写和保存设定表、角色卡、大纲、表格和图鉴无需模型。作品保存位置取决于当前使用的存储方式。',
+          '手动填写和保存设定表、自定义字段、角色卡、角色小传、大纲、表格和图鉴无需模型。作品保存位置取决于当前使用的存储方式。',
           '编辑器里的排版与缩进、敏感词检测（本章）、本地错别字词库、版本历史（时光机）、回收站、全文检索、搜索替换（默认只搜不改，可选替换；本章或全书）、引用高亮、小黑屋、导出（TXT / Markdown / EPUB / DOCX / 平台粘贴版）都不依赖模型。',
           '写作面板的统计、伏笔清点、时间脉络、写作进度也全部本地计算。',
         ],
@@ -110,8 +110,8 @@ export const START_ARTICLES: HelpArticle[] = [
     ],
     related: ['start-first-chapter', 'agent-backend'],
     actions: [{ label: '打开模型设置', tabId: 'model-settings' }],
-    verifiedAgainst: '3.3.1',
-    reviewedAt: '2026-10-29',
+    verifiedAgainst: '3.8.0',
+    reviewedAt: '2026-11-28',
   },
   {
     id: 'start-import-project',

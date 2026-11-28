@@ -472,7 +472,7 @@ export default function WcpImportModal({
             <Button variant="secondary" size="sm" onClick={() => fileInputRef.current?.click()}>
               <Upload size={12} /> 选择本地文件（.wcp.json / .md）
             </Button>
-            <span className="text-11 text-ink-500">桌面 / 便携 / 网页都可用；选中 `.wcp.json` 会先做契约与跨书校验。</span>
+            <span className="text-11 text-ink-500">桌面 / 便携 / 网页都可用；选中 .wcp.json 会先做契约与跨书校验。</span>
             <input ref={fileInputRef} type="file" accept=".json,.md,.markdown,application/json,text/markdown" className="hidden"
               onChange={e => {
                 const file = e.target.files?.[0]

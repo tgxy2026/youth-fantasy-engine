@@ -628,7 +628,7 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
               <span className="text-13 font-semibold text-ink-100">孤儿备份清理</span>
               <HelpPopover title="什么是孤儿备份？" width="21rem" size={12}>
                 删除项目时，其自动备份按约定会保留（防止误删后无法找回）。但项目已删除后，这些备份在软件里看不到、也无法恢复项目，只会持续占用存储。
-                建议定期清理。位置：本机数据文件（左下角「本机存储」里可打开它所在的文件夹）的 backups 字段。
+                建议定期清理。位置：桌面/便携版位于本地数据目录（backups 索引与 blobs/ 外置载荷）；网页版位于浏览器本地存储或云端账号存储。
               </HelpPopover>
             </div>
             <div className="text-11 text-ink-400 leading-relaxed mb-2.5">
@@ -651,7 +651,7 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
               <Trash2 size={13} className="text-danger" />
               <span className="text-13 font-semibold text-ink-100">孤儿载荷清理</span>
               <HelpPopover title="什么是孤儿载荷？" width="21rem" size={12}>
-                {'每份备份由两部分组成：「备份记录」（下面列表里那一行）与「数据载荷」（本机数据文件里那一份具体内容）。\n\n若某次删除或恢复中途出错，可能留下「载荷还在、记录已经没了」的残留 —— 它不会出现在任何列表里，你既看不到、也无法恢复，只会持续占用存储空间。\n\n位置：本机数据文件（左下角「本机存储」里可打开它所在的文件夹）的 backupPayloads。'}
+                {'每份备份由两部分组成：「备份记录」（下面列表里那一行）与「数据载荷」（具体快照内容）。\n\n若某次删除或恢复中途出错，可能留下「载荷还在、记录已经没了」的残留 —— 它不会出现在任何列表里，你既看不到、也无法恢复，只会持续占用存储空间。\n\n位置：桌面/便携版位于数据文件或同级 blobs/ 外置载荷目录；网页版位于对应存储区的载荷对象中。'}
               </HelpPopover>
             </div>
             <div className="text-11 text-ink-400 leading-relaxed mb-2.5">

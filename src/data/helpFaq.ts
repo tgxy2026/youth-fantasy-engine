@@ -189,7 +189,7 @@ export const FAQ_ARTICLES: HelpArticle[] = [
   },
   {
     id: 'faq-version-check',
-    revision: 1,
+    revision: 2,
     title: '怎么看我这一版是不是最新',
     summary: '在关于页看版本与构建时间；三种形态的更新方式不一样。',
     aliases: ['版本', '是不是最新', '检查更新', '有新版本', '构建时间'],
@@ -203,7 +203,7 @@ export const FAQ_ARTICLES: HelpArticle[] = [
         id: 'where',
         heading: '先看自己的版本',
         body: [
-          '「关于打赏」页的「获取最新版本」一节会写：当前版本（例如 v3.6.2）、构建于哪天几点、以及你现在用的是桌面版 / 便携版 / 网页版。',
+          '「关于打赏」页的「获取最新版本」一节会写：当前版本（例如 v3.8.0）、构建于哪天几点、以及你现在用的是桌面版 / 便携版 / 网页版。',
           '反馈问题时把这几项一起说，比"我用的最新版"有用得多 —— 尤其"构建时间"，它能区分两个版本号相同但构建不同的包。',
         ],
       },
@@ -226,7 +226,7 @@ export const FAQ_ARTICLES: HelpArticle[] = [
       },
     ],
     related: ['start-import-project', 'faq-save-state'],
-    verifiedAgainst: '3.6.2',
-    reviewedAt: '2026-11-21',
+    verifiedAgainst: '3.8.0',
+    reviewedAt: '2026-11-28',
   },
 ]
