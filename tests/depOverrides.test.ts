@@ -54,11 +54,9 @@ function main() {
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'))
   const ov = pkg.overrides || {}
 
-  // ---- ① overrides 四条仍在 ----
+  // ---- ① overrides 保留了 http-cache-semantics ----
+  //   （3.8.0 升级 ESLint 10 后，eslint 系已改用 minimatch@11 + brace-expansion@5.x，不再需要旧 1.x override）
   ok('① overrides 保留了 http-cache-semantics: ^4.3.0', ov['http-cache-semantics'] === '^4.3.0', JSON.stringify(ov['http-cache-semantics']))
-  const parents = ['@eslint/config-array', '@eslint/eslintrc', 'eslint']
-  const missing = parents.filter(p => ov[p]?.['brace-expansion'] !== '^1.1.21')
-  ok('① overrides 对三个 eslint 系父包都钉了 brace-expansion: ^1.1.21', missing.length === 0, '缺: ' + missing.join(', '))
 
   // ---- ③ 反向守卫：禁止 brace-expansion 的全局裸名覆盖 ----
   //   （嵌套只穿透一层，所以必须逐父包写；一旦有人改成裸名就会压平 2.x/5.x）
