@@ -29,6 +29,8 @@ import { isAtlasTab } from '@/lib/atlas/schema'
 import { formatCustomValue } from '@/lib/atlas/values'
 import { loadFormAndCardCustomMeta } from '@/lib/ai/atlasContext'
 import { cellCap } from '@/lib/ai/fieldCap'
+import { getActiveProvider } from '@/lib/aiCore/session'
+import { effectiveWindowOf, lookupWindow, MIN_SANE_WINDOW } from '@/lib/ai/modelCapacity'
 import {
   renderTable, AUTHOR_SIDE_FIELDS, DEFAULT_ROW_CAP, DEFAULT_TABLE_MAX_CHARS,
   ROW_CAP, SYSTEM_META_FIELDS, type RenderOpts,
@@ -805,10 +807,6 @@ export function lastContextAssembly(): AiContextSnapshot | null {
  */
 async function resolveContextBudget(fallback: number): Promise<number> {
   try {
-    const [{ getActiveProvider }, { effectiveWindowOf }] = await Promise.all([
-      import('@/lib/aiCore/session'),
-      import('@/lib/ai/modelCapacity'),
-    ])
     const p = await getActiveProvider()
     if (!p) return fallback
     return budgetFromWindow(effectiveWindowOf(p))
@@ -823,10 +821,6 @@ async function resolveContextBudget(fallback: number): Promise<number> {
  */
 async function resolveActiveWindow(): Promise<{ window: number; source: 'user' | 'preset' | 'fallback' } | null> {
   try {
-    const [{ getActiveProvider }, { effectiveWindowOf, lookupWindow, MIN_SANE_WINDOW }] = await Promise.all([
-      import('@/lib/aiCore/session'),
-      import('@/lib/ai/modelCapacity'),
-    ])
     const p = await getActiveProvider()
     if (!p) return null
     const source: 'user' | 'preset' | 'fallback' = (typeof p.contextWindow === 'number' && p.contextWindow >= MIN_SANE_WINDOW)

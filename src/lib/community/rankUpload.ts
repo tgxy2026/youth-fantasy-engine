@@ -17,6 +17,7 @@ import { fetchProfile, reportRank, type RankReportEntry } from '@/lib/community/
 import { cnDateKey, flushPendingRankDeltas, ledgerSince, readLedger, type RankLedgerRow } from '@/lib/community/rankLedger'
 import { storageWriteContext } from '@/lib/storage/writeOwner'
 import { accountKeyOf } from '@/lib/community/draft'
+import { getSyncAccountId } from '@/lib/app/syncBoot'
 
 const DEVICE_KEY = 'yfe.community.deviceId'
 const SYNC_KEY = 'yfe.community.rankSync'
@@ -164,8 +165,7 @@ export function uploadRank(opts: { force?: boolean; accountKey?: string } = {}):
     const currentOwner = async () => {
       if (ownerContext !== storageWriteContext()) return false
       if (!opts.accountKey || ['local', 'guest', 'default'].includes(opts.accountKey)) return false
-      const m = await import('@/lib/app/syncBoot')
-      return ownerContext === storageWriteContext() && accountKeyOf(m.getSyncAccountId()) === opts.accountKey
+      return ownerContext === storageWriteContext() && accountKeyOf(getSyncAccountId()) === opts.accountKey
     }
     if (!await currentOwner()) return { ...empty, error: '账号已变化，请重新同步。' }
     // 账本写入失败留下的增量先补记；失败不影响后面（会再次留队）

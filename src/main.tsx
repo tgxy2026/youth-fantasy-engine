@@ -17,6 +17,19 @@ initializeAppearance()
 // 供「关于打赏 → 复制诊断信息」带上。不落盘、不外发、不弹窗（取舍见 lib/errorLog.ts 顶部）。
 installGlobalErrorHooks()
 
+// 3.8.0：网页版发布新版本后，老标签页拉取失效懒加载 chunk 时自动刷新自愈（30 秒防重入节流）
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault()
+  try {
+    const key = 'yfe.preloadReloadAt'
+    const now = Date.now()
+    const prev = Number(sessionStorage.getItem(key) || '0')
+    if (now - prev < 30_000) return
+    sessionStorage.setItem(key, String(now))
+  } catch { /* sessionStorage 不可用时仍尝试刷新 */ }
+  window.location.reload()
+})
+
 // 多窗口告知只做同身份活跃窗口探测；写锁与条件写仍由实际存储层决定。
 // 网页及便携生效，桌面单进程形态为空操作。
 installWebTabGuard()

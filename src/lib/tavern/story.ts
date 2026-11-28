@@ -32,6 +32,7 @@ import type { TavernStory, TavernStoryIndexItem, StorySettingSnapshot } from '@/
 import { sessionStoryId } from '@/lib/tavern/types'
 import { buildWorldBookText, normalizeEntry, type WorldEntry } from '@/lib/tavern/worldBook'
 import { withIndependentAttribution } from '@/lib/tavern/attribution'
+import { listScripts, deleteScript } from '@/lib/tavern/script'
 
 // 全局 meta 键（无项目前缀）
 const G = {
@@ -227,8 +228,6 @@ export async function createStory(init: Partial<TavernStory> = {}): Promise<Tave
  * @returns 被解绑的角色卡张数（给界面提示用：「已把 N 张卡移出故事」）
  */
 export async function deleteStory(id: string): Promise<{ reboundChars: number }> {
-  // 动态 import：script.ts 将来可能反向引用 story.ts（树状查询），先绕开循环依赖的可能
-  const { listScripts, deleteScript } = await import('@/lib/tavern/script')
   const scripts = await listScripts()
   for (const s of scripts) {
     if (s.storyId === id) await deleteScript(s.id)

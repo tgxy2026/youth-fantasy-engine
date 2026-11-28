@@ -22,6 +22,7 @@ import { communityEndpointReady, adminOverview, fetchProfile, fetchSquare, Commu
 import { DESKTOP_ACCOUNT_EVENT } from '@/lib/cloud/desktopLogin'
 import { navigateAuth } from '@/lib/app/authNavigation'
 import { accountKeyOf } from '@/lib/community/draft'
+import { getSyncAccountId } from '@/lib/app/syncBoot'
 import { uploadRank } from '@/lib/community/rankUpload'
 import type { CommunityProfile, CommunitySquareState, DisplayMode } from '@/lib/community/types'
 import FeedPanel from '@/components/community/FeedPanel'
@@ -100,15 +101,9 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   })
   useEffect(() => {
     if (WEB) return
-    let cancelled = false
-    void (async () => {
-      try {
-        const m = await import('@/lib/app/syncBoot')
-        const id = m.getSyncAccountId()
-        if (!cancelled) setCloudAccountId(id)
-      } catch { /* 未登录或模块不可用：保持 undefined */ }
-    })()
-    return () => { cancelled = true }
+    try {
+      setCloudAccountId(getSyncAccountId())
+    } catch { /* 未登录或模块不可用：保持 undefined */ }
   }, [])
   const accountKey = accountKeyOf(cloudAccountId)
 
@@ -147,7 +142,7 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   useEffect(() => {
     const retry = () => {
       if (!WEB) {
-        void import('@/lib/app/syncBoot').then((m) => setCloudAccountId(m.getSyncAccountId())).catch(() => setCloudAccountId(undefined))
+        try { setCloudAccountId(getSyncAccountId()) } catch { setCloudAccountId(undefined) }
       }
       void loadHeader()
       setFeedKey((key) => key + 1)

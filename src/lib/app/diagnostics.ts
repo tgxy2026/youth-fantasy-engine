@@ -24,6 +24,7 @@ import { countWords } from '@/lib/editor/textStats'
 import { recentErrors } from '@/lib/app/errorLog'
 import { getDesktopState } from '@/lib/app/desktop'
 import { getPortableState, PORTABLE } from '@/lib/storage/fileBackend'
+import { runDataHealthCheck } from '@/lib/storage/dataHealth'
 import { WEB, WEB_GUEST } from '@/lib/app/platform'
 import {
   buildDiagnosticsPack,
@@ -124,7 +125,6 @@ export async function collectDiagnosticsPack(opts?: { uiZoom?: number }): Promis
     }
   } else if (pid) {
     try {
-      const { runDataHealthCheck } = await import('@/lib/storage/dataHealth')
       const r = await runDataHealthCheck()
       const bySeverity = { error: 0, warn: 0, info: 0 }
       const byCategory: Record<string, number> = {}

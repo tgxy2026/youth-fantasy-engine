@@ -17,6 +17,7 @@
 
 import { TABS, getTab, GEO_MAPS_TAB } from '@/lib/schema'
 import { getTableRows } from '@/lib/db'
+import { getCurrentProjectId } from '@/lib/db/core'
 import { duplicateNamePlan, isNameLikeCustomFieldLabel } from '@/lib/atlas/duplicateNameRules'
 import type { AuditIssue, AuditLocation } from '@/lib/audit/audit'
 // ⚠️ `import type` 编译后被完全擦除，**不会**把酒馆存储层拽成静态依赖（真正的取用在下面动态 import）
@@ -359,8 +360,7 @@ export async function runDataHealthCheck(): Promise<HealthResult> {
   // 放弃自定义模板或导入旧包后，row.data 中可能残留当前定义里已不存在的 cf_* 有值字段。
   // 仅作 info 级只读提示，不删数据，排在既有检查之后以保住既有忽略 id。
   try {
-    const [{ getCurrentProjectId }, { isAtlasTab }, { loadAtlasSchema }, { loadTemplateDef }] = await Promise.all([
-      import('@/lib/db/core'),
+    const [{ isAtlasTab }, { loadAtlasSchema }, { loadTemplateDef }] = await Promise.all([
       import('@/lib/atlas/schema'),
       import('@/lib/atlas/persistence'),
       import('@/lib/templates/store'),

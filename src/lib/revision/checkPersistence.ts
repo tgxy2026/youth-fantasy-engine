@@ -11,6 +11,7 @@ import type { RevisionJob, RevisionPayload } from './jobTypes'
 import type { TicketEvidence } from './findingAdapters'
 import { getRevisionJob, getRevisionPayload, saveRevisionPayload } from '@/lib/db/revisionJobs'
 import { uid } from '@/lib/app/id'
+import { ops } from '@/lib/db/core'
 
 // ============ 检查载荷类型 ============
 export type CheckPayloadKind = 'check-report' | 'check-draft' | 'check-snapshot'
@@ -149,7 +150,6 @@ export async function restoreCheckState(jobId: string): Promise<{
   }
 
   // 按 jobId 查询相关载荷（通过 getAll 后过滤）
-  const { ops } = await import('@/lib/db/core')
   const all = await ops.getAll<RevisionPayload>('revisionPayloads')
   const checks: CheckPayload[] = all
     .filter(p => p.jobId === jobId)

@@ -158,19 +158,19 @@ export default defineConfig(() => ({
     // 把 react / react-dom 拆成独立厂商包，避免全部压进首屏主包触发 >500KB 警告；
     // 同时给一个略宽松的告警阈值作为兜底（告警本身不影响产物可用性）
     chunkSizeWarningLimit: 700,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        // ⚠️ vite 8 内核已换成 rolldown，它**只接受函数形式**的 manualChunks。
-        //    旧的对象写法（`{ 'react-vendor': ['react','react-dom'] }`）会直接构建失败：
-        //    `TypeError: manualChunks is not a function`（2026-10-07 实测）。
-        manualChunks(id: string) {
-          if (/[\\/]node_modules[\\/](?:react|react-dom)[\\/]/.test(id)) return 'react-vendor'
-          if (/[\\/]node_modules[\\/](?:lucide-react|idb)[\\/]/.test(id)) return 'vendor-libs'
-          if (/[\\/]src[\\/]lib[\\/]schemaTabs[\\/]/.test(id)) return 'schema-tabs'
-          if (/[\\/]src[\\/]lib[\\/]sync[\\/]/.test(id)) return 'sync-core'
-          if (/[\\/]src[\\/]lib[\\/]aiTasks[\\/]/.test(id)) return 'ai-tasks'
-          if (/[\\/]src[\\/]lib[\\/]ai[\\/](?:aiContext|atlasContext|tableRender|aiDataSources)/.test(id)) return 'ai-context'
-          if (/[\\/]src[\\/]lib[\\/]ai[\\/]/.test(id)) return 'ai-core'
+        // Vite 8 / Rolldown 原生 codeSplitting.groups：按优先级与正则匹配拆包
+        codeSplitting: {
+          groups: [
+            { name: 'react-vendor', test: /[\\/]node_modules[\\/](?:react|react-dom)[\\/]/, priority: 100 },
+            { name: 'vendor-libs', test: /[\\/]node_modules[\\/](?:lucide-react|idb)[\\/]/, priority: 90 },
+            { name: 'schema-tabs', test: /[\\/]src[\\/]lib[\\/]schemaTabs[\\/]/, priority: 80 },
+            { name: 'sync-core', test: /[\\/]src[\\/]lib[\\/]sync[\\/]/, priority: 70 },
+            { name: 'ai-tasks', test: /[\\/]src[\\/]lib[\\/]aiTasks[\\/]/, priority: 60 },
+            { name: 'ai-context', test: /[\\/]src[\\/]lib[\\/]ai[\\/](?:aiContext|atlasContext|tableRender|aiDataSources)/, priority: 50 },
+            { name: 'ai-core', test: /[\\/]src[\\/]lib[\\/]ai[\\/]/, priority: 40 },
+          ],
         },
       },
     },
