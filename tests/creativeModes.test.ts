@@ -162,7 +162,8 @@ console.log('\n—— creativeModes 用例开始 ——')
     /时光机/.test(sess))
   ok('🔴 上一章衔接样本取尾部（不是开头）', /slice\(-1200\)/.test(rw))
   // ---------- 续排细纲（方案 B）+ 历史章/最新章分治（2026-09-19 老大要求）----------
-  const wf = read('src/lib/ai/aiWorkflow.ts')
+  // 3.8.0 拆分收尾：规划侧（细纲落库）已下沉到 creativePlanning.ts
+  const wf = read('src/lib/ai/aiWorkflow.ts') + read('src/lib/ai/creativePlanning.ts')
   // 2026-09-20 长篇分批改造：以下五条钉住新的口径，防的是"某天被改回旧实现"
   // ⚠️ 2026-09-20 二次改造：起点多了一支「缺口优先」（先把没排满的卷补完，再谈新卷）。
   //    断言从"恒等于 maxOutlineNo + 1"改成"两支都对"—— 这是**口径变更**，不是放宽判据。
