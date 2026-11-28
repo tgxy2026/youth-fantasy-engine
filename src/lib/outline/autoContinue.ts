@@ -35,54 +35,37 @@ import {
   type ChapterWriteReceipt,
 } from '@/lib/outline/chapterWriteLog'
 import { hashOf } from '@/lib/semantic/chunk'
-// 3.2.0 · WQ8：抽取证据的原文核验（编造的证据比没有证据更糟）
-import { checkEntityEvidence, describeEvidence } from '@/lib/ai/evidenceCheck'
 import { withAiAssist } from '@/lib/ai/aiAssist'
 // 🔴 「补写 / 压缩到目标字数」的校准逻辑已抽到 `lib/wordRange.ts`（整章改写侧也要用它，
 //    而那边不能 import 本文件 —— 会与 aiTasks 门面形成循环）。这里再导出一次常量，
 //    只为**保持既有 import 路径可用**（面板仍从本文件取 `WORD_TOLERANCE`）。
 import { ask, askSoft, enforceWordRange, WORD_TOLERANCE, type Cfg } from '@/lib/editor/wordRange'
 export { WORD_TOLERANCE }
-import { parseObjectArrayDetailed, asText } from '@/lib/ai/aiParse'
 import { authorBlock, newAuthorFence } from '@/lib/ai/promptGuard'
 import { buildProjectContext, type ProjectContextResult } from '@/lib/ai/aiContext'
-import {
-  aiExtractSettingEntitiesWithStatus, aiChapterSummary, cleanChapterOutput,
-} from '@/lib/ai/aiTasks'
-import type { StepResultState } from '@/lib/revision/revisionTypes'
-import {
-  classify, commitEntities, loadRegistry, normName,
-  type CommitWrittenItem, type LedgerItem,
-} from '@/lib/settings/settingLedger'
+import { aiChapterSummary, cleanChapterOutput } from '@/lib/ai/aiTasks'
+import type { LedgerItem } from '@/lib/settings/settingLedger'
 import { sortChapters, chapterSeqOf } from '@/lib/outline/chapterSeq'
-import { loadDraftMappingContexts, type DraftMappingContext } from '@/lib/flow/draftMapping'
-import { resolveSemanticWrite } from '@/lib/templates/semanticWrite'
 import { deAiGenerateRule, deAiPolishClause } from '@/lib/ai/deAiStyle'
 import { activeFingerprintNote } from '@/lib/ai/styleFingerprint'
 import { syncChapterMaster } from '@/lib/outline/chapterMaster'
 import type { Chapter } from '@/lib/types'
 import { CreativeCheckpointError } from '@/lib/creative/checkpointError'
-import { registerPrompt } from '@/lib/ai/promptSettings'
+import {
+  extractAndCommitSettings, settingsCommitState,
+  type ContinueStrategy, type SettingsCommitReason, type SettingsCommitResult, type SettingsCommitState,
+} from '@/lib/outline/autoContinueSettings'
+import {
+  buildChapterWriteReceipt, buildRecentSummaries, inspirationBlock, minValidWords, suggestTitle,
+} from '@/lib/outline/autoContinueHelpers'
 
-/** 「设定更新侦测」的可编辑正文（出厂默认；作者可在「模型设置 → AI 提示词」里改） */
-let P_setting_update_detect = `你是小说设定状态追踪与更新侦探。对比本章正文与已有设定资料，精准找出本章中发生的「实质性新信息与状态变化」（如：境界修为突破或跌落、人际/阵营关系确立或破裂、关键法宝道具获得/消耗/损毁、地点遭遇摧毁或易主、角色负伤/中毒/生死状态改变等）。
-
-规则：
-1. 聚焦实质状态变化：只报对后文有持续影响的长期状态演变，日常临时琐事（如「喝了一杯茶」「看了对方一眼」）绝不当作设定变化上报。
-2. 实体名严格对齐：name 必须严格使用已有设定中的登记原名，不得擅自加前缀、称号或别名（如已有「萧凡」，不得写成「萧凡师兄」或「少年萧凡」）。
-3. 事实求是：只报在本章正文中确有白纸黑字依据的变化，严禁脑补推测；没有实质变化时返回空数组 []。
-4. 返回 JSON 数组，元素形如 {"name":"实体登记名","note":"一句话客观描述变化，如 突破至凝气四层"}，最多 10 条。
-5. 只输出一个 JSON 数组，不要任何解释说明、不要 markdown 代码块标记。`
-
-/** 已有设定更新策略（创建任务时由用户选择） */
-export type ContinueStrategy = 'add-only' | 'confirm' | 'auto-update'
+export {
+  extractAndCommitSettings, inspirationBlock, settingsCommitState,
+  type ContinueStrategy, type SettingsCommitReason, type SettingsCommitResult, type SettingsCommitState,
+}
 
 /** 同一章初稿最多尝试次数（作者重写 + 异常重生成共用此上限） */
 const MAX_DRAFT_ATTEMPTS = 8
-/** 落库硬闸门：低于此字数视为模型异常返回，丢弃重生成 */
-function minValidWords(target: number): number {
-  return Math.min(600, Math.max(200, Math.round(target * 0.2)))
-}
 
 /**
  * 去 AI 味儿：内置的润色提示词库（即"网络上常见的去味儿 skill"的内置化版本）。
@@ -156,7 +139,6 @@ export interface ContinueCallbacks {
   request?: CallRequestContext
 }
 
-interface SettingUpdate { name: string; note: string }
 // 「单次问答 ask / 软失败 askSoft」与 `Cfg` 类型已迁到 `lib/wordRange.ts`
 // （它们服务于字数校准，而校准是两个模块共用的，见那边的模块说明）。
 
@@ -313,19 +295,6 @@ async function generateOneChapter(opts: {
 import { selfRefine } from './selfRefine'
 export { summarizeSelfCheck, type SelfRefineResult } from './selfRefine'
 
-async function suggestTitle(body: string, signal?: AbortSignal, request?: CallRequestContext, acpText?: (prompt: string) => Promise<string>): Promise<string> {
-  const cfg = acpText ? null : await requireProviderFor('create').catch(() => null)
-  if (!cfg && !acpText) return '未命名章节'
-  const snippet = body.slice(0, 1500)
-  const sys = '你是网文编辑。请给这一章起一个简洁、有吸引力、不剧透的章节标题。要求：不含"第N章"前缀，不超过 15 个字，只输出标题本身，不要标点、不要引号、不要解释。'
-  const t = await askSoft(cfg, sys, `【本章正文（节选）】\n${snippet}`, {
-    signal, ...(request ? { request } : {}),
-    ...(acpText ? { acpText } : {}),
-  })
-  const clean = t.replace(/[「」"'》>、。！？\s]/g, '').slice(0, 15)
-  return clean || '未命名章节'
-}
-
 // ============ 建章（顺序/台账同步，绝不手填卷章号） ============
 
 async function createChapterAfter(
@@ -390,367 +359,7 @@ async function createChapterAfter(
 
 
 
-// ============ 设定抽取与补登（按策略） ============
-
-/**
- * 抽取本章新设定并按策略补登 / 更新。
- *
- * 对外导出（2026-09-19）：整章改写改「最新章」后也要跑这套 —— 最新章后面还没正文，
- * 它的改动必须同步进设定表，否则下一次「接着写」会读到旧设定。
- */
-/**
- * 3.6.0 · E1：章后设定补登的**有状态**结果。
- *
- * 🔴 为什么必须有 state：`{created, failed}` 里「新增 0 条」同时代表三种完全不同的情况 ——
- *    真的没有新实体 / 登记表没读出来 / 写入异常被吞。旧实现把后两种都返回空结果，
- *    作者看到「设定新增 0 条」会认为设定齐了（规划 §14 E 包、§5 状态表）。
- *
- * 旧调用方只看 `created` / `failed` 仍然成立（字段未删），新增字段向后兼容。
- */
-export type SettingsCommitState = 'done' | 'partial' | 'failed' | 'skipped' | 'cancelled'
-export type SettingsCommitReason =
-  | 'budget-exhausted'
-  | 'extract-failed'
-  | 'registry-unavailable'
-  | 'commit-failed'
-  | 'update-failed'
-  | 'confirm-unavailable'
-  | 'confirm-cancelled'
-  | 'evidence-invalid'
-export interface SettingsCommitResult {
-  created: number
-  failed: string[]
-  /**
-   * 3.6.0 · E：**逐项**已写入回执（名字 / 页签 / 记录 id / 是否合并进已有行）。
-   * 写入成功时一定存在（可能为空数组）；作者据此能定位到具体那一条，而不是只有「新增 N 条」。
-   */
-  written: CommitWrittenItem[]
-  /**
-   * 3.6.0 · E：`confirm` 策略下**作者实际看到了几条、勾了几条**。
-   * 🔴 只在走了 confirm 时有值：缺失 ⇒ 这一轮没经过勾选（不是「勾了 0 条」）。
-   *    它让「提请 5 条 / 你选 3 条 / 写入 3 条」在回执里说得清，重启后也能回看。
-   */
-  confirm?: { candidates: number; chosen: number }
-  errors?: string[]
-  /** 有状态结果：只有 `done` 可以说「已完成」，`skipped`/`cancelled`/`failed` 都不算通过 */
-  state: SettingsCommitState
-  /** 有限原因码（不存原文、不存请求内容） */
-  reasons: SettingsCommitReason[]
-}
-
-/**
- * 由原因码与写入结果推出状态（唯一判据，避免各分支各写一套）。
- * 导出为纯函数：状态推导是 E 包契约的核心，必须能脱离模型与存储穷举单测。
- */
-export function settingsCommitState(
-  created: number, failed: readonly string[], reasons: readonly SettingsCommitReason[],
-): SettingsCommitState {
-  if (reasons.includes('budget-exhausted')) return 'skipped'
-  if (reasons.includes('confirm-cancelled')) return 'cancelled'
-  if (reasons.includes('confirm-unavailable')) return 'skipped'
-  if (reasons.includes('registry-unavailable') || reasons.includes('extract-failed')) return 'failed'
-  if (failed.length > 0) return created > 0 ? 'partial' : 'failed'
-  if (reasons.includes('commit-failed') || reasons.includes('update-failed')) return 'failed'
-  return 'done'
-}
-
-export async function extractAndCommitSettings(
-  body: string, title: string, strategy: ContinueStrategy,
-  onConfirm?: (cands: LedgerItem[]) => Promise<LedgerItem[] | null>,
-  signal?: AbortSignal,
-  /**
-   * 请求归属（3.2.0 · WQ7）。放在**末尾可选位**：改写侧（`chapterPostProcess` /
-   * `optimizeTicket`）还是老调用，不传就是兼容归属，行为零变化。
-   */
-  request?: CallRequestContext,
-  /**
-   * 本步骤的请求预算（3.2.0 · WQ6）。
-   * 🔴 设定整理也是逻辑调用：抽取 1 次、变化检测再 1 次。到上限就**跳过并如实说明**，
-   *    不嵌套追加；不传 ⇒ 与改造前逐字一致。
-   */
-  budget?: AttemptBudget,
-  /** 3.5.5 · ACP 通道：实体抽取与变化检测走 Agent（老调用不传，行为零变化） */
-  acpText?: (prompt: string) => Promise<string>,
-): Promise<SettingsCommitResult> {
-  if (budget?.exhausted) {
-    return {
-      created: 0, failed: [], written: [], state: 'skipped', reasons: ['budget-exhausted'],
-      errors: [`${budget.label}的模型请求已达上限（${budget.used}/${budget.max}），设定整理已跳过`],
-    }
-  }
-  // WQ1-4：解析失败/请求失败与"本章无新实体"分开 —— 失败要经 errors 上报，
-  // 不再静默 return { created: 0 } 让 UI 显示"新增 0 条"像正常一样
-  budget?.consume(1)
-  const entRun = await aiExtractSettingEntitiesWithStatus(body, title, {
-    signal, ...(request ? { request } : {}), ...(acpText ? { acpText } : {}),
-  })
-  if (entRun.state !== 'completed') {
-    return {
-      created: 0, failed: [], written: [], state: 'failed', reasons: ['extract-failed'],
-      errors: ['设定实体抽取未完整完成（' + (entRun.errorCode ?? entRun.state) + '）'],
-    }
-  }
-  const entities = entRun.result?.data ?? []
-  // 真的没有新实体：这是**完成**（不是失败），但也不能说成"审读通过"以外的话
-  if (!entities.length) return { created: 0, failed: [], written: [], state: 'done', reasons: [] }
-  // 3.2.0 · WQ8：核验「原文原句证据」是否真在正文里。
-  // 🔴 只报告不丢弃：模型可能把两句合并转述，丢掉会丢真信息；但**编造的证据**必须让作者看见。
-  const evidenceNote = describeEvidence(checkEntityEvidence(entities, body))
-  /**
-   * 3.6.0 · E1：登记表**读不出来**必须与「没有登记表内容」分开。
-   * 旧实现 `catch(() => null)` 后返回 `{created:0, failed:[]}` —— 作者看到「新增 0 条」，
-   * 实际是这一章的实体根本没做判重。现在如实上报为失败，并把原因码带上。
-   */
-  let reg: Awaited<ReturnType<typeof loadRegistry>>
-  try {
-    reg = await loadRegistry()
-  } catch (e) {
-    return {
-      created: 0, failed: [], written: [], state: 'failed', reasons: ['registry-unavailable'],
-      errors: [`设定登记表读取失败，本章未做判重与补登：${e instanceof Error ? e.message : String(e)}`],
-    }
-  }
-  const items = classify(entities, reg)
-  // 3.2.0 · WT2：补登落点按**有效模板**解析（作者改名/同义自建字段后仍写对字段）。
-  // 不传 pid 则沿用旧中文列名口径，所以这里必须把当前项目带上。
-  const pid = db.getCurrentProjectId()
-
-  /**
-   * 3.6.0 · E1：写入异常不再被 `.catch(() => empty)` 吞成「新增 0 条」。
-   * `commitEntities` 内部已逐条 catch（失败的进 `failed`），这里兜的是更外层的读取/预映射异常。
-   */
-  const commitSafe = async (targets: LedgerItem[], label: string) => {
-    try {
-      return { ...(await commitEntities(targets, title, { pid })), error: '' }
-    } catch (e) {
-      return {
-        created: 0,
-        failed: targets.map(i => i.name).filter(Boolean),
-        written: [] as CommitWrittenItem[],
-        error: `${label}写入失败：${e instanceof Error ? e.message : String(e)}`,
-      }
-    }
-  }
-  /** 把失败清单与证据提示折成 errors/reasons（唯一出口，避免各分支各写一套） */
-  const reportOf = (
-    r: { created: number; failed: string[]; written?: CommitWrittenItem[]; error: string },
-    extraReasons: SettingsCommitReason[] = [],
-  ) => {
-    const reasons: SettingsCommitReason[] = [...extraReasons]
-    const errors: string[] = []
-    if (r.error) { errors.push(r.error); reasons.push('commit-failed') }
-    if (r.failed.length) {
-      errors.push(`有 ${r.failed.length} 条设定没能登记：${r.failed.slice(0, 5).join('、')}${r.failed.length > 5 ? ' 等' : ''}`)
-    }
-    if (evidenceNote) { errors.push(evidenceNote); reasons.push('evidence-invalid') }
-    return {
-      created: r.created,
-      failed: r.failed,
-      written: r.written ?? [],
-      ...(errors.length ? { errors } : {}),
-      state: settingsCommitState(r.created, r.failed, reasons),
-      reasons,
-    } satisfies SettingsCommitResult
-  }
-
-  if (strategy === 'add-only') {
-    // 仅限新增：只补登新实体，绝不碰已登记设定
-    const news = items.filter(i => i.status === 'new')
-    return reportOf(await commitSafe(news, '新增设定'))
-  }
-  if (strategy === 'auto-update') {
-    // 自动更新：新实体自动补登 + 对已登记实体的变化做安全写回（追加到备注类字段，绝不覆盖属性列）
-    const news = items.filter(i => i.status === 'new')
-    const r = await commitSafe(news, '新增设定')
-    // 变化检测是第二次逻辑调用：预算到顶就跳过，不硬打
-    let w: { applied: number; state: StepResultState } = { applied: 0, state: 'failed' }
-    let skippedByBudget = false
-    if (budget?.exhausted) {
-      skippedByBudget = true
-    } else {
-      budget?.consume(1)
-      w = await applySettingUpdates(body, title, signal, request, acpText)
-    }
-    const out = reportOf(r, skippedByBudget ? [] : (w.state === 'failed' ? ['update-failed'] : []))
-    const extra = skippedByBudget
-      ? ['设定变化检测因请求预算到上限已跳过']
-      : w.state === 'failed' ? ['设定变化检测失败（解析或请求异常）'] : []
-    if (!extra.length) return out
-    const errors = [...(out.errors ?? []), ...extra]
-    const reasons: SettingsCommitReason[] = skippedByBudget
-      ? [...out.reasons, 'budget-exhausted']
-      : out.reasons
-    return {
-      ...out,
-      errors,
-      reasons,
-      // 变化检测被预算跳过 ⇒ 整体只能算 skipped（正文已存，整理没做完）
-      state: settingsCommitState(out.created, out.failed, reasons),
-    }
-  }
-  // confirm：把新实体与疑似重复项交给用户勾选
-  const cands = items.filter(i => i.status === 'new' || i.status === 'duplicate')
-  if (!cands.length) {
-    return {
-      created: 0, failed: [], written: [], state: 'done', reasons: [],
-      ...(evidenceNote ? { errors: [evidenceNote] } : {}),
-    }
-  }
-  if (!onConfirm) {
-    // 没有交互入口 ⇒ 未执行（不是"取消"、也不是"没有新设定"）
-    return {
-      created: 0, failed: [], written: [], state: 'skipped', reasons: ['confirm-unavailable'],
-      ...(evidenceNote ? { errors: [evidenceNote] } : {}),
-    }
-  }
-  const chosen = await onConfirm(cands)
-  if (!chosen || !chosen.length) {
-    return {
-      created: 0, failed: [], written: [], state: 'cancelled', reasons: ['confirm-cancelled'],
-      confirm: { candidates: cands.length, chosen: 0 },
-      ...(evidenceNote ? { errors: [evidenceNote] } : {}),
-    }
-  }
-  // 🔴 作者的实际选择随结果一起回去（提请几条 / 勾了几条 / 实际写入几条），重启后仍可回看
-  return {
-    ...reportOf(await commitSafe(chosen, '新增设定')),
-    confirm: { candidates: cands.length, chosen: chosen.length },
-  }
-}
-
-// ============ C 策略：对已登记实体的变化做安全写回 ============
-
-async function extractSettingUpdates(body: string, title: string, signal?: AbortSignal, request?: CallRequestContext, acpText?: (prompt: string) => Promise<string>): Promise<{ updates: SettingUpdate[]; state: StepResultState }> {
-  const cfg = acpText ? null : await requireProviderFor('create')
-  const sys = P_setting_update_detect
-  const text = await askSoft(cfg, sys, `【章节】${title || '（未命名章节）'}\n【本章正文】\n${body.trim() || '（空白）'}`, {
-    signal, output: 'json-object', reasoning: 'off', ...(request ? { request } : {}),
-    ...(acpText ? { acpText } : {}),
-  })
-  // 统一走 aiParse：旧实现是裸 JSON.parse——不剥代码块、不切最外层，
-  // 模型只要在 JSON 外套一句解释或 ```json 围栏，整条更新就被静默丢弃。
-  // WQ1-4：三态 —— invalid（JSON 坏了）与合法空（无变化）分开上报。
-  const parsed = parseObjectArrayDetailed(text)
-  if (parsed.outcome === 'invalid') return { updates: [], state: 'failed' }
-  const updates = parsed.data
-    .filter(x => asText(x.name))
-    .map(x => ({ name: asText(x.name), note: asText(x.note) }))
-  return { updates, state: parsed.outcome === 'valid' ? 'completed' : 'partial' }
-}
-
-function pickNoteCol(data: Record<string, string>): string | null {
-  for (const k of ['备注', '描述', '小传', '近况', '简介']) if (k in data) return k
-  return null
-}
-function appendNote(existing: string | undefined, note: string): string {
-  return (existing ? existing + '\n' : '') + note
-}
-
-/**
- * 备注落点（3.2.0 · WT2 §3.11「章后整理」）—— 把「续写备注」写到**真实字段**。
- *
- * 优先按**有效模板**的语义槽位解析（`note`＝命名备注，退而取 `desc`＝一句话描述），
- * 拿到的是模板给出的存储键；解析不到 / 没采用模板 ⇒ 沿用旧的「备注类列名」口径，
- * 老项目与老测试行为一个字节不变。
- *
- * 🔴 卡片（`char-*`）不套用 `desc` 槽位：那会把「续写备注」塞进「身份定位」这类语义栏，
- *    旧行为也从不写卡片备注列 —— 故只在模板显式绑定 `note` 槽位时才写卡片。
- */
-function resolveNoteKey(
-  ctx: DraftMappingContext | undefined, tabId: string, data: Record<string, string>, noteText: string,
-): string | null {
-  if (ctx) {
-    const order = tabId.startsWith('char-') ? ['note'] : ['note', 'desc']
-    for (const slot of order) {
-      const wr = resolveSemanticWrite(ctx.template, ctx.plan, ctx.slots, { [slot]: noteText })
-      const hit = wr.accepted.find(a => a.slot === slot)
-      if (hit) return hit.fieldKey
-    }
-  }
-  return pickNoteCol(data)
-}
-function findRegistered(reg: Awaited<ReturnType<typeof loadRegistry>>, name: string): { tabId: string; id: string } | null {
-  const target = normName(name)
-  if (!target) return null
-  for (const list of Object.values(reg)) {
-    for (const e of list) {
-      if (normName(e.name) === target) return { tabId: e.tabId, id: e.id }
-      if (e.aliases?.some(a => normName(a) === target)) return { tabId: e.tabId, id: e.id }
-    }
-  }
-  return null
-}
-
-async function applySettingUpdates(
-  body: string, title: string, signal?: AbortSignal, request?: CallRequestContext,
-  acpText?: (prompt: string) => Promise<string>,
-): Promise<{ applied: number; state: StepResultState }> {
-  // WQ1-4：解析失败（JSON 坏）不再静默 return —— 调用方（auto-update 分支）记录到日志
-  let run: { updates: SettingUpdate[]; state: StepResultState }
-  try {
-    run = await extractSettingUpdates(body, title, signal, request, acpText)
-  } catch {
-    return { applied: 0, state: 'failed' }
-  }
-  const updates = run.updates
-  if (!updates.length) return { applied: 0, state: run.state }
-  // 3.6.0 · E1：登记表读不出来 ⇒ 变化检测**未能执行**（state=failed），
-  // 不能沿用 run.state（那会把「读不到登记表」说成「没有变化」）。
-  let reg: Awaited<ReturnType<typeof loadRegistry>>
-  try {
-    reg = await loadRegistry()
-  } catch {
-    return { applied: 0, state: 'failed' }
-  }
-  // 有效模板映射上下文：按「本条实际写到的页签」惰性读一次并缓存（读失败 ⇒ 该页签沿用旧口径）
-  const ctxCache = new Map<string, DraftMappingContext | null>()
-  const ctxOf = async (tabId: string): Promise<DraftMappingContext | undefined> => {
-    if (ctxCache.has(tabId)) return ctxCache.get(tabId) ?? undefined
-    const map = await loadDraftMappingContexts(db.getCurrentProjectId(), [tabId]).catch(() => new Map<string, DraftMappingContext>())
-    const ctx = map.get(tabId) ?? null
-    ctxCache.set(tabId, ctx)
-    return ctx ?? undefined
-  }
-  for (const u of updates) {
-    const hit = findRegistered(reg, u.name)
-    if (!hit) continue
-    try {
-      if (hit.tabId.startsWith('char-')) {
-        const recs = await db.getCardRecords(hit.tabId)
-        const rec = recs.find(r => r.id === hit.id)
-        if (rec) {
-          const line = `[续写·${title}] ${u.note}`
-          const col = resolveNoteKey(await ctxOf(hit.tabId), hit.tabId, rec.data, line)
-          if (col) { rec.data[col] = appendNote(rec.data[col], line); await db.saveCardRecord(rec) }
-        }
-      } else {
-        const rows = await db.getTableRows(hit.tabId)
-        const row = rows.find(r => r.id === hit.id)
-        if (row) {
-          const line = `[续写·${title}] ${u.note}`
-          const col = resolveNoteKey(await ctxOf(hit.tabId), hit.tabId, row.data, line)
-          if (col) { row.data[col] = appendNote(row.data[col], line); await db.saveTableRow(row) }
-        }
-      }
-    } catch { /* 单条失败不影响整体 */ }
-  }
-  return { applied: updates.length, state: run.state }
-}
-
 // ============ 顶层编排（L2 多章循环） ============
-
-/**
- * 「作者灵感」注入段（2.5.2 · A2）——**纯函数**，单测直接喂字符串。
- *
- * 段头口径是产品决定：灵感是作者手记，注入时明确「供参考、不要求全部体现、
- * 与细纲冲突以细纲为准」——防模型机械硬凑（与 2.5.1 A3「融合≠拼接」同源风险）。
- * 空数组 / 全空串 → 返回空串（整段不出现，不产生空标题）。
- */
-export function inspirationBlock(inspirations: string[]): string {
-  const items = inspirations.map(s => (s ?? '').trim()).filter(Boolean)
-  if (items.length === 0) return ''
-  return `\n【作者灵感（供参考，不要求全部体现；与本章细纲冲突时以细纲为准）】\n${items.map((t, i) => `${i + 1}. ${t}`).join('\n')}`
-}
 
 export async function runAutoContinue(
   opts: {
@@ -807,13 +416,7 @@ export async function runAutoContinue(
   let paused = false
 
   // 最近 3 章的章节摘要（title+字数+summary 裁剪），作为续写时的整体剧情走向参考
-  const recentSummaries = ordered.length
-    ? ordered.slice(-3).map(c => {
-        const w = c.wordCount || countWords(c.content || '')
-        const s = (c.summary || '').trim().slice(0, 400)
-        return `· 《${c.title || '未命名章节'}》(${w}字)${s ? '：' + s : ''}`
-      }).join('\n')
-    : ''
+  const recentSummaries = buildRecentSummaries(ordered)
 
   // ---- 🔴 正文缺口优先：先把**最后一章**补到目标字数，再往下写新章（2026-09-20）----
   //   🔴 只补最后一章（＝最新章）：项目纪律「最新章可放开、历史章冻结」——
@@ -1105,22 +708,7 @@ export async function runAutoContinue(
        * 3.6.0 · E：四步结果写成回执（正文 / 摘要 / 设定 / 总表）。
        * 🔴 不宣传"整章事务"：哪一步没成就单独说，正文已保存这件事也要说清。
        */
-      const settingsState: ChapterWriteReceipt['settings'] =
-        r.state === 'done' ? 'done'
-          : r.state === 'partial' ? 'partial'
-            : r.state === 'skipped' || r.state === 'cancelled' ? 'skipped' : 'failed'
-      const receipt: ChapterWriteReceipt = {
-        chapter: 'committed',
-        summary: summaryState,
-        settings: settingsState,
-        master: saved.masterState,
-        // 逐项落点（只存定位，不存设定内容）；上限 20 条，避免回执记录无限膨胀
-        ...(r.written.length
-          ? { settingsWritten: r.written.slice(0, 20).map(w => ({ ...w })) }
-          : {}),
-        ...(r.confirm ? { confirm: r.confirm } : {}),
-        at: Date.now(),
-      }
+      const receipt = buildChapterWriteReceipt(r, summaryState, saved.masterState)
       const receiptPid = String(cb.request?.projectId ?? db.getCurrentProjectId())
       const receiptSaved = await commitChapterWrite(receiptPid, saved.opId, receipt).catch(() => false)
       lastReceiptIssues = receiptIssues(receipt)
@@ -1157,6 +745,3 @@ export async function runAutoContinue(
   )
   return { created }
 }
-
-// —— AI 提示词登记（必须放在文件末尾：上面这些 let 已全部初始化，避免 TDZ）——
-registerPrompt({ id: 'setting-update-detect', group: '设定与资料', name: '设定更新侦测', note: '对比本章正文与已有设定，找出状态变化。' }, () => P_setting_update_detect, t => { P_setting_update_detect = t })

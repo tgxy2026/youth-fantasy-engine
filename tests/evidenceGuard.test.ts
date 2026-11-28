@@ -86,7 +86,7 @@ async function main() {
 
   // ---------- ⑦ 接线闸 ----------
   {
-    const src = readFileSync('src/lib/outline/autoContinue.ts', 'utf8')
+    const src = readFileSync('src/lib/outline/autoContinueSettings.ts', 'utf8')
     ok('⑦ 抽取完成后核验证据', /checkEntityEvidence\(entities, body\)/.test(src))
     ok('🔴 ⑦ 核验结果进了返回值的 errors（作者在运行日志里看得到）',
       /evidenceNote \? \{ errors: \[evidenceNote\] \}/.test(src))

@@ -1,0 +1,66 @@
+import { useEffect, useState } from 'react'
+import { OPEN_COMMUNITY_EVENT } from '@/lib/community/entry'
+import { LS_SPRITE_ENABLED } from '@/lib/constants'
+import { pageNavigationIntent, type NavigationIntent } from '@/lib/app/referenceIntent'
+import type { VisCtx } from '@/lib/schema'
+import { peekHelpRequest, subscribeHelpRequests } from '@/lib/help/helpNav'
+import { hasSelfGuide, subscribeSelfGuides } from '@/lib/help/selfGuideRegistry'
+
+/**
+ * 全局窗口事件与浮层状态（投稿广场事件、看板娘开关、Ctrl/Cmd+K 搜索、yfe:navigate、跨页帮助投递）。
+ */
+export function useAppWindowEvents(opts: {
+  visCtx: VisCtx
+  activeTab: string
+  navRequest: (intent: NavigationIntent) => void
+  navigate: (id: string) => void
+  setSearchOpen: React.Dispatch<React.SetStateAction<boolean>>
+}) {
+  const { visCtx, activeTab, navRequest, navigate, setSearchOpen } = opts
+  const [communityOpen, setCommunityOpen] = useState(false)
+  const [spriteEnabled, setSpriteEnabled] = useState(() => localStorage.getItem(LS_SPRITE_ENABLED) !== '0')
+  const [, bumpSelfGuide] = useState(0)
+
+  useEffect(() => {
+    const onSetting = (e: Event) => { setSpriteEnabled((e as CustomEvent<boolean>).detail) }
+    window.addEventListener('jiewenji:sprite-setting', onSetting)
+    return () => window.removeEventListener('jiewenji:sprite-setting', onSetting)
+  }, [])
+
+  useEffect(() => {
+    const onOpen = () => setCommunityOpen(true)
+    window.addEventListener(OPEN_COMMUNITY_EVENT, onOpen)
+    return () => window.removeEventListener(OPEN_COMMUNITY_EVENT, onOpen)
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setSearchOpen(o => !o)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [visCtx, setSearchOpen])
+
+  useEffect(() => {
+    const onNav = (e: Event) => {
+      const intent = pageNavigationIntent((e as CustomEvent).detail)
+      if (intent) navRequest(intent)
+    }
+    window.addEventListener('yfe:navigate', onNav as EventListener)
+    return () => window.removeEventListener('yfe:navigate', onNav as EventListener)
+  }, [navRequest])
+
+  useEffect(() => subscribeSelfGuides(() => bumpSelfGuide(n => n + 1)), [])
+
+  useEffect(() => subscribeHelpRequests(() => {
+    const article = peekHelpRequest('article')
+    if (article) { navigate('guide'); return }
+    const guide = peekHelpRequest('guide')
+    if (guide && guide.kind === 'guide' && guide.tabId !== activeTab) navigate(guide.tabId)
+  }), [navigate, activeTab])
+
+  return { communityOpen, setCommunityOpen, spriteEnabled, selfGuideReady: hasSelfGuide(activeTab) }
+}

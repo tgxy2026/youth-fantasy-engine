@@ -116,7 +116,11 @@ console.log('—— chapterWriteLog：写入回执与恢复契约闸（3.6.0 · 
 
 // ---------- ④ 接线闸（顺序与分步） ----------
 {
-  const auto = read('src/lib/outline/autoContinue.ts')
+  const auto = [
+    read('src/lib/outline/autoContinue.ts'),
+    read('src/lib/outline/autoContinueSettings.ts'),
+    read('src/lib/outline/autoContinueHelpers.ts'),
+  ].join('\n')
   ok('🔴 ④ 先落准备记录、再 saveChapter',
     /prepareChapterWrite\(/.test(auto) && auto.indexOf('prepareChapterWrite(') < auto.indexOf('await db.saveChapter(ch)'))
   ok('🔴 ④ saveChapter 失败 ⇒ 放弃记录并抛出', /abandonChapterWrite\([\s\S]{0,120}throw e/.test(auto))
@@ -212,7 +216,11 @@ console.log('—— chapterWriteLog：写入回执与恢复契约闸（3.6.0 · 
 
 // ---------- ⑦ 接线闸（逐项回执 / 勾选记录 / 章节标记） ----------
 {
-  const auto = read('src/lib/outline/autoContinue.ts')
+  const auto = [
+    read('src/lib/outline/autoContinue.ts'),
+    read('src/lib/outline/autoContinueSettings.ts'),
+    read('src/lib/outline/autoContinueHelpers.ts'),
+  ].join('\n')
   ok('🔴 ⑦ 四步回执里带逐项落点', /settingsWritten: r\.written/.test(auto))
   ok('🔴 ⑦ 勾选结果随结果回去（提请几条 / 勾了几条）',
     /confirm: \{ candidates: cands\.length, chosen: chosen\.length \}/.test(auto))

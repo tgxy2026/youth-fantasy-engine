@@ -91,7 +91,7 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
 
 // ---------- ⑥ 源码闸：接线 ----------
 {
-  const app = read('src/App.tsx')
+  const app = read('src/App.tsx') + '\n' + read('src/components/app/AppTabContent.tsx')
   const chip = read('src/components/app/BackToSource.tsx')
   const mention = read('src/components/app/MentionPanel.tsx')
   const sheet = read('src/components/world/CharacterSheetDialogs.tsx')

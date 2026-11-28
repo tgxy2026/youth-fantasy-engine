@@ -1,18 +1,17 @@
-import { createStorageFailureNotice } from '@/lib/app/storageFailureNotice'
-import { storageWriteContext } from '@/lib/storage/writeOwner'
 import ErrorBoundary from '@/components/common/ErrorBoundary'
 import WorkspacePageFailure from '@/components/app/WorkspacePageFailure'
 import { lazyPage } from '@/components/common/LazyPage'
+import { AppTabContent, CommunitySquare } from '@/components/app/AppTabContent'
+import { usePlatformRuntime } from '@/components/app/usePlatformRuntime'
+import { useAppWindowEvents } from '@/components/app/useAppWindowEvents'
 import { useState, useCallback, useEffect, useRef, Suspense } from 'react'
 import { Z } from '@/lib/app/zLayer'
 import WorkspaceSidebar from '@/components/app/WorkspaceSidebar'
-import ChangelogHealthNote from '@/components/app/ChangelogHealthNote'
 import ProjectHub from '@/components/app/ProjectHub'
 // 3.3.1 · P3：App 层统一托管的页签引导（非自管页），页面只标 data-guide 锚点
 import { useAppLevelGuide } from '@/components/help/usePageGuideHost'
 import GuideOverlay from '@/components/help/GuideOverlay'
-import { peekHelpRequest, subscribeHelpRequests } from '@/lib/help/helpNav'
-import { hasSelfGuide, startSelfGuide, subscribeSelfGuides } from '@/lib/help/selfGuideRegistry'
+import { startSelfGuide } from '@/lib/help/selfGuideRegistry'
 import UpdateDialog from '@/components/app/UpdateDialog'
 import WebUpdateBanner from '@/components/app/WebUpdateBanner'
 import { checkUpdate, isAutoCheckOn, type LatestRelease } from '@/lib/app/versionCheck'
@@ -20,18 +19,11 @@ import { abortRunIfProjectChanged } from '@/lib/creative/creativeSession'
 import { getTab, tabVisible, refreshVolumeTabs, LOCKED_IDS, type VisCtx } from '@/lib/schema'
 import { migrateAliasesToFieldDefinitions } from '@/lib/templates/fieldDefinition'
 import { DEFAULT_PACK, normalizeGenrePack, setActivePack } from '@/lib/schemaTemplates/index'
-import { isWorldSetTab, isParallelSetTab } from '@/lib/world/worldSets'
 import * as db from '@/lib/db'
 import { recoverChapterWrites } from '@/lib/outline/chapterWriteLog'
-import { ensureDailyBackup, startAutoBackup, takeBackupFailure } from '@/lib/sync/backup'
-import { DESKTOP, initDesktopStore, flushDesktopSync, getDesktopState, subscribeDesktop, installFullscreenShortcuts } from '@/lib/app/desktop'
-// 3.3.2 · B1：桌面版登录后启动自动同步（见下方 effect 注释）
-import { desktopAuthStatus } from '@/lib/cloud/desktopLogin'
-import { startAutoSync, getSyncAccountId } from '@/lib/app/syncBoot'
-import { WEB, WEB_GUEST } from '@/lib/app/platform'
-import { accountKeyOf } from '@/lib/community/draft'
-import { uploadRank } from '@/lib/community/rankUpload'
-import { flushEditorDraftNow } from '@/lib/editor/draftFlush'
+import { ensureDailyBackup, startAutoBackup } from '@/lib/sync/backup'
+import { DESKTOP, getDesktopState } from '@/lib/app/desktop'
+import { WEB } from '@/lib/app/platform'
 import { leaveGuardDirty, runLeaveGuard } from '@/lib/editor/leaveBarrier'
 import { useNavigationGate } from '@/lib/app/useNavigationGate'
 import { resolveNavigationDestination, navigationDestinationNotice } from '@/lib/app/navigationDestination'
@@ -40,8 +32,7 @@ import { useNavigationHistory } from '@/lib/app/useNavigationHistory'
 import { pageNavigationIntent, referenceNavigationIntent, commitNavigationHistory, type EditorPosition, type NavigationIntent } from '@/lib/app/referenceIntent'
 import { getStorageContextEpoch, subscribeStorageContext } from '@/lib/storage/contextEpoch'
 import { captureWorkspaceView, observeWorkspaceLifecycle } from '@/lib/settings/workspaceRuntime'
-import { PORTABLE, initPortableStore, flushPortableBeacon, flushPortableOnLeave, getPortableState, subscribePortable } from '@/lib/storage/fileBackend'
-import { installAgentHostBridge } from '@/lib/agentHost/host'
+import { PORTABLE } from '@/lib/storage/fileBackend'
 import BossOverlay from '@/components/app/BossOverlay'
 import {
   BOSS_COVER_EVENT, BOSS_DEFAULT_ACCEL, BOSS_PREF_CHANGED_EVENT,
@@ -49,7 +40,6 @@ import {
 } from '@/lib/app/bossKey'
 import { runBossSaveBarrier } from '@/lib/app/bossSave'
 import { bootSync } from '@/lib/app/syncBoot'
-import { installPortableVecKb } from '@/lib/storage/portableVecKb'
 import { DesktopWriteLockBanner } from '@/components/app/DesktopWriteLockBanner'
 import { AppBootFailure, AppBootLoading } from '@/components/app/AppBootScreens'
 import TaskNoticeBridge from '@/components/common/TaskNoticeBridge'
@@ -64,7 +54,6 @@ import JieWenJiSprite from '@/components/jiewenji/JieWenJiSprite'
 import AssistantDock from '@/components/help/AssistantDock'
 import { Modal } from '@/components/dialogs/Modal'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
-import { checkQuotaNotice } from '@/lib/app/quotaNotice'
 import { setTavernAcpAsk } from '@/lib/tavern/acpChat'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
@@ -73,57 +62,16 @@ import { useWcpWorkspaceSync } from '@/components/wcp/useWcpWorkspaceSync'
 import { abortAllTasks, resetTaskCenter, takeUnnotifiedRunning } from '@/lib/ai/aiTaskCenter'
 import { applyZoom, currentUiZoom, foldVh, getStoredZoom, isZoomAuto } from '@/lib/settings/theme'
 import { saveFailureMessage } from '@/lib/app/saveFailureHint'
-import { applyStoredNetProxy } from '@/lib/settings/netPrefs'
 import { loadPromptOverrides } from '@/lib/ai/promptSettings'
 import { hydrateCapabilityCacheFromStore } from '@/lib/ai/capabilityProfile'
-import { LS_SPRITE_ENABLED } from '@/lib/constants'
 import { downloadBlob } from '@/lib/storage/zip'
 import workbenchBg from '@/assets/workbench-bg.png'
 import { usePersistedBool, readBoolPref, readStringPref } from '@/lib/settings/uiPrefs'
-// 3.5.0 · 投稿广场入口事件（项目中心按钮派发，App 只监听一处）
-import { OPEN_COMMUNITY_EVENT } from '@/lib/community/entry'
-// 3.5.6：任务完成提示的全站出口（后台任务拆成页签后，页签没开也要能弹 toast）
 
-// 工作台页面在打开时加载，项目中心与导航外壳可以先呈现。
-// 🔴 一律走 `lazyPage`（UX13）：裸 `lazy()` 会把加载失败永久缓存住，「重试」只能整页刷新；
-//    这里每个页面失败后都能换新实例真重发请求，且只在这一页内报错、不动导航。
-const GuidePage = lazyPage(() => import('@/components/app/GuidePage'), '使用指南')
-// 3.5.6：后台任务独立页签（工作面板组，模型设置与使用指南之间）
+// 3.5.6：后台任务独立页签（工作面板组，模型设置与使用指南之间）与全局检索面板保留在根入口
 const TaskCenterPanel = lazyPage(() => import('@/components/app/TaskCenterPanel'), '后台任务')
-const Dashboard = lazyPage(() => import('@/components/app/Dashboard'), '仪表盘')
-const NovelEditor = lazyPage(() => import('@/components/editor/NovelEditor'), '正文编辑')
-const FormSheet = lazyPage(() => import('@/components/sheets/FormSheet'), '表单')
-const WorldSetSheet = lazyPage(() => import('@/components/sheets/WorldSetSheet'), '世界设定')
-const ParallelSetSheet = lazyPage(() => import('@/components/sheets/ParallelSetSheet'), '平行设定')
-const TableSheet = lazyPage(() => import('@/components/sheets/TableSheet'), '表格')
-const CharacterSheet = lazyPage(() => import('@/components/world/CharacterSheet'), '角色卡')
-const CharacterBioPage = lazyPage(() => import('@/components/world/CharacterBioPage'), '角色小传')
-const OutlineSheet = lazyPage(() => import('@/components/outline/OutlineSheet'), '大纲')
-const AboutPage = lazyPage(() => import('@/components/app/AboutPage'), '关于')
 const FullTextSearch = lazyPage(() => import('@/components/editor/FullTextSearch'), '全文搜索')
 const HelpCenter = lazyPage(() => import('@/components/help/HelpCenter'), '帮助中心')
-const GeoMapEditor = lazyPage(() => import('@/components/world/GeoMapEditor'), '地图')
-const PlotCanvas = lazyPage(() => import('@/components/outline/PlotCanvas'), '剧情画布')
-const InspireTools = lazyPage(() => import('@/components/creative/InspireTools'), '灵感启发')
-const ModelSettingsPanel = lazyPage(() => import('@/components/settings/ModelSettingsPanel'), '模型设置')
-const CheckTools = lazyPage(() => import('@/components/audit/CheckTools'), '检查工具')
-const MaterialLibrary = lazyPage(() => import('@/components/library/MaterialLibrary'), '素材资料')
-const BookBreakPanel = lazyPage(() => import('@/components/bookbreak/BookBreakPanel'), '一键拆书')
-const CreativeWritingPanel = lazyPage(() => import('@/components/creative/CreativeWritingPanel'), '创意写作')
-// 酒馆模式四页：剧情推演 / 推演报告 / 角色卡 / 自由对话（各自含 AI 交互，按需懒加载）
-const TavernPlot = lazyPage(() => import('@/components/tavern/TavernPlot'), '剧情推演')
-const TavernReport = lazyPage(() => import('@/components/tavern/TavernReport'), '推演报告')
-const TavernCard = lazyPage(() => import('@/components/tavern/TavernCard'), '角色卡片')
-const TavernFree = lazyPage(() => import('@/components/tavern/TavernFree'), '自由对话')
-const RunPanel = lazyPage(() => import('@/components/tavern/RunPanel'), '跑团互动')
-const TavernControl = lazyPage(() => import('@/components/tavern/TavernControl'), '控制面板')
-const TavernScript = lazyPage(() => import('@/components/tavern/TavernScript'), '故事剧本')
-const TavernWorld = lazyPage(() => import('@/components/tavern/TavernWorld'), '背景设定')
-// 创作轨迹（创作管理组，2.4.0 A4）：含轨迹时间线与证据包导出，按需懒加载
-const TrajectoryPanel = lazyPage(() => import('@/components/audit/TrajectoryPanel'), '创作轨迹')
-const WorldLibraryPanel = lazyPage(() => import('@/components/world/WorldLibraryPanel'), '世界引擎')
-// 3.5.0 · 投稿广场：独立浮层，按需加载；社区服务故障不得影响本地写作
-const CommunitySquare = lazyPage(() => import('@/components/community/CommunitySquare'), '投稿广场')
 
 
 
@@ -138,8 +86,6 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0)
   // 3.7.4 · WCP-Local：打开提醒 / 定时静默刷新（只在已启用的书上工作）
   useWcpWorkspaceSync(projectId)
-  // 3.5.0 · 投稿广场浮层（全局，项目内/项目外都能开）
-  const [communityOpen, setCommunityOpen] = useState(false)
   const [booted, setBooted] = useState(false)
   // 2.6.3 · 启动自动检查到的更新（有则弹一次说明）
   const [updateOpen, setUpdateOpen] = useState(false)
@@ -231,55 +177,12 @@ export default function App() {
       setAssistantHelpOpen(false)
     }
   }, [assistantHelpOpen, activeTab, projectId])
-  // 颉文姬 Q 版精灵开关（面板内可切换，localStorage 持久化）
-  const [spriteEnabled, setSpriteEnabled] = useState(() => localStorage.getItem(LS_SPRITE_ENABLED) !== '0')
-  useEffect(() => {
-    const onSetting = (e: Event) => {
-      const v = (e as CustomEvent<boolean>).detail
-      setSpriteEnabled(v)
-    }
-    window.addEventListener('jiewenji:sprite-setting', onSetting)
-    return () => window.removeEventListener('jiewenji:sprite-setting', onSetting)
-  }, [])
   // 自动备份定时器句柄（打开项目时启动，退出时停止）
   const backupStop = useRef<(() => void) | null>(null)
-  // 本地数据文件加载完成状态（未加载完不出主界面，避免闪一下空库）
-  // 🔴 便携模式同样要等（数据经本地服务装载，未就绪时内存是空库）—— 2026-10-10 便携版 WP-2b
-  const [fileReady, setFileReady] = useState(!DESKTOP && !PORTABLE)
-
-  // Community rank is opt-in; uploadRank checks server consent before sending any statistics.
-  useEffect(() => {
-    if (!fileReady || (!DESKTOP && (!WEB || WEB_GUEST))) return
-    const tick = () => {
-      if (document.hidden) return
-      const id = DESKTOP ? getSyncAccountId() : (window as unknown as { __YFE_USER__?: { id?: string } }).__YFE_USER__?.id
-      if (id) void uploadRank({ accountKey: accountKeyOf(id) }).catch(() => undefined)
-    }
-    tick()
-    const timer = window.setInterval(tick, 60_000)
-    window.addEventListener('online', tick)
-    document.addEventListener('visibilitychange', tick)
-    return () => { window.clearInterval(timer); window.removeEventListener('online', tick); document.removeEventListener('visibilitychange', tick) }
-  }, [fileReady])
-  /**
-   * 当前页签的 ref 镜像（2.6.3 · 跨页签任务存活）：
-   * `navigate` 里要判断「是不是真的换了页签」，但把 `activeTab` 放进 useCallback 依赖
-   * 会让 `navigate` 每次切页签都换引用（下发给 Sidebar 与各页签，徒增重渲染）。
-   * 用 ref 镜像读最新值，依赖数组保持 `[visCtx]` 不变。
-   */
+  const fileReady = usePlatformRuntime()
   const activeTabRef = useRef(activeTab)
   useEffect(() => { activeTabRef.current = activeTab }, [activeTab])
-  /**
-   * 上一个打开过的项目 id（用于「换项目才清后台任务」）。
-   * 退出项目**不清**任务：被中止的拆书任务带着断点留在内存里，重新打开同一个项目即可「继续抽取」；
-   * 只有打开了**另一个项目**才清（那些任务属于上一个项目，留着会串味）。
-   */
   const lastProjectRef = useRef<string | null>(null)
-  /**
-   * 离页屏障在途标记（3.3.0 · UX06）：换页签 / 退出项目要先等编辑器把脏稿写完，
-   * 这段时间里再点别的入口一律忽略 —— 否则「点 A 等写盘 → 又点 B」会走出两条导航，
-   * 后到的那条会在前一条保存成功后把作者带到意料之外的页面。
-   */
   const navPending = useRef(false)
   const navEpoch = useRef(0)
   const navContext = useCallback(() => JSON.stringify([db.getCurrentProjectId(), navEpoch.current, getStorageContextEpoch(),
@@ -287,109 +190,7 @@ export default function App() {
   const navHistory = useNavigationHistory(navContext())
   const clearHistory = navHistory.clear
 
-  // 从本地用户数据目录加载数据（桌面版）/ 从本地服务加载（便携版）
-  useEffect(() => {
-    if (DESKTOP) {
-      let alive = true
-      void initDesktopStore().then(() => {
-        // 数据装载完成后再登记 Agent 宿主桥：执行器读的就是这份内存库，
-        // 早登记会让外部调用在空库上判「项目不存在」。
-        if (alive) { installAgentHostBridge(); setFileReady(true) }
-      })
-      return () => { alive = false }
-    }
-    if (PORTABLE) {
-      let alive = true
-      void initPortableStore().then(() => {
-        // 🔴 顺序关键：必须在整库数据装载完之后再切两库后端 —— 桥读写的是 portableStore 的
-        //    内存 cache，早于装载会把语义向量 / 参考资料当成空库，切项目时清空它们。
-        //    （2026-10-10 方案 A：便携版把 `-vec` / `-kb` 两独立 IDB 库并入整库 JSON）
-        installPortableVecKb()
-        if (alive) { installAgentHostBridge(); setFileReady(true) }
-      })
-      return () => { alive = false }
-    }
-  }, [])
-
-  /**
-   * 3.3.2 · B1（桌面侧）：登录后启动自动同步。
-   *
-   * 【为什么必须有】自动同步的定时器原先只在**网页版**（`Web.tsx`）和「上传这本到云端」之后启动，
-   * 桌面版启动时从来没起过 —— 于是绑定了、也标着自动同步的作品，面板上写着「自动同步已关闭」，
-   * 按钮却显示「关闭」（`binding.enabled=true` 与定时器两套状态自相矛盾），
-   * 实际永不自动推送。2026-10-31 桌面自检（`--desktop-sync-selftest`）走到
-   * "改完正文、等云端版本变大"时 75 秒不动才暴露。
-   *
-   * 🔴 与网页版同样**不在 cleanup 里 stop**：自动同步是应用级生命周期，
-   *    跟着页面和登录态走，不跟着某个组件挂载（网页版那段注释里有 4500 次请求的实测教训）。
-   * 🔴 未登录直接跳过：本机保存完全不受影响。
-   */
-  const autoSyncStarted = useRef(false)
-  /**
-   * 3.3.3 · A3：启动时读一次"模型能力实测缓存"（只读本机 meta，不发任何请求）。
-   * 🔴 不读的话，重启后 `capabilitiesOf` 看不到实测结论，会退回内置推断 ——
-   *    作者会以为"上次测了没用"。
-   */
   useEffect(() => { void hydrateCapabilityCacheFromStore().catch(() => {}) }, [])
-  useEffect(() => {
-    if (!DESKTOP || autoSyncStarted.current) return
-    autoSyncStarted.current = true
-    void (async () => {
-      try {
-        const st = await desktopAuthStatus()
-        if (!st.signedIn) return
-        await startAutoSync()
-      } catch {
-        // 通道没装好就等用户手动同步：不同步不影响本地写作
-      }
-    })()
-  }, [])
-
-  // 关闭页面前确保未保存的修改写盘
-  //  · 桌面版走同步阻塞写（saveSync），保证窗口关闭前数据落盘；
-  //  · 便携版在浏览器里**没有同步阻塞写**（桌面版有 saveSync），改用
-  //    sendBeacon → 同步 XHR 两级兜底；仍写不出时由 beforeunload 弹原生确认拦一道。
-  //    见 flushPortableBeacon / flushPortableOnLeave。
-  useEffect(() => {
-    if (DESKTOP) {
-      // 🔴 关窗前先落编辑器草稿、再写盘（2026-10-17 全量审计 P1）：
-      //    正文是 2s 防抖，原先只 `flushDesktopSync()` 刷 store —— 草稿还没进 store，
-      //    「写完一句立刻关窗」就丢最后 ≤2 秒。微任务会在当前任务结束前跑完（桌面 store 是内存实现），
-      //    故这条链来得及；即便某次来不及，pagehide 还会再兜一次（上面编辑器侧也挂了同名处理）。
-      const onLeave = () => {
-        flushDesktopSync()
-        void flushEditorDraftNow().finally(() => flushDesktopSync())
-      }
-      window.addEventListener('beforeunload', onLeave)
-      return () => { window.removeEventListener('beforeunload', onLeave) }
-    }
-    if (PORTABLE) {
-      // 🔴 两个事件都挂：pagehide 覆盖 bfcache / 移动端（那边可能不发 beforeunload），
-      //    beforeunload 则**唯一能拦住用户**的时机。
-      //    `flushPortableBeacon` 内部幂等（dirty 才发），两边都调不会重复写。
-      const onHide = () => {
-        // 便携版：beacon 只能发一次，必须等草稿先进 store 再发（同 P1：防抖窗口内的正文不能丢）
-        void flushEditorDraftNow().finally(() => flushPortableBeacon())
-      }
-      // 🔴 关页前写不出去时**必须拦一道**：便携版关页即等于"服务还在但客户端没了"，
-      //    没写出去的改动就真没了。让浏览器弹原生「确定要离开吗」—— 作者至少能回页面点保存。
-      const onUnload = (e: BeforeUnloadEvent) => {
-        if (!flushPortableOnLeave()) {
-          e.preventDefault()
-          e.returnValue = '' // 旧浏览器需要这个才弹
-        }
-      }
-      window.addEventListener('pagehide', onHide)
-      window.addEventListener('beforeunload', onUnload)
-      return () => {
-        window.removeEventListener('pagehide', onHide)
-        window.removeEventListener('beforeunload', onUnload)
-      }
-    }
-  }, [])
-
-  // 真·全屏快捷键（2.5.1 · B2）：F11 进出无边框全屏、全屏态下 ESC 退出。仅桌面版安装；返回卸载函数。
-  useEffect(() => installFullscreenShortcuts(), [])
 
   // ---- 老板键（3.3.2 · 规划 §15）----
   // 桌面：组合键由主进程注册，隐藏前主进程推 `boss:changed {hidden:true}`，这里据此启动保存；
@@ -463,33 +264,6 @@ export default function App() {
     ? <BossOverlay accel={bossAccel} onRestore={restoreBoss} saveOk={bossSave?.ok} saveMessage={bossSave?.message} />
     : null
 
-  // 3.5.0 · 投稿广场：项目中心与侧栏都通过事件打开，App 只保留一处状态
-  useEffect(() => {
-    const onOpen = () => setCommunityOpen(true)
-    window.addEventListener(OPEN_COMMUNITY_EVENT, onOpen)
-    return () => window.removeEventListener(OPEN_COMMUNITY_EVENT, onOpen)
-  }, [])
-  const communityOverlay = communityOpen
-    ? (
-      <Suspense fallback={<div className="fixed inset-0 bg-black/60" style={{ zIndex: Z.modal }} role="status" aria-label="正在打开投稿广场" />}>
-        <CommunitySquare onClose={() => setCommunityOpen(false)} />
-      </Suspense>
-    )
-    : null
-
-  // 磁盘写盘失败时把原本静默吞掉的错误暴露给用户，避免无提示丢稿
-  useEffect(() => {
-    if (!DESKTOP && !PORTABLE) return
-    const failureNotice = createStorageFailureNotice()
-    const onStore = () => {
-      const state = DESKTOP ? getDesktopState() : getPortableState()
-      const message = failureNotice(state, storageWriteContext())
-      if (message) showToast(message, 'error', 4500)
-    }
-    onStore()
-    return DESKTOP ? subscribeDesktop(onStore) : subscribePortable(onStore)
-  }, [])
-
   // 启动引导（便携模式需等数据文件连接后执行）
   //
   // 2026-09-19 前这里会**自动打开上次的项目**；老大要求启动默认停在「项目管理首页」，
@@ -556,21 +330,6 @@ export default function App() {
           }
         } catch { /* 🔴 静默：断网 / 限流 / 解析失败都不打扰作者 */ }
       })()
-      // 3.6.2 · W4：存储配额提示。放在启动 6 秒后、与更新检查错开，避免首屏同时弹两条。
-      // 🔴 同一档位每天最多一次（判定与去重都在 lib 里，这里只管把成品文案交给 toast）。
-      void (async () => {
-        try {
-          await new Promise(r => setTimeout(r, 6000))
-          const notice = await checkQuotaNotice()
-          if (notice) showToast(notice.text, notice.level === 'critical' ? 'error' : 'info', 8000)
-        } catch { /* 拿不到配额就不提，属正常（隐私模式 / WebView） */ }
-      })()
-      // 🔴 2026-09-19 老大要求：**启动后默认停在「项目管理首页」**，不再自动打开上次的项目。
-      //    于是现在进项目只有一条路径 —— 作者在首页挑一个 → `openProject()`，
-      //    那里的 runMigrations / refreshVolumeTabs / 自动备份 / setActiveTab('dashboard')
-      //    本来就是主路径（点项目卡片走的就是它），不会漏步骤。
-      //    `lastProject` 保留写入（退出项目时清空），但 2.4.0 起**不再**用它判断「是不是首次使用」——
-      //    那件事已交给首启向导与 `welcomeDone`。
       } catch (e) {
         console.error('[boot] 启动流程失败：', e)
         setBootError({ cause: e })
@@ -579,29 +338,6 @@ export default function App() {
       }
     })()
   }, [fileReady])
-
-  // 外观已在 main.tsx 挂载 React 前应用；主进程代理仍在应用生命周期内同步。
-  useEffect(() => {
-    void applyStoredNetProxy()   // 2026-09-28 · 网络代理：主进程 session 代理每次启动由渲染层重推（仅桌面）
-  }, [])
-
-  // 🔴 自动备份失败必须让用户看见（2026-09-19 六维审计修复）
-  // 此前备份失败只 console.warn：作者会以为「每 5 分钟一份、留 30 份」还在保护他，
-  // 实际可能一份都没存成功（磁盘满 / 数据文件只读 / 桌面写盘失败）。等要恢复时才发现没有。
-  // lib 侧负责记录（takeBackupFailure 取走即清空 ⇒ 同一条最多提示一次），此处只负责展示。
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const f = takeBackupFailure()
-      if (!f) return
-      const label = f.kind === 'daily' ? '每日备份' : '自动备份'
-      showToast(
-        `${label}失败：${f.message}。请尽快用「导出备份」另存到外部文件，避免数据丢失`,
-        'error',
-        8000,
-      )
-    }, 30_000)
-    return () => clearInterval(timer)
-  }, [])
 
   // 「跟随窗口」模式下，窗口尺寸变化时重算缩放（防抖 300ms）。
   // 例：窗口化 ↔ 全屏切换、把窗口拖到另一块屏 —— 字号自动适配，不必手动调。
@@ -623,18 +359,6 @@ export default function App() {
       if (t) clearTimeout(t)
     }
   }, [])
-
-  // 全局快捷键：Ctrl/Cmd+K 唤起全文检索命令面板（v1.3）
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setSearchOpen(o => !o)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [visCtx])
 
   const openProject = useCallback(async (id: string, tab?: string) => {
     const p = await db.getProject(id)
@@ -871,53 +595,22 @@ export default function App() {
     })()
   }, [navGate])
 
-  // 跨组件跳转事件（地图详情「跳到地理风物」、数据体检「跳转修复」等场景派发 yfe:navigate）
-  // detail 兼容两种形式：字符串 tabId，或 { tabId, rowId } 对象（直达并高亮具体行）
-  useEffect(() => {
-    const onNav = (e: Event) => {
-      const intent = pageNavigationIntent((e as CustomEvent).detail)
-      if (intent) navGate.request(intent)
-    }
-    window.addEventListener('yfe:navigate', onNav as EventListener)
-    return () => window.removeEventListener('yfe:navigate', onNav as EventListener)
-  }, [navGate])
-
-  // 🔴 2.7.2 移除了两个事件监听（原先都还有派发方，现在都没有了）：
-  //   ① `yfe:pack-changed` —— 由《世界设定》页头的「切换题材」控件派发；
-  //      题材改在**新建项目**时选，页签内不再提供切换 ⇒ 该控件（`GenrePackSwitcher`）已删。
-  //   ② `yfe:tabs-changed` —— 由《世界设定》页头的「页签补开」控件（`TabVisibilityControl`）派发；
-  //      **完整项目现在全部页签一律显示**、自定义项目按建项目时勾选的「功能模块」显示，
-  //      页签内不再有显隐控件 ⇒ 该组件已删。
-  // 题材与项目类型在 `openProject` 时一次性算好写进 `visCtx`（见上面 :290-295）。
-
   const onStatsChange = useCallback(() => {
     setRefreshKey(k => k + 1)
   }, [])
 
   /**
    * 3.3.1 · P3：页签引导（App 层托管）。
-   * 只有「在项目内 + 该页不由页面自己托管」才启用；就绪条件是「挂载完成两帧」，不是数据加载完 ——
-   * 需要数据级就绪的页签仍走页面内托管（见 `SELF_MANAGED_GUIDE_TABS`）。
    */
   const appGuide = useAppLevelGuide(activeTab, !!projectId)
-  // 🔴 2026-11-15：正文编辑等页签由页面自己托管引导（数据就绪后才开始），
-  // 侧栏那个「本页指引」以前只看 App 层，于是出现「工具栏能点、左下角却写此页无」。
-  // 这里订阅注册表：页面一挂载，侧栏按钮立刻可用，两个入口统一到左下角。
-  const [, bumpSelfGuide] = useState(0)
-  useEffect(() => subscribeSelfGuides(() => bumpSelfGuide(n => n + 1)), [])
-  const selfGuideReady = hasSelfGuide(activeTab)
-
-  /**
-   * 3.3.1 · P3：「查看完整手册」与「重看本页引导」的跨页投递。
-   * 这里只负责**导航**（走既有 navGate，含保存屏障与可见性校验）；
-   * 打开文章由 `HelpCenter` 消费，启动引导由目标页的 `usePageGuide` 消费。
-   */
-  useEffect(() => subscribeHelpRequests(() => {
-    const article = peekHelpRequest('article')
-    if (article) { navigate('guide'); return }
-    const guide = peekHelpRequest('guide')
-    if (guide && guide.kind === 'guide' && guide.tabId !== activeTab) navigate(guide.tabId)
-  }), [navigate, activeTab])
+  const { communityOpen, setCommunityOpen, spriteEnabled, selfGuideReady } = useAppWindowEvents({
+    visCtx, activeTab, navRequest: navGate.request, navigate, setSearchOpen,
+  })
+  const communityOverlay = communityOpen ? (
+    <Suspense fallback={<div className="fixed inset-0 bg-black/60" style={{ zIndex: Z.modal }} role="status" aria-label="正在打开投稿广场" />}>
+      <CommunitySquare onClose={() => setCommunityOpen(false)} />
+    </Suspense>
+  ) : null
 
 
   // 启动失败：给一页能读懂的错误 + 一个重试入口，而不是永远停在黑屏上
@@ -952,118 +645,6 @@ export default function App() {
         <WebUpdateBanner />
       </>
     )
-  }
-
-  const renderContent = () => {
-    if (activeTab === 'dashboard') {
-      return <Dashboard key={projectId} onNavigate={navigate} projectId={projectId} projectName={projectName} onExport={exportCurrent} refreshKey={refreshKey} ctx={visCtx} />
-    }
-    const guardTab = getTab(activeTab)
-    if (guardTab && !tabVisible(guardTab.id, visCtx)) {
-      return <Dashboard key={projectId} onNavigate={navigate} projectId={projectId} projectName={projectName} onExport={exportCurrent} refreshKey={refreshKey} ctx={visCtx} />
-    }
-    if (activeTab === 'editor') {
-      return <NovelEditor onStatsChange={onStatsChange} onNavigate={navigate} onOpenSearch={() => setSearchOpen(true)} projectName={projectName} openChapterId={editorTarget} openRequestId={editorRequestId} openOffset={editorOffset} ctx={visCtx} />
-    }
-    // 3.5.0 · 投稿广场页签（正文写作组，与正文编辑同级）：占满内容区，不加遮罩
-    if (activeTab === 'community') {
-      return <CommunitySquare mode="page" />
-    }
-    if (activeTab === 'model-settings') {
-      return <ModelSettingsPanel />
-    }
-    // 3.5.6：后台任务页签（原内嵌在侧栏工具栏，折叠后不可见 → 拆为独立页）
-    if (activeTab === 'task-center') {
-      return <TaskCenterPanel onNavigate={navigate} />
-    }
-    if (activeTab === 'inspire-tools') {
-      return <InspireTools />
-    }
-    if (activeTab === 'check-tools') {
-      return <CheckTools />
-    }
-    if (activeTab === 'material-library') {
-      return <MaterialLibrary />
-    }
-    if (activeTab === 'bookbreak') {
-      return <BookBreakPanel />
-    }
-    if (activeTab === 'creative-writing') {
-      return <CreativeWritingPanel />
-    }
-    if (activeTab === 'trajectory') {
-      return <TrajectoryPanel />
-    }
-    if (activeTab === 'worlds') {
-      return <WorldLibraryPanel />
-    }
-    if (activeTab === 'tavern-world') {
-      return <TavernWorld />
-    }
-    if (activeTab === 'tavern-plot') {
-      return <TavernPlot />
-    }
-    if (activeTab === 'tavern-report') {
-      return <TavernReport />
-    }
-    if (activeTab === 'tavern-card') {
-      return <TavernCard />
-    }
-    if (activeTab === 'tavern-script') {
-      return <TavernScript />
-    }
-    if (activeTab === 'tavern-free') {
-      return <TavernFree />
-    }
-    if (activeTab === 'tavern-run') {
-      return <RunPanel />
-    }
-    if (activeTab === 'tavern-control') {
-      return <TavernControl />
-    }
-    if (activeTab === 'guide') {
-      return <GuidePage onNavigate={navigate} ctx={visCtx} />
-    }
-    const tab = getTab(activeTab)
-    if (!tab) return <div className="p-8">页签不存在</div>
-    switch (tab.type) {
-      case 'form':
-        // 2.7.2 分两种结构（主人定案）：
-        // · 母子结构（世界设定 / 力量体系）：母级「全书统一」+ 可多建的子项。
-        // · 并列结构（政治 / 经济 / 信仰 / 司法 2.7.2 起）：**没有母级**，直接一条条平铺，
-        //   每条带「活跃 / 已完结」开关（见 ParallelSetSheet）。
-        // 其余表单型页签仍然是一页一份的 FormSheet。
-        return isWorldSetTab(tab.id)
-          ? <WorldSetSheet key={tab.id} tab={tab} />
-          : isParallelSetTab(tab.id)
-            ? <ParallelSetSheet key={tab.id} tab={tab} />
-            : <FormSheet key={tab.id} tab={tab} />
-      case 'table':
-        // 2.9.2（③ · 方案 C）：「设定变更」页额外挂一条只读的数据体检提示 ——
-        // 该页是「改设定先登记」的闸口，dataHealth 查的正是改设定最容易产生的那类问题。
-        // 🔴 **不常驻区块**：只在检出「冲突」级问题时才渲染那一行，无问题时与改动前一字不差。
-        return tab.id === 'changelog'
-          ? <ChangelogHealthNote key={tab.id}>
-              <TableSheet tab={tab} onNavigate={navigate} ctx={visCtx} focusRowId={focusRowId} onFocusConsumed={clearFocusRow} />
-            </ChangelogHealthNote>
-          : <TableSheet key={tab.id} tab={tab} onNavigate={navigate} ctx={visCtx} focusRowId={focusRowId} onFocusConsumed={clearFocusRow} />
-      case 'card':
-        // 大纲规划下的卡片页签（分卷大纲/章节细纲）使用多记录目录管理组件
-        return tab.group === '大纲规划'
-          ? <OutlineSheet key={tab.id} tab={tab} focusRowId={focusRowId} focusRequestId={editorRequestId} onFocusConsumed={clearFocusRow} />
-          // focusRowId 也要下发：card 类页签（主要/次要/NPC 角色）同样会被报告指向（审计 P1-5）
-          : <CharacterSheet key={tab.id} tab={tab} focusRowId={focusRowId} onFocusConsumed={clearFocusRow} onNavigate={navigate} onNavigateReference={navigateToReference} ctx={visCtx} />
-      case 'about':
-        return <AboutPage />
-      case 'map':
-        return <GeoMapEditor tab={tab} />
-      case 'canvas':
-        return <PlotCanvas tab={tab} />
-      case 'char-bio':
-        return <CharacterBioPage key={`${projectId}-bio`} focusRowId={focusRowId} onFocusConsumed={clearFocusRow} onNavigate={navigate} onNavigateReference={navigateToReference} />
-      default:
-        return <div className="p-8">未知页签类型</div>
-    }
   }
 
   const isEditor = activeTab === 'editor'
@@ -1122,7 +703,27 @@ export default function App() {
           <ErrorBoundary key={projectId + ':' + activeTab} fallback={error => <WorkspacePageFailure error={error}
             returnToEditor={activeTab === 'dashboard'} onReturn={() => navigate(activeTab === 'dashboard' ? 'editor' : 'dashboard')} />}>
           <Suspense fallback={<div className="w-full flex items-center justify-center text-ink-500 text-sm" style={{ minHeight: foldVh('50vh') }}>加载中…</div>}>
-            {renderContent()}
+            {activeTab === 'task-center'
+              ? <TaskCenterPanel onNavigate={navigate} />
+              : (
+                <AppTabContent
+                  activeTab={activeTab}
+                  projectId={projectId}
+                  projectName={projectName}
+                  visCtx={visCtx}
+                  refreshKey={refreshKey}
+                  editorTarget={editorTarget}
+                  editorRequestId={editorRequestId}
+                  editorOffset={editorOffset}
+                  focusRowId={focusRowId}
+                  clearFocusRow={clearFocusRow}
+                  onStatsChange={onStatsChange}
+                  navigate={navigate}
+                  navigateToReference={navigateToReference}
+                  onOpenSearch={() => setSearchOpen(true)}
+                  onExport={exportCurrent}
+                />
+              )}
           </Suspense>
           </ErrorBoundary>
         </div>

@@ -200,6 +200,7 @@ async function main() {
     const ticketSrc = readFileSync('src/lib/app/optimizeTicket.ts', 'utf8')
     const creativeSrc = readFileSync('src/lib/creative/creativeSession.ts', 'utf8')
     const autoSrc = readFileSync('src/lib/outline/autoContinue.ts', 'utf8')
+      + '\n' + readFileSync('src/lib/outline/autoContinueSettings.ts', 'utf8')
     const panelSrc = readFileSync('src/components/tools/OptimizeTicketPanel.tsx', 'utf8')
 
     ok('⑦ 改写入口：预算耗尽先抛（发请求之前）',
@@ -253,6 +254,7 @@ async function main() {
 
     // 源码闸：三处吞错 + 一处死代码必须消失（防回退）
     const autoSrc = readFileSync('src/lib/outline/autoContinue.ts', 'utf8')
+      + '\n' + readFileSync('src/lib/outline/autoContinueSettings.ts', 'utf8')
     ok('⑧ 负向：不再把登记表读取失败吞成空结果', !/loadRegistry\(\)\.catch\(\(\) => null\)/.test(autoSrc))
     ok('⑧ 负向：不再把补登写入异常吞成空结果', !/commitEntities\([^)]*\)\.catch\(\(\) => empty\)/.test(autoSrc))
     ok('⑧ 负向：删除无效表达式（失败清单没进 errors）', !/\.\.\.\(r\.failed\.length \? \[\] : \[\]\)/.test(autoSrc))
