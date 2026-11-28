@@ -8,6 +8,7 @@
     //   es2020 / esnext.disposable / esnext.float16 ⇒ 不再附带 es2022 ⇒ tsc 立刻转红。
     //   运行时是 Electron 44（Node 24.18.1 / Chromium 152），ES2022 全量支持 ⇒ 显式声明才是正解。
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
     "module": "ESNext",
     "skipLibCheck": true,
     "moduleResolution": "bundler",
@@ -22,8 +23,7 @@
     "noFallthroughCasesInSwitch": true,
     // 路径别名 @ → src（2026-10-10 · G0）。
     // 🔴 须与 vite.config.ts 的 resolve.alias、tests/build-test.mjs 的 esbuild alias 三处一致。
-    "baseUrl": ".",
-    "paths": { "@/*": ["src/*"] }
+    "paths": { "@/*": ["./src/*"] }
   },
   "include": ["src", "tests"]
 }
