@@ -10,6 +10,14 @@
  *   视图侧用同名解构接回来（JSX 一个字不改）。改完两边各自单一职责：
  *   改行为看这个文件，改长相看视图。
  *
+ * 【2026-11-28 · 3.8.1 二次拆分】3.8.0 收官后本文件仍有 1162 行，处在 structureGates
+ *   800–1200 软上限区间。按「读配置 / AI 写回 / 历法 / 层级树」四块继续下沉：
+ *   · 图鉴字段配置与图片配额 → `useTableAtlasConfig.ts`
+ *   · AI 建行补全 / 补全本行 / 批量整理 → `useTableAiWriteback.ts`
+ *   · 历法配置与改名级联 → `useTableCalendars.ts`
+ *   · 自引用层级树与子条目补号 → `useTableTree.ts`
+ *   本文件只保留「行与草稿的生命周期、列宽、筛选、导入落盘」与对外接口装配。
+ *
  * 🔴 关心的红线（搬动时逐条保住）：
  *   · **卸载冲刷草稿**：`App.tsx` 给表格页签加了 `key={tab.id}`，切页签时组件整体重挂 →
  *     「prevId !== tab.id」那条守卫恒假；唯一与 key 无关的落点是卸载清理（见下）。
@@ -21,28 +29,20 @@
  *   · 列宽拖拽的位移必须按界面缩放折算（clientX 是视口像素，列宽是 CSS 像素）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import type { CalendarDef, TableRow, TabDef } from '@/lib/types'
+import type { TableRow, TabDef } from '@/lib/types'
 import {
-  deleteTableRow, getCurrentProjectId, getCustomOptions,
-  getSetting, getTableRows, getTableRowsFor, saveTableRow, setSetting, setSettingFor, type CustomOptionPayload,
+  deleteTableRow, getCurrentProjectId, getCustomOptions, saveTableRow, type CustomOptionPayload,
 } from '@/lib/db'
 import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
 import { countCodeRefs, codeRefWarning } from '@/lib/app/codeRefs'
-import {
-  ATLAS_TABS, atlasAiVisibilityChanged, emptyAtlasSchema, isAtlasTab,
-} from '@/lib/atlas/schema'
-import { loadAtlasAiWriteTargets, type AtlasAiWriteTargets } from '@/lib/ai/atlasContext'
-import { aiWriteFieldsOf, fieldHintForAI } from '@/lib/templates/consumers'
-import { invalidateIndex } from '@/lib/semantic/indexer'
+import { emptyAtlasSchema, isAtlasTab } from '@/lib/atlas/schema'
 import { customColumnWidth } from '@/lib/atlas/columns'
-import { useSheetTemplate, useAiWriteBasis } from '@/components/templates/useSheetTemplate'
+import { useSheetTemplate } from '@/components/templates/useSheetTemplate'
 import { guardTabWrite } from '@/lib/templates/migrationGuard'
-import { loadAtlasSchema, newFieldId, saveAtlasSchema } from '@/lib/atlas/persistence'
+import { newFieldId } from '@/lib/atlas/persistence'
 import { useTableRefOptions } from '@/components/sheets/useTableRefOptions'
 import { useRowFocusHighlight } from '@/components/sheets/useRowFocusHighlight'
-import { coerceAiValue } from '@/lib/atlas/values'
-import { ATLAS_TOTAL_LIMIT, atlasImageUsageOf, checkAtlasBudget } from '@/lib/atlas/quota'
-import { WEB_CLOUD } from '@/lib/app/platform'
+import { checkAtlasBudget } from '@/lib/atlas/quota'
 import { packageRowId, planAtlasImport, type AtlasPackage } from '@/lib/atlas/packageIO'
 import {
   colWidthsKey, migrateColWidths, sortRows, TABLE_VIEW_MODES, type TableViewMode,
@@ -51,7 +51,6 @@ import { revertDraftCells } from '@/components/sheets/tableSheetDraftOps'
 import { computeCodeDuplicates } from '@/components/sheets/tableSheetCodeValidation'
 import { useTableRecordWorkspace } from './useTableRecordWorkspace'
 import { createTableImageWriter } from '@/lib/atlas/writeImage'
-import type { AtlasFieldDefinition, AtlasSchemaConfig, AtlasTabId, CustomFieldType } from '@/lib/atlas/types'
 import { uid } from '@/lib/app/id'
 import { captureCandidateOwner } from '@/lib/ai/candidateContext'
 import { useTableWorkspaceFilters } from './useTableWorkspaceFilters'
@@ -62,9 +61,12 @@ import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
 import { clearFreeDraft } from '@/lib/editor/freeDraft'
 import { useCalendarRule } from '@/lib/app/useCalendarRule'
 import { CUSTOM_OPTIONS_EVENT, resolveOptions } from '@/components/common/CustomSelect'
-import { usePersistedSet, usePersistedEnum, readStringPref, writeStringPref } from '@/lib/settings/uiPrefs'
+import { usePersistedEnum, readStringPref, writeStringPref } from '@/lib/settings/uiPrefs'
 import { showToast, confirmDialog } from '@/components/dialogs/dialogs'
-import type { TemplateField } from '@/lib/ai'
+import { useTableAtlasConfig } from './useTableAtlasConfig'
+import { useTableAiWriteback } from './useTableAiWriteback'
+import { useTableCalendars } from './useTableCalendars'
+import { useTableTree } from './useTableTree'
 
 /**
  * 行首操作列宽（px）—— 🔴 **单一真源，三处必须同源**，不许各写各的：
@@ -124,32 +126,15 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
       ? 'table'
       : viewModeStored
 
-  /**
-   * 3.1.3 图鉴：字段配置（项目级设置 `atlasSchema::<tabId>`，随项目 / 备份 / 同步走）。
-   * 🔴 读取用**显式 projectId**（`loadAtlasSchema` 内部走 getSettingFor），
-   *    读取失败只提示、**绝不回写空配置** —— 那会把作者的字段定义整份清掉。
-   */
-  const [atlasConfig, setAtlasConfig] = useState<AtlasSchemaConfig | null>(null)
-  const [atlasNewerFormat, setAtlasNewerFormat] = useState(false)
-  const [atlasConfigError, setAtlasConfigError] = useState<string | null>(null)
-  useEffect(() => {
-    if (!isAtlasCapable) {
-      setAtlasConfig(null)
-      setAtlasNewerFormat(false)
-      setAtlasConfigError(null)
-      return
-    }
-    let cancelled = false
-    const pid = recordProjectId
-    void loadAtlasSchema(pid, tab.id as AtlasTabId).then(r => {
-      if (cancelled || !isRecordCurrent()) return
-      setAtlasConfig(r.config)
-      setAtlasNewerFormat(r.newerFormat)
-      setAtlasConfigError(r.error ?? null)
-      if (r.error) showToast(`字段配置读取失败：${r.error}`, 'error')
-    })
-    return () => { cancelled = true }
-  }, [isAtlasCapable, tab.id, recordProjectId, recordOwnerKey, isRecordCurrent])
+  /** 图鉴字段配置（项目级 `atlasSchema::<tabId>`）与项目级图片占用（实现见该 hook） */
+  const {
+    atlasConfig, atlasNewerFormat, atlasConfigError,
+    saveAtlasConfig, syncAtlasConfig, createAtlasFields,
+    atlasImageUsage, atlasImageLimit,
+  } = useTableAtlasConfig({
+    tab, isAtlasCapable, projectId: recordProjectId, ownerKey: recordOwnerKey,
+    isCurrent: isRecordCurrent, beginOperation, rows,
+  })
 
   /**
    * 本页签实际渲染的列（内置列原样 + 自定义字段）。
@@ -158,104 +143,6 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
    */
   const { def: templateDef, effectiveColumns, aiWriteTemplate } = useSheetTemplate(tab, atlasConfig)
 
-  /**
-   * 保存字段配置：revision 自增在 persistence 里做，界面状态必须用**返回值**覆盖。
-   *
-   * 🔴 3.1.3 · R04：**改了字段的 AI 可见性就必须作废旧索引**。
-   *    语义索引是已经算好的文本快照，作者把「允许 AI 参考」关掉、或把字段归档之后，
-   *    旧向量里那段内容还在 —— 语义召回照样能捞出来注回提示词，
-   *    等于"开关关了、AI 还是知道"。宁可让他重建一次，也不能留这个口子。
-   */
-  const saveAtlasConfig = useCallback(async (next: AtlasSchemaConfig) => {
-    const owner = beginOperation(), pid = owner.projectId
-    const saved = await saveAtlasSchema(pid, tab.id as AtlasTabId, next)
-    owner.assertCurrent()
-    setAtlasConfig(saved)
-    if (atlasAiVisibilityChanged(atlasConfig?.fields ?? [], saved.fields)) {
-      try {
-        await invalidateIndex(pid)
-        owner.assertCurrent()
-        showToast('字段的 AI 可见性已变更，旧语义索引作废 —— 请在「语义检索」里重建后再使用', 'error')
-      } catch {
-        if (!owner.current()) return
-        showToast('旧语义索引作废失败，请到「语义检索」手动重建', 'error')
-      }
-    }
-  }, [tab.id, atlasConfig, beginOperation])
-  /** 3.3.3 · B-07：删除字段时由调用方**在锁内**写库，这里只把新配置同步到界面状态（不再写一次） */
-  const syncAtlasConfig = useCallback((next: AtlasSchemaConfig) => setAtlasConfig(next), [])
-
-  /**
-   * 项目图鉴图片占用（方案 §6.2）：**所有图鉴页签合计**，不是只算当前表。
-   * 当前表从内存 `rows` 算（含刚上传/刚删的），其余页签读一次库补上 —— 只在切页签时刷新。
-   *
-   * 🔴 别写回「只差一个页签」的老写法（`tab.id === 'races' ? 'items' : 'races'`）：
-   *    3.1.3 起有四个图鉴页签，那样 nations / geography 的图根本不进配额，上限形同虚设。
-   */
-  const [otherAtlasImageBytes, setOtherAtlasImageBytes] = useState(0)
-  useEffect(() => {
-    if (!isAtlasCapable) { setOtherAtlasImageBytes(0); return }
-    let cancelled = false
-    const peers = ATLAS_TABS.filter(id => id !== tab.id)
-    void Promise.all(peers.map(id => getTableRows(id).catch(() => [])))
-      .then(lists => {
-        if (!cancelled) setOtherAtlasImageBytes(lists.reduce((n, rs) => n + atlasImageUsageOf(rs).used, 0))
-      })
-      // 读不到就先按 0 算：这是"提示用"的量，不该阻断上传（真超限也还有硬闸兜底）
-      .catch(() => { if (!cancelled) setOtherAtlasImageBytes(0) })
-    return () => { cancelled = true }
-  }, [isAtlasCapable, tab.id])
-
-  /**
-   * 批量新建自定义字段（3.1.3 · CSV 导入时「认不出的列」一步变成字段）。
-   * 🔴 新字段一律落在「补充资料」组、`aiWritable: false`（作者没显式同意前，AI 不该往里写）；
-   *    单选/多选先建空候选值 —— 让作者去「字段设置」补，别替他猜。
-   */
-  const createAtlasFields = useCallback(async (items: { label: string; type: CustomFieldType }[]) => {
-    const cfg = atlasConfig ?? emptyAtlasSchema()
-    const start = cfg.fields.length
-    const created: AtlasFieldDefinition[] = items.map((it, i) => ({
-      id: newFieldId(),
-      label: it.label.slice(0, 20),
-      type: it.type,
-      description: '',
-      options: [],
-      appliesTo: '*',
-      groupId: 'extra',
-      order: (start + i) * 10,
-      tableVisible: true,
-      detailVisible: true,
-      searchable: true,
-      aiReadable: true,
-      aiWritable: false,
-      archived: false,
-    }))
-    await saveAtlasConfig({ ...cfg, fields: [...cfg.fields, ...created] })
-  }, [atlasConfig, saveAtlasConfig])
-
-  const atlasImageUsage = useMemo(
-    () => atlasImageUsageOf(rows).used + otherAtlasImageBytes,
-    [rows, otherAtlasImageBytes],
-  )
-
-  /**
-   * 项目图片总上限按**运行形态**取（2026-10-18 主人拍板）：
-   *   · 网页版云端账号（`WEB_CLOUD`）—— 数据进服务器配额，32MiB 硬上限 + 80% 预警；
-   *   · 桌面 / 便携 / 游客网页版 —— 数据在自己机器上，**不限**（`Infinity`）。
-   * 🔴 不要在这里给本地也塞一个"宽松上限"：任何数字都会在几年后变成用户的新墙，
-   *    而本地存储的真实边界是磁盘，不是我们能拍的数字。
-   */
-  const atlasImageLimit = WEB_CLOUD ? ATLAS_TOTAL_LIMIT : Number.POSITIVE_INFINITY
-
-  // 历法配置（项目级多历法数值体系），时间轴按数值判定跨历法先后顺序
-  const [calendars, setCalendars] = useState<CalendarDef[]>([{ name: '灵历', value: 0 }])
-  // draft = 未保存的编辑态（key=行id, value=该行字段副本）
-  const [saved, setSaved] = useState(false)
-  // 人物关系分组视图：分组（人物名）与关系行的展开状态
-  const [relGroupOpen, setRelGroupOpen] = useState<Set<string>>(new Set())
-  const [relRowOpen, setRelRowOpen] = useState<Set<string>>(new Set())
-  // 编号校验错误提示（保存时校验，展示在页签顶部）
-  const [codeError, setCodeError] = useState<string | null>(null)
   // 编号列名（仅「编号」列参与防重复校验；「章节号」由系统自动生成，不校验）
   const codeCol = tab.columns?.find(c => c.name === '编号')?.name
   // AI 入口：本表适用哪种能力（补全 / 整理 / 不接），以及模型是否已配置
@@ -270,60 +157,19 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
   // 读者反馈 / 名词术语的专属 AI 入口（独立于补全/整理能力矩阵）
   const [showFeedbackAI, setShowFeedbackAI] = useState(false)
   const [showDedupAI, setShowDedupAI] = useState(false)
-  /**
-   * 🔴 AI 的**输出目标**按 `purpose:'aiWrite'` 独立解析（3.1.3 · R12）：只看 `aiWritable`、
-   *    不看 `tableVisible`（隐藏列＝不占地方，≠ 不许 AI 写）。
-   * 3.2.0 · WT0-4：改从有效模板取 —— 内置＝`source==='builtin'`，自定义＝已筛过 `aiWritable` 的投影。
-   */
-  const aiFieldTargets = useMemo(() => aiWriteFieldsOf(aiWriteTemplate), [aiWriteTemplate])
-  // WT2 生成期基准：弹窗打开那一刻的写回语义摘要（见 `useAiWriteBasis` 头注）
-  const aiGenBasisRef = useAiWriteBasis(showFill || !!fillRow || showOrganize, aiWriteTemplate.semanticDigest)
-
-  /**
-   * 交给 AI 的字段清单（AI 新增 / 补全本行 / 整理共用同一份）。
-   * 3.1.3：包含自定义字段，但只收 `aiWritable` 的 —— 作者在「字段设置」里关掉「允许 AI 填写」之后，
-   * 这个字段就不再是输出目标（模型看不到它，也就不会去编它的值）。
-   * 🔴 R12：自定义字段把**类型 / 单位 / 候选 / 说明**一并交给模型（否则它只能瞎编，
-   *    写出来的值又被 `coerceAiValue` 拒掉 —— 作者看到的就是"AI 又跳过一堆字段"）。
-   */
-  const tableFields = useMemo<TemplateField[]>(() => [
-    ...aiFieldTargets.builtinKeys.map(k => ({ key: k, label: k, locked: k === codeCol })),
-    ...aiFieldTargets.custom.map(p => ({
-      key: p.key,
-      label: p.label,
-      locked: p.key === codeCol,
-      ...(fieldHintForAI(p) ? { desc: fieldHintForAI(p) } : {}),
-    })),
-  ], [codeCol, aiFieldTargets])
+  // 保存成功后的短暂反馈（1.5s 后自动熄灭）
+  const [saved, setSaved] = useState(false)
+  // 人物关系分组视图：分组（人物名）与关系行的展开状态
+  const [relGroupOpen, setRelGroupOpen] = useState<Set<string>>(new Set())
+  const [relRowOpen, setRelRowOpen] = useState<Set<string>>(new Set())
+  // 编号校验错误提示（保存时校验，展示在页签顶部）
+  const [codeError, setCodeError] = useState<string | null>(null)
 
   /** 按存储键找自定义字段定义（内置列返回 null）—— AI 回填时判断要不要做类型校验 */
   const atlasFieldOf = (key: string) =>
     effectiveColumns.find(c => c.name === key)?.atlasField
     // 🔴 隐藏了但仍允许 AI 写的字段也要能找到定义，否则类型校验会被跳过（R12）
-    ?? aiFieldTargets.custom.find(f => f.key === key)
     ?? null
-
-  /**
-   * 应用 AI 结果前的**基准复核**（R12；WT2 改语义摘要）：重读最新可写目标，
-   * 锁写 / 生成期语义变了 / 字段被删 ⇒ 放弃本次回填，绝不拿旧清单往新库里写。
-   * 🔴 不与配置 `revision` 比：采用快照后那是快照自己的代号，与配置各数各的。
-   */
-  const verifyAiWriteBase = useCallback(async (): Promise<AtlasAiWriteTargets | null> => {
-    const pid = getCurrentProjectId()
-    // 3.2.0：迁移期间**在途 AI 结果不许回填**（方案 §3.6）—— 它们出自旧字段清单
-    const conflict = await guardTabWrite(pid, tab.id, 'ai-writeback')
-    if (conflict) { showToast(`${conflict.message}${conflict.hint}`, 'error'); return null }
-    const targets = await loadAtlasAiWriteTargets(tab, pid)
-    if (targets.lockedReason) {
-      showToast(`已放弃本次 AI 回填：${targets.lockedReason}`, 'error')
-      return null
-    }
-    if (aiGenBasisRef.current && targets.basis && targets.basis !== aiGenBasisRef.current) {
-      showToast('字段定义在生成期间被人改过（为避免写错字段，本次结果已作废），请重新生成', 'error')
-      return null
-    }
-    return targets
-  }, [tab, aiGenBasisRef])
 
   /**
    * 图鉴主图保存（3.1.3）。
@@ -423,7 +269,6 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
   }, [])
 
   useEffect(() => {
-    const owner = captureCandidateOwner()
     setRelGroupOpen(new Set())
     setRelRowOpen(new Set())
     setCodeError(null)
@@ -431,92 +276,13 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     setShowFeedbackAI(false); setShowDedupAI(false)
     // 🔴 2026-09-29：不再加载「退役编号池」（retiredCodes）—— 编号改为补最小空号，删除后的编号允许复用。
     //    旧库里残留的 retiredCodes::<tabId> 数据无害（不再读写），无需迁移清理。
-    if (tab.id === 'history' || tab.id === 'timeline') {
-      // 加载历法配置；兼容旧版单值 calendarName：若存在则迁移为多历法
-      getSetting<CalendarDef[]>('calendars', []).then(list => {
-        if (!owner.current()) return
-        if (list && list.length > 0) { setCalendars(list); return }
-        getSetting<string>('calendarName', '').then(old => {
-          if (!owner.current()) return
-          if (old && old.trim()) {
-            const migrated = [{ name: old.trim(), value: 0 }]
-            setCalendars(migrated)
-            setSetting('calendars', migrated)
-            setSetting('calendarName', '')
-          }
-        })
-      })
-    }
     // Only a real record owner/tab change resets these entry points; optional view invalidation does not.
   }, [tab.id, recordOwnerKey])
 
-  /**
-   * 保存历法清单（2.7.2：改由页头「历法规则」弹窗统一提交，见 `CalendarRuleModal`）。
-   *
-   * 🔴 `renames` ＝「改名」的连带更新。历法是**项目级**的，历史事件 / 时间脉络两张表的
-   *    「历法」列都引用它。若只改配置不改行，那些行就成了下拉里查不到的孤儿值
-   *    （时间轴上还会因取不到历法权重而排序错乱）。所以改名要一次性把两张表里
-   *    所有引用旧名的行改成新名。
-   * ⚠️ **删除不在这里处理**：按定版口径，删除只把历法从清单移除，已填的行保留旧名文本
-   *    （清空行＝销毁作者数据，交给他自己决定要不要改）。
-   */
-  const saveCalendars = useCallback(async (
-    next: CalendarDef[],
-    renames: Array<{ from: string; to: string }> = [],
-  ) => {
-    const map = new Map(renames.map(r => [r.from, r.to]))
-    const hit: string[] = []
-    // 🔴 2026-10-02 六维审计 P2：这条级联是异步 fire-and-forget（调用方 void）——
-    //    不兜底的话，中途写失败会留下「配置已改、行还是旧名」的孤儿值（正是本功能要根治的问题），
-    //    还会产生 unhandled rejection、界面上一个字都不说。
-    try {
-      const owner = beginOperation()
-      await setSettingFor(owner.projectId, 'calendars', next)
-      owner.assertCurrent(); setCalendars(next)
-      if (renames.length === 0) return
-      for (const tid of ['history', 'timeline']) {
-        owner.assertCurrent()
-        const list = await getTableRowsFor(owner.projectId, tid)
-        owner.assertCurrent()
-        let changed = 0
-        for (const row of list) {
-          const cur = (row.data['历法'] ?? '').trim()
-          const to = map.get(cur)
-          if (!to) continue
-          owner.assertCurrent()
-          await saveTableRow({ ...row, data: { ...row.data, '历法': to } })
-          owner.assertCurrent()
-          changed++
-        }
-        if (changed === 0) continue
-        hit.push(`${tid === 'history' ? '历史事件' : '时间脉络'} ${changed} 行`)
-        // 当前页签就是这张表 ⇒ 内存态（含未保存草稿）一起改，否则界面仍显示旧名、一保存又写回去
-        if (tab.id === tid) {
-          setRows(prev => prev.map(r => {
-            const to2 = map.get((r.data['历法'] ?? '').trim())
-            return to2 ? { ...r, data: { ...r.data, '历法': to2 } } : r
-          }))
-          setDrafts(prev => {
-            const out: Record<string, Record<string, string>> = {}
-            for (const [rid, fields] of Object.entries(prev)) {
-              const to2 = map.get((fields['历法'] ?? '').trim())
-              out[rid] = to2 ? { ...fields, '历法': to2 } : fields
-            }
-            return out
-          })
-        }
-      }
-    } catch (e) {
-      if (!isRecordCurrent()) return
-      showToast(
-        `历法改名未能全部同步（${hit.length ? `已改：${hit.join('、')}；` : ''}请打开这两张表核对后重存一次）：`
-        + (e instanceof Error ? e.message : String(e)),
-        'error', 8000,
-      )
-      return
-    }
-    if (hit.length > 0) showToast(`历法改名已同步：${hit.join('、')}`)
-  }, [tab.id, setDrafts, setRows, beginOperation, isRecordCurrent])
+  /** 历法配置（仅历史事件 / 时间脉络）与改名级联（实现见该 hook） */
+  const { calendars, saveCalendars } = useTableCalendars({
+    tabId: tab.id, ownerKey: recordOwnerKey, isCurrent: isRecordCurrent, beginOperation, setRows, setDrafts,
+  })
 
   // 历法规则（一年几个月 / 每月几天）—— 项目级，月/日下拉与"持续时长"都按它算
   const { rule: calendarRule, setRule: setCalendarRule } = useCalendarRule()
@@ -646,146 +412,14 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     })
   }
 
-  // AI 补全：建行（自动编号）+ 用模型补全的单元格值填充各列（编号列 locked，不覆盖）
-  const handleFill = async (values: Record<string, string>) => {
-    const owner = captureCandidateOwner()
-    // 🔴 R12：先核基准 —— 生成期间字段定义若变过，旧结果一律作废（不拿旧清单写新库）
-    const base = await verifyAiWriteBase()
-    if (!base) return false
-    if (!owner.current()) return false
-    const data: Record<string, string> = {}
-    tab.columns!.forEach(col => { data[col.name] = '' })
-    if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
-      data[codeCol] = nextAutoCode(tab.id, rows, drafts, codeCol)
-    }
-    const row: TableRow = { id: uid(), projectId: owner.projectId, tabId: tab.id, data, order: rows.length, createdAt: Date.now() }
-    await saveTableRow(row)
-    if (!owner.current()) return false
-    setRows(list => [...list, row])
-    const rejected: string[] = []
-    for (const [k, v] of Object.entries(values)) {
-      if (k === codeCol) continue
-      // 🔴 R12：未知键**不再**默默当普通草稿写进去（修复前没有统一允许键校验）
-      if (!base.allowedKeys.has(k)) { rejected.push(`「${k}」不是这张表的字段`); continue }
-      const af = base.fields.get(k) ?? atlasFieldOf(k)
-      if (af) {
-        // 3.1.3：自定义字段先过类型校验（与「补全本行」同一口径）
-        const r = coerceAiValue(af, v)
-        if (!r.ok) { rejected.push(r.reason); continue }
-        if (r.value) setCellDraft(row.id, k, r.value)
-        continue
-      }
-      setCellDraft(row.id, k, v)
-    }
-    if (rejected.length > 0) {
-      showToast(`AI 返回的 ${rejected.length} 个值没被采用，已跳过：${rejected[0]}`, 'error')
-    }
-    setShowFill(false)
-  }
-
-  /**
-   * AI 补全本行空白：只把当前行「仍未填写（含未保存草稿为空）」的单元格交给 AI 结果回填，
-   * 已填的单元格一律不动 —— 作用域严格限定在「当前表 / 这一行」，不影响其他行或其他表（如种族生物）。
-   *
-   * 3.1.3：自定义字段先过 `coerceAiValue`（数字 / 选项 / 是真假 都要校验），
-   * 不合法的值**跳过并如实报数**，绝不静默写进去（方案 §7.3）。
-   *
-   * 🔴 R12：另外核两道基准 ——
-   *   · 字段定义在生成期间变过 ⇒ 作废（值可能已不属于现在的字段）；
-   *   · **这一行的内容在生成期间变过** ⇒ 作废（AI 是按"当时还空着哪些格"补的，
-   *     作者中途手填过的话，补出来的东西就是基于过期事实的）。
-   */
-  const handleFillRow = async (row: TableRow, values: Record<string, string>) => {
-    const owner = captureCandidateOwner()
-    const base = await verifyAiWriteBase()
-    if (!owner.current()) return false
-    if (!base) { setFillRow(null); return false }
-    const now = rowsRef.current.find(r => r.id === row.id)
-    if (!now) {
-      showToast('这一行已经不在了（本次补全结果已作废）', 'error')
-      setFillRow(null)
-      return false
-    }
-    if (JSON.stringify(now.data) !== JSON.stringify(row.data)) {
-      showToast('这一行的内容在生成期间变过（为避免覆盖，本次结果已作废），请重新生成', 'error')
-      setFillRow(null)
-      return false
-    }
-    const rejected: string[] = []
-    for (const [k, v] of Object.entries(values)) {
-      if (k === codeCol) continue
-      if (!base.allowedKeys.has(k)) { rejected.push(`「${k}」不是这张表的字段`); continue }
-      const cur = ((drafts[row.id]?.[k] ?? row.data[k] ?? '') as string).trim()
-      if (cur) continue
-      const af = base.fields.get(k) ?? atlasFieldOf(k)
-      if (af) {
-        const r = coerceAiValue(af, v)
-        if (!r.ok) { rejected.push(r.reason); continue }
-        if (r.value) setCellDraft(row.id, k, r.value)
-        continue
-      }
-      setCellDraft(row.id, k, v)
-    }
-    if (rejected.length > 0) {
-      showToast(`AI 返回的 ${rejected.length} 个值没被采用，已跳过：${rejected[0]}`, 'error')
-    }
-    setFillRow(null)
-  }
-
-  /**
-   * AI 整理：批量落盘新条目。
-   * 直接写库（不进 drafts）—— 整理出来的是已确认的事实条目，作者在弹窗里已逐条勾选过，
-   * 再让他手动按一次「保存」纯属多余；写完仍可在表格里继续改。
-   * 编号在循环内累加计算，避免多行拿到同一个编号。
-   */
-  const handleOrganize = async (newRows: Record<string, string>[]) => {
-    const owner = beginOperation()
-    // 🔴 R12：整理也是 AI 写入 —— 同样要核基准（字段定义在生成期间改过就作废）
-    const base = await verifyAiWriteBase()
-    owner.assertCurrent()
-    if (!base) return
-    const created: TableRow[] = []
-    let rejectedCustom = 0
-    try {
-      for (const vals of newRows) {
-        owner.assertCurrent()
-        const data: Record<string, string> = {}
-        tab.columns!.forEach(col => { data[col.name] = vals[col.name] ?? '' })
-        // 3.1.3：自定义字段（只收作者允许 AI 填写、且通过类型校验的值；未知键一律丢弃）
-        // 🔴 R12：目标清单取自**重读的**可写目标（隐藏但允许写的字段也算，被禁写的一律不算）
-        for (const [key, af] of base.fields) {
-          if (!(key in vals)) continue
-          const r = coerceAiValue(af, vals[key])
-          if (!r.ok) { rejectedCustom++; continue }
-          if (r.value) data[key] = r.value
-        }
-        if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
-          data[codeCol] = nextAutoCode(tab.id, [...rows, ...created], drafts, codeCol)
-        }
-        const row: TableRow = {
-          id: uid(),
-          projectId: owner.projectId,
-          tabId: tab.id,
-          data,
-          order: rows.length + created.length,
-          createdAt: Date.now(),
-        }
-        await saveTableRow(row)
-        owner.assertCurrent()
-        created.push(row)
-      }
-    } catch (e) {
-      // 🔴 2026-10-02 六维审计 P1（与 handleImport 同一条纪律）：已成功落库的行**必须先并入内存再抛**，
-      //    否则「库里有、界面没有」—— 作者重试这批行会被再写一遍，变成重复条目。
-      if (created.length) setRows(prev => [...prev, ...created])
-      throw e
-    }
-    setRows(prev => [...prev, ...created])
-    if (rejectedCustom > 0) {
-      showToast(`AI 整理的结果里有 ${rejectedCustom} 个自定义字段值不符合规则，已跳过`, 'error')
-    }
+  /** AI 写回（建行补全 / 补全本行 / 批量整理）—— 三段基准复核与类型校验见该 hook */
+  const { tableFields, handleFill, handleFillRow, handleOrganize } = useTableAiWriteback({
+    tab, codeCol, rows, rowsRef, drafts, setRows, setCellDraft, setShowFill, setFillRow,
+    atlasFieldOf, beginOperation, aiWriteTemplate,
+    writeOpen: showFill || !!fillRow || showOrganize,
     // 关系网分组视图：把新整理出的关系所属分组展开，作者一眼能看到成果
-    if (tab.id === 'relations') {
+    onOrganizeCreated: created => {
+      if (tab.id !== 'relations') return
       setRelGroupOpen(prev => {
         const next = new Set(prev)
         created.forEach(r => {
@@ -796,8 +430,8 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
         })
         return next
       })
-    }
-  }
+    },
+  })
 
   /**
    * 导入图鉴资料包（3.1.3 · 方案 §8.3）：**先在内存里算计划，再逐行落库**。
@@ -1025,88 +659,10 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     }))
   }, [sortedRows, colFilters, selectColNames, cellVal, customOpts])
 
-  /**
-   * 自引用父级列（同一表内的上下级隶属）：国家势力·上级 / 地理风物·层级归属。
-   * 检测到即把表格渲染成可折叠的树（缩进 + 折叠箭头），并提供「在其下新增子条目」。
-   */
-  const parentCol = useMemo(
-    () => (tab.columns?.find(c => c.type === 'tableRef' && c.refTab === tab.id)?.name) ?? null,
-    [tab],
-  )
-  // 树折叠状态**按页签记忆**（见 lib/uiPrefs）：国家势力的层级、历史事件的上下级
-  // 各记各的；切到别的表不会继承上一个表的折叠。存的是「已折叠的行 id」，
-  // 空集合 = 全展开 = 首次安装的默认观感。行被删除后留下的 id 无害（新行 id 不复用）。
-  const [collapsed, setCollapsed] = usePersistedSet(`table-collapsed:${tab.id}`)
-  const toggleCollapse = (id: string) =>
-    setCollapsed(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
-
-  // 树形层级计算（仅当存在自引用父级列时）
-  const tree = useMemo(() => {
-    if (!parentCol) return null
-    const dCol = tab.displayCol ?? '名称'
-    const nameOf = (r: TableRow) => ((drafts[r.id]?.[dCol] ?? r.data[dCol] ?? '') as string).trim()
-    const parentOf = (r: TableRow) => ((drafts[r.id]?.[parentCol] ?? r.data[parentCol] ?? '') as string).trim()
-    const byName = new Map<string, TableRow>()
-    for (const r of filteredRows) {
-      const n = nameOf(r)
-      if (n && !byName.has(n)) byName.set(n, r)
-    }
-    const childrenByRowId = new Map<string, TableRow[]>()
-    for (const r of filteredRows) {
-      const p = parentOf(r)
-      if (!p) continue
-      const pr = byName.get(p)
-      if (!pr) continue // 父级不在本表名称中 → 视为根
-      const arr = childrenByRowId.get(pr.id) ?? []
-      arr.push(r); childrenByRowId.set(pr.id, arr)
-    }
-    const descendantNames = (rowId: string, acc: Set<string>) => {
-      for (const k of childrenByRowId.get(rowId) ?? []) {
-        const n = nameOf(k); if (n) acc.add(n)
-        descendantNames(k.id, acc)
-      }
-    }
-    const order: { row: TableRow; depth: number; hasChildren: boolean }[] = []
-    const visited = new Set<string>()
-    const walk = (r: TableRow, depth: number) => {
-      if (visited.has(r.id)) return // 防环（异常数据时也不会死循环）
-      visited.add(r.id)
-      const kids = childrenByRowId.get(r.id) ?? []
-      order.push({ row: r, depth, hasChildren: kids.length > 0 })
-      if (!collapsed.has(r.id)) for (const k of kids) walk(k, depth + 1)
-    }
-    for (const r of filteredRows) {
-      const p = parentOf(r)
-      if (!p || !byName.has(p)) walk(r, 0) // 根节点
-    }
-    return { order, childrenByRowId, descendantNames, nameOf }
-  }, [parentCol, tab.displayCol, filteredRows, drafts, collapsed])
-
-  const bodyRows: { row: TableRow; depth: number; hasChildren: boolean }[] =
-    parentCol && tree ? tree.order : filteredRows.map(r => ({ row: r, depth: 0, hasChildren: false }))
-
-  /** 在指定父级下新增子条目：新建一行并预置父级列，落库即生效 */
-  const addChild = (parentName: string) => {
-    if (!parentCol) return
-    const dCol = tab.displayCol ?? '名称'
-    const parentOf = (r: TableRow) => ((drafts[r.id]?.[parentCol] ?? r.data[parentCol] ?? '') as string).trim()
-    const nameOf = (r: TableRow) => ((drafts[r.id]?.[dCol] ?? r.data[dCol] ?? '') as string).trim()
-    const data: Record<string, string> = {}
-    tab.columns!.forEach(col => { data[col.name] = '' })
-    data[parentCol] = parentName
-    if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
-      // 子条目编号 = 父级编号 + "-NNN"（如 N0001 → N0001-001）；父级顺序自动编号规则不变
-      const parentRow = rows.find(r => nameOf(r) === parentName)
-      const parentCode = parentRow ? ((drafts[parentRow.id]?.[codeCol] ?? parentRow.data[codeCol] ?? '') as string).trim() : ''
-      const base = parentCode || parentName
-      const siblingCount = rows.filter(r => parentOf(r) === parentName).length
-      data[codeCol] = `${base}-${String(siblingCount + 1).padStart(3, '0')}`
-    }
-    const row: TableRow = { id: uid(), projectId: getCurrentProjectId(), tabId: tab.id, data, order: rows.length, createdAt: Date.now() }
-    void saveTableRow(row)
-    setRows([...rows, row])
-    setCollapsed(() => new Set<string>()) // 确保父级处于展开态，子条目立即可见
-  }
+  /** 自引用层级树、折叠记忆与「在其下新增子条目」（实现见该 hook） */
+  const { parentCol, collapsed, toggleCollapse, tree, bodyRows, addChild } = useTableTree({
+    tab, filteredRows, drafts, rows, codeCol, setRows,
+  })
 
   // 表总宽 = 各列宽之和 + 序号列(40) + 行首操作列(ROW_ACTION_COL_W)。超出容器时由外层
   // overflow-x-auto 出横向滑条，而非压缩其他列（拖动某列只改它自己，不影响其余列宽）。
