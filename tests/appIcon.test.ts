@@ -94,7 +94,8 @@ ok('⑤ preload 暴露 electronAppIcon', preload.includes("exposeInMainWorld('el
 for (const m of ['supported', 'presets', 'current', 'apply', 'reset']) {
   ok(`⑤ 桥方法 ${m} 已暴露`, new RegExp(`${m}:\\s*\\(`).test(preload))
 }
-const desktop = read('src/lib/app/desktop.ts')
+// 3.8.0 拆分收尾：桥类型 / 图标帮助函数已拆出（desktop.ts 保留 re-export）
+const desktop = read('src/lib/app/desktop.ts') + read('src/lib/app/desktopBridges.ts') + read('src/lib/app/desktopAppIcon.ts')
 ok('⑤ 渲染层声明 electronAppIcon 类型', desktop.includes('electronAppIcon?: ElectronAppIconAPI'))
 ok('⑤ 有 HAS_APP_ICON_BRIDGE 形态判定', desktop.includes('HAS_APP_ICON_BRIDGE'))
 // 🔴 能力探测必须是「有桥 + 平台支持」两道门，缺一条会在浏览器/便携版里露出点不动的入口

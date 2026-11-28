@@ -98,7 +98,8 @@ console.log('\n—— desktopWriteLock 用例开始 ——')
 // ---------- ⑨ 源码闸：判定只在纯函数一处，initDesktopStore 不再内联 ----------
 {
   let src = ''
-  try { src = fs.readFileSync('src/lib/app/desktop.ts', 'utf8') } catch { /* 读不到就留给下面的断言报错 */ }
+  // 3.8.0 拆分收尾：读文件判定已下沉到 desktopDataFile.ts（initDesktopStore 仍在 desktop.ts）
+  try { src = fs.readFileSync('src/lib/app/desktop.ts', 'utf8') + fs.readFileSync('src/lib/app/desktopDataFile.ts', 'utf8') } catch { /* 读不到就留给下面的断言报错 */ }
   ok('⑨ initDesktopStore 已改走 decideDataFileLoad（防回退成内联判定）',
     /const outcome = decideDataFileLoad\(r\)/.test(src))
   ok('⑨ 六条分支文案仍都在（抽函数时没丢文案）',
