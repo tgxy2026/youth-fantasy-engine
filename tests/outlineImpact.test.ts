@@ -204,7 +204,8 @@ async function main() {
   // ---------- ⑧ 源码闸：commitPost 兑现注释承诺 / 收口点接线 ----------
   {
     const fs = await import('node:fs')
-    const model = fs.readFileSync('src/components/jiewenji/useJieWenJiModel.ts', 'utf8')
+    // 章后整理已下沉到 useJieWenJiLedgerPost.ts
+    const model = fs.readFileSync('src/components/jiewenji/useJieWenJiModel.ts', 'utf8') + fs.readFileSync('src/components/jiewenji/useJieWenJiLedgerPost.ts', 'utf8')
     ok('commitPost 成功后调 analyzeChapterFutureImpact（原因「章后整理」）',
       /analyzeChapterFutureImpact\(ch, '章后整理'/.test(model))
     const bus = fs.readFileSync('src/lib/db/changeBus.ts', 'utf8')

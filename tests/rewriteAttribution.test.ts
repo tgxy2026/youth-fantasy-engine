@@ -144,7 +144,8 @@ async function main() {
     const post = readFileSync('src/lib/outline/chapterPostProcess.ts', 'utf8')
     ok('⑥ 后处理接受 request 并传给抽取', /request\?: CallRequestContext/.test(post)
       && /opts\?\.request \? \{ request: opts\.request \}/.test(post))
-    const ui = readFileSync('src/components/jiewenji/useJieWenJiModel.ts', 'utf8')
+    // 3.8.0 拆分收尾：章后整理已下沉到 useJieWenJiLedgerPost.ts
+    const ui = readFileSync('src/components/jiewenji/useJieWenJiModel.ts', 'utf8') + readFileSync('src/components/jiewenji/useJieWenJiLedgerPost.ts', 'utf8')
     ok('⑥ 编辑器助手后处理标 scope=independent（不冒充任何任务的账）',
       /scope: 'independent'/.test(ui))
   }

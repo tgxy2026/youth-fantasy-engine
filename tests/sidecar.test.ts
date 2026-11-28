@@ -284,7 +284,8 @@ class FlakyApi extends MemApi {
    *    若把后者也当 undefined，损坏的备份会被"静默跳过"，`complete` 永远是 true ——
    *    界面就又会说"完整导出"，正是审计 C1 那条假完整。
    */
-  const desktopSrc = readFileSync('src/lib/app/desktop.ts', 'utf8')
+  // 外置通道已下沉到 desktopSidecar.ts
+  const desktopSrc = readFileSync('src/lib/app/desktopSidecar.ts', 'utf8')
   const apiBlock = /const ipcSidecarApi[\s\S]*?\n\}/.exec(desktopSrc)?.[0] ?? ''
   ok('③-b 缺文件（missing）走 undefined，不算错误', /if \(r\.missing\) return undefined/.test(apiBlock))
   ok('🔴 ③-b 读失败（!r.ok）必须抛，不许当"不存在"', /if \(!r\.ok\) throw new Error/.test(apiBlock))

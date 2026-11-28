@@ -131,7 +131,8 @@ const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'ut
   ok('拆书建卷走 nextVolumeOrder', persist.includes('let volOrder = nextVolumeOrder(volumes)'))
   ok('拆书建卷不再拿 volumes.length 当基准', !/let volOrder = volumes\.length/.test(persist))
 
-  const wf = read('src/lib/ai/aiWorkflow.ts')
+  // 规划侧已下沉到 creativePlanning.ts
+  const wf = read('src/lib/ai/aiWorkflow.ts') + read('src/lib/ai/creativePlanning.ts')
   ok('创意写作建卷走 nextVolumeOrder', wf.includes('let volOrder = nextVolumeOrder(existingVols)'))
   ok('创意写作不再拿 existingVols.length 当基准', !/order: existingVols\.length/.test(wf))
 
