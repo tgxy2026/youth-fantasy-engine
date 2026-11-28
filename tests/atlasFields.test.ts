@@ -44,6 +44,15 @@ function ok(name: string, cond: boolean, extra = '') {
 }
 
 const ROOT = process.cwd()
+/**
+ * 3.8.1：表格模型的实现已按职责拆到 useTableSheetModel / useTableAtlasConfig /
+ * useTableAiWriteback / useTableTree / useTableCalendars / useTableSheetIO 六个文件。
+ * 结构断言改读「表格域合并视图」，与 readSchema 同口径 —— 文件再搬也不会静默失明。
+ */
+const readSheetDomain = () => [
+  'useTableSheetModel.ts', 'useTableAtlasConfig.ts', 'useTableAiWriteback.ts',
+  'useTableTree.ts', 'useTableCalendars.ts', 'useTableSheetIO.tsx',
+].map(f => read('src/components/sheets/' + f)).join('\n')
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8')
 const tabOf = (id: string): TabDef => {
   const t = TABS.find(x => x.id === id)
@@ -170,7 +179,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
 
 // ---------- ⑧ 源码闸：入口唯一、数据来源唯一 ----------
 {
-  const tableSheet = read('src/components/sheets/TableSheet.tsx')
+  const tableSheet = read('src/components/sheets/TableSheet.tsx') + readSheetDomain()
   ok('⑧ 表头有「图鉴」入口且走 isAtlasCapable', tableSheet.includes('isAtlasCapable') && tableSheet.includes('图鉴'))
   ok('⑧ 图鉴吃的是 filteredRows（含草稿 + 筛选）', /rows=\{filteredRows\}/.test(tableSheet))
 
@@ -184,7 +193,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   ok('⑧ R02：表结构取全量（类别不适用也不该整列消失）',
     read('src/lib/atlas/columns.ts').includes('ignoreAppliesTo: true'))
   ok('⑧ R02：检索逐行按类别过滤', read('src/lib/search/search.ts').includes('atlasFieldsForCategory'))
-  ok('⑧ 表格把字段配置传给图鉴', /config=\{atlasConfig\}/.test(read('src/components/sheets/TableSheet.tsx')))
+  ok('⑧ 表格把字段配置传给图鉴', /config=\{atlasConfig\}/.test(read('src/components/sheets/TableSheet.tsx') + readSheetDomain()))
 
   // 负向：字段解析只能有一个入口，组件里不许再自己筛 columns 拼字段
   const card = read('src/components/atlas/AtlasCard.tsx')
@@ -253,7 +262,8 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   ok('⑩ 行渲染：自定义字段走 AtlasCellInput 分流', row.includes('col.atlasField') && row.includes('AtlasCellInput'))
   ok('⑩ 行渲染：列来源是 effectiveColumns（不再直接读 tab.columns）', row.includes('effectiveColumns.map'))
 
-  const sheet = read('src/components/sheets/TableSheet.tsx')
+  // 3.8.1：导入导出已下沉到 useTableSheetIO.tsx
+  const sheet = read('src/components/sheets/TableSheet.tsx') + readSheetDomain() + '\n' + read('src/components/sheets/useTableSheetIO.tsx')
   ok('⑩ 表头有「字段」设置入口且只在图鉴页签出现',
     sheet.includes('setShowFieldMgr') && /isAtlasCapable && !templateDef && \(\s*<Button variant="secondary" onClick=\{\(\) => setShowFieldMgr\(true\)\}/.test(sheet))
   // 3.2.0：采用模板后字段结构由模板快照决定 ⇒ 旧入口让位，避免两套改名入口打架
@@ -282,7 +292,8 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
 
 // ---------- ⑫ AI 接入与多选控件（源码闸） ----------
 {
-  const model = read('src/components/sheets/useTableSheetModel.ts')
+  // 3.8.1：AI 写回已下沉到 useTableAiWriteback.ts —— 合并视图保持断言强度
+  const model = readSheetDomain() + '\n' + read('src/components/sheets/useTableAiWriteback.ts')
   // 3.1.3 · R12：清单改为按 `purpose:'aiWrite'` 独立解析（不再从"表格可见列"派生）
   // WT2 起解析在 useSheetTemplate 里做（模型只消费解析结果），源码闸跟着看真源。
   const hook = read('src/components/templates/useSheetTemplate.ts')
@@ -352,7 +363,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
 
 // ---------- ⑮ 视图 / 密度偏好记忆（方案 §3.4） ----------
 {
-  const model = read('src/components/sheets/useTableSheetModel.ts')
+  const model = readSheetDomain()
   ok('⑮ 视图偏好按项目 + 页签记忆', model.includes('usePersistedEnum<TableViewMode>') && model.includes('table-view::'))
   ok('⑮ 负向：切页签不再强制重置成表格（否则记忆永远失效）',
     !/^\s*setViewMode\('table'\)\s*$/m.test(model))
@@ -381,7 +392,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
 
   ok('⑰ TableRow 有顶层 atlasImage 字段', /atlasImage\?: AtlasImage/.test(read('src/lib/types.ts')))
   ok('⑰ 保存主图用展开写（不会顺手抹掉其他顶层字段）',
-    read('src/components/sheets/useTableSheetModel.ts').includes('createTableImageWriter')
+    readSheetDomain().includes('createTableImageWriter')
     && /const next: TableRow = \{ \.\.\.row \}/.test(read('src/lib/atlas/writeImage.ts'))
     && read('src/lib/atlas/writeImage.ts').includes('await saveTableRow(next)'))
   ok('⑰ 卡片有图时等比完整显示（不裁切）', read('src/components/atlas/AtlasCard.tsx').includes('object-contain'))
@@ -504,8 +515,8 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   const planReuse = planAtlasImport(pkg, cfg, () => 'cf_new')
   ok('⑲ 同名字段复用时不重复建字段', planReuse.created.length === 0 && planReuse.fieldMap.cf_diet === 'cf_diet')
 
-  // 源码闸
-  const sheet = read('src/components/sheets/TableSheet.tsx')
+  // 源码闸（3.8.1：导入导出已下沉到 useTableSheetIO.tsx）
+  const sheet = read('src/components/sheets/TableSheet.tsx') + readSheetDomain() + '\n' + read('src/components/sheets/useTableSheetIO.tsx')
   ok('⑲ 导入先校验再落库（parse → 预览确认 → import）',
     sheet.indexOf('parseAtlasPackage') < sheet.indexOf('importAtlasPackage(r.pkg)'))
   // 3.6.0：预览与确认之间又加了两条提示拼串（缺失类别 / 空适用范围），窗口 1200 → 2000 字符；
@@ -629,7 +640,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   ok('⑳ 引入时写入主图', wi.includes('atlasImage: src.atlasImage'))
 
   // AI 上下文：字段名与格式化
-  const ctx = read('src/lib/ai/aiContext.ts')
+  const ctx = read('src/lib/ai/aiContext.ts') + '\n' + read('src/lib/ai/contextSections.ts')
   // 表格渲染在 3.1.3 抽到 ai/tableRender（aiContext 贴 1200 行上限）；断言跟着搬，并防回退
   const renderSrc = read('src/lib/ai/tableRender.ts')
   // 3.2.0 · T3：表头优先图鉴字段 label，其次作者当前显示名（模板 / 别名），最后才退回存储键。
@@ -674,7 +685,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   // 只认真正的 import 语句（注释里解释"为什么不 import"是正常的，别把说明算成违规）
   ok('㉑ 负向：quota.ts 不 import platform（纯函数层保持可单测）',
     !/^import[^\n]*@\/lib\/app\/platform/m.test(quotaSrc) && !/^import[^\n]*\bWEB_CLOUD\b/m.test(quotaSrc))
-  const model = read('src/components/sheets/useTableSheetModel.ts')
+  const model = readSheetDomain() + '\n' + read('src/components/sheets/useTableAtlasConfig.ts')
   ok('㉑ 上限按运行形态取（WEB_CLOUD ? 32MiB : Infinity）',
     /atlasImageLimit\s*=\s*WEB_CLOUD\s*\?\s*ATLAS_TOTAL_LIMIT\s*:\s*Number\.POSITIVE_INFINITY/.test(model))
   ok('㉑ 负向：导入资料包的容量判断用同一个 limit（不漏第二个入口）',
@@ -685,7 +696,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
     && detail.includes('atlasUsageText(projectImageBytes, imageLimit)'))
   ok('㉑ 负向：详情不许再拿 ATLAS_TOTAL_LIMIT 直接算比例',
     !detail.includes('projectImageBytes / ATLAS_TOTAL_LIMIT'))
-  ok('㉑ 页签把 limit 一路传到详情', read('src/components/sheets/TableSheet.tsx').includes('imageLimit={atlasImageLimit}')
+  ok('㉑ 页签把 limit 一路传到详情', (read('src/components/sheets/TableSheet.tsx') + readSheetDomain()).includes('imageLimit={atlasImageLimit}')
     && read('src/components/atlas/AtlasView.tsx').includes('imageLimit={imageLimit}'))
 }
 
@@ -718,7 +729,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   // 四个页签都算图鉴页签（界面入口 / 搜索 / AI / 世界包 全走这个判据）
   ok('㉒ nations / geography 算图鉴页签', isAtlasTab('nations') && isAtlasTab('geography'))
   ok('㉒ 图片容量统计覆盖全部图鉴页签（不是只差一个）',
-    read('src/components/sheets/useTableSheetModel.ts').includes('ATLAS_TABS.filter(id => id !== tab.id)'))
+    read('src/components/sheets/useTableAtlasConfig.ts').includes('ATLAS_TABS.filter(id => id !== tab.id)'))
 
   // 四个页签的默认摘要一律不得与徽标重复（加新页签时最容易在这里翻车）
   for (const id of ATLAS_TABS) {
@@ -728,7 +739,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
 
   // 「清空全部」已挪出菜单 ⇒ 菜单永远只有导入导出（所以按钮名可以统一叫「导入导出」）
   // 3.5.1 · A4：裸图标补可见文字，清空键改为「🗑 清空」，常态中性、hover 才红。
-  const sheetSrc = read('src/components/sheets/TableSheet.tsx')
+  const sheetSrc = read('src/components/sheets/TableSheet.tsx') + readSheetDomain()
   ok('㉒ 菜单里不再有危险项（清空全部独立成「清空」文字键）',
     !/key: 'clear'/.test(sheetSrc) && sheetSrc.includes('canClear') &&
     sheetSrc.includes('<Trash2 size={13} /> 清空') && sheetSrc.includes('hover:text-danger'))
@@ -746,7 +757,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
     view.includes('三块等高') && (view.match(/h-8 rounded-lg border/g) ?? []).length >= 2 && view.includes('h-full rounded text-10'))
 
   // 字段显示名并入字段设置：图鉴页签不再并排两个入口
-  const sheet = read('src/components/sheets/TableSheet.tsx')
+  const sheet = read('src/components/sheets/TableSheet.tsx') + readSheetDomain()
   ok('㉒ 图鉴页签不再并排「字段名」与「字段设置」',
     sheet.includes('aliasCols.length > 0 && !isAtlasCapable'))
   // 3.2.0 · T3：改名写入轻量定义（与 AI 同口径），旧别名在同一次保存里收走
@@ -780,7 +791,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
 
   // R2：自定义长文本按 600 字放宽（内置名单判不到 cf_*，必须按类型判）
   // 额度表与 cellCap 在 `ai/fieldCap.ts`（aiContext 贴 1200 行结构闸，纯数据另立文件）
-  const ctxSrc = read('src/lib/ai/aiContext.ts')
+  const ctxSrc = read('src/lib/ai/aiContext.ts') + '\n' + read('src/lib/ai/contextSections.ts')
   const capSrc = read('src/lib/ai/fieldCap.ts')
   ok('㉓ 单元格上限认自定义字段类型（longText → 600）',
     /export function cellCap\(name: string, customType\?:/.test(capSrc)
@@ -834,7 +845,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
     ok('㉓ R04：空对空 ⇒ 不需要作废', !atlasAiVisibilityChanged([], []))
 
     // ⑦ 源码闸：界面保存配置时真的接了"作废索引"
-    const model = read('src/components/sheets/useTableSheetModel.ts')
+    const model = readSheetDomain()
     ok('㉓ R04：保存字段配置时校验 AI 可见性变化',
       model.includes('atlasAiVisibilityChanged') && model.includes('invalidateIndex'))
 
@@ -951,7 +962,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   ok('㉓c R12：类别限定也告诉模型（只对哪类有意义）', atlasFieldHintForAI(scoped).includes('魔兽'))
 
   // ③ 源码闸：应用前核基准、未知键不再默默写入
-  const model = read('src/components/sheets/useTableSheetModel.ts')
+  const model = readSheetDomain()
   ok('㉓c R12：三条回填路径都先核基准',
     (model.match(/verifyAiWriteBase\(\)/g) ?? []).length >= 3)
   ok('㉓c R12：应用前重读配置（不是拿内存里的旧清单）', model.includes('loadAtlasAiWriteTargets'))
@@ -1035,13 +1046,13 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
     packageRowId(other, 0) !== ids1[0])
 
   // ② 源码闸：中途失败也要并入已成功的行，并如实报数
-  const model = read('src/components/sheets/useTableSheetModel.ts')
+  const model = readSheetDomain()
   ok('㉘ R11：单行失败不中断（记下来继续）', /catch \(e\) \{\s*\n\s*\/\/ 🔴 单行失败/.test(model))
   ok('㉘ R11：finally 里把已成功的行并入界面（不再只在全部成功时 setRows）',
     /\} finally \{[\s\S]{0,400}if \(created\.length\) setRows\(/.test(model))
   ok('㉘ R11：返回结果带失败数与原因', /failed,\s*\n\s*failure,/.test(model))
   ok('㉘ R11：条目 id 用稳定 id（不是 uid）', model.includes('id: packageRowId(pkg, i)'))
-  const sheet = read('src/components/sheets/TableSheet.tsx')
+  const sheet = read('src/components/sheets/TableSheet.tsx') + readSheetDomain()
   ok('㉘ R11：界面如实显示"部分成功 + 可再导一次补齐"', /res\.failed > 0/.test(sheet))
 }
 
@@ -1095,7 +1106,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   // ⑤ 预览要提前说清
   const pv = previewAtlasImport(pkg, target, [])
   ok('㉙ R08：预览里报出撞车（导入前就告诉作者）', pv.conflicts.length === 1)
-  const sheet = read('src/components/sheets/TableSheet.tsx')
+  const sheet = read('src/components/sheets/TableSheet.tsx') + readSheetDomain()
   ok('㉙ R08：确认弹窗里显示撞车说明', /p\.conflicts\.length > 0/.test(sheet))
   const wi = read('src/lib/world/worldImport.ts')
   ok('㉙ R08：世界包导入也用同一套判定（不自己另写一份）', wi.includes('sameAtlasFieldDefinition'))
@@ -1145,7 +1156,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   const io = read('src/lib/storage/tableIO.ts')
   ok('㉚ R09：导入用 parseCsvGrid（不再先按行切）', io.includes('parseCsvGrid(text)'))
   ok('㉚ R09：矩阵转行时按类型还原', /parseTypedImportValue\(/.test(io))
-  const sheet = read('src/components/sheets/TableSheet.tsx')
+  const sheet = read('src/components/sheets/TableSheet.tsx') + readSheetDomain()
   ok('㉚ R09：界面把字段类型传给导入弹窗', sheet.includes('fieldTypes={atlasFieldTypes}'))
   const dlg = read('src/components/sheets/TableImportDialog.tsx')
   ok('㉚ R09：弹窗把类型信息一路传下去', dlg.includes('fieldTypes'))
@@ -1231,7 +1242,7 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
   ok('㉛ 详情与卡片共用同一统计函数', detail.includes('hiddenFields') && read('src/components/atlas/AtlasView.tsx').includes('atlasCategoryHiddenFields'))
   ok('㉛ 详情提示给「去字段设置」入口', detail.includes('去字段设置'))
   ok('㉛ 模板模式下不提供会白改的字段设置入口',
-    /onOpenFieldSettings=\{isAtlasCapable && !templateDef/.test(read('src/components/sheets/TableSheet.tsx')))
+    /onOpenFieldSettings=\{isAtlasCapable && !templateDef/.test(read('src/components/sheets/TableSheet.tsx') + readSheetDomain()))
 }
 
 // ---------- ㉜ 3.6.0：视图切换必须与表格同一份数据口径 ----------
@@ -1240,13 +1251,13 @@ console.log('—— atlasFields：图鉴字段底座闸（3.1.3）——')
 // 而时间轴 / 关系图早先直接吃 `rows`（库值）⇒「改了还没保存就切视图」看到的还是旧内容。
 // 图鉴一直用 filteredRows，其他视图必须对齐，否则同一功能在不同视图里两套真相。
 {
-  const sheet = read('src/components/sheets/TableSheet.tsx')
+  const sheet = read('src/components/sheets/TableSheet.tsx') + readSheetDomain()
   ok('㉜ 时间轴（历史事件）吃 filteredRows', /<HistoryTimeline rows=\{filteredRows\}/.test(sheet))
   ok('㉜ 时间轴（时间脉络）吃 filteredRows', /<StoryTimeline rows=\{filteredRows\}/.test(sheet))
   ok('㉜ 关系图吃 filteredRows', /<RelationGraph rows=\{filteredRows\}/.test(sheet))
   ok('㉜ 势力关系图吃 filteredRows', /<FactionGraph rows=\{filteredRows\}/.test(sheet))
   ok('㉜ 负向：视图分支里不再有裸 rows 传参', !/<(HistoryTimeline|StoryTimeline|RelationGraph|FactionGraph) rows=\{rows\}/.test(sheet))
-  const model = read('src/components/sheets/useTableSheetModel.ts')
+  const model = readSheetDomain()
   ok('㉜ filteredRows 的来源确实是「已并入草稿」的 sortedRows',
     /const sortedRows = useMemo\(\s*\(\) => sortRows\(tab, rows\.map\(r => \(\{ \.\.\.r, data: \{ \.\.\.r\.data, \.\.\.\(drafts\[r\.id\] \?\? \{\}\) \} \}\)\)\)/.test(model))
   // 切到图鉴后「还有修改待保存」不能只是一句话：必须有与表格同语义的保存入口

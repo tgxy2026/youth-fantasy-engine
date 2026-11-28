@@ -198,7 +198,8 @@ async function main() {
   {
     const rewriteSrc = readFileSync('src/lib/aiTasks/rewrite.ts', 'utf8')
     const ticketSrc = readFileSync('src/lib/app/optimizeTicket.ts', 'utf8')
-    const creativeSrc = readFileSync('src/lib/creative/creativeSession.ts', 'utf8')
+    // 3.8.1：改写预算已下沉到 rewriteSession.ts
+    const creativeSrc = readFileSync('src/lib/creative/creativeSession.ts', 'utf8') + readFileSync('src/lib/creative/rewriteSession.ts', 'utf8')
     const autoSrc = readFileSync('src/lib/outline/autoContinue.ts', 'utf8')
       + '\n' + readFileSync('src/lib/outline/autoContinueSettings.ts', 'utf8')
     const panelSrc = readFileSync('src/components/tools/OptimizeTicketPanel.tsx', 'utf8')
@@ -260,7 +261,7 @@ async function main() {
     ok('⑧ 负向：删除无效表达式（失败清单没进 errors）', !/\.\.\.\(r\.failed\.length \? \[\] : \[\]\)/.test(autoSrc))
     ok('⑧ 连写日志按状态措辞，不再一律「设定新增 0 条」',
       /settingLine/.test(autoSrc) && /设定整理未完成/.test(autoSrc))
-    const creativeSrc2 = readFileSync('src/lib/creative/creativeSession.ts', 'utf8')
+    const creativeSrc2 = readFileSync('src/lib/creative/rewriteSession.ts', 'utf8')
     ok('⑧ 改写侧按 state 提示', /res\.state === 'done'/.test(creativeSrc2))
     const ticketSrc2 = readFileSync('src/lib/app/optimizeTicket.ts', 'utf8')
     ok('⑧ 优化工单不再忽略补登结果', /if \(r\.state !== 'done'\)/.test(ticketSrc2))

@@ -142,7 +142,8 @@ async function main() {
       apply.indexOf('await input.onBackup') > apply.indexOf('await createAutoBackup(')
       && apply.indexOf('input.beforeWrite') < apply.indexOf('await restoreBundleToProject('))
 
-    const panel = read('src/components/app/CloudSyncPanel.tsx')
+    // 3.8.1：面板动作已下沉到 useCloudSyncActions.ts
+    const panel = read('src/components/app/CloudSyncPanel.tsx') + '\n' + read('src/components/app/useCloudSyncActions.ts')
     // 3.3.3 · B1：四步流程抽到 cloudPullApply.ts（面板撞 1200 行硬上限），顺序与文案断言看那一份
     const pull = read('src/components/app/cloudPullApply.ts')
     ok('界面钉住确认版本', /expectedRevision: pinned/.test(pull) && /rev: pinned/.test(pull))

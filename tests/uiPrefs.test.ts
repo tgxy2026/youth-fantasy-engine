@@ -95,7 +95,7 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
     /usePersistedBool\('sidebar-volume-open', true\)/.test(sidebar))
 
   // 表树折叠存的是"已折叠的行 id"，默认空＝全展开
-  const sheet = read('src/components/sheets/useTableSheetModel.ts')
+  const sheet = read('src/components/sheets/useTableTree.ts')
   ok('🔴 表树折叠**按页签分键**（国家势力的折叠不该影响历史事件）',
     /usePersistedSet\(`table-collapsed:\$\{tab\.id\}`\)/.test(sheet))
 

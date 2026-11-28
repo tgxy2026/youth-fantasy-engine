@@ -90,7 +90,8 @@ console.log('—— checkToCandidate：检查报告 → 候选（3.6.0 · 审计
   ok('🔴 ④ 候选真的落 checkPayloadIds（并去重）',
     /checkPayloadIds\?: string\[\]/.test(intake) && /checkPayloadIds:\s*\[\.\.\.new Set\(input\.checkPayloadIds\)\]/.test(intake))
 
-  const session = read('src/lib/creative/creativeSession.ts')
+  // 3.8.1：改写链路已下沉到 rewriteSession.ts
+  const session = read('src/lib/creative/creativeSession.ts') + '\n' + read('src/lib/creative/rewriteSession.ts')
   ok('🔴 ④ 会话层透传到候选登记', /\.\.\.\(p\.checkPayloadIds\?\.length \? \{ checkPayloadIds: p\.checkPayloadIds \} : \{\}\)/.test(session))
 
   const store = read('src/lib/revision/candidateStore.ts')

@@ -59,7 +59,8 @@ console.log('\n—— evidenceGate 用例开始 ——')
   ok('🔴 不再「提示一句就照发」（旧文案已移除）',
     !jwj.includes('本次续写只会带设定资料'))
 
-  const cs = fs.readFileSync('src/lib/creative/creativeSession.ts', 'utf8')
+  // 3.8.1：改写链路已下沉到 rewriteSession.ts
+  const cs = fs.readFileSync('src/lib/creative/rewriteSession.ts', 'utf8')
   ok('🔴 改写目标检查走统一口径（evidenceGate）',
     /checkRewriteTarget\(!!hit\.chapter\.content\.trim\(\)\)/.test(cs))
 }

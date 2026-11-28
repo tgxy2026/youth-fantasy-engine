@@ -235,7 +235,7 @@ console.log('\n—— auditFixes2 用例开始 ——')
   //    `signal.aborted` 判，比原来的 `isCancelled(e)` 更靠前、更可靠）。清单下面另有专门断言。
   for (const f of [
     'src/components/outline/usePlotSummary.ts',
-    'src/lib/creative/creativeSession.ts',
+    'src/lib/creative/rewriteSession.ts',
   ]) {
     const src = read(f)
     ok(`🔴 ${f} 用 isCancelled(e) 判中止（message 正则会把含「取消」的真失败当取消）`,

@@ -142,7 +142,8 @@ async function main() {
   // ---------- 六、接线断言（这些破了不报错，只会悄悄失效） ----------
   {
     const root = process.cwd()
-    const cs = readFileSync(path.join(root, 'src/lib/creative/creativeSession.ts'), 'utf8')
+    // 3.8.1：改写链路已下沉到 rewriteSession.ts
+    const cs = readFileSync(path.join(root, 'src/lib/creative/rewriteSession.ts'), 'utf8')
     ok('🔴 ⑥ 整章改写成功后登记候选', /recordRewriteCandidate\(/.test(cs))
     ok('🔴 ⑥ 先登记候选、再放开「替换」按钮（否则有空窗会让候选状态漏标）',
       cs.indexOf('recordRewriteCandidate(') < cs.indexOf('running: false, suspect'))

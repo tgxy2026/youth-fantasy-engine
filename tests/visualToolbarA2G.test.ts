@@ -53,7 +53,7 @@ const ok = (name: string, cond: boolean, extra = '') => {
 // ---------- B 更多菜单 ----------
 {
   const sheet = read('src/components/sheets/TableSheet.tsx')
-  ok('B TableSheet 已接入 TableMoreMenu', sheet.includes("import TableMoreMenu, { type MoreMenuItem } from '@/components/sheets/TableMoreMenu'"))
+  ok('B TableSheet 已接入 TableMoreMenu', /import TableMoreMenu(?:, \{ type MoreMenuItem \})? from '@\/components\/sheets\/TableMoreMenu'/.test(sheet) && sheet.includes('<TableMoreMenu items={moreItems} />'))
   ok('🔴 B 清空全部不再常驻为 danger 按钮（危险色不常驻）', !sheet.includes('variant="danger"'))
   ok('B 导入 / 导出按钮已从工具条移除（收进菜单）',
     !/<FileDown size=\{14\} \/> 导入/.test(sheet) && !/<FileUp size=\{14\} \/> 导出/.test(sheet))
