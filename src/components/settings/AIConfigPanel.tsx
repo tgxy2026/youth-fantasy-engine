@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Cpu, Globe, Loader2, CheckCircle2, FlaskConical,
-  Pencil, Trash2, Check,
+  Pencil, Trash2,
 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
@@ -26,27 +26,20 @@ import AcpSemanticNotice from '@/components/settings/AcpSemanticNotice'
 import ModelCapabilityPanel from '@/components/settings/ModelCapabilityPanel'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { syncTuningWithModel } from '@/lib/tavern/settings'
-import { SELECT_PLACEHOLDER } from '@/lib/constants'
-import { SAMPLING_FIELDS, isOllamaSamplingChannel } from '@/lib/ai/modelSampling'
 import AcpSettings from './AcpSettings'
 import WcpSettingsPanel from './WcpSettingsPanel'
 import AIDisabledNotice from '@/components/ai/AIDisabledNotice'
-import { filterModels } from '@/lib/ai/modelFilter'
-import SamplingUnavailable from '@/components/common/SamplingUnavailable'
-import CustomHeadersEditor from '@/components/settings/CustomHeadersEditor'
 import { syncWriterBudgetToModel } from '@/lib/ai/aiWriterBudget'
 import {
   type AIProvider, type AITestResult, type PlatformPreset,
-  LOCAL_PRESETS, ONLINE_PRESETS, LOCAL_OPENAI_PRESETS, providerFromPreset, OPENCODE_GO_BASE,
-  headersForPresetSwitch,
+  LOCAL_PRESETS, ONLINE_PRESETS, LOCAL_OPENAI_PRESETS, providerFromPreset,
   listOllamaModels, listModelsFor, testProvider,
   loadProviders, saveProviders, loadActiveId, saveActiveId, typeLabel,
   TASK_ROLES, ROLE_LABEL, ROLE_HINT, DEFAULT_ROUTING, loadRouting, saveRouting, rolesOf,
   type TaskRole, type RoutingMap,
-  loadAiTimeoutSec, saveAiTimeoutSec,
-  AI_TIMEOUT_MIN_SEC, AI_TIMEOUT_MAX_SEC, AI_TIMEOUT_DEFAULT_SEC,
+  loadAiTimeoutSec, saveAiTimeoutSec, AI_TIMEOUT_DEFAULT_SEC,
   LOCAL_MODEL_DISABLED, WEB_LOCAL_MODEL_NOTICE, WEB_LOCAL_MODEL_BADGE,
-  isLocalModelBlocked, usableProviders, protocolOf, WIRE_PROTOCOL_LABELS, protocolSwitchPatch,
+  isLocalModelBlocked, usableProviders, protocolOf, protocolSwitchPatch,
   webProtocolCorsNote, webProtocolCorsBadge,
   type WireProtocol,
 } from '@/lib/ai'
@@ -56,8 +49,9 @@ import {
   type ConnectionModeStatus,
 } from '@/lib/agentHost/modeBridge'
 import { checkContextWindow } from '@/lib/ai/modelCapacity'
-import NumberField from '@/components/common/NumberField'
-import { TestResultBar, TestingBar, ContextWindowField, TemperatureField, SamplingTransportField, StructureCapabilityField } from '@/components/settings/AIConfigFields'
+import { TestResultBar } from '@/components/settings/AIConfigFields'
+import { AIProviderEditForm } from '@/components/settings/AIProviderEditForm'
+import { AITimeoutSection } from '@/components/settings/AITimeoutSection'
 
 /**
  * 编辑表单 / 列表区的统一宽度：页面很宽，铺满会显得松散难读。
@@ -742,332 +736,32 @@ export default function AIConfigPanel({ onChange }: { onChange?: () => void }) {
                 </div>
               </div>
 
-              {/* 请求超时（2.9.0）：全应用共用的单次请求等待上限。
-                  此前这里没有任何可调项 —— 慢模型跑结构化任务只能干等（硬编码 180s），而酒馆那边
-                  早就有同名设置。刻意与「模型配置」同面板：超时是模型 / 网络的属性，不是某个功能的属性。
-                  🔴 2026-10-12 与「AI 用途路由」同置右栏 —— 两者都是窄表单，左栏留给需宽度的列表。 */}
-              <div className="mt-5 pt-4 border-t border-ink-700">
-                <div className="flex items-center gap-1.5 mb-1">
-                  <h3 className="text-12 font-semibold text-ink-200">请求超时</h3>
-                  <HelpPopover title="请求超时怎么用" width="23rem" size={13}>
-                    <p>单次 AI 请求最多等多久。超时就中断并报错（不会自动重试）。</p>
-                    <p className="mt-1.5"><b>长文生成不按总时长一刀切</b>：续写 / 校对 / 拆书这类走流式，只要模型持续出字就继续等；但<b>长时间没有新内容会判「输出停滞」</b>并停止等待（已收到的片段会保留在错误信息里）。这条管的是<b>结构化任务</b>（设定抽取、审核、汇总、取名这类要一次性拿到完整结果的）。</p>
-                    <p className="mt-1.5">本地大模型首次调用要加载进显存、慢机器跑长任务，都可能超过默认值 —— 报「请求超时」就把它调大。</p>
-                    <p className="mt-1.5">酒馆模式有自己的「请求超时」（在酒馆控制面板里），两者互不影响。</p>
-                  </HelpPopover>
-                </div>
-                <p className="text-11 text-ink-500 mb-2.5 leading-relaxed">
-                  结构化任务（设定抽取 / 审核 / 汇总 / 取名等）的单次等待上限；流式长文不受它限制。
-                  <span className="text-ink-600">只影响主应用，酒馆模式另有设置。</span>
-                </p>
-                <div className="flex items-center gap-2">
-                  <NumberField
-                    value={timeoutSec}
-                    ariaLabel="请求超时（秒）"
-                    min={AI_TIMEOUT_MIN_SEC} max={AI_TIMEOUT_MAX_SEC} step={10}
-                    className="w-24 bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40"
-                    onChange={v => { if (v !== undefined) void changeTimeout(v) }}
-                    onClamped={v => showToast(`请求超时已调回边界 ${v} 秒`, 'info')}
-                  />
-                  <span className="text-11 text-ink-500">秒（{AI_TIMEOUT_MIN_SEC}–{AI_TIMEOUT_MAX_SEC}）</span>
-                  {timeoutSec !== AI_TIMEOUT_DEFAULT_SEC && (
-                    <Button variant="secondary" size="xs" className="ml-auto" onClick={() => void changeTimeout(AI_TIMEOUT_DEFAULT_SEC)}>
-                      恢复默认 {AI_TIMEOUT_DEFAULT_SEC} 秒
-                    </Button>
-                  )}
-                </div>
-              </div>
+              <AITimeoutSection timeoutSec={timeoutSec} changeTimeout={changeTimeout} />
 
             </div>
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-12">
-                {protocolOf(editing) === 'ollama' ? (
-                  <span className="flex items-center gap-1 text-success"><Cpu size={13} /> 本地 Ollama</span>
-                ) : editing.local ? (
-                  <span className="flex items-center gap-1 text-success"><Cpu size={13} /> 本地 OpenAI 兼容</span>
-                ) : (
-                  <span className="flex items-center gap-1 text-info"><Globe size={13} /> {WIRE_PROTOCOL_LABELS[protocolOf(editing)]}</span>
-                )}
-                {/* 3.4.2 · D-3：网页形态照 CORS 台账说话 —— 未验证就写「未验证」，不显示成可用 */}
-                {webProtocolCorsBadge(protocolOf(editing)) && (
-                  <span className="px-1.5 py-0.5 rounded text-10 border border-amber/40 text-amber">
-                    {webProtocolCorsBadge(protocolOf(editing))}
-                  </span>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-11 text-ink-500 mb-1">显示名称</label>
-                <input className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 placeholder:text-ink-600" value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} placeholder="如：本地 llama3 / DeepSeek" />
-              </div>
-
-              {/* 3.4.2 · 线协议显式入口。
-                  🔴 不能塞进下面的「平台预设」块 —— 那个块只在非 Ollama 分支渲染，
-                     一旦切成 Ollama 原生就再也切不回来（只能取消重开）。
-                  预设已带协议；这里补的是「自定义 / 自建网关 / 远程 Ollama」这类只能手填地址的场景。 */}
-              <div>
-                <label className="block text-11 text-ink-500 mb-1">接口协议</label>
-                <select
-                  className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40"
-                  value={protocolOf(editing)}
-                  onChange={e => applyProtocolSwitch(e.target.value as WireProtocol)}
-                >
-                  {(Object.keys(WIRE_PROTOCOL_LABELS) as WireProtocol[]).map(p => (
-                    <option key={p} value={p}>{WIRE_PROTOCOL_LABELS[p]}</option>
-                  ))}
-                </select>
-                <p className="text-11 text-ink-500 mt-1 leading-relaxed">
-                  决定请求路径、鉴权方式与消息结构（<span className="text-ink-600">选平台预设会自动带好；自建端点或远程 Ollama 在这里手动指定。切换会清空已拉取的模型清单与该端点的结构化输出确认。</span>）
-                </p>
-                {/* 3.4.2 · D-3 · 规划 §4.F.3：未取得通过结论的协议不许「看起来能用」 */}
-                {webProtocolCorsNote(WEB, protocolOf(editing)) && (
-                  <p className="text-11 text-amber mt-1 leading-relaxed">
-                    ⚠️ {webProtocolCorsNote(WEB, protocolOf(editing))}
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-11 text-ink-500 mb-1">自定义系统提示词（可选 · 全局生效）</label>
-                <textarea
-                  className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 placeholder:text-ink-600 resize-none"
-                  rows={3}
-                  value={editing.systemPrompt ?? ''}
-                  onChange={e => setEditing({ ...editing, systemPrompt: e.target.value })}
-                  placeholder="对所有调用此模型的功能追加一段总体指令（如写作风格、人称、禁忌）。留空则按系统预设。"
-                />
-                <p className="text-11 text-amber mt-1 leading-relaxed">
-                  ⚠️ 这段提示词是「全局」的 —— 对所有调用该模型的 AI 功能一并生效（酒馆模式默认不接，需要时可在酒馆控制面板单独开启）。
-                  如果只想调整某一个具体功能，请到「模型设置 → AI 提示词」里改那个功能自己的提示词，不要写在这里。
-                  它会附加在各功能自带提示词之后，不覆盖、不影响原有的格式约束。
-                </p>
-              </div>
-
-              {/* 2.9.2 · 文本生成微调（参照酒馆控制面板搬迁，说明另写为**写作向**）。
-                  🔴 留空 ＝ 不下发：一个都不填时请求体与改动前**逐字节一致**。
-                  🔴 三项 Ollama 专有参数（候选词上限 / 重复惩罚 / 惩罚回看窗口）在云端模型下**灰显** ——
-                     否则作者调了以为生效，实际会被 openaiSampling 白名单静默丢弃（酒馆那边此前正是漏了这一步）。 */}
-              <div>
-                <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
-                  <label className="block text-11 text-ink-500">文本生成微调（选填 · 全局生效）</label>
-                  <span className="text-11 text-ink-600">全部留空 ＝ 不下发，行为与原来完全一致</span>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {SAMPLING_FIELDS.map(f => {
-                    // Ollama 专有的三项：非 Ollama 端点（云端 **＋ 本地 OpenAI 兼容**）不可用
-                    // ⇒ 灰显占位。🔴 判据与下发同源（`isOllamaSamplingChannel`），不用 `local`
-                    //   —— LM Studio 那种本地 OpenAI 兼容服务也是 local，但它认不了这三个键。
-                    const usable = f.cloud || isOllamaSamplingChannel(editing)
-                    const val = editing.sampling?.[f.key]
-                    return (
-                      <div key={f.key}
-                        className={`rounded-lg border px-2.5 py-2 ${usable ? 'border-ink-700 bg-ink-900/40' : 'border-ink-700 bg-ink-900/20'}`}>
-                        <div className="flex flex-wrap items-baseline gap-x-2">
-                          <span className={`text-11 ${usable ? 'text-ink-300' : 'text-ink-600'}`}>{f.label}</span>
-                          <span className="text-11 text-ink-600">推荐 {f.recommend}</span>
-                          {/* 「仅本地」改成「仅 Ollama」（2026-10-10 审计）：灰显判据是 isOllamaSamplingChannel（type==='ollama'），
-                              本地 OpenAI 兼容（LM Studio / LocalAI）同样被灰显 ⇒ 写「仅本地」会让人以为本地就能用。 */}
-                          {!f.cloud && <span className="text-11 text-ink-600">仅 Ollama</span>}
-                        </div>
-                        {usable ? (
-                          // 🔴 必须走 NumberField（本地 text 态 + 失焦提交 + 钳制）：
-                          //    原来那个受控 `type=number` 在输入「0.」这种中间态时，浏览器把 `.value`
-                          //    sanitize 成空串 ⇒ 立即被当成「清空」⇒ **小数点根本打不进去**
-                          //    （六项里有四项是小数）。NumberField 同时补上范围钳制，
-                          //    这与 2.6.0 巡检在酒馆那边踩的同一个坑是同一条判据。
-                          <NumberField
-                            className="mt-1 w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-2 py-1 outline-none focus:border-amber/40 placeholder:text-ink-600"
-                            value={val}
-                            min={f.min} max={f.max} step={f.step}
-                            precision={String(f.step).includes('.') ? String(f.step).split('.')[1].length : 0}
-                            allowEmpty
-                            placeholder="留空 ＝ 不下发"
-                            onChange={v => setEditing(prev => {
-                              if (!prev) return prev
-                              const cur = { ...(prev.sampling ?? {}) }
-                              if (v === undefined || !Number.isFinite(v)) delete cur[f.key]
-                              else cur[f.key] = v
-                              return { ...prev, sampling: Object.keys(cur).length ? cur : undefined }
-                            })}
-                          />
-                        ) : (
-                          <SamplingUnavailable className="mt-1" />
-                        )}
-                        <p className="mt-1 text-11 leading-relaxed text-ink-600">{f.effect}</p>
-                      </div>
-                    )
-                  })}
-                </div>
-                <p className="mt-1 text-11 leading-relaxed text-ink-600">
-                  温度另有独立入口（上面的「生成温度」档位）。这些参数只影响<b>文本生成效果</b>、不改动任何项目数据；
-                  结构化任务（需要解析成 JSON 的那些）不受影响 —— 那类固定走低温，且不使用这里的参数，以保证解析稳定。
-                  酒馆模式有自己的一套参数（控制面板里调），不受这里影响。
-                </p>
-              </div>
-
-              {protocolOf(editing) === 'ollama' ? (
-                <>
-                  <div>
-                    <label className="block text-11 text-ink-500 mb-1">Ollama 地址</label>
-                    <div className="flex gap-2">
-                      <input className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 placeholder:text-ink-600" value={editing.baseUrl} onChange={e => setEditing({ ...editing, baseUrl: e.target.value })} placeholder="http://localhost:11434" />
-                      <Button variant="secondary" size="sm" onClick={() => fetchModels(editing.baseUrl)} className="shrink-0">获取本地模型</Button>
-                    </div>
-                  </div>
-                  {ollamaModels.length > 0 && (() => {
-                    // 2.9.2 · ①：先筛再用 —— 本机 pull 多了同样会翻半天
-                    const shown = filterModels(ollamaModels, ollamaFilter)
-                    return (
-                    <div>
-                      <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
-                        <label className="block text-11 text-ink-500">选择模型</label>
-                        {ollamaFilter.trim() && (
-                          <span className="text-11 text-ink-500">命中 {shown.length} / 共 {ollamaModels.length}</span>
-                        )}
-                      </div>
-                      <input
-                        className="mb-1 w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 placeholder:text-ink-600"
-                        value={ollamaFilter}
-                        onChange={e => setOllamaFilter(e.target.value)}
-                        placeholder="筛选模型名（空格分隔可多词，如 qwen 8b）"
-                      />
-                      <select className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40" value={shown.includes(editing.model) ? editing.model : ''} onChange={e => setEditing({ ...editing, model: e.target.value })}>
-                        <option value="">{SELECT_PLACEHOLDER}</option>
-                        {shown.map(m => <option key={m} value={m}>{m}</option>)}
-                      </select>
-                      {shown.length === 0 && (
-                        <p className="text-11 text-ink-500 mt-1">没有匹配的模型 —— 换个关键词，或在下方手动填写。</p>
-                      )}
-                    </div>
-                    )
-                  })()}
-                  <div>
-                    <label className="block text-11 text-ink-500 mb-1">或手动填写模型名</label>
-                    <input className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 placeholder:text-ink-600" value={editing.model} onChange={e => setEditing({ ...editing, model: e.target.value })} placeholder="需本机已 ollama pull" />
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div>
-                    <label className="block text-11 text-ink-500 mb-1">平台预设</label>
-                    <select
-                      className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40"
-                      value={presetList.find(p => p.baseUrl === editing.baseUrl && protocolOf(p) === protocolOf(editing))?.label ?? '自定义'}
-                      onChange={e => {
-                        const pre = presetList.find(p => p.label === e.target.value)
-                        // 🔴 切换预设必须一并算 headers（独立复核 P2）：从普通模型切到 OpenCode Go
-                        //    若不补 `x-opencode-session`，要等真发请求才 400，界面上看不出问题。
-                        if (pre && pre.baseUrl !== '') setEditing({ ...editing, baseUrl: pre.baseUrl, local: !!pre.local, protocol: protocolOf(pre), name: editing.name || pre.label, headers: headersForPresetSwitch(pre, editing.headers) })
-                        else if (pre && pre.baseUrl === '') setEditing({ ...editing, baseUrl: '', local: editing.local, name: editing.name, headers: headersForPresetSwitch(pre, editing.headers) })
-                      }}
-                    >
-                      {presetList.map(p => <option key={p.label} value={p.label}>{p.label}</option>)}
-                    </select>
-                    <p className="text-11 text-ink-500 mt-1">本地平台（LM Studio / LocalAI 等）一般免密钥、无需联网；联网平台需填写 API 密钥。选「自定义」可手填接口地址。</p>
-                  </div>
-                  <div>
-                    <label className="block text-11 text-ink-500 mb-1">API 接口地址（baseUrl）</label>
-                    <div className="flex gap-2">
-                      <input className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 placeholder:text-ink-600" value={editing.baseUrl} onChange={e => setEditing({ ...editing, baseUrl: e.target.value })} placeholder={protocolOf(editing) === 'anthropic' ? 'https://api.anthropic.com' : protocolOf(editing) === 'gemini' ? 'https://generativelanguage.googleapis.com' : 'https://api.deepseek.com/v1'} />
-                      <Button variant="secondary" size="sm" disabled={fetchingOpenAI || !editing.baseUrl.trim()} onClick={() => void fetchModelsForProtocol()} className="shrink-0" title="按当前接口地址拉取该端点可用的模型清单（Ollama / OpenAI / Anthropic / Gemini / Responses 均支持）">{fetchingOpenAI ? '获取中…' : '获取可用模型'}</Button>
-                    </div>
-                  </div>
-                  {/* 3.1.1 第 4 项 · 自定义请求头：给「要求额外请求头才认」的订阅 / 网关用
-                      （代表场景：OpenCode Go 的 x-opencode-session，缺了直接 400）。
-                      编辑器自成一组件（自带行状态）—— 取消 / 保存后随表单卸载，草稿自然复位。 */}
-                  <CustomHeadersEditor
-                    providerId={editing.id}
-                    headers={editing.headers}
-                    isOpencodeGo={editing.baseUrl === OPENCODE_GO_BASE}
-                    onChange={headers => setEditing(prev => (prev ? { ...prev, headers } : prev))}
-                  />
-                  {openaiModels.length > 0 && (() => {
-                    // 2.9.2 · ①：中转站动辄几百个模型，靠 select 的「键入前缀跳转」不够用
-                    const shown = filterModels(openaiModels, openaiFilter)
-                    return (
-                    <div>
-                      <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
-                        <label className="block text-11 text-ink-500">从端点获取的可用模型（{openaiModels.length} 个）</label>
-                        {openaiFilter.trim() && (
-                          <span className="text-11 text-ink-500">命中 {shown.length} / 共 {openaiModels.length}</span>
-                        )}
-                      </div>
-                      <input
-                        className="mb-1 w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 placeholder:text-ink-600"
-                        value={openaiFilter}
-                        onChange={e => setOpenaiFilter(e.target.value)}
-                        placeholder="筛选模型名（空格分隔可多词，如 qwen 32b）"
-                      />
-                      <select className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40" value={shown.includes(editing.model) ? editing.model : ''} onChange={e => setEditing({ ...editing, model: e.target.value })}>
-                        <option value="">{SELECT_PLACEHOLDER}</option>
-                        {shown.map(m => <option key={m} value={m}>{m}</option>)}
-                      </select>
-                      {shown.length === 0 && (
-                        <p className="text-11 text-ink-500 mt-1">没有匹配的模型 —— 换个关键词，或在下方手动填写。</p>
-                      )}
-                      <p className="text-11 text-ink-500 mt-1">清单较长时用上面的筛选框按名字定位最快；也可在下方手动填写。</p>
-                    </div>
-                    )
-                  })()}
-                  <div>
-                    <label className="block text-11 text-ink-500 mb-1">{protocolOf(editing) === 'anthropic' ? 'Anthropic API 密钥（x-api-key）' : protocolOf(editing) === 'gemini' ? 'Gemini API 密钥（x-goog-api-key）' : 'API 密钥'}</label>
-                    <input type="password" className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 font-mono placeholder:text-ink-600" value={editing.apiKey} onChange={e => setEditing({ ...editing, apiKey: e.target.value })} placeholder="密钥只存本机，不随云盘同步" />
-                  </div>
-                  <div>
-                    <label className="block text-11 text-ink-500 mb-1">模型名称</label>
-                    <input className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 placeholder:text-ink-600" value={editing.model} onChange={e => setEditing({ ...editing, model: e.target.value })} placeholder="如 deepseek-chat / qwen-plus / glm-4-flash" />
-                  </div>
-                </>
-              )}
-
-              {/* 上下文窗口（必填 + K/token 换算 + 越界提示）—— 实现在 AIConfigFields.tsx */}
-              <ContextWindowField
-                value={editing.contextWindow}
-                local={protocolOf(editing) === 'ollama' || !!editing.local}
-                onChange={v => setEditing(prev => (prev ? { ...prev, contextWindow: v } : prev))}
-              />
-
-              {/* 采样温度档位（按 provider 存、随模型走）—— 实现在 AIConfigFields.tsx */}
-              <TemperatureField
-                value={editing.temperature}
-                local={protocolOf(editing) === 'ollama' || !!editing.local}
-                model={editing.model}
-                onChange={v => setEditing(prev => (prev ? { ...prev, temperature: v } : prev))}
-              />
-              {/* 3.6.2 热修：撞到"这个模型不接受采样参数"时的确定性开关（中转站/改名模型的唯一可靠兜底） */}
-              <SamplingTransportField
-                providerId={editing.id}
-                model={editing.model}
-                checked={!!editing.disableSampling}
-                onChange={v => setEditing(prev => (prev ? { ...prev, disableSampling: v } : prev))}
-              />
-
-              {/* 3.2.0 · WQ5：结构化输出能力（默认关闭）—— 实现在 AIConfigFields.tsx */}
-              <StructureCapabilityField
-                structured={editing.structuredOutput}
-                reasoningWithStructure={editing.reasoningWithStructure}
-                protocol={protocolOf(editing)}
-                onChange={patch => setEditing(prev => (prev ? { ...prev, ...patch } : prev))}
-              />
-
-              {testing && <TestingBar model={editing.model} />}
-              {!testing && editResult && <TestResultBar r={editResult} />}
-
-              <div className="flex items-center gap-2 pt-1">
-                <Button onClick={saveEdit} disabled={saving || testing} variant="primary" size="md">
-                  <Check size={12} /> 保存
-                </Button>
-                <Button onClick={runTest}
-                  disabled={testing}
-                  title="不必先保存，直接用当前填写的配置发起一次最小对话" variant="secondary" size="md">
-                  {testing ? <Loader2 size={12} className="animate-spin" /> : <FlaskConical size={12} />}
-                  {testing ? '测试中…' : '测试此配置'}
-                </Button>
-                <Button variant="secondary" size="md" onClick={() => { setEditing(null); setEditResult(null); setPickMode('none') }} className="ml-auto">取消</Button>
-              </div>
-            </div>
+            <AIProviderEditForm
+              editing={editing}
+              setEditing={setEditing}
+              applyProtocolSwitch={applyProtocolSwitch}
+              ollamaModels={ollamaModels}
+              ollamaFilter={ollamaFilter}
+              setOllamaFilter={setOllamaFilter}
+              fetchModels={fetchModels}
+              presetList={presetList}
+              fetchingOpenAI={fetchingOpenAI}
+              fetchModelsForProtocol={fetchModelsForProtocol}
+              openaiModels={openaiModels}
+              openaiFilter={openaiFilter}
+              setOpenaiFilter={setOpenaiFilter}
+              testing={testing}
+              editResult={editResult}
+              saving={saving}
+              saveEdit={saveEdit}
+              runTest={runTest}
+              onCancel={() => { setEditing(null); setEditResult(null); setPickMode('none') }}
+            />
           )}
         </div>
       </div>}

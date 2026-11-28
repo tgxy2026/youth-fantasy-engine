@@ -112,7 +112,7 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
 
 // ---------- ⑤ 详情页现场（分组展开 + 滚动）源码闸 ----------
 {
-  const sheet = read('src/components/world/CharacterSheet.tsx')
+  const sheet = read('src/components/world/CharacterSheet.tsx') + '\n' + read('src/components/world/CharacterDetailPane.tsx')
   const hook = read('src/components/common/useDetailWorkspaceView.ts')
   const hookCode = hook.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
 

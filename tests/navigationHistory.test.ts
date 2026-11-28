@@ -94,7 +94,7 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
   const app = read('src/App.tsx')
   const chip = read('src/components/app/BackToSource.tsx')
   const mention = read('src/components/app/MentionPanel.tsx')
-  const sheet = read('src/components/world/CharacterSheet.tsx')
+  const sheet = read('src/components/world/CharacterSheetDialogs.tsx')
   const hook = read('src/lib/app/useNavigationHistory.ts')
 
   ok('🔴 ⑥ App 用来源栈并向项目导航传入返回入口', /useNavigationHistory\(/.test(app) && /returnSource=\{navHistory.top/.test(app))

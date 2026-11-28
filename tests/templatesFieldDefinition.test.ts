@@ -269,7 +269,7 @@ async function main() {
       'src/components/sheets/TableSheet.tsx',
       'src/components/sheets/TableRelationGroups.tsx',
       'src/components/outline/OutlineSheet.tsx',
-      'src/components/world/CharacterSheet.tsx',
+      'src/components/world/useCharacterCardTemplate.ts',
       'src/components/common/SchemaFieldGrid.tsx',
       'src/components/templates/TemplateManagerDialog.tsx',
     ]) {

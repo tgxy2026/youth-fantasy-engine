@@ -20,7 +20,11 @@ const read = (rel: string) => readFileSync(path.join(process.cwd(), rel), 'utf8'
 
 function main() {
   // ── ① 角色管理组（CharacterSheet）：AI 新增（建卡）+ AI 补全（补当前卡）两个入口并存 ──
-  const cs = read('src/components/world/CharacterSheet.tsx')
+  const cs = [
+    'src/components/world/CharacterSheet.tsx',
+    'src/components/world/useCharacterCardTemplate.ts',
+    'src/components/world/CharacterSheetDialogs.tsx',
+  ].map(read).join('\n')
   // AI 新增 / AI 补全已释放到 CharacterSheet 页头右上角
   ok('角色页头同时有「AI 新增」与「AI 补全」', cs.includes('AI 新增') && cs.includes('AI 补全'))
   ok('AI 新增：工具调用新建弹窗 setShowFill(true)', cs.includes('onClick={() => setShowFill(true)}'))

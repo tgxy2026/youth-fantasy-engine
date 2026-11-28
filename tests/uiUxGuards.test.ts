@@ -154,7 +154,11 @@ console.log('\n—— uiUxGuards 用例开始 ——')
   // 起因：CharacterSheet 从 1.x 起只服务角色卡、文案里写死了「角色」；
   // 2.3.0 新增「其他设定」（世界构建组，卡片型）后同一组件也服务非角色卡片表，
   // 于是「新建角色 / 请输入角色姓名」全成了错话（老大实测：功能没问题，文案全是新建角色）。
-  const cs = read('src/components/world/CharacterSheet.tsx')
+  const cs = [
+    'src/components/world/CharacterSheet.tsx',
+    'src/components/world/useCharacterCardTemplate.ts',
+    'src/components/world/CharacterSheetDialogs.tsx',
+  ].map(read).join('\n')
   ok('🔴 CharacterSheet 的卡片文案按页签参数化（照 OutlineSheet 的 noun 范式）',
     /const isCharTab = tab\.group === '角色管理'/.test(cs) && /const noun = isCharTab/.test(cs))
   // ⚠️ 同样要精确：注释里举例提到过「新建角色」（用的是中文引号），那不算违规

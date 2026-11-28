@@ -75,7 +75,7 @@ const tab = getTab(MIS)
 
 // ---------- ①b 纯设定页不出现人物立绘入口（2026-11-13 主人反馈） ----------
 {
-  const sheet = read('src/components/world/CharacterSheet.tsx')
+  const sheet = read('src/components/world/CharacterDetailPane.tsx')
   ok('立绘回退只对角色卡开放（其他设定 / 分卷大纲 / 章节细纲不渲染上传区）',
     sheet.includes('isCharacterCardTab(tab.id) && !cardGroups.some(group => group.isBasic)'),
     'CharacterSheet 的 CharacterPortraitPanel 回退缺少角色卡判据')

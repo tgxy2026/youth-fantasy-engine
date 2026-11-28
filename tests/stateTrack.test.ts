@@ -177,7 +177,7 @@ async function main() {
   // ---------- 接线闸：角色卡详情有「状态演变」 ----------
   {
     const fs = await import('node:fs')
-    const sheet = fs.readFileSync('src/components/world/CharacterSheet.tsx', 'utf8')
+    const sheet = fs.readFileSync('src/components/world/CharacterDetailPane.tsx', 'utf8')
     const comp = fs.readFileSync('src/components/world/StateEvolution.tsx', 'utf8')
     ok('角色卡详情挂了 StateEvolution（kind: card）', sheet.includes('<StateEvolution') && sheet.includes("kind: 'card'"))
     ok('状态演变组件只追加（appendStateRecords + buildStateRecord）', comp.includes('appendStateRecords(') && comp.includes('buildStateRecord(') && comp.includes('target: recordRef'))
