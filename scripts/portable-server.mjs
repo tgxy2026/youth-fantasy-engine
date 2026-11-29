@@ -651,6 +651,7 @@ const server = createServer(async (req, res) => {
             clients: agentQueue.clients.size,
             lastError: agent?.lastError ?? (status?.phase === 'blocked' ? status.reason : ''),
             tokenConfigured: !!agent?.tokenConfigured,
+            mcp: agent?.mcp ?? null,
             connectionMode: status ? { phase: status.phase, mode: status.mode, busy: status.busy, reason: status.reason } : null,
           })
         }

@@ -18,6 +18,7 @@ import {
   type AgentScope, type AgentToolCall, type AgentToolResult,
 } from '@/lib/agentHost/contract'
 import { createAgentExecutor, defaultExecutorDeps } from '@/lib/agentHost/executor'
+import type { McpStatusInfo } from '@/lib/agentHost/mcpClient'
 import type { ConnectionMode } from './modeTransition'
 
 export type AgentHostMode = 'desktop' | 'portable' | 'web'
@@ -40,6 +41,8 @@ export interface AgentHostStatus {
   tokenConfigured?: boolean
   /** 3.4.3：连接模式真源摘要（页面只读，不可由此推断权限） */
   connectionMode?: { phase: 'stable' | 'switching' | 'blocked'; mode: ConnectionMode | null; busy: boolean; reason: string } | null
+  /** 3.8.0 · M2：MCP Streamable HTTP 会话与最近调用审计（不含正文） */
+  mcp?: McpStatusInfo | null
 }
 
 const EMPTY_STATUS: AgentHostStatus = {

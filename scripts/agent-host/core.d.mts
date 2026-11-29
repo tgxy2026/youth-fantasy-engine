@@ -4,6 +4,7 @@ export const LEDGER_FILE_NAME: string
 export const HOST_VERSION: number
 export const PAGE_HEADER: string
 export const ACTIONS: string[]
+export const MCP_PROTOCOLS: string[]
 
 export interface AgentScopeLike {
   projects: { projectId: string; actions: string[] }[]
@@ -60,11 +61,20 @@ export interface ModeGateLike {
   release(lease: unknown, owner: string): boolean
 }
 
+export interface McpInfoLike {
+  protocols: string[]
+  sessions: number
+  lastHandshake: { at: number; client: { name: string; version: string } | null; protocolVersion: string } | null
+  recent: Record<string, unknown>[]
+}
+
 export interface AgentHostLike {
   status(): Record<string, unknown>
   setConfig(patch: { enabled?: boolean; scope?: unknown }): Record<string, unknown>
   ledger: LedgerLike
   configFile: string
+  mcpInfo(): McpInfoLike
+  mcpAudit(): Record<string, unknown>[]
   start(): Promise<number>
   stop(): Promise<void>
 }

@@ -1072,6 +1072,7 @@ ipcMain.handle('store:path', () => dataFile())
       clients: agent && Number.isInteger(agent.clients) ? agent.clients : 0,
       lastError: agent ? (agent.lastError || '') : (status && status.phase === 'blocked' ? status.reason : ''),
       tokenConfigured: !!agent && agent.tokenConfigured === true,
+      mcp: agent && agent.mcp ? agent.mcp : null,
       connectionMode: status ? { phase: status.phase, mode: status.mode, busy: status.busy, reason: status.reason } : null,
     }
   }

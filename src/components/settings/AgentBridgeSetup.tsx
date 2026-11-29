@@ -16,6 +16,7 @@ import {
   type AgentHostStatus,
 } from '@/lib/agentHost/host'
 import { AGENT_TASKS_KEY, type AgentTaskRecord } from '@/lib/agentHost/taskOps'
+import McpAgentPanel from '@/components/settings/McpAgentPanel'
 
 const field = 'mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1 text-12 text-ink-200'
 const labelCls = 'block text-11 text-ink-400'
@@ -296,6 +297,12 @@ function WriteConnection({ node, onNodeChange }: { node: string; onNodeChange(va
           </span>
         </div>
       </div>
+      {!unavailable && <McpAgentPanel
+        status={status}
+        granted={currentProject ? actionsOf(currentProject.id) : []}
+        hasProject={!!currentProject}
+        onApplyPreset={actions => { if (currentProject) applyActions(currentProject.id, actions) }}
+      />}
       <div className="space-y-2 border-t border-ink-700 pt-3">
         <div className="flex items-baseline justify-between gap-2">
           <p className="text-12 text-ink-100">外部 Agent 任务{tasks.length > 0 && <span className="ml-1.5 text-11 text-ink-500">{tasks.length}</span>}</p>

@@ -68,7 +68,7 @@ export interface AgentExecutorDeps {
   createChapter(ch: Chapter, owner: OwnedOperation): Promise<void>
   patchChapter(id: string, patch: Partial<Omit<Chapter, 'id' | 'projectId'>>, owner?: OwnedOperation): Promise<Chapter | undefined>
   saveCardRecord(rec: CardRecord, owner?: OwnedOperation): Promise<void>
-  createSnapshot(ch: Chapter, source: 'ai-rewrite', owner?: OwnedOperation): Promise<unknown>
+  createSnapshot(ch: Chapter, source: 'ai-rewrite', owner?: OwnedOperation): Promise<{ id: string }>
   syncChapterMaster(ch: Chapter, no: number, narrativeIndex?: number, owner?: OwnedOperation): Promise<void>
   chapterSeqOf(volumes: Volume[], chapters: Chapter[], chapterId: string): number
   flush(): Promise<boolean>
@@ -566,8 +566,9 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
       : appendText(old.content, content)
     if (nextContent === old.content) return { ok: true, value: { ...toWriteResult(old), saved: true, unchanged: true } }
     // 覆盖 / 追加前留一版可恢复快照（章级最多 12 份，自动裁剪走引擎既有策略）
+    let snapshotId = ''
     try {
-      await deps.createSnapshot(old, 'ai-rewrite', owner)
+      snapshotId = (await deps.createSnapshot(old, 'ai-rewrite', owner)).id
     } catch {
       return fail('SAVE_FAILED', '无法创建可恢复版本，已放弃本次正文写入（未改动原章节）。')
     }
@@ -594,7 +595,7 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
     } catch (error) {
       warnings.push(`章节台账同步失败（正文已保存）：${error instanceof Error ? error.message : String(error)}`)
     }
-    const value = { ...toWriteResult(updated), ...(warnings.length ? { warnings } : {}) }
+    const value = { ...toWriteResult(updated), snapshotId, previousWordCount: old.wordCount, ...(warnings.length ? { warnings } : {}) }
     return confirmWrite(owner, async () => {
       const saved = await owner.store.get<Chapter>('chapters', updated.id)
       return !!saved && saved.content === nextContent && saved.wordCount === updated.wordCount

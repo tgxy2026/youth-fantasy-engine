@@ -42,6 +42,11 @@ export async function chapterExistsFor(projectId: string, chapterId: string): Pr
   const chapter = await ops.get<Chapter>('chapters', chapterId)
   return chapter?.projectId === projectId
 }
+
+/** 按 id 读单章（MCP 审计回滚等按 id 精确取用；调用方自校验 projectId）。 */
+export async function getChapter(id: string): Promise<Chapter | undefined> {
+  return ops.get<Chapter>('chapters', id)
+}
 export async function saveChapter(c: Chapter, owner?: OwnedOperation) {
   const store = owner?.store ?? ops, pid = c.projectId || currentProjectId
   owner?.assertCurrent()
