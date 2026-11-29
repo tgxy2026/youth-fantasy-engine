@@ -6,6 +6,7 @@ import { createModeFilePersistence } from './mode-file.mjs'
 import { createAcpClient } from './acp-client.mjs'
 import { readSessionOptions } from './acp-options.mjs'
 import { ACP_BUDGET_FIELDS, budgetFieldError, resolveAcpBudget } from './acp-budget.mjs'
+import { createCliAcpAdapter, normalizeCliManifest, probeCliManifest } from './cli-adapter.mjs'
 
 // `runAs` 与其它字段一样按字符串持久化与校验，但**不进 `status.config`**：
 // `config` 是「会话选项类配置」的投影（binary/model/thinking/authMethod），
@@ -16,11 +17,27 @@ const RUN_AS = new Set(['current-user', 'isolated'])
 /** 未设置或值不认识时一律按当前 Windows 用户运行 —— R4 的默认运行方式。 */
 const runAsOf = config => (RUN_AS.has(config?.runAs) ? config.runAs : 'current-user')
 
-export function createAcpRuntime({ root, adapters, appVersion = '' }) {
+export function createAcpRuntime({ root, adapters, appVersion = '', adapterDeps } = {}) {
+  const builtinAdapters = [...adapters]
   const registry = new Map()
-  for (const adapter of adapters) {
+  for (const adapter of builtinAdapters) {
     if (!/^[a-z][a-z0-9-]{0,63}$/.test(adapter.id) || registry.has(adapter.id)) throw new Error('ACP 适配器标识无效或重复。')
     registry.set(adapter.id, adapter)
+  }
+  /**
+   * 3.8.0 · M3：内置适配器 + `settings.adapters` 里的标准外部 CLI 清单。
+   * 每次读设置都重建注册表 —— 清单改动、删除、损坏都要在下一次状态读取时如实反映。
+   * 无效清单直接拒绝（不静默丢），避免界面显示一个「消失的 Agent」。
+   */
+  function rebuildRegistry(customList) {
+    registry.clear()
+    for (const adapter of builtinAdapters) registry.set(adapter.id, adapter)
+    if (!Array.isArray(customList)) throw new Error('ACP 外部适配器列表无效。')
+    for (const item of customList) {
+      const adapter = createCliAcpAdapter(item, adapterDeps)
+      if (registry.has(adapter.id)) throw new Error(`外部 ACP 标识与已有 Agent 重复：${adapter.id}`)
+      registry.set(adapter.id, adapter)
+    }
   }
   const configFile = createModeFilePersistence(path.join(root, 'settings.json'))
   const runFile = createModeFilePersistence(path.join(root, 'runtime.json'))
@@ -79,12 +96,19 @@ export function createAcpRuntime({ root, adapters, appVersion = '' }) {
     try { saved = await configFile.read() }
     catch (error) {
       if (error?.code !== 'ENOENT') throw error
-      return { selected: adapters[0]?.id ?? null, configs: {} }
+      rebuildRegistry([])
+      return { selected: builtinAdapters[0]?.id ?? null, configs: {}, adapters: [] }
     }
     if (!saved || typeof saved.selected !== 'string' || !saved.configs || typeof saved.configs !== 'object' || Array.isArray(saved.configs)) {
       throw new Error('ACP 设置无法核对。')
     }
-    return saved
+    const adapters = saved.adapters === undefined ? [] : saved.adapters
+    try {
+      rebuildRegistry(adapters)
+    } catch (error) {
+      throw new Error(`ACP 外部适配器配置无法核对：${error instanceof Error ? error.message : String(error)}`)
+    }
+    return { ...saved, adapters }
   }
 
   /**
@@ -523,9 +547,16 @@ export function createAcpRuntime({ root, adapters, appVersion = '' }) {
         agentId: selected, agentName: adapter.name, model: effectiveModel, modelLabel,
         config: saved, sessionOptions,
       }) : null
+      const configView = adapter
+        ? Object.fromEntries(CONFIG_FIELDS.map(field => [field, typeof configs[selected]?.[field] === 'string' ? configs[selected][field] : '']))
+        : null
+      // 外部 CLI 的「可执行文件」来自清单而不是配置：界面靠它决定是否显示连接区。
+      if (configView && adapter.kind === 'cli' && !configView.binary) configView.binary = adapter.manifest.command
       return {
-        adapters: adapters.map(({ id, name, launch, component }) => ({
+        adapters: [...registry.values()].map(({ id, name, launch, component, kind, manifest }) => ({
           id, name, available: typeof launch === 'function', componentVersion: component?.version ?? null,
+          kind: kind ?? 'builtin',
+          ...(kind === 'cli' ? { command: manifest.command } : {}),
         })),
         selected, generation, busy: !!operation, options: sessionOptions, ready: sessionReady,
         // 常驻宿主是否就绪（预热后为 true，空闲回收/崩溃后回 false）
@@ -534,24 +565,48 @@ export function createAcpRuntime({ root, adapters, appVersion = '' }) {
         timing: lastTiming,
         requiresConnection: adapter?.requiresConnection === true,
         // 运行方式与隔离账户状态分开暴露：默认 current-user 时即使没开通隔离也照常可连。
-        runAs: adapter ? runAsOf(configs[selected]) : null,
+        // 外部 CLI 不参与 Windows 隔离账户体系，返回 null。
+        runAs: adapter ? (adapter.kind === 'cli' ? null : runAsOf(configs[selected])) : null,
         isolation: adapter?.isolationConfigured ? (await adapter.isolationConfigured() ? 'configured' : 'required') : null,
-        config: adapter
-          ? Object.fromEntries(CONFIG_FIELDS.map(field => [field, typeof configs[selected]?.[field] === 'string' ? configs[selected][field] : '']))
-          : null,
+        config: configView,
         // 3.5.6：按 Agent + 实际模型解析出的上下文预算（手填 > 会话回报 > 未知）。
         // 不进 `config`：它不属于会话选项，且要让界面能区分「自动值 / 手填值 / 本次生效值」。
         budget,
       }
     },
     async prepareSelection(id) {
-      if (!registry.has(id)) throw new Error('请选择当前平台支持的 ACP Agent。')
       const settings = await readSettings()
+      if (!registry.has(id)) throw new Error('请选择当前平台支持的 ACP Agent。')
       return async () => {
         await saveSettings({ ...settings, selected: id })
         sessionOptions = null
         sessionReady = false
       }
+    },
+    /** 3.8.0 · M3：探测外部 CLI（只读，不建会话、不改设置）。 */
+    async probeAdapter(raw) {
+      return probeCliManifest(raw)
+    },
+    /** 3.8.0 · M3：新增 / 更新标准外部 ACP 清单（不需要先切到 ACP 模式）。 */
+    async saveAdapter(raw) {
+      const manifest = normalizeCliManifest(raw)
+      if (operation) throw new Error('请等待 ACP 任务结束。')
+      const settings = await readSettings()
+      const rest = (settings.adapters ?? []).filter(item => item.id !== manifest.id)
+      await saveSettings({ ...settings, adapters: [...rest, manifest] })
+      if (settings.selected === manifest.id) {
+        sessionOptions = null
+        sessionReady = false
+      }
+    },
+    /** 3.8.0 · M3：删除外部 CLI。当前选中的 Agent 必须先切走（避免界面指向不存在的条目）。 */
+    async removeAdapter(id) {
+      if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(id)) throw new Error('外部 ACP 标识无效。')
+      if (operation) throw new Error('请等待 ACP 任务结束。')
+      const settings = await readSettings()
+      if (settings.selected === id) throw new Error('请先切换到其它 ACP Agent，再删除当前条目。')
+      if (!(settings.adapters ?? []).some(item => item.id === id)) throw new Error('没有找到要删除的外部 ACP 条目。')
+      await saveSettings({ ...settings, adapters: settings.adapters.filter(item => item.id !== id) })
     },
     async configure(service, patch) {
       if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.entries(patch).some(

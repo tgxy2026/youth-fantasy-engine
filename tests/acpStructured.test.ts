@@ -565,7 +565,7 @@ async function run() {
       /sandbox: null/.test(adapterSrc) && /sandbox: identity/.test(adapterSrc))
 
     ok('运行方式持久化字段与默认值', /const RUN_AS = new Set\(\['current-user', 'isolated'\]\)/.test(rtSrc) && /: 'current-user'\)/.test(rtSrc))
-    ok('状态里单独暴露 runAs（不混进会话 config）', /runAs: adapter \? runAsOf\(configs\[selected\]\) : null/.test(rtSrc))
+    ok('状态里单独暴露 runAs（不混进会话 config）', /runAs: adapter \? \(adapter\.kind === 'cli' \? null : runAsOf\(configs\[selected\]\)\) : null/.test(rtSrc))
     ok('切换运行方式作废旧会话与模型选项', /\(settings\.configs\[settings\.selected\]\) !== runAsOf\(config\)/.test(rtSrc) && /sessionReady = false/.test(rtSrc))
     ok('运行层自己拦非法枚举（不只靠 IPC）', /!RUN_AS\.has\(patch\.runAs\)/.test(rtSrc))
 

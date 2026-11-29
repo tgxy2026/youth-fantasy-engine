@@ -4,6 +4,7 @@ import { Button } from '@/components/common/Button'
 import { ChevronDown } from 'lucide-react'
 import { grantAcpConsent, revokeAcpConsent } from '@/lib/agentHost/acpConsent'
 import type { AcpBudgetInfo } from '@/lib/agentHost/acpBudget'
+import AcpCliAdapters from '@/components/settings/AcpCliAdapters'
 
 // 🔴 2026-11-15：统一 h-8(32px) 并去掉 py-2 —— 原生 select 的 py-2 会把高度撑到 ~38px，
 //   而 Button size=sm 是 h-8，并排时一高一矮、底边还错位（Agent 下拉与「取消 ACP 操作」）。
@@ -11,7 +12,7 @@ import type { AcpBudgetInfo } from '@/lib/agentHost/acpBudget'
 const selectClass = 'min-w-0 w-full rounded-lg border border-ink-700 bg-ink-900 px-3 h-8 py-0 text-12 text-ink-100 disabled:opacity-50'
 
 interface AcpSettingsStatus {
-  adapters: { id: string; name: string; available: boolean; componentVersion: string | null }[]
+  adapters: { id: string; name: string; available: boolean; componentVersion: string | null; kind?: 'builtin' | 'cli'; command?: string }[]
   selected: string | null
   config: { binary: string; model: string; thinking: string } | null
   options?: Partial<Record<'model' | 'thinking', { current?: string; values: { value: string; name: string }[] }>> | null
@@ -34,6 +35,9 @@ interface AcpDesktopSettings {
   logout(id: string): Promise<{ ok: boolean; error?: string }>
   configure(id: string, patch: { key: 'model' | 'thinking' | 'runAs'; value: string }): Promise<{ ok: boolean; error?: string }>
   configureBudget(id: string, patch: Record<string, string>): Promise<{ ok: boolean; error?: string }>
+  probeAdapter(manifest: Record<string, unknown>): Promise<{ ok: boolean; error?: string; version?: string; warning?: string }>
+  saveAdapter(id: string, manifest: Record<string, unknown>): Promise<{ ok: boolean; error?: string }>
+  removeAdapter(id: string): Promise<{ ok: boolean; error?: string }>
   cancel(id: string): Promise<boolean>
 }
 
@@ -114,11 +118,13 @@ export default function AcpSettings({ disabled, showActiveMode }: { disabled: bo
       undefined,
       async next => {
         if (!next.ready) return
-        const name = next.adapters.find(a => a.id === next.selected)?.name ?? 'ACP Agent'
+        const adapter = next.adapters.find(a => a.id === next.selected)
+        const name = adapter?.name ?? 'ACP Agent'
+        const account = adapter?.kind === 'cli' ? '，由该程序按自己的配置使用账号' : '，由它转交给该 Agent 登录的账号'
         grantAcpConsent(name)
         await confirmDialog({
           title: `已连接 ${name}`,
-          message: `接下来使用 AI 功能时，引擎会把当前功能需要的正文、草稿与设定资料发送给 ${name}，由它转交给该 Agent 登录的账号。\n\n不同功能读取的范围不同，界面上的「本次会读」会逐项列出。\n\n本提示每次连接只出现一次；重启应用、停用连接或更换 Agent 会重新提示。随时可以点「停用连接」或切回 API 模式。`,
+          message: `接下来使用 AI 功能时，引擎会把当前功能需要的正文、草稿与设定资料发送给 ${name}${account}。\n\n不同功能读取的范围不同，界面上的「本次会读」会逐项列出。\n\n本提示每次连接只出现一次；重启应用、停用连接或更换 Agent 会重新提示。随时可以点「停用连接」或切回 API 模式。`,
           confirmText: '知道了',
         })
       },
@@ -235,6 +241,12 @@ export default function AcpSettings({ disabled, showActiveMode }: { disabled: bo
         {(operation || busy) && <p role="status" className="mt-2 text-11 text-ink-400">{operation?.label ?? '正在等待当前 ACP 任务结束…'}</p>}
       </div>
     </div>
+    {api && <AcpCliAdapters
+      status={status}
+      api={api}
+      disabled={controlsDisabled}
+      onChanged={async () => { setStatus(await api.status()) }}
+    />}
     {selected?.componentVersion && <details className="group rounded-lg border border-ink-700 bg-ink-900/40" open={!configured || undefined}>
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-12 [&::-webkit-details-marker]:hidden">
         <ChevronDown size={14} aria-hidden="true" className="shrink-0 -rotate-90 group-open:rotate-0" />
@@ -250,7 +262,7 @@ export default function AcpSettings({ disabled, showActiveMode }: { disabled: bo
     </details>}
     {/* 🔴 2026-11-14 R4：运行方式可选。R3 强制隔离，未开通专用账户就看不到下面的「账号与连接」，
         等于把「先能用起来」堵死了；现在默认当前 Windows 用户，隔离是作者主动选择的一项能力。 */}
-    {selected?.available && <section aria-labelledby="acp-runas-heading" className="rounded-lg border border-ink-700 yfe-surface-3 p-3">
+    {selected?.available && selected.kind !== 'cli' && <section aria-labelledby="acp-runas-heading" className="rounded-lg border border-ink-700 yfe-surface-3 p-3">
       <h3 id="acp-runas-heading" className="text-12 font-medium text-ink-200">运行方式</h3>
       <p className="mt-1 text-11 leading-relaxed text-ink-500">
         切换会先停掉当前 ACP 任务并重建进程；两种方式各自使用自己的登录资料，互不覆盖、互不清理。
@@ -291,7 +303,7 @@ export default function AcpSettings({ disabled, showActiveMode }: { disabled: bo
     </section>}
     {selected?.available && configured && <section aria-labelledby="acp-connection-heading" className="rounded-lg border border-ink-700 yfe-surface-3 p-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h3 id="acp-connection-heading" className="text-12 font-medium text-ink-200">账号与连接</h3>
+        <h3 id="acp-connection-heading" className="text-12 font-medium text-ink-200">{selected?.kind === 'cli' ? '连接' : '账号与连接'}</h3>
         <span className="inline-flex items-center gap-1.5 text-12 text-ink-400">
           <span aria-hidden="true" className={`size-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-ink-500'}`} />
           {connectionLabel}
@@ -303,11 +315,13 @@ export default function AcpSettings({ disabled, showActiveMode }: { disabled: bo
       {!connected && (
         <p className="mt-1.5 text-11 leading-relaxed text-ink-500">
           会话状态不跨进程保存：<span className="text-ink-300">每次重启应用后都要点一次「连接已有会话」</span>
-          （Google 登录态会保留，不用重新登录）。没连接时各 AI 功能会直接提示你先连接，不会悄悄改走 API 模式。
+          {selected?.kind === 'cli'
+            ? '。没有连接时各 AI 功能会直接提示你先连接，不会悄悄改走 API 模式。'
+            : '（Google 登录态会保留，不用重新登录）。没连接时各 AI 功能会直接提示你先连接，不会悄悄改走 API 模式。'}
         </p>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {!connected && <Button size="sm" variant="primary" disabled={controlsDisabled || isolationBlocked}
+        {selected?.kind !== 'cli' && !connected && <Button size="sm" variant="primary" disabled={controlsDisabled || isolationBlocked}
           title={isolationBlocked ? '请先开通 Windows 隔离' : undefined}
           onClick={() => void connectFlow(true)}>登录 Google 账号</Button>}
         <Button size="sm" variant="secondary" disabled={controlsDisabled || isolationBlocked}
@@ -315,9 +329,9 @@ export default function AcpSettings({ disabled, showActiveMode }: { disabled: bo
           onClick={() => void connectFlow(false)}>{connected ? '刷新模型选项' : '连接已有会话'}</Button>
         {status.options && <Button size="sm" variant="secondary" disabled={controlsDisabled}
           onClick={() => api && void run('正在停用连接…', id => api.disconnect(id)).then(() => revokeAcpConsent())}>停用连接</Button>}
-        {connected && <Button size="sm" variant="secondary" disabled={controlsDisabled} onClick={() => void connectFlow(true)}>重新登录 Google</Button>}
-        <Button size="sm" variant="secondary" disabled={controlsDisabled}
-          onClick={() => api && void run('正在退出 ACP 账号…', id => api.logout(id), 'ACP 账号已退出').then(() => revokeAcpConsent())}>退出 ACP 账号</Button>
+        {selected?.kind !== 'cli' && connected && <Button size="sm" variant="secondary" disabled={controlsDisabled} onClick={() => void connectFlow(true)}>重新登录 Google</Button>}
+        {selected?.kind !== 'cli' && <Button size="sm" variant="secondary" disabled={controlsDisabled}
+          onClick={() => api && void run('正在退出 ACP 账号…', id => api.logout(id), 'ACP 账号已退出').then(() => revokeAcpConsent())}>退出 ACP 账号</Button>}
       </div>
       {optionKeys.length > 0 && <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3 border-t border-ink-700 pt-3">
       {optionKeys.map(key => {
@@ -420,7 +434,7 @@ export default function AcpSettings({ disabled, showActiveMode }: { disabled: bo
         </div>
         <div className="px-3 py-2.5">
           <dt className="text-11 text-ink-500">运行方式</dt>
-          <dd className="mt-0.5 truncate text-12 text-ink-200">{runAs === 'isolated' ? 'Windows 隔离' : '当前 Windows 用户'}</dd>
+          <dd className="mt-0.5 truncate text-12 text-ink-200">{selected?.kind === 'cli' ? '外部 CLI（本机程序）' : runAs === 'isolated' ? 'Windows 隔离' : '当前 Windows 用户'}</dd>
         </div>
         <div className="px-3 py-2.5">
           <dt className="text-11 text-ink-500">{optionKeys.includes('thinking') ? '模型 / 档位' : '模型'}</dt>

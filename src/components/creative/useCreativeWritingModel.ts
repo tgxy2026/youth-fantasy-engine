@@ -12,6 +12,7 @@ import { loadActiveId, loadProviders, AIProvider } from '@/lib/ai'
 import { clearSeed, consumeNotice, hydrateCreativeSession, updateInputs, useCreativeSession, CreativeLength, CreativeTarget, setCreativeAcpTextFor } from '@/lib/creative/creativeSession'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
+import { longTaskReuseKey } from '@/lib/agentHost/acpRegistry'
 import { probeCreativeProject, CreativeProjectProbe } from '@/lib/ai/aiWorkflow'
 import { MAX_OUTLINE_CHAPTERS, ChapterRewriteAction } from '@/lib/ai/aiTasks'
 import { listRewriteTree, RewriteCandidate } from '@/lib/editor/chapterRewrite'
@@ -38,16 +39,20 @@ export function useCreativeWritingModel() {
       setCreativeAcpTextFor(null)
       return
     }
-    setCreativeAcpTextFor((task, signal) => acpGatedText({
-      task,
-      generation: acpGeneration,
-      title: '发送创意写作资料至 ACP Agent',
-      message: acpGateMessage(acpName, '本次阶段的设定、大纲或章节正文与参考资料', '推进创意写作'),
-      agentName: acpName,
-      ask: confirmDialog,
-      askOnce: true,
-      ...(signal ? { signal } : {}),
-    }))
+    setCreativeAcpTextFor((task, signal) => {
+      const reuseKey = longTaskReuseKey(task)
+      return acpGatedText({
+        task,
+        generation: acpGeneration,
+        title: '发送创意写作资料至 ACP Agent',
+        message: acpGateMessage(acpName, '本次阶段的设定、大纲或章节正文与参考资料', '推进创意写作'),
+        agentName: acpName,
+        ask: confirmDialog,
+        askOnce: true,
+        ...(signal ? { signal } : {}),
+        ...(reuseKey ? { reuseKey } : {}),
+      })
+    })
     return () => setCreativeAcpTextFor(null)
   }, [acpReady, acpGeneration, acpName])
   /** 创意写作的可写就绪：ACP 就绪即可，不再要求先配 API 模型。 */

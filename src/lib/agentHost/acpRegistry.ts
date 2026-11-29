@@ -10,6 +10,26 @@
  */
 import type { AcpTask } from './acpBridge'
 
+/**
+ * 3.8.0 · M3：长任务会话复用。
+ *
+ * 这些任务在一次运行里会对同一个 ACP Agent 连续发多段（整章改写的补字 / 压缩校准、
+ * 逐块校对、整批摘要、拆书逐章、创意续写）。复用同一会话可省掉每段 4 秒的 session/new，
+ * 并让后续段落继承本章上下文。键必须**按运行**唯一：重跑时不能捡到上一次的上下文。
+ * 运行层的 POOL_MAX_USES 仍会兜底轮换，避免历史无限累积。
+ */
+const LONG_TASK_REUSE: ReadonlySet<AcpTask> = new Set([
+  'chapter-rewrite', 'autocontinue', 'proofread', 'bookbreak', 'batch-summary',
+])
+
+export function longTaskReuseKey(task: AcpTask): string | undefined {
+  if (!LONG_TASK_REUSE.has(task)) return undefined
+  const random = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2) + Date.now().toString(36)
+  return `${task}:${random}`
+}
+
 export type AcpTextFn = (prompt: string, opts?: { signal?: AbortSignal }) => Promise<string>
 export type AcpTextFactory = (task: AcpTask, signal?: AbortSignal) => AcpTextFn | null
 

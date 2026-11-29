@@ -9,11 +9,13 @@ export interface AcpRuntimeBudget {
   fallbackUsed: boolean
 }
 export interface AcpRuntimeStatus {
-  adapters: { id: string; name: string; available: boolean; componentVersion: string | null }[]
+  adapters: { id: string; name: string; available: boolean; componentVersion: string | null; kind?: 'builtin' | 'cli'; command?: string }[]
   selected: string | null
   generation: string
   options?: unknown
   ready?: boolean
+  live?: boolean
+  config?: { binary?: string; model?: string; thinking?: string } | null
   runAs?: 'current-user' | 'isolated' | null
   budget?: AcpRuntimeBudget | null
 }
@@ -22,6 +24,12 @@ export interface AcpRuntime {
   configure(service: unknown, patch: Record<string, string>): Promise<void>
   configureBudget(patch: Record<string, string>): Promise<void>
   verifyQuiescent(): Promise<void>
+  connect(input: { service: unknown; owner: string; id: string }, authenticate?: boolean): Promise<void>
+  stop(): Promise<void>
+  probeAdapter(raw: unknown): Promise<{ ok: boolean; error?: string; version?: string; warning?: string }>
+  saveAdapter(raw: unknown): Promise<void>
+  removeAdapter(id: string): Promise<void>
+  prepareSelection(id: string): Promise<() => Promise<void>>
   generate(input: {
     service: unknown
     owner: unknown
@@ -34,6 +42,7 @@ export interface AcpRuntime {
 }
 export function createAcpRuntime(options: {
   root: string
-  adapters: { id: string; name: string }[]
+  adapters: { id: string; name: string; [key: string]: unknown }[]
   appVersion?: string
+  adapterDeps?: { launcher?: Function; verifyRun?: Function }
 }): AcpRuntime

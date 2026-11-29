@@ -525,6 +525,7 @@ export default function AIConfigPanel({ onChange }: { onChange?: () => void }) {
               <Button size="sm" variant="secondary" className="mt-2" onClick={() => void recoverMode()} disabled={recovering || !recoverConfirmed}>
                 {recovering ? '恢复中…' : '安全恢复到 API 模式'}
               </Button>
+              <Button size="sm" variant="secondary" className="mt-2" onClick={() => void connectionModeStatus().then(setModeStatus)}>重新检测锁</Button>
             </> : <p className="mt-1 text-ink-500">当前环境没有可恢复的本机模式服务。</p>}
           </div>
         ) : (

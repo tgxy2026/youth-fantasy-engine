@@ -1159,6 +1159,20 @@ ipcMain.handle('store:path', () => dataFile())
 
   ipcMain.handle('acp:configure-budget', (e, id, patch) => withAcpOperation(e, id, () => acpRuntime.configureBudget(patch)))
 
+  ipcMain.handle('acp:probe-adapter', async (e, manifest) => {
+    try {
+      if (!isEngineFrame(e, true) || !manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('ACP 探测请求无效。')
+      await startModeService()
+      if (!isEngineFrame(e, true) || !acpRuntime) throw new Error('ACP 页面已失效。')
+      return await acpRuntime.probeAdapter(manifest)
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('acp:save-adapter', (e, id, manifest) => withAcpOperation(e, id, () => acpRuntime.saveAdapter(manifest)))
+  ipcMain.handle('acp:remove-adapter', (e, id) => withAcpOperation(e, id, () => acpRuntime.removeAdapter(id)))
+
   ipcMain.handle('acp:cancel', (e, id) => {
     return isEngineFrame(e, true) && acpRuntime?.cancel(rendererLeaseOwner(e), id) === true
   })

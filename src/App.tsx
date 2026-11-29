@@ -58,7 +58,7 @@ import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { setTavernAcpAsk } from '@/lib/tavern/acpChat'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
-import { setAcpTextFactory } from '@/lib/agentHost/acpRegistry'
+import { longTaskReuseKey, setAcpTextFactory } from '@/lib/agentHost/acpRegistry'
 import { useWcpWorkspaceSync } from '@/components/wcp/useWcpWorkspaceSync'
 import { abortAllTasks, resetTaskCenter, takeUnnotifiedRunning } from '@/lib/ai/aiTaskCenter'
 import { applyZoom, currentUiZoom, foldVh, getStoredZoom, isZoomAuto } from '@/lib/settings/theme'
@@ -160,16 +160,20 @@ export default function App() {
       setAcpTextFactory(null)
       return
     }
-    setAcpTextFactory((task, signal) => acpGatedText({
-      task,
-      generation: acpGeneration,
-      title: '发送检查资料至 ACP Agent',
-      message: acpGateMessage(acpName, '本次检查需要的正文与设定资料', '执行检查并给出结果'),
-      agentName: acpName,
-      ask: confirmDialog,
-      askOnce: true,
-      ...(signal ? { signal } : {}),
-    }))
+    setAcpTextFactory((task, signal) => {
+      const reuseKey = longTaskReuseKey(task)
+      return acpGatedText({
+        task,
+        generation: acpGeneration,
+        title: '发送检查资料至 ACP Agent',
+        message: acpGateMessage(acpName, '本次检查需要的正文与设定资料', '执行检查并给出结果'),
+        agentName: acpName,
+        ask: confirmDialog,
+        askOnce: true,
+        ...(signal ? { signal } : {}),
+        ...(reuseKey ? { reuseKey } : {}),
+      })
+    })
     return () => setAcpTextFactory(null)
   }, [acpReady, acpGeneration, acpName])
   // 跳转真正完成后让出目标页面；保存屏障拒绝时保留当前帮助现场。
