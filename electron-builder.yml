@@ -8,6 +8,7 @@ productName: 青春幻想引擎
 # 当前为「青春幻想引擎开发组」，与 scripts/build-desktop.mjs 的 COMPANY 常量逐字一致）。
 # ⚠️ 不要在 yml 里另写 companyName —— electron-builder 26 的配置 schema 没有这一项，会直接中止构建。
 copyright: Copyright © 2026
+compression: maximum
 
 directories:
   output: release/desktop
@@ -88,4 +89,7 @@ nsis:
   createDesktopShortcut: always
   createStartMenuShortcut: true
   shortcutName: 青春幻想引擎
+  # 3.8.0：electron-builder 26.18.0 将 installTimeDecodable 固定为 BCJ（较旧版 BCJ2 多 ~8MB），
+  # 本项目走 version.json 全量下载更新，不用 blockmap 差分包；关闭 differentialPackage 启用固实高字典压缩，守住 Gitee 100 MiB 附件线。
+  differentialPackage: false
   artifactName: 青春幻想引擎-Setup-${version}.exe
