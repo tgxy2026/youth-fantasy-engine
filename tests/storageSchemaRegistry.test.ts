@@ -86,8 +86,15 @@ ok('测试桩主键映射来自注册表', /DESKTOP_KEY_PATHS/.test(mockSrc) && 
 const builderYml = read('electron-builder.yml')
 ok('桌面打包包含 shared/（真源 + 分域引擎）',
   /shared\/\*\*\/\*/.test(builderYml) || builderYml.includes('shared/storeSchema.json'))
-ok('便携打包复制 shared/storeSchema.json', read('scripts/build-portable-pkg.mjs').includes("'shared', 'storeSchema.json'"))
-ok('便携打包复制 shared/v3Store.cjs', read('scripts/build-portable-pkg.mjs').includes("'shared', 'v3Store.cjs'"))
+const portablePkgSrc = read('scripts/build-portable-pkg.mjs')
+const copiesAllShared = portablePkgSrc.includes("copyTree(path.join(root, 'shared')")
+ok('便携打包复制 shared/storeSchema.json',
+  copiesAllShared || portablePkgSrc.includes("'shared', 'storeSchema.json'"))
+ok('便携打包复制 shared/v3Store.cjs',
+  copiesAllShared || portablePkgSrc.includes("'shared', 'v3Store.cjs'"))
+ok('便携打包预检包含 shared 全量核心模块',
+  ['shared/storeSchema.json', 'shared/v3Store.cjs', 'shared/casStore.cjs', 'shared/indexStore.cjs', 'shared/vecBinaryStore.cjs']
+    .every((p) => portablePkgSrc.includes(p)))
 
 console.log(`\n———— storageSchemaRegistry：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

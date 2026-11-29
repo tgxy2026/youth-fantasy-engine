@@ -13,7 +13,7 @@
 🖥️ 三种形态：**桌面安装版**（免 Node，双击安装）　｜　**便携版**（U 盘即走，需 Node.js）　｜　**网页版**（免安装，游客本地存 / 登录账号云端存）
 🌐 网页版直达：<https://youth-fantasy-engine.online>（浏览器打开就能写，不用装任何东西）
 🔗 3.3.2 起：**同一个账号，桌面、网页、换台电脑，接着上一句写**（云端作品库 · 逐本自动同步 · 冲突由你选 · 删了能捞回）
-📌 3.8.0：**底层架构升级与后台计算提速**（React 19.3 + TypeScript 6.0 + Vite 8.4 Rolldown · 20 个热点模块拆分到 <800 行 · 全文检索/语义切块比对/体检/大书导出移入 Web Worker · 桌面端存储 IPC 异步化 · **零数据格式破坏，直接覆盖升级**）
+📌 3.8.0：**分域分片存储 + 四模式 AI 全栈深化 + 后台计算下沉**（`data-v3` 分域分片 / CAS 去重 / `node:sqlite` FTS5 索引 · API 能力词典与用途备用路由 / MCP Streamable HTTP + Sampling 确认 / 外部 ACP CLI 发现与工作区收敛 / WCP 增量包校验回流 · `SecretVault` 凭证加密 · Web Worker 后台内核 · **零数据格式破坏，3.7.x 直接覆盖升级**）
 📌 3.7.6：**各类表单/大纲页签全面开放自定义字段**（纯表单 5 页 + 大纲/其他设定支持轻量新增与归档 · 改名不动数据）· **全链路真源对齐与数据体检加固**（修复设定检索错位、模板同名冲突、角色卡 CSV 漏字段、设定集与 AI 上下文权限同步、世界观打包与纯表单语义索引覆盖）
 📌 3.7.5：**示范项目 30 章重构与封面内置**（《吞天神脉（示范）》扩写至第三卷结束约 12 万字，**需在项目管理页重新点击「创建示范项目」才能看到最新数据与封面**）· **首页/阅读/小传/其他设定/图鉴/大纲/表格 7 项精修** · **校对档适配 128K–1024K 大窗口**
 📌 3.7.4：**不用 API 也能让 AI 读到你的设定**（WCP 资料包分底包 / 增量包 / 完整包，打包给网页版 AI；桌面版还能写成本地工作区，交给 Claude Code、Cursor 这类本地 Agent 直接读，产物丢进 outbox 一键回流）
@@ -225,7 +225,7 @@ npm run build:desktop  # 产物输出到 release/ 目录
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/writing-panel.png" alt="写作面板" /><br/><sub>写作面板：继续创作、产量统计、随手记灵感、项目起步清单与章节规划板</sub></td>
+<td width="50%"><img src="docs/screenshots/writing-panel.png" alt="写作面板" /><br/><sub>写作面板：继续创作、产量统计、随手记灵感与工作台总览</sub></td>
 <td width="50%"><img src="docs/screenshots/editor.png" alt="正文编辑" /><br/><sub>正文编辑：章节树 + 设定检索 + 正文三栏</sub></td>
 </tr>
 <tr>
@@ -236,9 +236,12 @@ npm run build:desktop  # 产物输出到 release/ 目录
 <td><img src="docs/screenshots/outline.png" alt="章节细纲" /><br/><sub>章节细纲</sub></td>
 <td><img src="docs/screenshots/tavern.png" alt="酒馆模式" /><br/><sub>酒馆模式控制面板：出场预设、剧情推进与数值调节</sub></td>
 </tr>
+<tr>
+<td colspan="2" align="center"><img src="docs/screenshots/model-settings.png" alt="模型设置（M1–M4 四种运行模式）" width="75%" /><br/><sub>模型设置：API / MCP / ACP / WCP 四种运行模式、能力词典与用途备用路由</sub></td>
+</tr>
 </table>
 
-> 以上截图拍摄于 3.7.2 正式版工坊风界面、软件内置示范项目《吞天神脉》，实机截取、未做美化。不同主题与窗口缩放比例下细节会随设定自适应调整。
+> 以上截图拍摄于 3.8.0 正式版暗夜工坊界面、软件内置示范项目《吞天神脉（示范）》，实机截取、未做美化。不同主题与窗口缩放比例下细节会随设定自适应调整。
 
 ---
 
@@ -268,19 +271,19 @@ npm run build:desktop  # 产物输出到 release/ 目录
 
 硅基流动 · DeepSeek · 通义千问 · 智谱 GLM · 豆包 · Kimi · MiniMax · 腾讯混元 · 百川智能 · 零一万物 · Groq · OpenRouter · OpenAI · 自定义接口
 
-接口协议不只是「OpenAI 兼容」一种：3.4.2 起同时支持 **Anthropic Messages**、**Gemini generateContent** 与 **OpenAI Responses** 三家官方协议，自建网关 / 远程 Ollama / 非标中转也可以在模型编辑里手工指定协议，不必再找兼容中转端点。连不上时会按预算撤参数重发或退回非流式，硬失败（模型名、鉴权、额度、内容政策）一次都不重发。
+接口协议不只是「OpenAI 兼容」一种：3.4.2 起同时支持 **Anthropic Messages**、**Gemini generateContent** 与 **OpenAI Responses** 三家官方协议，自建网关 / 远程 Ollama / 非标中转也可以在模型编辑里手工指定协议，不必再找兼容中转端点。3.8.0 起在模型设置接入**能力词典**与按用途（写作 / 校对 / 灵感 / 向量 / 转写）配置**主备故障切换路由**，API 凭证落入本机 **SecretVault** 加密存储、请求支持主进程受控流式代理与统一中止信号；连不上时会按预算撤参数重发、退回非流式或切换备用路由，硬失败（模型名、鉴权、额度、内容政策）一次都不盲重发。
 
 3.6.3 起对**锁死采样参数**的模型（Kimi `kimi-k2.* / kimi-k3`、o1 / o3 / o4、gpt-5、deepseek-r1 等）直接**不发**温度 / top_p / 惩罚项 —— 不是改成 1；模型编辑里也可以手动勾「不发送采样参数」（中转站改名、私有部署这类识别不出来的，靠这个开关兜底）。撞过一次 400 后本会话会记住，不再每次都多打一次。
 
-### 桌面接入外部 Agent（ACP，3.5.4 起；3.5.6 起覆盖面补齐）
+### 桌面接入外部 Agent（ACP，3.5.4 起；3.5.6 覆盖面补齐；3.8.0 扩展 CLI 生态）
 
-**仅 Windows x64 桌面安装版**可用。模型设置里除 API 与 MCP 之外多出 ACP 模式，可连接本机安装的 Antigravity：装组件时校验官方摘要与 Google 签名，登录走组件自己的 Google OAuth，登录后读取会话提供的模型与推理档位。三种模式**同一时间只运行一种**，切换前先排空旧任务、确认运行时已退出。
+**仅 Windows x64 桌面安装版**可用。模型设置里提供 **API / MCP / ACP / WCP** 四种运行模式：其中 **MCP**（3.8.0 起）基于 Streamable HTTP `/mcp` 提供结构化 Tools / Resources，并在高权限或外部采样动作前弹出人工确认；**ACP** 除内置连接本机 Antigravity（校验官方摘要与 Google 签名并走 OAuth）外，3.8.0 起还支持自动探测并接入符合协议的本地标准 ACP CLI 适配器，默认以受限沙盒环境与最小化环境变量启动，并在项目工作区收敛上下文。三种在线模式（API / MCP / ACP）**同一时间只运行一种**，切换前先排空旧任务、确认运行时已退出；**WCP** 资料包模式则可随时并行使用并校验增量包内容。
 
 3.5.4 首版只覆盖七个纯文本入口；3.5.5 起扩到**结构化任务**（章节编辑意见、OOC 人设偏离、续写方向、文字 / 逻辑校对，要求 Agent 返回结构化结果、由引擎逐项校验，截断或引文对不上直接报错）；3.5.6 起覆盖面补齐到**几乎所有 AI 入口**，可用性判据统一成「API 模型 或 可用的 ACP 连接，任一就绪即可」。发送前会确认接收方与资料范围，等待期间你改了草稿或资料会保留你的输入。
 
 **唯一的例外是投稿审核**：它要求待审正文只在本机或局域网模型上处理，ACP 适配器无法证明这一点，所以在 ACP 模式下会直接说明原因，不会悄悄换个通道跑。
 
-> ⚠️ **文件隔离尚未完成**：连接后的 Agent 以**你自己账号的权限**运行（当前以默认的当前用户身份启动，不自动创建隔离账户），能读到你读得到的文件。请只连接你自己信任的 Agent。便携版与网页版不提供 ACP。
+> ⚠️ **文件隔离提醒**：外部 ACP 适配器虽已从环境变量清洗、项目工作区范围收敛并在能力受限时提示人工确认，但仍默认以当前 Windows 用户身份启动进程（操作系统级隔离账户仍未默认启用），能接触到当前用户的本机权限。请只连接你自己信任的 Agent 或官方发行版 CLI；便携版与网页版不提供 ACP。
 
 ### 语音转写（3.7.0，需自备服务）
 
@@ -308,9 +311,9 @@ npm run build:desktop  # 产物输出到 release/ 目录
 | 构建 | Vite 8.4（Rolldown 分包 + Web Worker） |
 | 桌面端 | Electron 44.11 + electron-builder 26 |
 | 样式 | Tailwind CSS 4.3.5 |
-| 存储 | JSON 文件（桌面·便携）／IndexedDB（浏览器·网页版游客）／服务器目录（网页版云端） |
+| 存储 | `data-v3` 分域分片 + 增量 WAL + CAS 去重 + `node:sqlite` FTS5 派生索引 + 二进制向量分片（桌面·便携）／IndexedDB（浏览器·网页版游客）／服务器目录（网页版云端） |
 | 图标 | lucide-react 1.x |
-| 模型调用 | OpenAI 兼容 / OpenAI Responses / Anthropic Messages / Gemini generateContent / Ollama 原生，SSE 流式输出；桌面版另有 ACP（Agent Client Protocol）接入本机 Agent |
+| 模型调用 | M1 API（OpenAI / Responses / Anthropic / Gemini / Ollama，SecretVault 加密与按用途主备路由）/ M2 MCP（Streamable HTTP + Sampling 确认）/ M3 ACP（内置与外部标准 CLI）/ M4 WCP（结构化资料包与本地工作区） |
 
 ---
 
@@ -332,7 +335,8 @@ youth-fantasy-engine/
 │   │   └── schema.ts        页签与字段定义（单一数据源）
 │   ├── data/                内置数据：示范项目、素材库、提示词
 │   └── assets/              资源文件
-├── electron/                Electron 主进程与 preload
+├── shared/                  跨端共享表真源与存储核（v3Store / casStore / indexStore / vecBinaryStore）
+├── electron/                Electron 主进程、SecretVault 凭证仓、流式代理与 preload
 ├── server/                  网页版服务端（账号 / 云端作品 / 部署脚本）
 ├── portable/                便携版启动脚本（.bat / .sh）与说明
 ├── tests/                   基线测试与结构闸（npm test）
@@ -436,13 +440,14 @@ youth-fantasy-engine/
 
 | **3.7.5** | **示范项目 30 章重构与封面内置 + 视觉层级与 7 项高频体验精修 + 校对档大窗口适配**：《吞天神脉（示范）》扩写至第三卷结束（30 章约 12 万字）、全页签设定对齐并内置专属封面（**⚠️ 已有旧库不会自动覆盖，须在项目管理页重新点击「创建示范项目」才能看到最新数据与封面**）；建立四档语义表面令牌；首页简介去实体框自然排版、三按钮等宽对齐；阅读模式支持按卷折叠与章节搜索；角色小传支持按类型分组折叠；「其他设定」去立绘并支持卡内多条独立明细增删改名；图鉴模式自适应窗口高度；分卷与章节细纲改为双栏自然堆叠；表格优化列分割线、筛选下拉高度与新增行自动滚动定位；逻辑校对与颉文姬深度校对按 128K（24K 字）→ 256K（48K 字）→ 512K（96K 字）→ 1024K（160K 字）云端窗口分级放大资料预算。详见 [3.7.5 更新说明](docs/归档/3.7/3.7.5-更新说明-2026-11-27.md)。 |
 | **3.7.6** | **各类表单/大纲页签全面开放自定义字段 + 全链路真源对齐与数据体检加固**：「作品信息 / 世界设定 / 力量体系 / 全书总纲 / 写作规范」等纯表单与「分卷大纲 / 章节细纲 / 其他设定」接入轻量自定义字段（支持短文本、长文本、数字带单位、单选、多选、是/否，改名不动数据，母子世界共享定义）；修复设定检索把编号当条目名与 `cf_*` 暴露、模板同名冲突、角色卡 CSV 导出漏字段等问题；数据体检新增「名字字段重复」一键合并/归档与第 7 类「孤儿自定义字段」只读提示；导出设定集、AI 上下文、世界观打包与纯表单语义向量索引全链路对齐 `EffectiveTemplate` / `fieldAlias` 与显式项目归属。**数据格式没有变化**，覆盖安装即可。详见 [3.7.6 更新说明](docs/归档/3.7/3.7.6-更新说明-2026-11-28.md)。 |
-| **3.8.0** | **架构、依赖与底层计算升级**：升级至 React `19.3.1`、TypeScript `6.0.3`、Vite `8.4.0`（Rolldown `codeSplitting.groups` + `vite:preloadError` 恢复）、ESLint `10.16.0`、`lucide-react` `1.83.0`、`electron` `44.11.6`（`electron` 45.x 与 TS 7 因生态兼容性暂留当前稳定线）；完成 20 个超 800 行热点模块拆分：编辑器 / 角色卡 / 宿主编排 8 个（`EditorModals`、`NovelEditor`、`useNovelEditorModel`、`AIConfigPanel`、`CharacterSheet`、`App`、`agentHost/executor`、`autoContinue`），以及表格模型与视图 / AI 上下文 / 云端同步面板 / 创意会话 / 角色小传 / 桌面存储 / 酒馆类型与存储 / 创作编排 / 字段设置 / 颉文姬 12 个（`useTableSheetModel`、`TableSheet`、`aiContext`、`CloudSyncPanel`、`creativeSession`、`CharacterBioPage`、`desktop`、`tavern/types`、`tavern/store`、`aiWorkflow`、`AtlasFieldManager`、`useJieWenJiModel`）；建立 Web Worker 后台计算内核（`computeKernel` / `computeWorker` / `computeBridge`）下沉全文检索、语义切块比对、数据体检、整书导出渲染与世界包指纹；Electron `payload:*` 存储 IPC 改为异步 `fs/promises`；新增 `scripts/release.mjs` 与 `npm run test:fast`。**数据格式没有任何变化，3.7.x 作品直接覆盖升级即可**。详见 [3.8.0 更新说明](docs/归档/3.8/3.8.0-更新说明-2026-11-28.md)。 |
+| **3.8.0** | **底层架构、结构化存储与四模式 AI 全栈深化**：升级至 React `19.3.1`、TypeScript `6.0.3`、Vite `8.4.0`（Rolldown `codeSplitting.groups` + `vite:preloadError` 恢复）、ESLint `10.16.0`、`lucide-react` `1.83.0`、`electron` `44.11.6`；完成 20 个热点模块拆分与 Web Worker 计算内核（`computeKernel` / `computeWorker` / `computeBridge`）下沉；**结构化存储优化（S1–S4）**：确立 `shared/storeSchema.json` 表定义真源、`SecretVault` 本机凭证加密仓与流式代理，落地 `data-v3` 分域分片 + 增量 WAL、内容寻址仓（CAS）+ 两阶段安全 GC、`node:sqlite` 可重建 FTS5 派生索引与便携向量二进制分片；**四种模型配置模式优化（M1–M4）**：API 能力词典与按用途主备故障切换路由、MCP Streamable HTTP `/mcp` 与采样确认、外部 ACP CLI 自动探测与沙盒环境收敛、WCP 增量包严格校验与本地工作区回流闭环。**数据格式保持向后兼容，3.7.x 作品直接覆盖升级并渐进迁移即可**。详见 [3.8.0 更新说明](docs/归档/3.8/3.8.0-更新说明-2026-11-28.md)。 |
 
-### 3.8.0 本版重点（生态底座换代 · Web Worker 计算内核 · 大模块拆分）
+### 3.8.0 本版重点（生态底座换代 · 结构化分域存储 · 四模式 AI 全栈深化）
 
-- ⭐ **生态底座平滑升级与前端构建收敛**：核心运行与构建链升级至 React `19.3.1`、TypeScript `6.0.3`、Vite `8.4.0`（迁移至 Rolldown `codeSplitting.groups`）、Tailwind CSS `4.3.5`、ESLint `10.16.0`；消除 6 处混用静/动态导入告警，并新增 `vite:preloadError` 节流重载保护与统一发版入口 `scripts/release.mjs`。
-- ⭐ **Web Worker 后台计算内核与桌面端异步存储**：新增 `src/lib/workers/`，将全文检索建索引/查询、语义切块与批量余弦评分（候选 ≥ 120 条）、数据体检表扫、整书 Markdown / 平台粘贴文本拼装及世界包指纹下沉至后台 Worker 线程（Node 环境无缝回退）；桌面端 `payload:*` 文件存储 IPC 改为异步 `fs/promises`，降低百万字级长篇场景下的界面阻塞。
-- ⭐ **20 个热点模块拆解 & 全项目文案校对**：`EditorModals`、`NovelEditor`、`useNovelEditorModel`、`AIConfigPanel`、`CharacterSheet`、`App`、`agentHost/executor`、`autoContinue`，以及 `useTableSheetModel`、`TableSheet`、`aiContext`、`CloudSyncPanel`、`creativeSession`、`CharacterBioPage`、`desktop`、`tavern/types`、`tavern/store`、`aiWorkflow`、`AtlasFieldManager`、`useJieWenJiModel` 全部拆至 800 行软上限以内；补齐软件内 `3.8.0` 更新说明（`CONTENT_VERSION = 40`）并同步 `README.md`、使用指南及便携版说明文档。
+- ⭐ **生态底座升级、Worker 内核与大模块拆解**：核心运行与构建链升级至 React `19.3.1`、TypeScript `6.0.3`、Vite `8.4.0`、Tailwind CSS `4.3.5`、ESLint `10.16.0`；建立 `src/lib/workers/` 后台计算内核下沉全文检索、语义切块评分、数据体检、整书导出渲染与世界包指纹；20 个热点模块拆至 800 行软上限以内。
+- ⭐ **结构化存储优化（S1–S4）**：统一 `shared/storeSchema.json` 表真源与 `SecretVault` 凭证加密 + 主进程流式代理；桌面/便携端升级 `data-v3` 分域分片存储（manifest + 分片 + 增量 WAL）、CAS 内容寻址去重与两阶段安全 GC；新增独立于数据同步目录、可随时无损重建的 `index.sqlite`（`node:sqlite` + FTS5 全文检索与分页查询）及便携二进制向量分片存储（渐进迁移，体积下降显著）。
+- ⭐ **四种模型配置模式优化（M1–M4）**：**M1 API** 新增模型能力词典、按用途配置主备故障切换与 `SecretVault` 密文隔离；**M2 MCP** 提供 Streamable HTTP `/mcp` 服务端点、能力握手与 Sampling 高风险确认；**M3 ACP** 自动探测合规外部 ACP CLI、收敛工作区与环境变量；**M4 WCP** 完善桌面端配置事务快照、增量包校验与一键回流闭环。
+- ⭐ **版本说明与文档同步**：补齐软件内 `3.8.0` 更新说明、`README.md`、3.8.0 全套暗夜工坊界面截图、使用指南及便携版打包清单校验。
 
 ### 3.7.6 本版重点（表单自定义字段全面开放 · 设定检索与同名防护 · 全链路真源对齐）
 

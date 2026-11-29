@@ -28,6 +28,7 @@
  *   YFE_KEEP_RELEASES            — Gitee 附件保留版本数，默认 3
  */
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -247,10 +248,12 @@ async function runStep(step) {
       runCmd('bash', ['server/deploy.sh', 'www'], { YFE_SKIP_BUILD: '1' })
       break
     case 'push': {
-      const ca = process.env.YFE_STEAMTOOLS_CA
+      const defaultCa = path.join(os.homedir(), '.workbuddy', 'steamtools-ca.pem')
+      const ca = process.env.YFE_STEAMTOOLS_CA || (fs.existsSync(defaultCa) ? defaultCa : '')
       const gitArgs = ca ? ['-c', 'http.sslBackend=openssl', '-c', `http.sslCAInfo=${ca}`] : []
+      const githubRemote = process.env.YFE_GITHUB_REMOTE || 'github'
       runCmd('git', ['push', 'gitee', 'main', TAG])
-      runCmd('git', [...gitArgs, 'push', 'origin', 'main', TAG])
+      runCmd('git', [...gitArgs, 'push', githubRemote, 'main', TAG])
       break
     }
     case 'gitee-assets':

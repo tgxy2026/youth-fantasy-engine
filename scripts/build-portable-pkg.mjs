@@ -94,7 +94,7 @@ const VARIANTS = [
 if (!existsSync(path.join(DIST_DIR, 'index.html'))) {
   fail(`未找到前端产物：${DIST_DIR}/index.html\n  请先执行：npm run build:portable`)
 }
-for (const f of ['scripts/portable-server.mjs', 'scripts/mcp/yfe-readonly.mjs', 'scripts/mcp/yfe-agent.mjs', 'scripts/agent-host/core.mjs', 'docs/agent/MCP第三方开发者适配规范.md', 'docs/agent/API与Agent互斥模式设计.md', README_NAME]) {
+for (const f of ['scripts/portable-server.mjs', 'scripts/mcp/yfe-readonly.mjs', 'scripts/mcp/yfe-agent.mjs', 'scripts/agent-host/core.mjs', 'shared/storeSchema.json', 'shared/v3Store.cjs', 'shared/casStore.cjs', 'shared/indexStore.cjs', 'shared/vecBinaryStore.cjs', 'docs/agent/MCP第三方开发者适配规范.md', 'docs/agent/API与Agent互斥模式设计.md', README_NAME]) {
   if (!existsSync(path.join(PORTABLE_SRC, f)) && !existsSync(path.join(root, f))) {
     fail(`缺少 ${f} —— 应位于 portable/（说明与启动脚本）或仓库根（服务脚本）`)
   }
@@ -281,11 +281,8 @@ for (const v of VARIANTS) {
   copyTree(path.join(root, 'scripts', 'agent-host'), path.join(dir, 'scripts', 'agent-host'))
   // 3.8.0 · S1-2：便携凭证仓服务（本地加密/免密文件）随包分发
   copyTree(path.join(root, 'scripts', 'storage'), path.join(dir, 'scripts', 'storage'))
-  // 3.8.0 · S1-1：表定义真源随包分发（便携服务启动时读取）
-  mkdirSync(path.join(dir, 'shared'), { recursive: true })
-  copyFileSync(path.join(root, 'shared', 'storeSchema.json'), path.join(dir, 'shared', 'storeSchema.json'))
-  // 3.8.0 · S2：分域存储引擎随包分发（便携服务与桌面主进程共用同一份实现）
-  copyFileSync(path.join(root, 'shared', 'v3Store.cjs'), path.join(dir, 'shared', 'v3Store.cjs'))
+  // 3.8.0 · S1–S4：表定义真源、data-v3 分域引擎、CAS 内容去重仓、SQLite 索引与二进制向量分片随包全量分发
+  copyTree(path.join(root, 'shared'), path.join(dir, 'shared'))
   mkdirSync(path.join(dir, 'docs', 'agent'), { recursive: true })
   copyFileSync(path.join(root, 'docs', 'agent', 'MCP第三方开发者适配规范.md'), path.join(dir, 'docs', 'agent', 'MCP第三方开发者适配规范.md'))
   copyFileSync(path.join(root, 'docs', 'agent', 'API与Agent互斥模式设计.md'), path.join(dir, 'docs', 'agent', 'API与Agent互斥模式设计.md'))
