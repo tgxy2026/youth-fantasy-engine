@@ -117,15 +117,22 @@ export function decodeVecWire(raw: ArrayBuffer | Uint8Array): VecRow[] {
   return out
 }
 
+async function pipeCompressionStream(
+  stream: CompressionStream | DecompressionStream,
+  input: Uint8Array,
+): Promise<Uint8Array> {
+  // 先挂起 readable 消费再 write/close，避免载荷超过内部水位线时发生背压死锁
+  const outPromise = new Response(stream.readable).arrayBuffer()
+  const writer = stream.writable.getWriter()
+  await writer.write(input as unknown as BufferSource)
+  await writer.close()
+  return new Uint8Array(await outPromise)
+}
+
 /** 可选 gzip 压缩封装（供 `.yfevec` 随行包导入导出使用；无 CompressionStream 环境自动无压缩透传） */
 export async function compressYfeVec(wire: Uint8Array): Promise<Uint8Array> {
   if (typeof CompressionStream !== 'function') return wire
-  const cs = new CompressionStream('gzip')
-  const writer = cs.writable.getWriter()
-  await writer.write(wire as unknown as BufferSource)
-  await writer.close()
-  const ab = await new Response(cs.readable).arrayBuffer()
-  return new Uint8Array(ab)
+  return pipeCompressionStream(new CompressionStream('gzip'), wire)
 }
 
 export async function decompressYfeVec(raw: ArrayBuffer | Uint8Array): Promise<Uint8Array> {
@@ -133,12 +140,7 @@ export async function decompressYfeVec(raw: ArrayBuffer | Uint8Array): Promise<U
   // gzip 魔数 0x1f 0x8b
   if (bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
     if (typeof DecompressionStream !== 'function') throw new Error('当前环境不支持解压 gzip 向量包')
-    const ds = new DecompressionStream('gzip')
-    const writer = ds.writable.getWriter()
-    await writer.write(bytes as unknown as BufferSource)
-    await writer.close()
-    const ab = await new Response(ds.readable).arrayBuffer()
-    return new Uint8Array(ab)
+    return pipeCompressionStream(new DecompressionStream('gzip'), bytes)
   }
   return bytes
 }

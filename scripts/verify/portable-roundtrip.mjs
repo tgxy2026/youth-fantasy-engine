@@ -19,6 +19,8 @@ import { createHash } from 'node:crypto'
 const ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright')
+const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
+const SCHEMA = require(path.join(ROOT, 'shared/storeSchema.json'))
 const PORT = Number(process.env.YFE_PROBE_PORT || 8781)
 /**
  * 🔴 必须用**本次源码构建**的前端，不能用仓库根的旧 dist：
@@ -34,7 +36,7 @@ const MARKER = '便携往返注入的改动，导入后应当消失。'
 const SECRET = 'sk-probe-portable-secret-do-not-export'
 /** 侧车场景用的向量行（便携把 vecRows 存成 /api/blob 的整表文件，导出时必须内联回单文件） */
 const VEC_ID = 'vec-probe-1'
-const EDITOR = '落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）'
+const EDITOR = '开始写作…（自动保存 · Ctrl+S 立即保存）'
 const EXPORT_TITLE = '导出数据文件：把全部数据导出为一个 JSON 文件（浏览器下载），用于留档或搬到别的电脑'
 const IMPORT_TITLE = '导入数据文件：选择之前导出的数据文件，替换本机全部数据'
 
@@ -64,7 +66,14 @@ async function main() {
   let toastTexts = []
   let server = null, browser = null, serverLog = ''
   const check = (id, ok, detail) => { checks.push({ id, ok: !!ok, detail }); console.log((ok ? 'PASS ' : 'FAIL ') + id + (detail ? ' :: ' + detail : '')) }
-  const diskText = async () => { try { return await fs.readFile(dataFile, 'utf8') } catch { return null } }
+  const v3Dir = path.join(appRoot, 'data', 'data-v3')
+  const diskText = async () => {
+    try {
+      const v3 = createV3Store({ dir: v3Dir, schema: SCHEMA })
+      if (v3.exists()) return v3.readAll().text
+    } catch { /* 回退读整库文件 */ }
+    try { return await fs.readFile(dataFile, 'utf8') } catch { return null }
+  }
   /**
    * 比对「被拒导入有没有动数据」时，先**规范化**再比 —— 只容忍"表示形式"差异，不容忍内容变化：
    *   · 去掉 \`savedAt\`（空闲落盘会刷新它，与内容无关）；
@@ -135,8 +144,17 @@ async function main() {
    * 点之前先清场：备份提醒/结果弹窗会在任意时刻盖上来（`<div class="fixed inset-0">` intercepts
    * pointer events），一次 25s 超时就会让整轮判红。这里改成「点不动就清场重试」。
    */
+  async function openDataToolsIfNeeded(locator) {
+    if (await locator.isVisible().catch(() => false)) return
+    const gear = page.getByRole('button', { name: '界面与数据设置' }).first()
+    if (await gear.isVisible().catch(() => false)) {
+      await gear.click().catch(() => {})
+      await sleep(200)
+    }
+  }
   async function clickSafely(locator, tries = 3) {
     for (let i = 0; i < tries; i++) {
+      await openDataToolsIfNeeded(locator)
       try { await locator.click({ timeout: 8000 }); return } catch (error) {
         if (!/intercepts pointer events|Timeout/i.test(String(error))) throw error
         await dismiss(page)
@@ -144,6 +162,7 @@ async function main() {
         await sleep(600)
       }
     }
+    await openDataToolsIfNeeded(locator)
     // 最后一招：**直接派发点击**。空项目态下 `<main>` 的空态文案会盖住页头图标键
     // （实测「没有卷就先建卷…」压住导入按钮），但按钮本身可用 —— 这里要的只是它打开文件选择器，
     // 不会误点到别的元素（locator 已精确到 title）。
@@ -180,7 +199,12 @@ async function main() {
     }
     await nav.waitFor({ timeout: 10000 })
     await dismiss(page)
-    await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
+    const editorBtn = page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true })
+    if (!(await editorBtn.isVisible().catch(() => false))) {
+      const writeGroup = page.getByRole('button', { name: '正文写作', exact: true }).first()
+      if (await writeGroup.isVisible().catch(() => false)) await writeGroup.click().catch(() => {})
+    }
+    await editorBtn.click()
     await page.getByPlaceholder(EDITOR).waitFor({ timeout: 45000 })
   }
 
@@ -205,7 +229,7 @@ async function main() {
       const original = window.fetch
       window.fetch = function patched(input, init) {
         const url = typeof input === 'string' ? input : (input && input.url) || ''
-        if (!url.includes('/api/data')) return original.apply(this, arguments)
+        if (!url.includes('/api/data') && !url.includes('/api/v2/')) return original.apply(this, arguments)
         const method = (init && init.method) || 'GET'
         const headers = (init && init.headers) || {}
         const ifMatch = headers['If-Match'] || headers['if-match'] || ''
@@ -220,7 +244,7 @@ async function main() {
     page.on('pageerror', (e) => pageErrors.push(String(e.message)))
     page.on('response', async (res) => {
       const url = res.url()
-      if (!url.includes('/api/data')) return
+      if (!url.includes('/api/data') && !url.includes('/api/v2/')) return
       const req = res.request()
       dataCalls.push({ method: req.method(), status: res.status(), ifMatch: (req.headers()['if-match'] || '').slice(0, 18), etag: (res.headers()['etag'] || '').slice(0, 18) })
     })
@@ -242,10 +266,10 @@ async function main() {
     // 🔴 备份提醒是「打开项目之后」才挂的，且把背景置 inert/aria-hidden ⇒ 背景里的 <nav>
     //    在可访问性树里不存在，`getByRole('navigation')` 连 attached 都等不到（2026-10-26 实测）。
     //    先按 CSS 等进 DOM、再关提醒，最后仍要求导航真的可见 —— 只改准备流程，不放宽断言。
-    await page.locator('nav').waitFor({ state: 'attached', timeout: 45000 })
+    await page.locator('nav').first().waitFor({ state: 'attached', timeout: 45000 })
     // 🔴 提醒是**异步**挂上来的：可能在我们关掉之后才出现，又一次把背景置成 inert。
     //    所以不能「关一次就等」，要「关 → 看导航是否真的可见 → 没可见就再关」，最多 45s。
-    const navRole = page.getByRole('navigation')
+    const navRole = page.getByRole('navigation').first()
     const navDeadline = Date.now() + 45000
     while (Date.now() < navDeadline && !(await navRole.isVisible().catch(() => false))) {
       await dismiss(page)
@@ -258,7 +282,7 @@ async function main() {
     await editorBox.waitFor()
     const original = await editorBox.inputValue()
     if (!original.trim()) throw new Error('示范项目正文为空，无法验证往返')
-    await page.getByTitle(/点击立即保存|保存出错，点击重试/).click()
+    await clickSafely(page.getByTitle(/点击立即保存|保存出错，点击重试/))
     for (let i = 0; i < 80 && !await diskText(); i++) await sleep(250)
     if (!await diskText()) throw new Error('示范项目未保存到便携数据文件')
 
@@ -310,7 +334,7 @@ async function main() {
 
     // ---------- ② 导出：浏览器真实下载 ----------
     const downloadPromise = page.waitForEvent('download', { timeout: 40000 })
-    await page.getByTitle(EXPORT_TITLE, { exact: true }).click()
+    await clickSafely(page.getByTitle(EXPORT_TITLE, { exact: true }))
     await (await downloadPromise).saveAs(exported)
     const exportedText = await fs.readFile(exported, 'utf8')
     // 🔴 两个坑：① 不能按"第一条章节"取（当前编辑的可能是第 N 章）；
@@ -361,8 +385,9 @@ async function main() {
     // 🔴 必须在这里读：导入会 location.reload()，页面里包的 fetch 记录会随页面一起没掉（末尾读永远是 0）。
     {
       const apiLog = await page.evaluate(() => window.__apiLog || []).catch(() => [])
-      const puts = apiLog.filter((item) => item.method === 'PUT' && item.status === 200)
-      check('backend-selection', puts.length > 0 && !flags.electron, `PUT /api/data 200 次数=${puts.length}`)
+      const puts = apiLog.filter((item) => (item.method === 'PUT' || item.method === 'POST') && item.status === 200)
+      const wirePuts = dataCalls.filter((item) => (item.method === 'PUT' || item.method === 'POST') && item.status === 200)
+      check('backend-selection', (puts.length > 0 || wirePuts.length > 0) && !flags.electron, `fetch写入200=${puts.length} wire写入200=${wirePuts.length} sample=${JSON.stringify(apiLog.slice(-3))}`)
     }
     // 🔴 **故意不等待**：落盘后立刻导入，正是「导入撞上在途保存」的场景。
     //    flushPortable 现在会排队等上一笔写完（3.2.6），这里就是要证明它不再随机失败；
@@ -396,7 +421,7 @@ async function main() {
       await Promise.race([loadProbe, sleep(20000)])
       if (!sawLoad) throw new Error('导入后没有触发 reload ⇒ 界面提示：' + JSON.stringify(hints))
     }
-    await page.getByRole('navigation').waitFor({ timeout: 40000 }).catch(() => {})
+    await page.getByRole('navigation').first().waitFor({ timeout: 40000 }).catch(() => {})
     await dismiss(page)
     await openEditor(page)
     let restored = ''

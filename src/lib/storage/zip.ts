@@ -102,8 +102,11 @@ export function downloadBlob(filename: string, blob: Blob) {
   const a = document.createElement('a')
   a.href = url
   a.download = filename
+  document.body?.appendChild(a)
   a.click()
-  URL.revokeObjectURL(url)
+  a.remove()
+  // 延迟释放：同步 revokeObjectURL 在部分浏览器 / Edge 会直接中断异步下载
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
 /**

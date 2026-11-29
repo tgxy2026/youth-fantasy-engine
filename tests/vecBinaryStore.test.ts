@@ -228,6 +228,18 @@ try {
     const clrRes = await fetch(`http://127.0.0.1:${port}/api/vec/clearAll`, { method: 'POST' })
     ok('⑥ /api/vec/clearAll 清空所有项目二进制分片', clrRes.status === 200 && (await routes.hasAny()) === false)
     ok('⑥ clearAll 后 load 均为空', (await httpBackend.load('proj_http')).length === 0 && (await httpBackend.load('proj_other')).length === 0)
+
+    // 大载荷（> 160 KB）CompressionStream 往返不得发生背压死锁
+    const bigRows = Array.from({ length: 42 }, (_, idx) => makeVecRow({
+      projectId: 'proj_big', kind: 'chapter', refId: `ch_${idx}`, chunkIdx: 0,
+      text: `大载荷章节文本_${idx}`, title: `章_${idx}`, hash: `hb_${idx}`,
+      vec: randomUnitVec(1024), dim: 1024, model: 'bge-m3', secret: false, updatedAt: 3000 + idx,
+    }))
+    await httpBackend.bulkPut(bigRows)
+    const bigPack = await buildPortableVectorBundle('proj_big')
+    const bigParsed = await parsePortableVectorBundle(bigPack.bytes, 'proj_big')
+    ok('⑤ 大载荷（>160 KB）.yfevec 压缩与解压无背压死锁', bigPack.count === 42 && bigParsed.rows.length === 42)
+    await httpBackend.clearProject('proj_big')
   } finally {
     setVecBackend(null)
     await new Promise<void>(resolve => server.close(() => resolve()))

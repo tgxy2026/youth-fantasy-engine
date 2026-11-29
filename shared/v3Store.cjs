@@ -398,7 +398,7 @@ function createV3Store({ dir, schema }) {
         try { await fsp.unlink(abs) } catch { /* 下次再收 */ }
       }
       walEndCache = Math.max(cover, lastWalEnd())
-      return { ok: true, error: null, revision: next.revision, cleaned: true }
+      return { ok: true, error: null, revision: currentRevision(), cleaned: true }
     } catch (e) {
       // 分片写了一半 ⇒ WAL 一个都不许删（这是可恢复的唯一依据）
       return { ok: false, error: String(e?.message ?? e), revision: manifest.revision }
@@ -423,6 +423,7 @@ function createV3Store({ dir, schema }) {
         closeSession()
         await fsp.rm(shardRoot, { recursive: true, force: true })
         await fsp.rm(walRoot, { recursive: true, force: true })
+        walEndCache = 0
         invalidateActive()
       }
       for (const [name, rowsRaw] of Object.entries(data.stores)) {
@@ -462,7 +463,7 @@ function createV3Store({ dir, schema }) {
       // 🔴 清单最后写：中途失败时 `exists()` 仍为 false，下次启动会重跑迁移（分片会被覆盖成同一份，幂等）
       await writeAtomic(manifestFile, JSON.stringify(manifest, null, 2))
       invalidateActive()
-      return { ok: true, shards: shardCount, revision: manifest.revision }
+      return { ok: true, shards: shardCount, revision: currentRevision() }
     } catch (e) {
       return { ok: false, error: String(e?.message ?? e) }
     }
@@ -498,6 +499,7 @@ function createV3Store({ dir, schema }) {
       closeSession()
       try { fs.rmSync(shardRoot, { recursive: true, force: true }) } catch { /* 不存在 */ }
       try { fs.rmSync(walRoot, { recursive: true, force: true }) } catch { /* 不存在 */ }
+      walEndCache = 0
       for (const [name, rowsRaw] of Object.entries(data.stores)) {
         const rows = Array.isArray(rowsRaw) ? rowsRaw : Object.values(rowsRaw || {})
         // 🔴 外置表（backupPayloads 等）只要老库里还有数据，就要登记进来（见 active() 注释）
@@ -533,65 +535,7 @@ function createV3Store({ dir, schema }) {
       }
       writeAtomicSync(manifestFile, JSON.stringify(manifest, null, 2))
       invalidateActive()
-      return { ok: true, shards: shardCount, revision: manifest.revision }
-    } catch (e) {
-      return { ok: false, error: String(e?.message ?? e) }
-    }
-  }
-
-  /** 统计信息（测试 / 诊断用） */
-  /**
-   * 同步整库替换（关窗路径兜底）。
-   * 🔴 只在「v3 已生效、但调用方只会发整库 JSON」时用；日常关窗走 `appendOpsSync`（毫秒级）。
-   */
-  function replaceAllSync(input) {
-    let data
-    try { data = typeof input === 'string' ? JSON.parse(input) : input } catch { return { ok: false, error: '数据不是有效 JSON' } }
-    if (!data || data.kind !== 'portable-data' || !data.stores || typeof data.stores !== 'object') {
-      return { ok: false, error: '数据缺少 kind="portable-data" 或 stores' }
-    }
-    const nextStores = {}
-    let shardCount = 0
-    try {
-      closeSession()
-      try { fs.rmSync(shardRoot, { recursive: true, force: true }) } catch { /* 不存在 */ }
-      try { fs.rmSync(walRoot, { recursive: true, force: true }) } catch { /* 不存在 */ }
-      for (const [name, rowsRaw] of Object.entries(data.stores)) {
-        const rows = Array.isArray(rowsRaw) ? rowsRaw : Object.values(rowsRaw || {})
-        // 🔴 外置表（backupPayloads 等）只要老库里还有数据，就要登记进来（见 active() 注释）
-        if (!persisted.has(name) && !rows.length) continue
-        nextStores[name] = { sharded: sharded.has(name), count: rows.length, updatedAt: Date.now() }
-        if (sharded.has(name)) {
-          const buckets = new Map()
-          for (const r of rows) {
-            const shard = shardOf(SHARD_FIELD, r?.[SHARD_FIELD])
-            if (!buckets.has(shard)) buckets.set(shard, [])
-            buckets.get(shard).push(r)
-          }
-          if (!buckets.size && rows.length) buckets.set(SHARD_NONE, rows)
-          for (const [shard, list] of buckets) {
-            writeAtomicSync(path.join(shardRoot, name, `${shard}.json`),
-              JSON.stringify({ v: 1, store: name, shard, rows: list }))
-            shardCount++
-          }
-        } else if (rows.length) {
-          writeAtomicSync(path.join(shardRoot, `${name}.json`), JSON.stringify({ v: 1, store: name, rows }))
-          shardCount++
-        }
-      }
-      const manifest = {
-        version: 3,
-        createdAt: Date.now(),
-        savedAt: Number(data.savedAt) || Date.now(),
-        revision: revisionOf(`write|${Date.now()}|${shardCount}`),
-        walCovered: 0,
-        walSeq: 0,
-        meta: { app: data.app || 'youth-fantasy-engine', kind: 'portable-data', fileVersion: 2 },
-        stores: nextStores,
-      }
-      writeAtomicSync(manifestFile, JSON.stringify(manifest, null, 2))
-      invalidateActive()
-      return { ok: true, shards: shardCount, revision: manifest.revision }
+      return { ok: true, shards: shardCount, revision: currentRevision() }
     } catch (e) {
       return { ok: false, error: String(e?.message ?? e) }
     }
@@ -612,7 +556,7 @@ function createV3Store({ dir, schema }) {
     } catch { /* 还没建 */ }
     return {
       exists: exists(),
-      revision: m?.revision ?? null,
+      revision: currentRevision(),
       stores: Object.keys(m?.stores || {}).length,
       walFiles: wal.length,
       walCovered: m?.walCovered ?? 0,

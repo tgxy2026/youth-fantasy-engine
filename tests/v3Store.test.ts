@@ -19,6 +19,7 @@ const { createV3Store } = require('../shared/v3Store.cjs') as {
 
 interface V3Store {
   exists(): boolean
+  currentRevision(): string | null
   readAll(): { text: string | null; missing: boolean; error: string | null; revision: string | null; walSeq?: number }
   appendOps(ops: unknown[], opts?: { expectRevision?: string | null; savedAt?: number }): Promise<{
     ok: boolean; error?: string | null; revision?: string | null; endSeq?: number; conflict?: boolean; skipped?: boolean
@@ -203,6 +204,15 @@ const legacy: {
   ok('⑥ 版本不符 ⇒ 冲突且不写', stale.ok === false && stale.conflict === true)
   const good = await store.appendOps([{ t: 'put', s: 'meta', k: 'k', v: { key: 'k' } }], { expectRevision: rev })
   ok('⑥ 版本相符 ⇒ 写入成功', good.ok === true, String(good.error ?? ''))
+  // Checkpoint 与 replaceAll 必须返回与 currentRevision() 逐字一致的版本，后续条件写不得冲突
+  const ck = await store.checkpoint({ groups: [], coverSeq: Number(good.endSeq), counts: {} })
+  ok('⑥ Checkpoint 返回版本与 currentRevision 一致', ck.ok === true && ck.revision === store.currentRevision(), `${ck.revision} vs ${store.currentRevision()}`)
+  const afterCk = await store.appendOps([{ t: 'put', s: 'meta', k: 'k2', v: { key: 'k2' } }], { expectRevision: ck.revision })
+  ok('⑥ Checkpoint 后继续条件写不冲突', afterCk.ok === true, String(afterCk.error ?? ''))
+  const rep = await store.replaceAll(JSON.stringify(legacy))
+  ok('⑥ replaceAll 返回版本与 currentRevision 一致并清零 WAL 缓存', rep.ok === true && rep.revision === store.currentRevision(), `${rep.revision} vs ${store.currentRevision()}`)
+  const afterRep = await store.appendOps([{ t: 'put', s: 'meta', k: 'k3', v: { key: 'k3' } }], { expectRevision: rep.revision })
+  ok('⑥ replaceAll 后继续条件写不冲突', afterRep.ok === true, String(afterRep.error ?? ''))
   fs.rmSync(root, { recursive: true, force: true })
 }
 
