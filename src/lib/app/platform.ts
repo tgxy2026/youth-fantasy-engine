@@ -46,9 +46,18 @@ export function accountLocalDatabaseName(base: string): string {
   return `${base}-account-${encodeURIComponent(id)}`
 }
 
+function currentFlags(): WebFlags {
+  return typeof window !== 'undefined' ? (window as unknown as WebFlags) : flags
+}
+
+/** 运行时探测是否注入了便携/云端HTTP标记（集中于 rawFlagAdapters 真源，供 vault/storage 运行时适配器复用） */
+export function hasPortableFlag(): boolean {
+  return !!currentFlags().__YFE_PORTABLE__
+}
+
 /** 便携版或网页云端模式注入的数据 API 基址（默认同源；服务注入 apiBase 时用它，便于将来反代） */
 export function portableApiBase(): string {
-  const m = flags.__YFE_PORTABLE__
+  const m = currentFlags().__YFE_PORTABLE__
   if (m && typeof m === 'object' && typeof m.apiBase === 'string' && m.apiBase) return m.apiBase
   return ''
 }

@@ -8,10 +8,11 @@ import { desktopVault } from './desktopVault'
 import { portableVault } from './portableVault'
 import { webVault } from './webVault'
 import type { VaultApi } from './types'
+import { hasPortableFlag } from '@/lib/app/platform'
 
 export function vaultApi(): VaultApi {
   if (typeof window !== 'undefined' && window.electronVault) return desktopVault
-  if (typeof window !== 'undefined' && window.__YFE_PORTABLE__) return portableVault
+  if (hasPortableFlag()) return portableVault
   return webVault
 }
 

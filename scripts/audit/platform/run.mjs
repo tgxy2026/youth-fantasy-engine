@@ -32,7 +32,7 @@ for(const[file,text]of initial.sources)if(/\.(tsx?|[cm]?js)$/.test(file)&&!file.
   for(const d of u.parseDiagnostics)report.diagnostics.push({status:'blocked',file,line:u.getLineAndCharacterOfPosition(d.start??0).line+1,reason:'语法解析受阻；此文件不能算已完成检查'})
 }
 report.model=modelProfiles(initial.sources,policy)
-Object.assign(report,scanPlatform(initial.sources,policy,report.model))
+Object.assign(report,scanPlatform(initial.sources,policy,report.model,root))
 if(base){
   if(base.startsWith('-')||!/^[-\w./~^]+$/.test(base))throw new Error('Invalid git reference')
   const changed=await new Promise(resolve=>{

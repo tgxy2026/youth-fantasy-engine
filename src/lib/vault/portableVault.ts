@@ -8,14 +8,10 @@
  *    「密钥随整库 JSON / 导出包 / U 盘拷贝外泄」，不是防本机恶意进程。
  */
 import type { VaultApi, VaultPreviewResult, VaultSetResult, VaultStatus } from './types'
-
-function base(): string {
-  const m = typeof window !== 'undefined' ? window.__YFE_PORTABLE__ : null
-  return m && typeof m === 'object' && typeof m.apiBase === 'string' ? m.apiBase : ''
-}
+import { portableApiBase } from '@/lib/app/platform'
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${base()}${path}`, {
+  const res = await fetch(`${portableApiBase()}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
   })

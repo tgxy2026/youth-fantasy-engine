@@ -4,16 +4,11 @@
  * 单独抽模块原因：`fileBackend.ts`（819 行）已入软上限区间，禁止继续增长。
  */
 import type { FtsSearchHit, FtsSearchQuery, StorePageQuery, StorePageResult } from '@/lib/storage/storeOps'
-
-function apiBase(): string {
-  const m = typeof window !== 'undefined' ? window.__YFE_PORTABLE__ : null
-  if (m && typeof m === 'object' && typeof m.apiBase === 'string' && m.apiBase) return m.apiBase
-  return ''
-}
+import { portableApiBase } from '@/lib/app/platform'
 
 export function createPortableIndexOps(deps: { isV3Active: () => boolean; flushPending: () => Promise<void> }) {
   async function postJson<T>(route: string, body: unknown): Promise<T> {
-    const res = await fetch(`${apiBase()}${route}`, {
+    const res = await fetch(`${portableApiBase()}${route}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

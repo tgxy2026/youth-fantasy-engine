@@ -1,9 +1,23 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import ts from 'typescript'
 import crypto from 'node:crypto'
 import {builtinModules}from 'node:module'
 import {parse,visit,initializer,safeExpression}from './source.mjs'
 
-export function scanPlatform(sources,policy,profiles) {
+function resolveSchemaSidecars(root, unit, valuesNode) {
+  if (!root || !valuesNode) return null
+  const text = valuesNode.getText(unit)
+  const m = /\bSTORE_SCHEMA\.stores[\s\S]*?\bs\.external\s*&&\s*s\.external\.(desktop|portable)\b[\s\S]*?\.map\(\s*s\s*=>\s*s\.name\s*\)/.exec(text)
+  if (!m) return null
+  const schemaPath = path.join(root, 'shared/storeSchema.json')
+  if (!fs.existsSync(schemaPath)) return null
+  const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'))
+  const field = m[1]
+  return (schema.stores || []).filter(s => s.external && s.external[field]).map(s => s.name)
+}
+
+export function scanPlatform(sources,policy,profiles,root) {
   const nodeModules=new Set([...builtinModules,'electron'])
   const nodeRuntime=name=>name.startsWith('node:')||nodeModules.has(name)
   const findings=[],inventory={platformConsumers:[],bridges:[],endpoints:[],sidecars:[],injection:[],browserImports:[],listeners:[]}
@@ -76,7 +90,9 @@ export function scanPlatform(sources,policy,profiles) {
   for(const entry of policy.sidecars){
     const u=asts.get(entry.file),n=u&&initializer(u,entry.symbol)
     const values=n&&ts.isNewExpression(n)?n.arguments?.[0]:null
-    const actual=values&&ts.isArrayLiteralExpression(values)?values.elements.filter(ts.isStringLiteralLike).map(e=>e.text):null
+    const actual=values&&ts.isArrayLiteralExpression(values)
+      ? values.elements.filter(ts.isStringLiteralLike).map(e=>e.text)
+      : resolveSchemaSidecars(root,u,values)
     const matched=actual&&JSON.stringify([...actual].sort())===JSON.stringify([...entry.expected].sort())
     inventory.sidecars.push({...entry,actual,status:matched?'observed-match':'needs-review'})
     if(!matched&&u)add(entry.file,n??u,'PLT-09','P1','persistence','外置store白名单与登记的形态差异不一致；新增存储须同时复核序列化、迁移、导入导出')

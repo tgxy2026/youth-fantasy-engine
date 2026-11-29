@@ -11,7 +11,7 @@
   "flagSources": {"DESKTOP":"src/lib/app/desktop.ts","PORTABLE":"src/lib/storage/fileBackend.ts","WEB":"src/lib/app/platform.ts","WEB_GUEST":"src/lib/app/platform.ts","WEB_ACCOUNT_LOCAL":"src/lib/app/platform.ts","WEB_CLOUD":"src/lib/app/platform.ts"},
   "bridgeAdapters": ["src/lib/app/desktop.ts"],
   "rawFlagAdapters": ["src/lib/app/desktop.ts","src/lib/app/platform.ts","src/lib/storage/fileBackend.ts"],
-  "httpStoreAdapters": ["src/lib/storage/fileBackend.ts"],
+  "httpStoreAdapters": ["src/lib/storage/fileBackend.ts", "src/lib/storage/portableSidecarHttp.ts"],
   "agentAuditPaths": ["src/lib/aiCore/chat.ts","scripts/mcp/yfe-readonly.mjs","scripts/mcp/yfe-agent.mjs","scripts/agent-host/core.mjs","src/lib/agentHost/contract.ts","src/lib/agentHost/executor.ts","src/lib/agentHost/host.ts","src/lib/agentHost/contentOps.ts","src/lib/editor/activeChapter.ts","tests/mcpReadonlyBridge.test.ts","tests/agentHostExecutor.test.ts","tests/agentHostServer.test.ts","tests/agentHostEndToEnd.test.ts","scripts/verify/agent-contract.mjs","scripts/audit/agent-contracts.mjs","src/lib/aiCore/backend/bridgeConfig.ts","src/components/settings/AgentBridgeSetup.tsx","tests/agentBridgeConfig.test.ts"],
   "wcpAuditPaths": ["electron/wcpWorkspace.cjs","src/lib/wcp/wcpWorkspaceClient.ts","src/lib/wcp/wcpWorkspaceBuilder.ts","src/lib/wcp/wcpWorkspaceSync.ts","src/lib/wcp/wcpParser.ts","src/lib/wcp/wcpPacker.ts","tests/wcpWorkspaceHost.test.ts","tests/wcpWorkspaceSync.test.ts"],
   "sidecars": [

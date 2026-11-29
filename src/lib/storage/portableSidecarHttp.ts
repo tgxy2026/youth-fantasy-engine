@@ -6,13 +6,7 @@
  *   既有导入路径（`@/lib/storage/fileBackend` 的 re-export）保持不变。
  */
 import type { SidecarApi, SidecarSpec } from '@/lib/storage/sidecar'
-
-/** 数据 API 基址（与 fileBackend 的 apiBase 同源：便携服务可注入 apiBase） */
-function apiBase(): string {
-  const m = typeof window !== 'undefined' ? window.__YFE_PORTABLE__ : null
-  if (m && typeof m === 'object' && typeof m.apiBase === 'string' && m.apiBase) return m.apiBase
-  return ''
-}
+import { portableApiBase } from '@/lib/app/platform'
 
 export const PORTABLE_SIDECAR: SidecarSpec = {
   backupPayloads: { layout: 'per-id', keyField: 'id' },
@@ -25,7 +19,7 @@ export const PORTABLE_SIDECAR: SidecarSpec = {
 const httpSidecarApi: SidecarApi = {
   async read(store, id) {
     const res = await fetch(
-      `${apiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
+      `${portableApiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
       { cache: 'no-store' },
     )
     if (res.status === 404) return undefined
@@ -36,7 +30,7 @@ const httpSidecarApi: SidecarApi = {
   async write(store, id, value) {
     try {
       const res = await fetch(
-        `${apiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
+        `${portableApiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
         {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -55,7 +49,7 @@ const httpSidecarApi: SidecarApi = {
    */
   async readVersioned(store, id) {
     const res = await fetch(
-      `${apiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
+      `${portableApiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
       { cache: 'no-store' },
     )
     const j = (await res.json().catch(() => ({}))) as { value?: unknown; revision?: string }
@@ -73,7 +67,7 @@ const httpSidecarApi: SidecarApi = {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (expectedRevision) headers['If-Match'] = expectedRevision
       const res = await fetch(
-        `${apiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
+        `${portableApiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
         { method: 'PUT', headers, body: JSON.stringify(value) },
       )
       const j = (await res.json().catch(() => ({}))) as { revision?: string }
@@ -88,7 +82,7 @@ const httpSidecarApi: SidecarApi = {
   async remove(store, id) {
     try {
       const res = await fetch(
-        `${apiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
+        `${portableApiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
         { method: 'DELETE' },
       )
       return res.ok
@@ -99,7 +93,7 @@ const httpSidecarApi: SidecarApi = {
   /** 完整性校验（S3）：走 `/api/cas/verify`；服务端不支持时返回 ok，由调用方读一遍兜底 */
   async verify(store, id) {
     try {
-      const res = await fetch(`${apiBase()}/api/cas/verify?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`, { cache: 'no-store' })
+      const res = await fetch(`${portableApiBase()}/api/cas/verify?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`, { cache: 'no-store' })
       if (!res.ok) return { ok: true }
       return (await res.json()) as { ok: boolean; chunks?: number; missing?: number; legacy?: boolean; error?: string }
     } catch {
@@ -110,7 +104,7 @@ const httpSidecarApi: SidecarApi = {
   async gcPlan(opts) {
     try {
       const q = opts?.graceMs != null ? `?graceMs=${Number(opts.graceMs)}` : ''
-      const res = await fetch(`${apiBase()}/api/cas/gc/plan${q}`, { cache: 'no-store' })
+      const res = await fetch(`${portableApiBase()}/api/cas/gc/plan${q}`, { cache: 'no-store' })
       if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
       const j = (await res.json()) as { ok: boolean; releasable?: string[]; orphanBytes?: number; releasableBytes?: number; error?: string }
       return { ...j, releasable: j.releasable ?? [] }
@@ -121,7 +115,7 @@ const httpSidecarApi: SidecarApi = {
   async gcRun(hashes, opts) {
     try {
       const q = opts?.graceMs != null ? `?graceMs=${Number(opts.graceMs)}` : ''
-      const res = await fetch(`${apiBase()}/api/cas/gc/run${q}`, {
+      const res = await fetch(`${portableApiBase()}/api/cas/gc/run${q}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ hashes, graceMs: opts?.graceMs }),
@@ -134,7 +128,7 @@ const httpSidecarApi: SidecarApi = {
   },
   async listIds(store) {
     const res = await fetch(
-      `${apiBase()}/api/blob/list?store=${encodeURIComponent(store)}`,
+      `${portableApiBase()}/api/blob/list?store=${encodeURIComponent(store)}`,
       { cache: 'no-store' },
     )
     if (!res.ok) throw new Error(`外置载荷目录读取失败：HTTP ${res.status}`)
@@ -153,7 +147,7 @@ const httpSidecarApi: SidecarApi = {
     }
     const of = (store: string) => entries.find(e => e.store === store)!
     try {
-      const res = await fetch(`${apiBase()}/api/kb-txn`, {
+      const res = await fetch(`${portableApiBase()}/api/kb-txn`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
