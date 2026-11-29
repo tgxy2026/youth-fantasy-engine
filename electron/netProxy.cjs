@@ -45,6 +45,7 @@ function createNetProxy({ ipcMain, session, getVault }) {
     if (!/^[A-Za-z0-9_-]{8,100}$/.test(id)) return { ok: false, error: '请求标识无效' }
     if (streams.has(senderKey(event, id))) return { ok: false, error: '请求标识正在使用' }
     let ctrl = null
+    let timer = null
     try {
       const target = new URL(String(p.url || ''))
       if (target.protocol !== 'http:' && target.protocol !== 'https:') {
@@ -105,20 +106,21 @@ function createNetProxy({ ipcMain, session, getVault }) {
 
       ctrl = new AbortController()
       const timeout = Number.isFinite(p.timeoutMs) && p.timeoutMs > 0 ? Math.min(p.timeoutMs, DEFAULT_TIMEOUT) : DEFAULT_TIMEOUT
-      const timer = setTimeout(() => ctrl.abort(), timeout)
+      timer = setTimeout(() => ctrl.abort(), timeout)
       streams.set(senderKey(event, id), { ctrl })
 
       const res = await session.defaultSession.fetch(target.toString(), {
         method, headers, body, redirect: 'follow', signal: ctrl.signal,
       })
+      if (timer) { clearTimeout(timer); timer = null }
       if (res.url && !/^https?:/i.test(res.url)) {
-        clearTimeout(timer); cleanup(event, id)
+        cleanup(event, id)
         return { ok: false, error: '被重定向到非 http(s) 地址，已中止' }
       }
       const responseHeaders = {}
       res.headers.forEach((v, k) => { responseHeaders[k] = v })
 
-      // 背景泵：不 await，start 先返回元信息
+      // 背景泵：不 await，start 先返回元信息（首包到达后空闲超时由调用方 readSSE 接管，避免慢流长输出被建连超时误杀）
       ;(async () => {
         let received = 0
         try {
@@ -144,13 +146,13 @@ function createNetProxy({ ipcMain, session, getVault }) {
         } catch (e) {
           send(event, { id, type: 'error', error: ctrl.signal.aborted ? '已取消' : (e && e.message ? e.message : String(e)) })
         } finally {
-          clearTimeout(timer)
           cleanup(event, id)
         }
       })()
 
       return { ok: true, id, status: res.status, statusText: res.statusText, headers: responseHeaders }
     } catch (e) {
+      if (timer) { clearTimeout(timer); timer = null }
       if (ctrl) { try { ctrl.abort() } catch { /* 忽略 */ } }
       cleanup(event, id)
       return { ok: false, error: e && e.message ? e.message : String(e) }

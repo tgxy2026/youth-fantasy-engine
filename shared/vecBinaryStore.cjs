@@ -343,6 +343,43 @@ function createVecBinaryStore({ blobsDir }) {
     }
   }
 
+  async function loadAll() {
+    await ensureMigratedIfLegacyExists()
+    const files = await listManifestFiles()
+    const out = []
+    for (const f of files) {
+      try {
+        out.push(...await readShard(f.metaFile, f.binFile))
+      } catch {
+        // 单片损坏不影响其余分片导出（与 load 口径一致）
+      }
+    }
+    return out
+  }
+
+  async function hasAny() {
+    if (fs.existsSync(legacyFile)) return true
+    for (const f of await listManifestFiles()) {
+      try {
+        const meta = JSON.parse(await fsp.readFile(f.metaFile, 'utf8'))
+        if (Array.isArray(meta?.rows) && meta.rows.length > 0) return true
+      } catch { /* ignore */ }
+    }
+    return false
+  }
+
+  async function clearShards() {
+    try { await fsp.rm(vecRoot, { recursive: true, force: true }) } catch { /* ignore */ }
+  }
+
+  function rowToLegacyStored(r) {
+    const vecBuf = Buffer.isBuffer(r.vec)
+      ? r.vec
+      : (r.vec instanceof ArrayBuffer ? Buffer.from(r.vec) : (ArrayBuffer.isView(r.vec) ? Buffer.from(r.vec.buffer, r.vec.byteOffset, r.vec.byteLength) : Buffer.alloc(0)))
+    const { vec: _drop, ...rest } = r
+    return { ...rest, vecB64: vecBuf.toString('base64') }
+  }
+
   async function load(projectId) {
     await ensureMigratedIfLegacyExists()
     const files = await listManifestFiles()
@@ -454,6 +491,10 @@ function createVecBinaryStore({ blobsDir }) {
     vecRoot,
     legacyFile,
     load,
+    loadAll,
+    hasAny,
+    clearShards,
+    rowToLegacyStored,
     bulkPut,
     delByRef,
     clearProject,

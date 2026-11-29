@@ -117,5 +117,51 @@ async function waitEnd(events: Array<Record<string, unknown>>) {
   ok('③ 取消会 abort 上游请求', aborted)
 }
 
+{
+  // 慢流长输出：收到响应头后应清除建连超时，后续 chunk 晚于 timeoutMs 到达也不得误杀
+  const { ipcMain, handlers } = makeIpc()
+  const session = {
+    defaultSession: {
+      fetch: async () => {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode('first-'))
+            setTimeout(() => {
+              c.enqueue(new TextEncoder().encode('late-chunk'))
+              c.close()
+            }, 90)
+          },
+        })
+        return new Response(body, { status: 200 })
+      },
+    },
+  }
+  createNetProxy({ ipcMain, session, getVault: () => ({ get: async () => 'k' }) })
+  const start = handlers.get('net:stream:start')!
+  const { event, events } = makeEvent()
+  const meta = await start(event, { id: 'stream-slow-sse', url: 'https://api.example.com/chat', timeoutMs: 40 }) as { ok: boolean }
+  await waitEnd(events)
+  const txt = events.filter(e => e.type === 'chunk').map(e => new TextDecoder().decode(e.chunk as Uint8Array)).join('')
+  const hasErr = events.some(e => e.type === 'error')
+  ok('⑤ 响应头到达后清建连超时，慢输出不被 timeoutMs 截断', meta.ok && !hasErr && txt === 'first-late-chunk')
+}
+
+{
+  // 建连卡死（迟迟不回响应头）：必须在 timeoutMs 时中止并报错误
+  const { ipcMain, handlers } = makeIpc()
+  const session = {
+    defaultSession: {
+      fetch: (_url: string, init: { signal: AbortSignal }) => new Promise((_res, rej) => {
+        init.signal.addEventListener('abort', () => rej(new Error('header timeout')), { once: true })
+      }),
+    },
+  }
+  createNetProxy({ ipcMain, session, getVault: () => ({ get: async () => 'k' }) })
+  const start = handlers.get('net:stream:start')!
+  const { event } = makeEvent()
+  const res = await start(event, { id: 'stream-hang-hdr', url: 'https://api.example.com/hang', timeoutMs: 35 }) as { ok: boolean }
+  ok('⑤ 响应头超时未返回仍在 timeoutMs 时失败', !res.ok)
+}
+
 console.log(`\n———— netStreamProxy：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

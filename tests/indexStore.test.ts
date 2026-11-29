@@ -183,6 +183,23 @@ try {
     schema: STORE_SCHEMA,
     getSource: () => ({ dataFilePath: path.join(dataDir, 'youth-fantasy-engine-data.json'), v3Store: v3 }),
   })
+  // Checkpoint 轮转版本后，noteRevision 应刷新 _meta.sourceRevision，避免下次启动误触发全量重建
+  index.ensureReady({
+    sourceKey: path.join(dataDir, 'youth-fantasy-engine-data.json'),
+    revision: 'rev-pre-ckpt',
+    loadStores: () => v3.assemble()?.data?.stores ?? null,
+  })
+  const noteRes = index.noteRevision({
+    sourceKey: path.join(dataDir, 'youth-fantasy-engine-data.json'),
+    revision: 'rev-post-ckpt',
+  })
+  const afterCkpt = index.ensureReady({
+    sourceKey: path.join(dataDir, 'youth-fantasy-engine-data.json'),
+    revision: 'rev-post-ckpt',
+    loadStores: () => { throw new Error('不应再次触发全量重建') },
+  })
+  ok('⑤ Checkpoint 轮转 revision 后 noteRevision 免除下次启动无意义重建',
+    noteRes.ok === true && afterCkpt.ok === true && afterCkpt.rebuilt === false)
   const badRebuild = mgr.rebuildAfterReplace({ dataFilePath: path.join(dataDir, 'youth-fantasy-engine-data.json'), revision: 'x', text: 'NOT_JSON' })
   ok('⑤ 异常数据重建失败只返回错误并标 stale，不抛异常、不改 v3', badRebuild.ok === false && v3.exists())
   mgr.close()

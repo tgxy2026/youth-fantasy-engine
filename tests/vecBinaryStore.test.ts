@@ -31,6 +31,8 @@ const { createVecRoutes } = (await import(new URL(relVecRoutes, import.meta.url)
     readBody: (req: http.IncomingMessage, maxBytes?: number) => Promise<Buffer | null>
   }) => {
     handle: (req: http.IncomingMessage, res: http.ServerResponse, url: string) => Promise<boolean>
+    synthesizedLegacyText: () => Promise<string | null>
+    hasAny: () => Promise<boolean>
   }
 }
 
@@ -215,6 +217,17 @@ try {
     ok('④ HTTP delByRef 精准删去一条来源', (await httpBackend.load('proj_http')).length === 1)
     await httpBackend.clearProject('proj_http')
     ok('④ HTTP clearProject 清空项目向量', (await httpBackend.load('proj_http')).length === 0)
+
+    // ---------- ⑥ 整库导出合成 text + clearAll 清分片 ----------
+    const synText = await routes.synthesizedLegacyText()
+    const synArr = synText ? JSON.parse(synText) as Array<{ projectId: string; refId?: string; vecB64?: string }> : []
+    ok('⑥ synthesizedLegacyText 可将剩余分片无损还原为导出用数组',
+      synArr.length === 2 && synArr.some(r => r.projectId === 'proj_other' && typeof r.vecB64 === 'string' && r.vecB64.length > 0))
+    ok('⑥ hasAny 准确反映二进制仓非空', (await routes.hasAny()) === true)
+
+    const clrRes = await fetch(`http://127.0.0.1:${port}/api/vec/clearAll`, { method: 'POST' })
+    ok('⑥ /api/vec/clearAll 清空所有项目二进制分片', clrRes.status === 200 && (await routes.hasAny()) === false)
+    ok('⑥ clearAll 后 load 均为空', (await httpBackend.load('proj_http')).length === 0 && (await httpBackend.load('proj_other')).length === 0)
   } finally {
     setVecBackend(null)
     await new Promise<void>(resolve => server.close(() => resolve()))

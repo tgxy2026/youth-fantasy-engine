@@ -348,6 +348,26 @@ function createIndexStore({ dbFile, schema }) {
   }
 
   /**
+   * Checkpoint 仅压缩分片并轮转 `manifest.revision`，不改变行数据；
+   * 若本地索引本来就与当前数据源同步且非 stale，同步刷新 `_meta.sourceRevision` 即可免去下次启动不必要的全量重建。
+   */
+  function noteRevision({ sourceKey = '', revision = '' } = {}) {
+    try {
+      if (!available() || !revision) return { ok: true, skipped: true }
+      const conn = openExistingIfHealthy()
+      if (!conn || needsRebuild || (sourceKey && currentSourceKey !== String(sourceKey))) {
+        return { ok: false, stale: true }
+      }
+      conn.prepare('INSERT OR REPLACE INTO _meta (k, v) VALUES (?, ?)').run('sourceRevision', String(revision))
+      currentRevision = String(revision)
+      return { ok: true }
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : String(e)
+      return { ok: false, error: lastError }
+    }
+  }
+
+  /**
    * 增量同步 WAL op（put / del）。
    * 🔴 派生物红线：任何失败只置 stale，绝不抛错影响主库落盘。
    */
@@ -569,6 +589,7 @@ function createIndexStore({ dbFile, schema }) {
     ensureReady,
     rebuild,
     applyOps,
+    noteRevision,
     markStale,
     queryPage,
     countByIndex,

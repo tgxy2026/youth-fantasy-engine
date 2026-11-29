@@ -28,7 +28,7 @@ const MAX_V3_BODY = 32 * 1024 * 1024
  * @param {(res:any, code:number, body:any)=>void} opts.sendJson
  * @param {(req:any)=>(Promise<Buffer|null>)} opts.readBody  返回 null 表示超过上限
  */
-export function createPortableV3({ dataDir, schema, sendJson, readBody, onOpsApplied }) {
+export function createPortableV3({ dataDir, schema, sendJson, readBody, onOpsApplied, onCheckpoint }) {
   const store = createV3Store({ dir: path.join(dataDir, V3_DIR), schema })
 
   const exists = () => store.exists()
@@ -103,6 +103,7 @@ export function createPortableV3({ dataDir, schema, sendJson, readBody, onOpsApp
       })
       return true
     }
+    onCheckpoint?.(r.revision)
     sendJson(res, 200, { ok: true, revision: r.revision })
     return true
   }

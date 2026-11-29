@@ -99,6 +99,17 @@ function createDesktopIndexManager({ cacheDir, schema, getSource }) {
     }
   }
 
+  /** Checkpoint 轮转版本号时刷新索引来源版本（避免下次启动无意义全量重建） */
+  function noteRevisionSafe({ dataFilePath, revision } = {}) {
+    try {
+      const src = getSource()
+      const file = dataFilePath || src?.dataFilePath || ''
+      return index.noteRevision({ sourceKey: sourceKeyOf(file), revision: revision || '' })
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
   function forceRebuild() {
     const src = getSource()
     const file = src?.dataFilePath || ''
@@ -146,6 +157,7 @@ function createDesktopIndexManager({ cacheDir, schema, getSource }) {
     index,
     ensureSynced,
     applyOpsSafe,
+    noteRevisionSafe,
     rebuildAfterReplace,
     forceRebuild,
     registerIpc,

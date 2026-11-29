@@ -678,7 +678,9 @@ app.whenReady().then(async () => {
     if (!ownsCurrentData()) return { ok: false, error: '数据目录未取得独占权，已禁止写入。' }
     const store = v3Of(dataFile())
     if (!store.exists()) return { ok: false, error: 'data-v3 尚未初始化' }
-    return store.checkpoint(payload ?? {})
+    const r = await store.checkpoint(payload ?? {})
+    if (r && r.ok && r.revision) desktopIndex.noteRevisionSafe({ dataFilePath: dataFile(), revision: r.revision })
+    return r
   })
 
   // 防抖后的异步写盘（整库 JSON 路径）。原子写，见 writeAtomic 注释。

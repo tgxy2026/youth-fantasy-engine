@@ -32,6 +32,7 @@ import { createV3Glue } from '@/lib/storage/v3Glue'
 import { portableV3Endpoint } from '@/lib/storage/v3Endpoint'
 // 3.8.0 · S4-2：可重建本地索引 HTTP 通道
 import { createPortableIndexOps } from '@/lib/storage/portableIndexHttp'
+import { clearAllPortableVec } from '@/lib/storage/portableVecHttp'
 
 /** 服务注入到 window 的便携标记（见 portable-server.mjs 的注入注释） */
 declare global {
@@ -752,7 +753,12 @@ export async function importPortableData(
   // 导入的文件里外置数据是**内联**的 ⇒ 拆开落盘（与老库升级同一条路径，幂等）
   await migratePortableSidecar()
   const ok = await flushPortable()
-  if (ok) return { ok: true }
+  if (ok) {
+    const vecInImport = imported.stores.vecRows
+    const hasVec = Array.isArray(vecInImport) ? vecInImport.length > 0 : (!!vecInImport && typeof vecInImport === 'object' && Object.keys(vecInImport).length > 0)
+    if (!hasVec) await clearAllPortableVec()
+    return { ok: true }
+  }
   // 🔴 flushPortable 在「已有保存在途」时会**直接返回 false 且不设 lastError**
   //    （它不排队、也不报错）。这里若照旧回 "写入便携数据文件失败"，作者会以为文件坏了；
   //    真实原因只是「上一笔还在写」，等一下重试即可 —— 必须说准。

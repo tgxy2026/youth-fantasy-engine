@@ -70,6 +70,14 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
     }
   }
 
+  function noteRevisionSafe(revision) {
+    try {
+      return index.noteRevision({ sourceKey, revision: revision || '' })
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
   function rebuildFromText(text, revision) {
     try {
       const stores = parseStoresText(text)
@@ -162,6 +170,7 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
     index,
     ensureSynced,
     applyOpsSafe,
+    noteRevisionSafe,
     rebuildFromText,
     forceRebuild,
     handle,

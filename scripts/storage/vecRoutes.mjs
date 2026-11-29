@@ -11,6 +11,7 @@
  *   POST /api/vec/clearProject         { projectId }
  */
 import path from 'node:path'
+import fsp from 'node:fs/promises'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
@@ -156,9 +157,30 @@ export function createVecRoutes({ blobsDir, sendJson, readBody }) {
       return true
     }
 
+    if (route === '/api/vec/clearAll' && req.method === 'POST') {
+      await vecStore.clearShards()
+      try { await fsp.unlink(vecStore.legacyFile) } catch { /* ignore */ }
+      sendJson(res, 200, { ok: true })
+      return true
+    }
+
     sendJson(res, 405, { ok: false, error: 'method not allowed' })
     return true
   }
 
-  return { vecStore, handle, pathResolveCheck: path.basename(blobsDir) }
+  /** 将二进制分片仓聚合为传统 `vecRows/__all__` JSON 文本（仅在 `__all__.json` 不存在且二进制仓非空时返回） */
+  async function synthesizedLegacyText() {
+    const rows = await vecStore.loadAll()
+    if (!rows.length) return null
+    return JSON.stringify(rows.map(vecStore.rowToLegacyStored))
+  }
+
+  return {
+    vecStore,
+    handle,
+    synthesizedLegacyText,
+    clearShards: () => vecStore.clearShards(),
+    hasAny: () => vecStore.hasAny(),
+    pathResolveCheck: path.basename(blobsDir),
+  }
 }

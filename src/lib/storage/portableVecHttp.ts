@@ -14,6 +14,13 @@ function apiBase(): string {
 
 export class VecRouteUnsupportedError extends Error {}
 
+/** 整库导入前/后清空便携端已迁移的二进制向量分片（静默兼容无 `/api/vec` 路由的场景） */
+export async function clearAllPortableVec(): Promise<void> {
+  try {
+    await fetch(`${apiBase()}/api/vec/clearAll`, { method: 'POST' })
+  } catch { /* 忽略：由服务端或下次迁移收敛 */ }
+}
+
 export function createPortableVecHttpBackend(baseOverride?: () => string): VecBackend {
   const base = baseOverride ?? apiBase
 

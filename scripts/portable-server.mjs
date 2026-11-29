@@ -99,6 +99,7 @@ let PORTABLE_INDEX = null
 const PORTABLE_V3 = createPortableV3({
   dataDir: DATA_DIR, schema: STORE_SCHEMA, sendJson, readBody,
   onOpsApplied: (ops, rev) => PORTABLE_INDEX?.applyOpsSafe(ops, rev),
+  onCheckpoint: (rev) => PORTABLE_INDEX?.noteRevisionSafe(rev),
 })
 PORTABLE_INDEX = createPortableIndex({
   dataDir: DATA_DIR, schema: STORE_SCHEMA, sendJson, readBody,
@@ -913,6 +914,7 @@ const server = createServer(async (req, res) => {
           const ids = existsSync(dir)
             ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).filter(x => BLOB_ID_RE.test(x))
             : []
+          if (store === 'vecRows' && ids.length === 0 && await VEC_ROUTES.hasAny()) ids.push('__all__')
           return sendJson(res, 200, { ids })
         }
 
@@ -923,18 +925,22 @@ const server = createServer(async (req, res) => {
 
 
         if (req.method === 'GET') {
-          if (!existsSync(abs)) {
-            // 404 也带版本：客户端首次写整表时才能带前置条件（与 /api/data 的 missing 版同口径）
-            const revision = blobRevision(store, id, null)
-            res.setHeader('ETag', revision)
-            return sendJson(res, 404, { missing: true, revision })
-          }
           let text
-          try {
-            text = readFileSync(abs, 'utf8')
-          } catch {
-            // 🔴 读失败 ≠ 不存在：回 500 让调用方知道这一条读不出来，不能伪装成可覆盖的空记录
-            return sendJson(res, 500, { ok: false, error: '外置记录读取失败，未改动原文件' })
+          if (existsSync(abs)) {
+            try {
+              text = readFileSync(abs, 'utf8')
+            } catch {
+              // 🔴 读失败 ≠ 不存在：回 500 让调用方知道这一条读不出来，不能伪装成可覆盖的空记录
+              return sendJson(res, 500, { ok: false, error: '外置记录读取失败，未改动原文件' })
+            }
+          } else {
+            text = store === 'vecRows' && id === '__all__' ? await VEC_ROUTES.synthesizedLegacyText() : null
+            if (text === null) {
+              // 404 也带版本：客户端首次写整表时才能带前置条件（与 /api/data 的 missing 版同口径）
+              const revision = blobRevision(store, id, null)
+              res.setHeader('ETag', revision)
+              return sendJson(res, 404, { missing: true, revision })
+            }
           }
           const revision = blobRevision(store, id, text)
           res.setHeader('ETag', revision)
@@ -972,10 +978,12 @@ const server = createServer(async (req, res) => {
             }
             return sendJson(res, 200, { ok: true, revision: blobRevision(store, id, text) })
           }
-          const putLocked = () => {
+          const putLocked = async () => {
             let currentText
             try {
-              currentText = existsSync(abs) ? readFileSync(abs, 'utf8') : null
+              currentText = existsSync(abs)
+                ? readFileSync(abs, 'utf8')
+                : (store === 'vecRows' && id === '__all__' ? await VEC_ROUTES.synthesizedLegacyText() : null)
             } catch {
               return sendJson(res, 500, { ok: false, error: '外置记录读取失败，未改动原文件' })
             }
@@ -997,6 +1005,7 @@ const server = createServer(async (req, res) => {
             try { atomicWriteBlob(abs, text) } catch (e) {
               return sendJson(res, 500, { ok: false, code: 'WRITE_FAILED', error: String(e?.message ?? e) })
             }
+            if (store === 'vecRows' && id === '__all__') await VEC_ROUTES.clearShards()
             const revision = blobRevision(store, id, text)
             res.setHeader('ETag', revision)
             return sendJson(res, 200, { ok: true, revision })
@@ -1030,15 +1039,17 @@ const server = createServer(async (req, res) => {
             try { unlinkSync(abs) } catch { /* 已不存在视为成功（删除是幂等的） */ }
             return sendJson(res, 200, { ok: true, revision: blobRevision(store, id, null) })
           }
-          const delLocked = () => {
-            if (!existsSync(abs)) {
-              return sendJson(res, 200, { ok: true, missing: true, revision: blobRevision(store, id, null) })
-            }
+          const delLocked = async () => {
             let currentText
             try {
-              currentText = readFileSync(abs, 'utf8')
+              currentText = existsSync(abs)
+                ? readFileSync(abs, 'utf8')
+                : (store === 'vecRows' && id === '__all__' ? await VEC_ROUTES.synthesizedLegacyText() : null)
             } catch {
               return sendJson(res, 500, { ok: false, error: '外置记录读取失败，未删除原文件' })
+            }
+            if (currentText === null) {
+              return sendJson(res, 200, { ok: true, missing: true, revision: blobRevision(store, id, null) })
             }
             const current = blobRevision(store, id, currentText)
             if (expected !== current) {
@@ -1049,6 +1060,7 @@ const server = createServer(async (req, res) => {
               })
             }
             try { unlinkSync(abs) } catch { /* 已不存在视为成功 */ }
+            if (store === 'vecRows' && id === '__all__') await VEC_ROUTES.clearShards()
             return sendJson(res, 200, { ok: true, revision: blobRevision(store, id, null) })
           }
           if (KB_TXN_SET.has(store)) {
