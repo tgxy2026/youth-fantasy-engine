@@ -32,6 +32,7 @@ import type { KbBackend, KbDoc } from '@/lib/search/knowledgeBase'
 import { setKbBackend } from '@/lib/search/knowledgeBase'
 import { PORTABLE, portableStore } from '@/lib/storage/fileBackend'
 import { SidecarUnsupportedError } from '@/lib/storage/sidecar'
+import { createPortableVecHttpBackend, VecRouteUnsupportedError } from '@/lib/storage/portableVecHttp'
 
 /** 便携整库 JSON 里承载两库数据的三个 store 名（桌面端不存在这三个） */
 export const PORTABLE_VEC_STORE = 'vecRows'
@@ -118,38 +119,76 @@ function fromStored(s: StoredVecRow): VecRow {
 // 🔴 `export` 是为了让单测能在**不伪造 `PORTABLE`**（它是 const 绑定，Node 下改不了）的前提下，
 //    直接把本后端注入 `setVecBackend(portableVecBackend)` 跑全链路 —— 见 tests/portableVecKb.test.ts。
 //    这也让「内存模式」等将来的复用点有据可依（与两库后端接口的设计初衷一致）。
+const httpVecBackend = createPortableVecHttpBackend()
+
+async function withVecChannel<T>(runHttp: () => Promise<T>, runFallback: () => Promise<T>): Promise<T> {
+  if (!PORTABLE) return runFallback()
+  try {
+    return await runHttp()
+  } catch (e) {
+    if (e instanceof VecRouteUnsupportedError) return runFallback()
+    throw e
+  }
+}
+
 export const portableVecBackend: VecBackend = {
   async load(projectId: string): Promise<VecRow[]> {
-    const rows = await portableStore.getAllByIndex<StoredVecRow>(PORTABLE_VEC_STORE, 'projectId', projectId)
-    return rows.map(fromStored)
+    return withVecChannel(
+      () => httpVecBackend.load(projectId),
+      async () => {
+        const rows = await portableStore.getAllByIndex<StoredVecRow>(PORTABLE_VEC_STORE, 'projectId', projectId)
+        return rows.map(fromStored)
+      },
+    )
   },
   async bulkPut(rows: VecRow[]): Promise<void> {
     if (rows.length === 0) return
-    await portableStore.bulkPut(PORTABLE_VEC_STORE, rows.map(toStored))
+    return withVecChannel(
+      () => httpVecBackend.bulkPut(rows),
+      () => portableStore.bulkPut(PORTABLE_VEC_STORE, rows.map(toStored)),
+    )
   },
   async delByRef(projectId: string, refId: string): Promise<void> {
-    const key = `${projectId}::${refId}`
-    const hit = await portableStore.getAllByIndex<StoredVecRow>(PORTABLE_VEC_STORE, 'refKey', key)
-    await portableStore.bulkDel(PORTABLE_VEC_STORE, hit.map(r => r.id))
+    return withVecChannel(
+      () => httpVecBackend.delByRef(projectId, refId),
+      async () => {
+        const key = `${projectId}::${refId}`
+        const hit = await portableStore.getAllByIndex<StoredVecRow>(PORTABLE_VEC_STORE, 'refKey', key)
+        await portableStore.bulkDel(PORTABLE_VEC_STORE, hit.map(r => r.id))
+      },
+    )
   },
   async clearProject(projectId: string): Promise<void> {
-    const hit = await portableStore.getAllByIndex<StoredVecRow>(PORTABLE_VEC_STORE, 'projectId', projectId)
-    await portableStore.bulkDel(PORTABLE_VEC_STORE, hit.map(r => r.id))
+    return withVecChannel(
+      () => httpVecBackend.clearProject(projectId),
+      async () => {
+        const hit = await portableStore.getAllByIndex<StoredVecRow>(PORTABLE_VEC_STORE, 'projectId', projectId)
+        await portableStore.bulkDel(PORTABLE_VEC_STORE, hit.map(r => r.id))
+      },
+    )
   },
   async stats(projectId: string) {
-    return summarize(await portableVecBackend.load(projectId))
+    return withVecChannel(
+      () => httpVecBackend.stats(projectId),
+      async () => summarize(await portableVecBackend.load(projectId)),
+    )
   },
   async index(projectId: string) {
-    const rows = await portableStore.getAllByIndex<StoredVecRow>(PORTABLE_VEC_STORE, 'projectId', projectId)
-    const hashes = new Map<string, string>()
-    const refs = new Set<string>()
-    for (const r of rows) {
-      // 🔴 复用 `chunkKey()` 而非手拼 —— 键格式必须与 IDB 后端逐字一致（`kind::refId::idx`），
-      //    否则增量重建会把「已有块」认成「没有」，导致全书重复嵌入。
-      hashes.set(chunkKey(r.kind, r.refId, r.chunkIdx), r.hash)
-      refs.add(refKeyOf(r.kind, r.refId))
-    }
-    return { hashes, refs }
+    return withVecChannel(
+      () => httpVecBackend.index(projectId),
+      async () => {
+        const rows = await portableStore.getAllByIndex<StoredVecRow>(PORTABLE_VEC_STORE, 'projectId', projectId)
+        const hashes = new Map<string, string>()
+        const refs = new Set<string>()
+        for (const r of rows) {
+          // 🔴 复用 `chunkKey()` 而非手拼 —— 键格式必须与 IDB 后端逐字一致（`kind::refId::idx`），
+          //    否则增量重建会把「已有块」认成「没有」，导致全书重复嵌入。
+          hashes.set(chunkKey(r.kind, r.refId, r.chunkIdx), r.hash)
+          refs.add(refKeyOf(r.kind, r.refId))
+        }
+        return { hashes, refs }
+      },
+    )
   },
 }
 

@@ -50,6 +50,7 @@ import { createVaultRoutes } from './storage/portableVaultRoutes.mjs'
 import { createPortableV3 } from './storage/v3Routes.mjs'
 import { createPortableIndex } from './storage/indexRoutes.mjs'
 import { createCasRoutes } from './storage/casRoutes.mjs'
+import { createVecRoutes } from './storage/vecRoutes.mjs'
 import { createBlobFs } from './storage/blobFs.mjs'
 import { createCasStore } from '../shared/casStore.cjs'
 // 3.8.0 · S1-1：表定义真源（与桌面主进程 / 渲染层共用同一份 JSON）
@@ -169,6 +170,11 @@ const CAS_ROUTES = createCasRoutes({
   maxBody: () => MAX_BODY,
   idRe: { test: (x) => BLOB_ID_RE.test(x) },
   casStores: BLOB_CAS_STORES,
+})
+const VEC_ROUTES = createVecRoutes({
+  blobsDir: BLOB_DIR,
+  sendJson: (res, code, body) => sendJson(res, code, body),
+  readBody: (req, max) => readBody(req, max),
 })
 
 const BLOB_WHOLE_STORES = new Set(
@@ -888,8 +894,9 @@ const server = createServer(async (req, res) => {
       //   DELETE /api/blob?store=&id=       删一条
       //   GET    /api/blob/list?store=      列该 store 的全部 id
       // 🔴 store / id 一律过白名单（见 resolveBlobPath），否则就是路径穿越。
-      // ---- CAS 维护（S3）：校验与两阶段回收（实现在 storage/casRoutes.mjs）----
+      // ---- CAS 与二进制向量维护（S3 / S4-3）----
       if (await CAS_ROUTES.handleCas(req, res, url)) return
+      if (await VEC_ROUTES.handle(req, res, url)) return
 
       if (url.startsWith('/api/blob')) {
         const u = new URL(url, 'http://127.0.0.1')

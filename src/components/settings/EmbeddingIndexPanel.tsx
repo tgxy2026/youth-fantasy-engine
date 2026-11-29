@@ -15,8 +15,8 @@
  *     不能把 loading/进度放在组件自己的 useState 里。
  *   · 未配置时按钮**置灰并写明原因**（`embeddingStatus` 给原因），不让作者点了才发现不能跑。
  */
-import { useCallback, useEffect, useState } from 'react'
-import { AlertCircle, Database, Loader2, RefreshCw, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertCircle, Database, Download, Loader2, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
@@ -31,6 +31,7 @@ import {
 import { rebuildIndex, indexStatus, type IndexProgress, type IndexStatus } from '@/lib/semantic/indexer'
 import { clearProjectVectors } from '@/lib/semantic/store'
 import { semanticCapability, type SemanticCapability } from '@/lib/semantic/capability'
+import { exportPortableVectorBundle, importPortableVectorBundle } from '@/lib/storage/vecBundle'
 
 interface Props {
   /** 已配好的模型列表（与上面的「模型配置」同一份） */
@@ -58,6 +59,8 @@ export default function EmbeddingIndexPanel({ providers }: Props) {
   const [cap, setCap] = useState<SemanticCapability | null>(null)
   /** 自增：触发重新读数（写盘之后才动它，见文件头纪律） */
   const [ver, setVer] = useState(0)
+  const [bundleBusy, setBundleBusy] = useState(false)
+  const vecImportRef = useRef<HTMLInputElement>(null)
 
   const projectId = db.getCurrentProjectId()
   const runner = useTaskRunner<IndexRunResult, IndexProgress>({
@@ -139,6 +142,37 @@ export default function EmbeddingIndexPanel({ providers }: Props) {
       setVer(v => v + 1)
     } catch (e) {
       showToast(`清空失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    }
+  }
+
+  const doExportVecBundle = async () => {
+    const pid = db.getCurrentProjectId()
+    if (!pid || bundleBusy) return
+    setBundleBusy(true)
+    try {
+      const proj = await db.getProject(pid).catch(() => undefined)
+      const r = await exportPortableVectorBundle(pid, proj?.name)
+      showToast(`已导出随行向量包（${r.count} 块，${(r.byteLength / 1024).toFixed(1)} KB）`, 'success')
+    } catch (e) {
+      showToast(`导出向量包失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setBundleBusy(false)
+    }
+  }
+
+  const doImportVecBundle = async (file: File | null) => {
+    const pid = db.getCurrentProjectId()
+    if (!file || !pid || bundleBusy) return
+    setBundleBusy(true)
+    try {
+      const r = await importPortableVectorBundle(await file.arrayBuffer(), pid)
+      showToast(`已导入 ${r.count} 个向量块（模型 ${r.model || '未知'}）`, 'success')
+      setVer(v => v + 1)
+    } catch (e) {
+      showToast(`导入向量包失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setBundleBusy(false)
+      if (vecImportRef.current) vecImportRef.current.value = ''
     }
   }
 
@@ -295,6 +329,28 @@ export default function EmbeddingIndexPanel({ providers }: Props) {
           )}
           {running && (
             <Button variant="secondary" size="sm" onClick={() => runner.stop()}>停止</Button>
+          )}
+          {!running && stats && stats.chunks > 0 && (
+            <Button variant="secondary" size="sm" disabled={bundleBusy || !projectId} onClick={() => void doExportVecBundle()}
+              title="将本项目的已建语义向量打包为独立 .yfevec 文件，换机后可直接导入免重嵌">
+              <Download size={12} /> 导出向量包
+            </Button>
+          )}
+          {!running && projectId && (
+            <>
+              <input
+                ref={vecImportRef}
+                type="file"
+                accept=".yfevec"
+                aria-label="选择便携向量随行包文件"
+                className="hidden"
+                onChange={e => void doImportVecBundle(e.target.files?.[0] ?? null)}
+              />
+              <Button variant="secondary" size="sm" disabled={bundleBusy} onClick={() => vecImportRef.current?.click()}
+                title="导入之前导出的 .yfevec 便携向量随行包">
+                <Upload size={12} /> 导入向量包
+              </Button>
+            </>
           )}
           {!running && stats && stats.chunks > 0 && (
             <Button variant="bare" size="sm" className="text-ink-400 hover:text-danger" onClick={() => void doClear()}>
