@@ -48,6 +48,9 @@ import { createPortableVault } from './storage/portableVault.mjs'
 import { createVaultRoutes } from './storage/portableVaultRoutes.mjs'
 // 3.8.0 · S2：分域存储（manifest + shards + wal）—— 与桌面主进程共用 shared/v3Store.cjs
 import { createPortableV3 } from './storage/v3Routes.mjs'
+import { createCasRoutes } from './storage/casRoutes.mjs'
+import { createBlobFs } from './storage/blobFs.mjs'
+import { createCasStore } from '../shared/casStore.cjs'
 // 3.8.0 · S1-1：表定义真源（与桌面主进程 / 渲染层共用同一份 JSON）
 const STORE_SCHEMA = JSON.parse(readFileSync(new URL('../shared/storeSchema.json', import.meta.url), 'utf8'))
 
@@ -133,27 +136,52 @@ const BLOB_STORES = new Set(
  *    故这里的 PUT 强制带 `If-Match`（缺失 428、版本不符 409），与 /api/data 同口径。
  *    per-id store（backupPayloads）各条独立、载荷写完不变，保持无条件写以兼容旧客户端。
  */
+// 3.8.0 · S3：内容寻址仓（与桌面主进程共用 shared/casStore.cjs）
+const CAS_ROOT = path.join(DATA_DIR, 'blobs')
+const CAS = createCasStore({ root: CAS_ROOT })
+/** 走 CAS 的外置表：目前只有「按条读写」的备份载荷（整表遍历型 store 不适合逐条文件） */
+const BLOB_CAS_STORES = new Set(['backupPayloads'])
+/**
+ * ⚠️ 依赖一律用**惰性包装**：`blobRevision` / `withBlobLock` / `BLOB_ID_RE` 都定义在下方，
+ *    直接传值会撞上 const 的 TDZ（实测 `Cannot access 'blobRevision' before initialization`）。
+ *    包装成箭头函数后，真正的取值发生在请求处理时，那时全部初始化都已完成。
+ */
+const CAS_ROUTES = createCasRoutes({
+  cas: CAS,
+  blobRevision: (store, id, text) => blobRevision(store, id, text),
+  sendJson: (res, code, body) => sendJson(res, code, body),
+  readBody: (req) => readBody(req),
+  withBlobLock: (key, fn) => withBlobLock(key, fn),
+  withWriteLock: (fn) => withWriteLock(fn),
+  maxBody: () => MAX_BODY,
+  idRe: { test: (x) => BLOB_ID_RE.test(x) },
+  casStores: BLOB_CAS_STORES,
+})
+
 const BLOB_WHOLE_STORES = new Set(
   (STORE_SCHEMA.stores || []).filter(s => s.external && s.external.portableMode === 'whole').map(s => s.name),
 )
-/** id 字符集：真实主键是 uid（字母数字）或 whole 布局的固定键 `__all__` */
-const BLOB_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+/** 目录身份：便携版没有账号，固定 'portable'（换机拷走数据后版本仍一致，见 dataRevision 注释） */
+const PORTABLE_OWNER = 'portable'
+/**
+ * 外置文件原语（S3 抽出到 storage/blobFs.mjs）。
+ * 名字保持旧名，调用点（两条路由 + 知识库事务）一个字都不用改。
+ */
+const BLOB_FS = createBlobFs({
+  blobDir: BLOB_DIR,
+  blobStores: BLOB_STORES,
+  owner: PORTABLE_OWNER,
+  renameWithRetry: (from, to) => renameWithRetry(from, to),
+})
+const BLOB_ID_RE = BLOB_FS.BLOB_ID_RE
+const resolveBlobPath = BLOB_FS.resolvePath
+const blobRevision = BLOB_FS.revision
+const withBlobLock = BLOB_FS.withLock
+const atomicWriteBlob = BLOB_FS.atomicWrite
+// 外置文件原语（路径校验 / 版本 / 按记录串行 / 原子写）见 storage/blobFs.mjs
 
 /** 载荷上限：512 MiB（整库 JSON；正常小说库远小于此，超了就是异常） */
 const MAX_BODY = 512 * 1024 * 1024
-
-/**
- * 解析外置记录的文件路径；**任何不合法都返回 null**（调用方回 400）。
- * 三重校验：store 在白名单内 → id 字符集合法 → 归一化后仍落在 BLOB_DIR 内。
- */
-function resolveBlobPath(store, id) {
-  if (typeof store !== 'string' || !BLOB_STORES.has(store)) return null
-  if (typeof id !== 'string' || !BLOB_ID_RE.test(id)) return null
-  const abs = path.normalize(path.join(BLOB_DIR, store, `${id}.json`))
-  const rel = path.relative(BLOB_DIR, abs)
-  if (rel.startsWith('..') || path.isAbsolute(rel)) return null
-  return abs
-}
 
 function log(...a) { console.log('[portable]', ...a) }
 function fail(msg, code = 1) { console.error('[portable] ❌', msg); process.exit(code) }
@@ -379,7 +407,6 @@ function atomicWrite(text) {
 // 【算法与云端一致】revision = 强 ETag `"yfe-<sha256(owner \0 正文)>"`：
 //   · 便携版没有账号，owner 用固定值 'portable'，于是**换机拷走数据文件后版本仍然一致**；
 //   · 不写版本文件、不改 data.json 格式、无需迁移。
-const PORTABLE_OWNER = 'portable'
 function dataRevision(text) {
   const body = text === null ? 'missing' : 'text\0' + text
   return '"yfe-' + createHash('sha256').update(PORTABLE_OWNER + '\0' + body).digest('hex') + '"'
@@ -395,57 +422,6 @@ function withWriteLock(action) {
   const pending = writeQueue.catch(() => {}).then(action)
   writeQueue = pending.catch(() => {})
   return pending
-}
-
-/**
- * 外置记录的版本（强 ETag），与整库 revision 同一算法、同一 owner。
- *
- * 🔴 版本必须包含 store / id：外置文件彼此独立，若只按正文算版本，
- *    不同 store 里出现相同内容时版本会撞车（调试时极难分辨，且误判"没变"）。
- *    文件不存在 = `missing` 版本（与 GET 404 的 ETag 同值），首次写入也能带前置条件。
- */
-function blobRevision(store, id, text) {
-  const body = text === null ? 'missing' : 'text\0' + text
-  return '"yfe-' + createHash('sha256')
-    .update(PORTABLE_OWNER + '\0blob\0' + store + '\0' + id + '\0' + body)
-    .digest('hex') + '"'
-}
-
-/**
- * 外置记录「比较 + 替换」的**按文件队列**（同进程内）。
- *
- * 🔴 为什么不能复用 `withWriteLock`：知识库/向量整表可能有几十 MB，
- *    把外置写塞进整库队列会让作者保存正文时排在大文件后面；
- *    但同一条记录的两个条件写必须串行 —— 否则两个请求都先看到同一版本，
- *    然后都以为自己有权限落盘，条件写就形同虚设。
- *    键 = store/id，完成后清掉尾部，避免长期运行后 Map 无限增长。
- */
-const blobQueues = new Map()
-function withBlobLock(key, action) {
-  const prev = blobQueues.get(key) || Promise.resolve()
-  const run = prev.catch(() => {}).then(action)
-  const tail = run.catch(() => {})
-  blobQueues.set(key, tail)
-  void tail.finally(() => { if (blobQueues.get(key) === tail) blobQueues.delete(key) })
-  return run
-}
-
-/**
- * 外置记录的原子写。🔴 tmp 名必须**每次唯一**：与主 JSON 同一条教训
- * （main.cjs 里 `store:save` 与 `store:save-sync` 曾因共用 tmp 而互相写坏）。
- * 外置记录彼此独立，但仍可能有「连续两次写同一条」的并发，故加 pid + 递增序号。
- */
-let __blobSeq = 0
-function atomicWriteBlob(abs, text) {
-  const tmp = `${abs}.${process.pid}.${++__blobSeq}.tmp`
-  mkdirSync(path.dirname(abs), { recursive: true })
-  try {
-    writeFileSync(tmp, text, 'utf8')
-    renameWithRetry(tmp, abs)
-  } catch (e) {
-    try { unlinkSync(tmp) } catch { /* 清理失败无所谓：名字唯一，不会污染后续写 */ }
-    throw new Error(`写入外置记录失败（可能被网盘客户端占用）：${e.message}`)
-  }
 }
 
 // ============ 知识库跨文件事务（kbDocs + kbBodies）============
@@ -894,6 +870,9 @@ const server = createServer(async (req, res) => {
       //   DELETE /api/blob?store=&id=       删一条
       //   GET    /api/blob/list?store=      列该 store 的全部 id
       // 🔴 store / id 一律过白名单（见 resolveBlobPath），否则就是路径穿越。
+      // ---- CAS 维护（S3）：校验与两阶段回收（实现在 storage/casRoutes.mjs）----
+      if (await CAS_ROUTES.handleCas(req, res, url)) return
+
       if (url.startsWith('/api/blob')) {
         const u = new URL(url, 'http://127.0.0.1')
         const store = u.searchParams.get('store')
@@ -904,6 +883,7 @@ const server = createServer(async (req, res) => {
           if (typeof store !== 'string' || !BLOB_STORES.has(store)) {
             return sendJson(res, 400, { ok: false, error: '未知的外置 store' })
           }
+          if (CAS_ROUTES.handleBlobList(res, store)) return
           const dir = path.join(BLOB_DIR, store)
           const ids = existsSync(dir)
             ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).filter(x => BLOB_ID_RE.test(x))
@@ -913,6 +893,9 @@ const server = createServer(async (req, res) => {
 
         const abs = resolveBlobPath(store, id)
         if (!abs) return sendJson(res, 400, { ok: false, error: '外置记录的 store / id 不合法' })
+        // CAS 表（backupPayloads）：语义与文件实现逐条对齐
+        if (await CAS_ROUTES.handleBlob(req, res, store, id)) return
+
 
         if (req.method === 'GET') {
           if (!existsSync(abs)) {

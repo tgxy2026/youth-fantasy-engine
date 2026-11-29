@@ -52,6 +52,15 @@ export interface ElectronStoreAPI {
   payloadDel(store: string, id: string): Promise<{ ok: boolean; error?: string }>
   /** 列该 store 当前全部外置 id */
   payloadList(store: string): Promise<{ ok: boolean; ids: string[]; error?: string }>
+  // ---- 内容寻址仓（3.8.0 · S3）----
+  /** 校验一条载荷的块完整度（只读） */
+  payloadVerify?(store: string, id: string): Promise<{
+    ok: boolean; chunks?: number; missing?: number; legacy?: boolean; error?: string
+  }>
+  /** GC 第一阶段：只读盘点 */
+  payloadGcPlan?(opts?: { graceMs?: number }): Promise<CasGcPlan>
+  /** GC 第二阶段：清扫悬空块 */
+  payloadGcRun?(hashes: string[], opts?: { graceMs?: number }): Promise<CasGcResult>
 
   // ---- 分域存储（3.8.0 · S2）----
   /** 追加一批增量 op（成功即已写入 WAL） */
@@ -70,6 +79,26 @@ export interface ElectronStoreAPI {
     savedAt: number
     expectRevision: string | null
   }): Promise<{ ok: boolean; error?: string | null; revision?: string | null; conflict?: boolean }>
+}
+
+/** CAS 回收盘点结果（第一阶段只读，`releasable` 才允许进第二阶段） */
+export interface CasGcPlan {
+  ok: boolean
+  chunks: number
+  referenced: number
+  totalBytes: number
+  orphanBytes: number
+  releasable: string[]
+  error?: string
+}
+/** CAS 清扫结果 */
+export interface CasGcResult {
+  ok: boolean
+  deleted: number
+  freed: number
+  blocked: number
+  skipped: number
+  error?: string
 }
 
 /** 主进程代发请求的结果（**永不抛**：失败走 ok:false，好让界面如实提示） */

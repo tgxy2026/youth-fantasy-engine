@@ -566,7 +566,32 @@ export async function listOrphanPayloadIds(): Promise<string[]> {
 export async function deleteOrphanPayloads(): Promise<number> {
   const ids = await listOrphanPayloadIds()
   for (const id of ids) await ops.del('backupPayloads', id)
+  // 3.8.0 · S3：清单删完，那些只被它们引用的数据块就成了悬空块 —— 走两阶段回收
+  await sweepUnusedChunks()
   return ids.length
+}
+
+/**
+ * 回收不再被任何备份引用的内容块（S3 · 两阶段）。
+ *
+ * 🔴 为什么必须两阶段：第一阶段（plan）只盘点、不删；第二阶段（run）会**重新标记一次**再删，
+ *    这样「盘点之后刚落盘的新备份」不会因为拿了旧清单而被误删。
+ * 🔴 宽限期（默认 24h）挡住的是「块刚写完、清单还没落盘」这段真正危险的窗口 ——
+ *    少了它，并发下就是不可逆丢稿。
+ */
+export async function sweepUnusedChunks(opts?: { graceMs?: number }): Promise<{
+  supported: boolean
+  deleted: number
+  freed: number
+  skipped: number
+}> {
+  const api = currentSidecarApi()
+  if (!api?.gcPlan || !api.gcRun) return { supported: false, deleted: 0, freed: 0, skipped: 0 }
+  const plan = await api.gcPlan(opts).catch(() => null)
+  if (!plan?.ok || !plan.releasable?.length) return { supported: true, deleted: 0, freed: 0, skipped: 0 }
+  const run = await api.gcRun(plan.releasable, opts).catch(() => null)
+  if (!run?.ok) return { supported: true, deleted: 0, freed: 0, skipped: 0 }
+  return { supported: true, deleted: run.deleted, freed: run.freed, skipped: run.skipped }
 }
 
 export interface RestoreOptions {

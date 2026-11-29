@@ -123,12 +123,17 @@ async function main() {
     const pStart = mainSrc.indexOf("ipcMain.handle('payload:read'")
     const pEnd = mainSrc.indexOf("ipcMain.on('store:save-sync'")
     const payloadBlock = pStart >= 0 && pEnd > pStart ? mainSrc.slice(pStart, pEnd) : ''
-    ok('④ Electron payload IPC 使用 fsp 异步文件操作，无 readFileSync/mkdirSync/unlinkSync/readdirSync',
-      payloadBlock.includes('fsp.readFile')
-      && payloadBlock.includes('fsp.mkdir')
-      && payloadBlock.includes('fsp.unlink')
-      && payloadBlock.includes('fsp.readdir')
+    /**
+     * 3.8.0 · S3：payload IPC 已改为委托内容寻址仓（`casOf()`），文件操作不再写在这里。
+     * 判据随之升级为两条：①这段 IPC 里不许出现同步文件调用；②真正的读写实现必须走异步。
+     */
+    ok('④ payload IPC 无同步阻塞（委托 CAS 引擎）',
+      /casOf\(\)/.test(payloadBlock)
       && !/readFileSync|mkdirSync|unlinkSync|readdirSync/.test(payloadBlock))
+    const casSrc = fs.readFileSync(path.join(process.cwd(), 'shared/casStore.cjs'), 'utf8')
+    ok('④ CAS 引擎的载荷读写走异步 IO（几十 MB 也不卡主进程）',
+      /await fsp\.readFile/.test(casSrc) && /await fsp\.writeFile|await writeAtomic/.test(casSrc)
+      && /await gzip\(/.test(casSrc) && /await gunzip\(/.test(casSrc))
   }
 
   // ── ⑤ 500 章 / 百万字级性能对照（无回退验证） ──

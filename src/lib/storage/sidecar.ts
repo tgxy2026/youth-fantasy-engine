@@ -133,6 +133,51 @@ export interface SidecarApi {
    * 通道没有该能力时返回 `unsupported`，**不得用两次独立条件写冒充原子提交**。
    */
   commitWhole?(entries: SidecarWholeCommitEntry[]): Promise<SidecarMultiWriteResult>
+  /**
+   * 可选：校验一条外置载荷的**块完整度**（S3 · 内容寻址仓）。
+   * 备份演练用：能说清「缺 2 个数据块」而不是笼统的「载荷丢失」。
+   * 没有 CAS 能力的通道（纯浏览器 / 旧服务）不实现 —— 调用方回退到「读一遍」。
+   */
+  verify?(store: string, id: string): Promise<SidecarVerifyResult>
+  /**
+   * 可选：CAS 两阶段回收（S3）。第一阶段只读盘点，第二阶段才删；
+   * 通道没有该能力时返回 unsupported，调用方**不得**用两次独立删除冒充。
+   */
+  gcPlan?(opts?: { graceMs?: number }): Promise<SidecarGcPlan>
+  gcRun?(hashes: string[], opts?: { graceMs?: number }): Promise<SidecarGcRunResult>
+}
+
+/** CAS 回收盘点（第一阶段，只读） */
+export interface SidecarGcPlan {
+  ok: boolean
+  /** 允许进第二阶段的块指纹（未被引用且已过宽限期） */
+  releasable?: string[]
+  orphans?: number
+  orphanBytes?: number
+  releasableBytes?: number
+  error?: string
+}
+
+/** CAS 清扫结果（第二阶段） */
+export interface SidecarGcRunResult {
+  ok: boolean
+  deleted: number
+  freed: number
+  blocked: number
+  skipped: number
+  error?: string
+}
+
+/** 外置载荷完整性校验结果 */
+export interface SidecarVerifyResult {
+  ok: boolean
+  /** 块总数（老位置单文件载荷为 0） */
+  chunks?: number
+  /** 缺失的块数 */
+  missing?: number
+  /** 是不是还没迁移的老位置文件 */
+  legacy?: boolean
+  error?: string
 }
 
 /** withSidecar 额外提供仅供迁移使用的严格批量写入，避免迁移失败时删掉主库源数据。 */

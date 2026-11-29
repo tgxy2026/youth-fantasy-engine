@@ -96,6 +96,42 @@ const httpSidecarApi: SidecarApi = {
       return false
     }
   },
+  /** 完整性校验（S3）：走 `/api/cas/verify`；服务端不支持时返回 ok，由调用方读一遍兜底 */
+  async verify(store, id) {
+    try {
+      const res = await fetch(`${apiBase()}/api/cas/verify?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`, { cache: 'no-store' })
+      if (!res.ok) return { ok: true }
+      return (await res.json()) as { ok: boolean; chunks?: number; missing?: number; legacy?: boolean; error?: string }
+    } catch {
+      return { ok: true }
+    }
+  },
+  /** 两阶段回收（S3）：第一阶段只读，第二阶段才删 */
+  async gcPlan(opts) {
+    try {
+      const q = opts?.graceMs != null ? `?graceMs=${Number(opts.graceMs)}` : ''
+      const res = await fetch(`${apiBase()}/api/cas/gc/plan${q}`, { cache: 'no-store' })
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
+      const j = (await res.json()) as { ok: boolean; releasable?: string[]; orphanBytes?: number; releasableBytes?: number; error?: string }
+      return { ...j, releasable: j.releasable ?? [] }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  },
+  async gcRun(hashes, opts) {
+    try {
+      const q = opts?.graceMs != null ? `?graceMs=${Number(opts.graceMs)}` : ''
+      const res = await fetch(`${apiBase()}/api/cas/gc/run${q}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hashes, graceMs: opts?.graceMs }),
+      })
+      if (!res.ok) return { ok: false, deleted: 0, freed: 0, blocked: 0, skipped: 0, error: `HTTP ${res.status}` }
+      return (await res.json()) as { ok: boolean; deleted: number; freed: number; blocked: number; skipped: number }
+    } catch (e) {
+      return { ok: false, deleted: 0, freed: 0, blocked: 0, skipped: 0, error: e instanceof Error ? e.message : String(e) }
+    }
+  },
   async listIds(store) {
     const res = await fetch(
       `${apiBase()}/api/blob/list?store=${encodeURIComponent(store)}`,

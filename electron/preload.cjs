@@ -46,6 +46,13 @@ contextBridge.exposeInMainWorld('electronStore', {
   payloadDel: (store, id) => ipcRenderer.invoke('payload:del', store, id),
   /** 列该 store 的全部外置 id */
   payloadList: (store) => ipcRenderer.invoke('payload:list', store),
+  // ---- 内容寻址仓（3.8.0 · S3）----
+  /** 校验一条载荷的块完整度（备份演练用，只读） */
+  payloadVerify: (store, id) => ipcRenderer.invoke('payload:verify', store, id),
+  /** GC 第一阶段：只读盘点（标记 → 报告，不删任何东西） */
+  payloadGcPlan: (opts) => ipcRenderer.invoke('payload:gc-plan', opts),
+  /** GC 第二阶段：按清单清扫悬空块 */
+  payloadGcRun: (hashes, opts) => ipcRenderer.invoke('payload:gc-run', hashes, opts),
   // ---- 分域存储（3.8.0 · S2）：增量 WAL + 空闲 Checkpoint ----
   /** 追加一批增量 op（日常写盘） */
   v3Ops: (payload) => ipcRenderer.invoke('store:v3-ops', payload),

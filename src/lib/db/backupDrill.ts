@@ -22,6 +22,7 @@ import {
 } from '@/lib/db/backups'
 import { ops } from '@/lib/db/core'
 import type { StoreOps } from '@/lib/storage/storeOps'
+import { currentSidecarApi } from '@/lib/storage/sidecar'
 
 /** 默认回看窗口（天） */
 export const DRILL_WINDOW_DAYS = 7
@@ -76,6 +77,17 @@ async function inspectOne(meta: BackupMeta, store: StoreOps): Promise<DrillPoint
   if (!meta.id || !meta.createdAt) return { ...base, restorable: false, reason: '备份记录不完整' }
 
   const textId = meta.shards?.textPayloadId ?? meta.id
+  /**
+   * 3.8.0 · S3：先做**块级**校验（不用解压整包，几十毫秒），能直接说清「缺 2 个数据块」。
+   * 通道没有该能力（纯浏览器 / 旧服务）时静默跳过，退回下面「读一遍」的老判据。
+   */
+  const verifier = currentSidecarApi()
+  if (verifier?.verify) {
+    const v = await verifier.verify('backupPayloads', textId).catch(() => null)
+    if (v && v.ok === false && !v.legacy) {
+      return { ...base, restorable: false, reason: v.error ?? `数据块缺失（${v.missing ?? '?'} 块）` }
+    }
+  }
   const raw = await store.get<BackupPayload>('backupPayloads', textId).catch(() => undefined)
   if (raw) {
     const verdict = verifyBackupPayload(raw)

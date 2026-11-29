@@ -43,6 +43,22 @@ const ipcSidecarApi: SidecarApi = {
     if (!r.ok || !Array.isArray(r.ids)) throw new Error('外置载荷目录读取失败')
     return r.ids
   },
+  async verify(store, id) {
+    const api = desktopIpcApi()
+    if (!api.payloadVerify) return { ok: true } // 旧主进程：没有校验能力，交给调用方读一遍兜底
+    return api.payloadVerify(store, id)
+  },
+  async gcPlan(opts) {
+    const api = desktopIpcApi()
+    if (!api.payloadGcPlan) return { ok: false, error: 'unsupported' }
+    const r = await api.payloadGcPlan(opts)
+    return { ...r, releasable: r.releasable ?? [] }
+  },
+  async gcRun(hashes, opts) {
+    const api = desktopIpcApi()
+    if (!api.payloadGcRun) return { ok: false, deleted: 0, freed: 0, blocked: 0, skipped: 0, error: 'unsupported' }
+    return api.payloadGcRun(hashes, opts)
+  },
 }
 
 let activeSidecarApi: SidecarApi = ipcSidecarApi
@@ -68,4 +84,9 @@ export const sidecarProxy: SidecarApi = {
   writeConditional: (s, i, v, expected) => activeSidecarApi.writeConditional
     ? activeSidecarApi.writeConditional(s, i, v, expected)
     : activeSidecarApi.write(s, i, v).then(ok => ({ ok })),
+  verify: (s, i) => activeSidecarApi.verify ? activeSidecarApi.verify(s, i) : Promise.resolve({ ok: true }),
+  gcPlan: (o) => activeSidecarApi.gcPlan ? activeSidecarApi.gcPlan(o) : Promise.resolve({ ok: false, error: 'unsupported' }),
+  gcRun: (h, o) => activeSidecarApi.gcRun
+    ? activeSidecarApi.gcRun(h, o)
+    : Promise.resolve({ ok: false, deleted: 0, freed: 0, blocked: 0, skipped: 0, error: 'unsupported' }),
 }
