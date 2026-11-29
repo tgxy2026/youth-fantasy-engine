@@ -60,6 +60,12 @@ contextBridge.exposeInMainWorld('electronStore', {
   v3OpsSync: (payload) => ipcRenderer.sendSync('store:v3-ops-sync', payload),
   /** 重写脏分片并回收已覆盖的 WAL */
   v3Checkpoint: (payload) => ipcRenderer.invoke('store:v3-checkpoint', payload),
+  // ---- 可重建本地索引（3.8.0 · S4-2）----
+  indexStatus: () => ipcRenderer.invoke('index:status'),
+  indexRebuild: () => ipcRenderer.invoke('index:rebuild'),
+  indexQueryPage: (store, query) => ipcRenderer.invoke('index:query-page', store, query),
+  indexCount: (store, indexName, value) => ipcRenderer.invoke('index:count', store, indexName, value),
+  indexFts: (query) => ipcRenderer.invoke('index:fts', query),
 })
 
 // Agent 可写工具宿主（3.4.3）：主进程持本地 HTTP + 幂等账本，页面只负责执行。

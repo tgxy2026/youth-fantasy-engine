@@ -30,6 +30,8 @@ import { WEB_CLOUD } from '@/lib/app/platform'
 // 3.8.0 · S2：分域存储（脏域追踪 → 增量 WAL → 空闲 Checkpoint）
 import { createV3Glue } from '@/lib/storage/v3Glue'
 import { portableV3Endpoint } from '@/lib/storage/v3Endpoint'
+// 3.8.0 · S4-2：可重建本地索引 HTTP 通道
+import { createPortableIndexOps } from '@/lib/storage/portableIndexHttp'
 
 /** 服务注入到 window 的便携标记（见 portable-server.mjs 的注入注释） */
 declare global {
@@ -572,6 +574,10 @@ const basePortableStore: StoreOps = {
     }
     setRows(store, deleteRowsOf(store, rows, keys))
   },
+  ...createPortableIndexOps({
+    isV3Active: () => v3.active(),
+    flushPending: async () => { if (v3.active() && !v3FullReplace) await v3.flush() },
+  }),
 }
 
 /**

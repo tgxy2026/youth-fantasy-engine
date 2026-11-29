@@ -116,6 +116,30 @@ function createDesktopIndexManager({ cacheDir, schema, getSource }) {
       }
       return forceRebuild()
     })
+    ipcMain.handle('index:query-page', (_e, store, query) => {
+      try {
+        if (!index.status().ready) ensureSynced()
+        return { ok: true, result: index.queryPage(String(store || ''), query ?? {}) }
+      } catch (e) {
+        return { ok: false, unsupported: !index.available(), error: e instanceof Error ? e.message : String(e) }
+      }
+    })
+    ipcMain.handle('index:count', (_e, store, indexName, value) => {
+      try {
+        if (!index.status().ready) ensureSynced()
+        return { ok: true, count: index.countByIndex(String(store || ''), String(indexName || ''), value) }
+      } catch (e) {
+        return { ok: false, unsupported: !index.available(), error: e instanceof Error ? e.message : String(e) }
+      }
+    })
+    ipcMain.handle('index:fts', (_e, query) => {
+      try {
+        if (!index.status().ready) ensureSynced()
+        return { ok: true, hits: index.searchFts(query ?? {}) }
+      } catch (e) {
+        return { ok: false, unsupported: !index.available(), error: e instanceof Error ? e.message : String(e) }
+      }
+    })
   }
 
   return {

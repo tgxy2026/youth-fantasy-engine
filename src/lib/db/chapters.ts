@@ -9,6 +9,7 @@ import { netDeltaOfTexts, recordChapterDeleted, recordRankDelta } from '@/lib/co
 import { countWordsWithPunct } from '@/lib/community/limits'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 import { emitDbChange } from '@/lib/db/changeBus'
+import { searchStoreFts } from '@/lib/storage/indexFallback'
 
 // ============ 章 ============
 export async function getAllChapters(owner?: OwnedOperation): Promise<Chapter[]> {
@@ -333,4 +334,23 @@ export async function emptyTrash() {
   for (const t of all) {
     if (t.projectId === currentProjectId) await ops.del('trash', t.id)
   }
+}
+
+/**
+ * 章节正文/摘要/标题 FTS5 快速检索（3.8.0 · Phase S4-2）。
+ * 优先走本地 SQLite FTS5，按命中 id 精准取章节对象；未建索引环境透明回落。
+ */
+export async function searchChaptersByFts(
+  projectId: string,
+  query: string,
+  limit = 60,
+): Promise<{ chapter: Chapter; snippet: string }[]> {
+  const pid = projectId || currentProjectId
+  const hits = await searchStoreFts(ops, { projectId: pid, query, stores: ['chapters'], limit })
+  const out: { chapter: Chapter; snippet: string }[] = []
+  for (const hit of hits) {
+    const ch = await ops.get<Chapter>('chapters', hit.pk)
+    if (ch) out.push({ chapter: ch, snippet: hit.snippet })
+  }
+  return out
 }

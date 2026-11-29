@@ -8,6 +8,41 @@
 // ⚠️ 名字里的 "Portable" **不要改**：`PortableData.kind = 'portable-data'` 是写进
 // 用户数据文件的字面量，改名会让老数据文件无法被识别（`openDataFile` 里有硬校验）。
 
+/** 分页查询条件（StoreOps v2 可选能力，未实现时由 indexFallback 透明回落） */
+export interface StorePageQuery {
+  index?: string
+  value?: unknown
+  where?: Record<string, unknown>
+  /** 上一页返回的游标（或数字偏移） */
+  after?: string | number | null
+  limit: number
+  order?: 'asc' | 'desc'
+  orderBy?: string
+}
+
+export interface StorePageResult<T> {
+  items: T[]
+  total: number
+  nextCursor: string | null
+  hasMore: boolean
+}
+
+export interface FtsSearchQuery {
+  projectId: string
+  query: string
+  stores?: ('chapters' | 'tableRows' | 'cardRecords')[]
+  limit?: number
+}
+
+export interface FtsSearchHit {
+  store: string
+  pk: string
+  projectId: string
+  tabId: string
+  title: string
+  snippet: string
+}
+
 /** 与 IndexedDB 同构的存储原语（db.ts 内部通过适配层路由到各后端实现） */
 export interface StoreOps {
   getAll<T>(store: string): Promise<T[]>
@@ -26,6 +61,18 @@ export interface StoreOps {
    * 用途见 `sidecar.SidecarStoreOps.putStrict` —— 备份载荷这类"不落盘就等于撒谎"的写。
    */
   putStrict?(store: string, value: unknown): Promise<void>
+  /**
+   * 分页检索（3.8.0 · Phase S4-2 可选能力；未实现时调用方走 `queryStorePage` 优雅回落）。
+   */
+  queryPage?<T>(store: string, query: StorePageQuery): Promise<StorePageResult<T>>
+  /**
+   * 索引计数（3.8.0 · Phase S4-2 可选能力；未实现时调用方走 `countStoreByIndex` 优雅回落）。
+   */
+  countByIndex?(store: string, indexName: string, value: unknown): Promise<number>
+  /**
+   * FTS5 全文检索（3.8.0 · Phase S4-2 可选能力；未实现时调用方走 `searchStoreFts` 优雅回落）。
+   */
+  searchFts?(query: FtsSearchQuery): Promise<FtsSearchHit[]>
 }
 
 /**

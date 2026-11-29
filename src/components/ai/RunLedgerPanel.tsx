@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { History, Loader2, RefreshCw, X } from 'lucide-react'
 import * as db from '@/lib/db'
-import { listProjectAiRuns } from '@/lib/db'
+import { listProjectAiRunsPage } from '@/lib/db'
 import type { AiRun } from '@/lib/ai/aiRunTypes'
 import { Button } from '@/components/common/Button'
 import { Z } from '@/lib/app/zLayer'
@@ -40,21 +40,54 @@ function fmt(ts: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+const PAGE_SIZE = 50
+
 export default function RunLedgerPanel({ onClose }: { onClose: () => void }) {
   const [runs, setRuns] = useState<AiRun[] | null>(null)
+  const [total, setTotal] = useState(0)
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [err, setErr] = useState('')
 
   const load = useCallback(async () => {
     try {
       const pid = db.getCurrentProjectId() ?? ''
-      const list = await listProjectAiRuns(pid)
-      setRuns(list.sort((a, b) => b.startedAt - a.startedAt))
+      const page = await listProjectAiRunsPage(pid, { limit: PAGE_SIZE })
+      setRuns(page.items)
+      setTotal(page.total)
+      setNextCursor(page.nextCursor)
+      setHasMore(page.hasMore)
       setErr('')
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
       setRuns([])
+      setTotal(0)
+      setNextCursor(null)
+      setHasMore(false)
     }
   }, [])
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore || !nextCursor) return
+    setLoadingMore(true)
+    try {
+      const pid = db.getCurrentProjectId() ?? ''
+      const page = await listProjectAiRunsPage(pid, { after: nextCursor, limit: PAGE_SIZE })
+      setRuns(prev => {
+        const base = prev ?? []
+        const seen = new Set(base.map(r => r.id))
+        return [...base, ...page.items.filter(r => !seen.has(r.id))]
+      })
+      setTotal(page.total)
+      setNextCursor(page.nextCursor)
+      setHasMore(page.hasMore)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [loadingMore, hasMore, nextCursor])
 
   useEffect(() => { void load() }, [load])
 
@@ -193,11 +226,20 @@ export default function RunLedgerPanel({ onClose }: { onClose: () => void }) {
               })}
             </ul>
           )}
+          {runs !== null && hasMore && (
+            <div className="mt-3 flex justify-center">
+              <Button variant="secondary" size="sm" onClick={() => void loadMore()} disabled={loadingMore}>
+                {loadingMore ? '加载中…' : `加载更多（已显示 ${runs.length} / ${total} 条）`}
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* 底部 */}
         <div className="px-6 py-4 border-t border-ink-700/70 flex items-center justify-between gap-3">
-          <span className="text-11 text-ink-500">只读留痕；账本随项目导出 / 备份一并带走。</span>
+          <span className="text-11 text-ink-500">
+            只读留痕；账本随项目导出 / 备份一并带走{total > 0 ? ` · 共 ${total} 条` : ''}。
+          </span>
           <div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => void load()} className="gap-1.5">
               <RefreshCw size={13} /> 刷新

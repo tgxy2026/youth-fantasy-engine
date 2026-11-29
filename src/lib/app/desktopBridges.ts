@@ -79,6 +79,21 @@ export interface ElectronStoreAPI {
     savedAt: number
     expectRevision: string | null
   }): Promise<{ ok: boolean; error?: string | null; revision?: string | null; conflict?: boolean }>
+
+  // ---- 可重建本地索引（3.8.0 · S4-2）----
+  indexStatus?(): Promise<{ available: boolean; ready: boolean; needsRebuild: boolean; lastError?: string | null }>
+  indexRebuild?(): Promise<{ ok: boolean; rebuilt?: boolean; rows?: number; error?: string }>
+  indexQueryPage?(store: string, query: unknown): Promise<{
+    ok: boolean; unsupported?: boolean; error?: string
+    result?: { items: unknown[]; total: number; nextCursor: string | null; hasMore: boolean }
+  }>
+  indexCount?(store: string, indexName: string, value: unknown): Promise<{
+    ok: boolean; unsupported?: boolean; error?: string; count?: number
+  }>
+  indexFts?(query: unknown): Promise<{
+    ok: boolean; unsupported?: boolean; error?: string
+    hits?: { store: string; pk: string; projectId: string; tabId: string; title: string; snippet: string }[]
+  }>
 }
 
 /** CAS 回收盘点结果（第一阶段只读，`releasable` 才允许进第二阶段） */

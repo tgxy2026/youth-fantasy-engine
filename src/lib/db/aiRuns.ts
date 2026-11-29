@@ -15,6 +15,8 @@
 // 项目级数据：随项目走 —— 导出项目时一并带走、删项目时一并清理（同 tavernReports 口径）。
 import type { AiRun } from '@/lib/ai/aiRunTypes'
 import { ops } from '@/lib/db/core'
+import { queryStorePage } from '@/lib/storage/indexFallback'
+import type { StorePageResult } from '@/lib/storage/storeOps'
 
 export async function getAiRun(id: string): Promise<AiRun | undefined> {
   return ops.get<AiRun>('aiRuns', id)
@@ -23,6 +25,24 @@ export async function getAiRun(id: string): Promise<AiRun | undefined> {
 /** 某项目的全部运行记录（走 projectId 索引，避免全表扫） */
 export async function listProjectAiRuns(projectId: string): Promise<AiRun[]> {
   return ops.getAllByIndex<AiRun>('aiRuns', 'projectId', projectId)
+}
+
+/**
+ * 分页读取某项目的 AI 运行账本（按 startedAt 降序，3.8.0 · Phase S4-2）。
+ * 优先走 `index.sqlite`（万条级 ≤ 2ms），无索引后端自动回落全量过滤排序。
+ */
+export async function listProjectAiRunsPage(
+  projectId: string,
+  opts: { after?: string | number | null; limit?: number } = {},
+): Promise<StorePageResult<AiRun>> {
+  return queryStorePage<AiRun>(ops, 'aiRuns', {
+    index: 'projectId',
+    value: projectId,
+    orderBy: 'startedAt',
+    order: 'desc',
+    after: opts.after ?? undefined,
+    limit: opts.limit ?? 50,
+  })
 }
 
 export async function saveAiRun(r: AiRun): Promise<void> {

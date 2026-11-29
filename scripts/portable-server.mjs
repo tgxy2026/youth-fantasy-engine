@@ -100,7 +100,7 @@ const PORTABLE_V3 = createPortableV3({
   onOpsApplied: (ops, rev) => PORTABLE_INDEX?.applyOpsSafe(ops, rev),
 })
 PORTABLE_INDEX = createPortableIndex({
-  dataDir: DATA_DIR, schema: STORE_SCHEMA, sendJson,
+  dataDir: DATA_DIR, schema: STORE_SCHEMA, sendJson, readBody,
   getSource: () => ({
     revision: PORTABLE_V3.exists() ? PORTABLE_V3.revision() : currentRevision(),
     loadStores: () => {

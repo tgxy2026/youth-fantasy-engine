@@ -23,15 +23,18 @@ function parseStoresText(text) {
   }
 }
 
+const MAX_INDEX_BODY = 1024 * 1024
+
 /**
  * @param {object} opts
  * @param {string} opts.dataDir 便携 ./data 目录路径（仅作哈希与来源键，索引不落里面）
  * @param {object} opts.schema  shared/storeSchema.json
  * @param {() => { revision: string, loadStores: () => object | null }} opts.getSource
  * @param {(res:any, code:number, body:any) => void} opts.sendJson
+ * @param {(req:any, maxBytes?:number) => Promise<Buffer|null>} [opts.readBody]
  * @param {string} [opts.cacheRoot] 覆盖缓存目录（仅测试注入用）
  */
-export function createPortableIndex({ dataDir, schema, getSource, sendJson, cacheRoot }) {
+export function createPortableIndex({ dataDir, schema, getSource, sendJson, readBody, cacheRoot }) {
   const hash = createHash('sha256').update(path.resolve(dataDir)).digest('hex').slice(0, 12)
   const dir = cacheRoot || path.join(os.tmpdir(), 'yfe-portable-cache', hash)
   const sourceKey = path.resolve(dataDir)
@@ -85,6 +88,24 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, cach
     return index.rebuild({ sourceKey, revision: src?.revision || '', stores })
   }
 
+  async function parseJsonBody(req, res) {
+    if (typeof readBody !== 'function') {
+      sendJson(res, 501, { ok: false, error: '服务端未配置请求体读取器' })
+      return null
+    }
+    const buf = await readBody(req, MAX_INDEX_BODY).catch(() => null)
+    if (!buf) {
+      sendJson(res, 413, { ok: false, error: '请求体过大' })
+      return null
+    }
+    try {
+      return JSON.parse(buf.toString('utf8'))
+    } catch {
+      sendJson(res, 400, { ok: false, error: '请求体不是有效 JSON' })
+      return null
+    }
+  }
+
   async function handle(req, res, url) {
     const route = url.split('?')[0]
     if (!route.startsWith('/api/index/')) return false
@@ -95,6 +116,42 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, cach
     if (route === '/api/index/rebuild' && req.method === 'POST') {
       const r = forceRebuild()
       sendJson(res, r.ok ? 200 : 500, r)
+      return true
+    }
+    if (route === '/api/index/query' && req.method === 'POST') {
+      const body = await parseJsonBody(req, res)
+      if (body === null) return true
+      try {
+        if (!index.status().ready) ensureSynced()
+        const result = index.queryPage(String(body?.store || ''), body?.query ?? {})
+        sendJson(res, 200, { ok: true, result })
+      } catch (e) {
+        sendJson(res, 500, { ok: false, unsupported: !index.available(), error: e instanceof Error ? e.message : String(e) })
+      }
+      return true
+    }
+    if (route === '/api/index/count' && req.method === 'POST') {
+      const body = await parseJsonBody(req, res)
+      if (body === null) return true
+      try {
+        if (!index.status().ready) ensureSynced()
+        const count = index.countByIndex(String(body?.store || ''), String(body?.index || ''), body?.value)
+        sendJson(res, 200, { ok: true, count })
+      } catch (e) {
+        sendJson(res, 500, { ok: false, unsupported: !index.available(), error: e instanceof Error ? e.message : String(e) })
+      }
+      return true
+    }
+    if (route === '/api/index/fts' && req.method === 'POST') {
+      const body = await parseJsonBody(req, res)
+      if (body === null) return true
+      try {
+        if (!index.status().ready) ensureSynced()
+        const hits = index.searchFts(body ?? {})
+        sendJson(res, 200, { ok: true, hits })
+      } catch (e) {
+        sendJson(res, 500, { ok: false, unsupported: !index.available(), error: e instanceof Error ? e.message : String(e) })
+      }
       return true
     }
     sendJson(res, 405, { ok: false, error: 'method not allowed' })

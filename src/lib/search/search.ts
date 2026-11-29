@@ -228,6 +228,42 @@ export class SearchEngine {
   }
 }
 
+/**
+ * 章节 FTS5 快速首屏检索（3.8.0 · Phase S4-2）：
+ * 全量 Worker 倒排尚未就绪时直接走本地索引 FTS5 命中章节并精确换算正文坐标。
+ */
+export async function searchChaptersFtsQuick(raw: string, limit = 40): Promise<SearchResult[]> {
+  const needle = raw.trim()
+  if (!needle) return []
+  const pid = db.getCurrentProjectId()
+  if (!pid) return []
+  const matched = await db.searchChaptersByFts(pid, needle, limit)
+  const out: SearchResult[] = []
+  for (const { chapter: c, snippet } of matched) {
+    const title = c.title || '（未命名章节）'
+    const summary = c.summary || ''
+    const content = c.content || ''
+    const doc: SearchDoc = {
+      id: `ch-${c.id}`,
+      type: 'chapter',
+      title,
+      body: `${title}\n${summary}\n${content}`,
+      chapterId: c.id,
+      source: '章节正文',
+      contentStart: c.title.length + 1 + summary.length + 1,
+      contentRevision: contentRevision(content),
+    }
+    const offsets = computeChapterHitOffsets(doc, needle)
+    out.push({
+      ...doc,
+      score: offsets.length || 1,
+      snippet: snippet || title,
+      ...(offsets.length > 0 ? { matchAt: offsets[0], matchLength: needle.length } : {}),
+    })
+  }
+  return out
+}
+
 export const SEARCH_TYPE_LABEL: Record<SearchDocType, string> = {
   chapter: '章节正文',
   character: '角色',

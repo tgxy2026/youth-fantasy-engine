@@ -581,6 +581,23 @@ export function withSidecar(
       }
       await mutateWhole(store, s, (rows) => rows.filter(r => !set.has(keyOf(s, r))), set, false)
     },
+    ...(base.queryPage ? {
+      queryPage<T>(store: string, query: import('@/lib/storage/storeOps').StorePageQuery) {
+        if (specOf(store)) throw new Error(`外置 store「${store}」不支持索引分页`)
+        return base.queryPage!<T>(store, query)
+      },
+    } : {}),
+    ...(base.countByIndex ? {
+      countByIndex(store: string, indexName: string, value: unknown) {
+        if (specOf(store)) throw new Error(`外置 store「${store}」不支持索引计数`)
+        return base.countByIndex!(store, indexName, value)
+      },
+    } : {}),
+    ...(base.searchFts ? {
+      searchFts(query: import('@/lib/storage/storeOps').FtsSearchQuery) {
+        return base.searchFts!(query)
+      },
+    } : {}),
   }
 }
 

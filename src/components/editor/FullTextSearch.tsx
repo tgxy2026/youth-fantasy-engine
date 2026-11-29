@@ -7,7 +7,10 @@ import { foldVh } from '@/lib/settings/theme'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Search, FileText, Users, BookMarked, CornerDownLeft, Hash, X } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
-import { SearchEngine, SEARCH_TYPE_LABEL, type SearchDocType, type SearchResult } from '@/lib/search/search'
+import {
+  SearchEngine, searchChaptersFtsQuick, SEARCH_TYPE_LABEL,
+  type SearchDocType, type SearchResult,
+} from '@/lib/search/search'
 import HelpPopover from '@/components/common/HelpPopover'
 import { type VisCtx } from '@/lib/schema'
 import { Button } from '@/components/common/Button'
@@ -56,6 +59,15 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
 
   useEffect(() => {
     let cancelled = false
+    if (!ready) {
+      if (!query.trim()) { setResults([]); setSel(0); return () => { cancelled = true } }
+      void searchChaptersFtsQuick(query).then(res => {
+        if (cancelled) return
+        setResults(res)
+        setSel(0)
+      }).catch(() => undefined)
+      return () => { cancelled = true }
+    }
     void engine.searchAsync(query).then(res => {
       if (cancelled) return
       setResults(res)

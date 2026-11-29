@@ -30,6 +30,8 @@ import { DESKTOP_KEY_PATHS } from '@/lib/storage/schemaRegistry'
 // 3.8.0 · S2：分域存储（脏域追踪 → 增量 WAL → 空闲 Checkpoint）
 import { createV3Glue } from '@/lib/storage/v3Glue'
 import { desktopV3Endpoint } from '@/lib/storage/v3Endpoint'
+// 3.8.0 · S4-2：可重建本地索引分页 / FTS5 通道
+import { createDesktopIndexOps } from '@/lib/app/desktopIndex'
 
 // 3.8.0 拆分收尾：既有 import 路径保持不变（类型 / 图标 / 全屏 / 网络 / 更新 / 读文件判定 / 外置通道）
 export type {
@@ -657,6 +659,10 @@ const baseDesktopStore: StoreOps = {
     if (store !== 'meta') { markDeleted(store, keys); scheduleSave() }
     else if (changed) scheduleSave()
   },
+  ...createDesktopIndexOps({
+    isV3Active: () => v3.active(),
+    flushPending: async () => { if (v3.active() && !v3FullReplace) await v3.flush() },
+  }),
 }
 
 /**
