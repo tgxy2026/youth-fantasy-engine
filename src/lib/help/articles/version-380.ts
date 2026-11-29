@@ -36,15 +36,15 @@ export const VERSION_380_ARTICLES: HelpArticle[] = [
         heading: 'API / MCP / ACP / WCP 四种模型模式深化',
         body: [
           'API 模式补充内置模型能力词典（手填 > 实测 > 词典）、400 采样参数拒绝后的交互式确认固化、三用途主模型与最多 2 档顺位备用模型（仅在限流 / 5xx / 超时 / 停滞时熔断切换，401/403/400 直接报明），并在消耗统计展示首字延迟与生成速度。',
-          'MCP 模式在同一本机端口挂载标准 Streamable HTTP 端点（`/mcp`，兼容保留 stdio 桥），提供 4 档项目授权预设、主流客户端模板、握手探测与带写前快照回滚的调用审计时间线。',
-          'Windows x64 桌面版 ACP 模式支持清单式外部标准 ACP CLI 适配器探测与登记，并对长任务按单次运行复用会话；WCP 模式新增工作区增量变更指纹（`CHANGELOG-DELTA.md`）与桌面 `inbox/` 主动回传监听提醒。',
+          'MCP 模式在同一本机端口挂载标准 Streamable HTTP 端点（/mcp，兼容保留 stdio 桥），提供 4 档项目授权预设、主流客户端模板、握手探测与带写前快照回滚的调用审计时间线。',
+          'Windows x64 桌面版 ACP 模式支持清单式外部标准 ACP CLI 适配器探测与登记，并对长任务按单次运行复用会话；WCP 模式新增工作区增量变更指纹（CHANGELOG-DELTA.md）与桌面 inbox/ 主动回传监听提醒。',
         ],
       },
       {
         id: 'compat-upgrade',
         heading: '技术底座升级与老库无损迁移',
         body: [
-          '完成 React 19、TypeScript 6、Vite 8 与 ESLint 10 等核心生态升级及 20 个大型源代码模块拆分。3.7.x 作品与 `.novel.json` 导入导出完全向后兼容，首次迁移时保留原 JSON 只读副本用于安全回退。',
+          '完成 React 19、TypeScript 6、Vite 8 与 ESLint 10 等核心生态升级及 20 个大型源代码模块拆分。3.7.x 作品与 .novel.json 导入导出完全向后兼容，首次迁移时保留原 JSON 只读副本用于安全回退。',
         ],
       },
     ],

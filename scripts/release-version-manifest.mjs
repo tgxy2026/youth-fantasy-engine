@@ -52,6 +52,24 @@ const ARTIFACTS = [
 
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 
+/** 读取对应版本的归档更新说明 Markdown（用于内嵌进 version.json，缺省为空串不阻塞生成） */
+function readReleaseNotes(ver) {
+  const parts = String(ver || '').split('.')
+  if (parts.length < 2) return ''
+  const dir = path.join(ROOT, 'docs', '归档', `${parts[0]}.${parts[1]}`)
+  try {
+    const files = fs.readdirSync(dir)
+      .filter((f) => f.startsWith(`${ver}-更新说明`) && f.endsWith('.md'))
+      .sort()
+      .reverse()
+    if (!files.length) return ''
+    const raw = fs.readFileSync(path.join(dir, files[0]), 'utf8').trim()
+    return raw.length > 16000 ? raw.slice(0, 16000) : raw
+  } catch {
+    return ''
+  }
+}
+
 /** 本地时区的 ISO 串（带偏移），比裸 UTC 更像"发布时刻" */
 function localIso(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0')
@@ -103,6 +121,7 @@ function main() {
     console.log(`  · dist/BUILD_ID 不存在，webBuildId 用「版本+时刻」：${webBuildId}`)
   }
 
+  const notes = readReleaseNotes(version)
   const manifest = {
     schema: 1,
     version,
@@ -110,6 +129,7 @@ function main() {
     channel: 'stable',
     minSupported,
     notesUrl: `https://gitee.com/tgxy2026/youth-fantasy-engine/releases/tag/v${version}`,
+    ...(notes ? { notes } : {}),
     webBuildId,
     assets,
   }

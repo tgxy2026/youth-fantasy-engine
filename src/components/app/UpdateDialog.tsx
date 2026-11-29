@@ -15,7 +15,7 @@ import {
 } from '@/lib/app/desktop'
 import { parseMarkdownBlocks } from '@/lib/storage/mdLite'
 import { setSkippedVersion } from '@/lib/app/versionCheck'
-import { VERSION_ARTICLES } from '@/lib/help/articles/version'
+import { ALL_VERSION_NOTES } from '@/lib/help/articles/version-index'
 import { QUARK_CODE, QUARK_TOKEN, QUARK_URL, WEB_APP_URL } from '@/lib/app/downloadLinks'
 import type { LatestRelease } from '@/lib/app/versionCheck'
 
@@ -335,7 +335,7 @@ export default function UpdateDialog({
           style={{ maxHeight: foldVh(phase.kind === 'idle' ? '46vh' : '30vh') }}
         >
           {blocks.length === 0 ? (() => {
-            const builtIn = latest ? VERSION_ARTICLES.find(a => a.verifiedAgainst === latest.version) : undefined
+            const builtIn = latest ? ALL_VERSION_NOTES.find(a => a.verifiedAgainst === latest.version) : undefined
             if (builtIn) {
               return (
                 <div className="space-y-2">

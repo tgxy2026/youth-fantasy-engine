@@ -252,6 +252,19 @@ const restoreFetch = () => { globalThis.fetch = realFetch }
     '双源顺序被改了：先查 Gitee 就永远用不上摘要校验')
   ok('源码闸：清单地址来自 downloadLinks 的站点常量（不散落硬编码域名）',
     src.includes('VERSION_MANIFEST_URL') && !/https:\/\/youth-fantasy-engine\.online\/version\.json/.test(src))
+
+  const dialogSrc = fsNode.readFileSync(pathNode.join(root, 'src/components/app/UpdateDialog.tsx'), 'utf8')
+  ok('UpdateDialog 兜底读取 ALL_VERSION_NOTES（覆盖 3.7.4+ 与 3.8.0）',
+    dialogSrc.includes('ALL_VERSION_NOTES') && !dialogSrc.includes('VERSION_ARTICLES'))
+}
+
+// ---------- ⑪ 清单内嵌更新说明（3.8.0） ----------
+{
+  const withNotes = parseVersionManifest({ ...sample(), notes: '## 本版亮点\n- 分域存储\n- 四模式 AI' })!
+  ok('清单内嵌 notes 会透传到 LatestRelease.body',
+    manifestToLatestRelease(withNotes).body.includes('## 本版亮点') && manifestToLatestRelease(withNotes).body.includes('分域存储'))
+  const huge = parseVersionManifest({ ...sample(), notes: 'x'.repeat(20000) })!
+  ok('清单 notes 超长时安全截断到 16000 字符以内', manifestToLatestRelease(huge).body.length === 16000)
 }
 
 console.log(`\nversionManifest: ${pass} passed, ${fail} failed`)

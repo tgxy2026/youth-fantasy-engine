@@ -39,6 +39,7 @@ const KNOWN_KINDS: readonly string[] = ['win-setup', 'portable-win', 'portable-u
 const MAX_NAME = 260
 const MAX_URL = 2048
 const MAX_SHA = 64
+const MAX_NOTES = 16000
 
 export interface ManifestAsset {
   kind: string
@@ -68,6 +69,8 @@ export interface VersionManifest {
   minSupported: string
   /** 更新说明页（缺省回落 Gitee Release 页） */
   notesUrl: string
+  /** 内嵌更新说明（Markdown 原文；缺省为空串，旧清单可不带） */
+  notes?: string
   /** 网页版构建标识（用于"有新版本，刷新以应用"；缺省空串） */
   webBuildId: string
   /** 已知产物；可为空数组（此时只能给下载页） */
@@ -148,6 +151,7 @@ export function parseVersionManifest(raw: unknown): VersionManifest | null {
     // minSupported 非法 → 视为未设置（不是把坏值往下传）
     minSupported: normalizeVer(o.minSupported) ?? '',
     notesUrl: clip(asString(o.notesUrl).trim(), MAX_URL),
+    notes: clip((asString(o.notes) || asString(o.body)).trim(), MAX_NOTES),
     webBuildId: clip(asString(o.webBuildId).trim(), 128),
     assets,
   }
@@ -173,7 +177,7 @@ export function manifestToLatestRelease(m: VersionManifest): LatestRelease {
   return {
     version: m.version,
     name: `v${m.version}`,
-    body: '',
+    body: m.notes || '',
     downloadUrl: setup?.url ?? '',
     releaseUrl: m.notesUrl || GITEE_RELEASES_URL,
     // 摘要缺失就是空串（未校验）；这里不做任何"猜一个"的补救
