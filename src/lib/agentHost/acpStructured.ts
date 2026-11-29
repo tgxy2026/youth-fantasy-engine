@@ -57,6 +57,8 @@ export interface AcpStructuredSendInput {
   scopeText?: string
   /** 校对按块发送时只确认一次（其余任务单次调用，无需设置） */
   askOnce?: boolean
+  /** 3.8.0 · M3：长任务按运行复用会话键 */
+  reuseKey?: string
 }
 
 /** 生成传给 `ai*` 任务的 `acpText`：与报告类共用同一道闸门，只是范围文案不同。 */
@@ -72,6 +74,7 @@ export function acpStructuredText(input: AcpStructuredSendInput): (prompt: strin
     assertCurrent: input.assertCurrent,
     ask: input.ask,
     askOnce: input.askOnce,
+    ...(input.reuseKey ? { reuseKey: input.reuseKey } : {}),
   })
 }
 

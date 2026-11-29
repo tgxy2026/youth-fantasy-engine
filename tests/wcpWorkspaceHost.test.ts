@@ -25,7 +25,7 @@ interface HostApi {
   scanInbox(payload: { root: string; folder: string }): Promise<{ ok: boolean; entries: OutboxEntry[] }>
   readOutboxFile(payload: { root: string; folder: string; name: string }): Promise<{ ok: boolean; text: string; error: string }>
   readInboxFile(payload: { root: string; folder: string; name: string }): Promise<{ ok: boolean; text: string; error: string }>
-  archiveOutbox(payload: { root: string; folder: string; jsonName?: string; mdName?: string }): Promise<{ ok: boolean; archived: string[]; error: string }>
+  archiveOutbox(payload: { root: string; folder: string; jsonName?: string; mdName?: string; source?: 'outbox' | 'inbox' }): Promise<{ ok: boolean; archived: string[]; error: string }>
   registerWcpWorkspaceIpc(deps: unknown): void
 }
 
@@ -198,6 +198,10 @@ async function main() {
     ok('inbox 读取拒绝路径穿越', !outside.ok)
     const badFolder = await watch({ sender }, { root: ROOT, folder: '../evil' }) as { ok: boolean }
     ok('非法目录拒绝监听', badFolder.ok === false)
+    const archivedInbox = await host.archiveOutbox({ root: ROOT, folder: FOLDER, jsonName: inboxName, source: 'inbox' })
+    ok('inbox .yfe-reply.json 可归档到 inbox/imported/ 且不覆写原名规则',
+      archivedInbox.ok && archivedInbox.archived[0] === inboxName && fs.existsSync(path.join(folderAbs(), 'inbox', 'imported', inboxName)),
+      JSON.stringify(archivedInbox))
     await handlers.get('wcpWorkspace:unwatchInbox')!({}, {})
     fs.writeFileSync(path.join(folderAbs(), 'inbox', 'after-stop.md'), '# stop', 'utf-8')
     await new Promise(resolve => setTimeout(resolve, 600))

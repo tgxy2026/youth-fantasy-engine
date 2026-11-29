@@ -45,7 +45,8 @@ console.log('\n—— credentialLoop 用例开始 ——')
   const notice = read('components/settings/SamplingGuardNotice.tsx')
   ok('设置页有「经作者确认才保存」的入口', notice.includes('confirmDialog(') && notice.includes('saveProviders('))
   ok('写入的是 disableSampling = true', notice.includes('disableSampling: true'))
-  ok('确认入口挂在「模型设置」页', read('components/settings/ModelSettingsPanel.tsx').includes('<SamplingGuardNotice />'))
+  const settingsPage = read('components/settings/ModelSettingsPanel.tsx')
+  ok('确认入口挂在「模型设置」页', /<SamplingGuardNotice\b/.test(settingsPage) && settingsPage.includes('refreshSignal='))
   ok('取消勾选会清记忆（下次真打一次）', read('components/settings/AIConfigFields.tsx').includes('clearSamplingRejected('))
 }
 

@@ -37,7 +37,7 @@ export interface ElectronWcpWorkspaceAPI {
   scanInbox?(payload: { root: string; folder: string }): Promise<{ ok: boolean; error?: string; entries?: WcpWorkspaceOutboxEntry[] }>
   read(payload: { root: string; folder: string; name: string }): Promise<{ ok: boolean; error?: string; text?: string; name?: string }>
   readInbox?(payload: { root: string; folder: string; name: string }): Promise<{ ok: boolean; error?: string; text?: string; name?: string }>
-  archive(payload: { root: string; folder: string; jsonName?: string; mdName?: string }): Promise<{ ok: boolean; error?: string; archived?: string[] }>
+  archive(payload: { root: string; folder: string; jsonName?: string; mdName?: string; source?: 'outbox' | 'inbox' }): Promise<{ ok: boolean; error?: string; archived?: string[] }>
   reveal(payload: { root: string; folder: string }): Promise<{ ok: boolean; error?: string }>
   watchInbox?(payload: { root: string; folder: string }): Promise<{ ok: boolean; error?: string; path?: string }>
   unwatchInbox?(): Promise<{ ok: boolean }>
@@ -82,7 +82,8 @@ export async function workspaceReveal(root: string, folder: string): Promise<{ o
   return { ok: !!r.ok, error: r.error ?? '' }
 }
 
-/** 落盘一份增量计划（永不抛：失败以 ok:false 返回，调用方照实提示） */export async function workspaceApplyPlan(root: string, folder: string, plan: WcpWorkspacePlan): Promise<WcpWorkspaceApplyResult> {
+/** 落盘一份增量计划（永不抛：失败以 ok:false 返回，调用方照实提示） */
+export async function workspaceApplyPlan(root: string, folder: string, plan: WcpWorkspacePlan): Promise<WcpWorkspaceApplyResult> {
   const api = wcpWorkspaceBridge()
   if (!api) return { ok: false, error: '当前形态没有本地写盘桥接。' }
   return api.apply({
@@ -122,11 +123,14 @@ export async function workspaceReadOutbox(root: string, folder: string, name: st
 }
 
 export async function workspaceArchiveOutbox(
-  root: string, folder: string, names: { jsonName?: string; mdName?: string },
+  root: string, folder: string, names: { jsonName?: string; mdName?: string; source?: 'outbox' | 'inbox' },
 ): Promise<{ ok: boolean; error: string; archived: string[] }> {
   const api = wcpWorkspaceBridge()
   if (!api) return { ok: false, error: '当前形态不能归档本地收件箱。', archived: [] }
-  const r = await api.archive({ root, folder, jsonName: names.jsonName, mdName: names.mdName })
+  const r = await api.archive({
+    root, folder, jsonName: names.jsonName, mdName: names.mdName,
+    ...(names.source ? { source: names.source } : {}),
+  })
     .catch(e => ({ ok: false, error: String(e), archived: [] }))
   return { ok: !!r.ok, error: r.error ?? '', archived: r.archived ?? [] }
 }

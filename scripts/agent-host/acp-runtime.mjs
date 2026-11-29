@@ -590,6 +590,11 @@ export function createAcpRuntime({ root, adapters, appVersion = '', adapterDeps 
     /** 3.8.0 · M3：新增 / 更新标准外部 ACP 清单（不需要先切到 ACP 模式）。 */
     async saveAdapter(raw) {
       const manifest = normalizeCliManifest(raw)
+      if (builtinAdapters.some(item => item.id === manifest.id)) {
+        throw new Error(`外部 ACP 标识与已有 Agent 重复：${manifest.id}`)
+      }
+      // 先验证可装配成适配器再写盘，防止冲突或非法清单污染 settings.json 导致后续读设置全挂。
+      createCliAcpAdapter(manifest, adapterDeps)
       if (operation) throw new Error('请等待 ACP 任务结束。')
       const settings = await readSettings()
       const rest = (settings.adapters ?? []).filter(item => item.id !== manifest.id)

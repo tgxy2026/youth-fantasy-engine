@@ -94,7 +94,7 @@ export default function WcpImportModal({
   const [outboxBusy, setOutboxBusy] = useState(false)
   const [outboxError, setOutboxError] = useState('')
   const [outboxPreview, setOutboxPreview] = useState<{ name: string; text: string } | null>(null)
-  const [outboxLoaded, setOutboxLoaded] = useState<{ base: string; jsonName?: string; mdName?: string; projectName: string } | null>(null)
+  const [outboxLoaded, setOutboxLoaded] = useState<{ base: string; jsonName?: string; mdName?: string; projectName: string; source?: 'outbox' | 'inbox' } | null>(null)
   const wsLocRef = useRef<{ root: string; folder: string } | null>(null)
   /** 载入收件箱产物时写入的规范化文本：跳过「文本变化清空候选」的一次误清 */
   const autoLoadTextRef = useRef('')
@@ -199,7 +199,7 @@ export default function WcpImportModal({
   /** 所有 `.wcp.json` 来源（收件箱 / 本地文件）共用的载入链：Schema 校验 → 跨书拦截 → 直接比对候选 */
   const applyWorkspaceJson = async (
     raw: string,
-    meta: { base: string; jsonName?: string; mdName?: string; projectName?: string; archiveable: boolean },
+    meta: { base: string; jsonName?: string; mdName?: string; projectName?: string; source?: 'outbox' | 'inbox'; archiveable: boolean },
   ) => {
     const pid = db.getCurrentProjectId()
     const parsedJson = parseWcpWorkspaceJsonFile(raw, pid)
@@ -219,6 +219,7 @@ export default function WcpImportModal({
         base: meta.base,
         ...(meta.jsonName ? { jsonName: meta.jsonName } : {}),
         ...(meta.mdName ? { mdName: meta.mdName } : {}),
+        ...(meta.source ? { source: meta.source } : {}),
         projectName: parsedJson.projectName || '当前作品',
       }
       : null)
@@ -244,16 +245,17 @@ export default function WcpImportModal({
       : `已载入「${meta.base}」；本地文件没有归档来源，不入收件箱。`, 'success')
   }
 
-  /** 一键载入收件箱 `.wcp.json` */
+  /** 一键载入收件箱 `.wcp.json` / `.yfe-reply.json` */
   const loadOutboxJson = async (entry: WcpWorkspaceOutboxEntry) => {
     if (!entry.jsonName) return
     const raw = await readOutboxText(entry.jsonName, entry.source)
     if (raw == null) return
     await applyWorkspaceJson(raw, {
       base: entry.base,
-      ...(entry.source !== 'inbox' && entry.jsonName ? { jsonName: entry.jsonName } : {}),
-      ...(entry.source !== 'inbox' && entry.mdName ? { mdName: entry.mdName } : {}),
-      archiveable: entry.source !== 'inbox',
+      ...(entry.jsonName ? { jsonName: entry.jsonName } : {}),
+      ...(entry.mdName ? { mdName: entry.mdName } : {}),
+      ...(entry.source ? { source: entry.source } : {}),
+      archiveable: true,
     })
   }
 
@@ -293,7 +295,13 @@ export default function WcpImportModal({
     setOutboxPreview(null)
     setLoadedJson(null)
     setText(textMd)
-    setOutboxLoaded(entry.source === 'inbox' ? null : { base: entry.base, ...(entry.jsonName ? { jsonName: entry.jsonName } : {}), mdName: entry.mdName, projectName: '当前作品' })
+    setOutboxLoaded({
+      base: entry.base,
+      ...(entry.jsonName ? { jsonName: entry.jsonName } : {}),
+      mdName: entry.mdName,
+      ...(entry.source ? { source: entry.source } : {}),
+      projectName: '当前作品',
+    })
     showToast(`已载入「${entry.base}.md」；可复制正文或比对候选。`, 'success')
   }
 
@@ -311,7 +319,7 @@ export default function WcpImportModal({
     await copyText(textMd, 'Markdown 产物已复制')
   }
 
-  /** 成对归档到 `outbox/imported/`（D3）：成功后刷新收件箱列表 */
+  /** 成对归档到 `outbox/imported/` 或 `inbox/imported/`（D3）：成功后刷新收件箱列表 */
   const archiveLoadedOutbox = useCallback(async (quiet = false) => {
     const loc = wsLocRef.current
     const meta = outboxLoaded
@@ -319,10 +327,12 @@ export default function WcpImportModal({
     const r = await workspaceArchiveOutbox(loc.root, loc.folder, {
       ...(meta.jsonName ? { jsonName: meta.jsonName } : {}),
       ...(meta.mdName ? { mdName: meta.mdName } : {}),
+      ...(meta.source ? { source: meta.source } : {}),
     })
     if (r.ok) {
       setOutboxLoaded(null)
-      if (!quiet) showToast(`已归档 ${r.archived.length} 个文件到 outbox/imported/。`, 'success')
+      const destDir = meta.source === 'inbox' ? 'inbox/imported/' : 'outbox/imported/'
+      if (!quiet) showToast(`已归档 ${r.archived.length} 个文件到 ${destDir}。`, 'success')
       await scanOutbox()
     } else if (!quiet) {
       showToast('归档失败：' + (r.error || '未知原因'), 'error', 6000)

@@ -8,6 +8,7 @@ import { scanText, replaceHits } from '@/lib/editor/sensitiveWords'
 import { replaceableCount, replaceAllInContent, replaceTargets, searchChapters, type SearchHit } from '@/lib/editor/searchReplace'
 import { ShieldAlert, Search, Sparkles, AlertCircle, Loader2 } from 'lucide-react'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
+import { longTaskReuseKey } from '@/lib/agentHost/acpRegistry'
 import { useWritingReady } from '@/lib/agentHost/useWritingReady'
 import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
 import { aiProofreadText, aiProofreadLogic, isReplaceable, type ProofreadIssue, type ProofreadResult } from '@/lib/ai/aiTasks'
@@ -240,6 +241,7 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
       }
       const run = scope === 'text' ? aiProofreadText : aiProofreadLogic
       // 3.5.6：ACP 就绪时由 Agent 校对。校对按块发送，整次任务只确认一次；取消沿用任务中心信号。
+      const proofReuseKey = longTaskReuseKey('proofread')
       const acpText = viaAcp && agentName && generation
         ? acpGatedText({
             task: 'proofread',
@@ -250,6 +252,7 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
             ask: confirmDialog,
             askOnce: true,
             signal: job.signal,
+            ...(proofReuseKey ? { reuseKey: proofReuseKey } : {}),
           })
         : undefined
       const res = await run(target, {

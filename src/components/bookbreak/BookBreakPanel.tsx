@@ -49,6 +49,7 @@ import { getTavernSettings } from '@/lib/tavern/settings'
 import { useAIReady } from '@/lib/ai/useAIReady'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
+import { longTaskReuseKey } from '@/lib/agentHost/acpRegistry'
 import { blockedHintFor } from '@/lib/ai/aiScope'
 import { abortTask, dismissTask, markTaskSeen, startTask, useAiTask } from '@/lib/ai/aiTaskCenter'
 
@@ -336,6 +337,7 @@ function BookBreakWorkspace() {
               ask: confirmDialog,
               askOnce: true,
               signal: ctx.signal,
+              reuseKey: longTaskReuseKey('bookbreak'),
             }),
           } : {}),
           ...(retryOnly ? { retryFailed: true } : {}),

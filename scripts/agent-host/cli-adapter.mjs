@@ -111,7 +111,11 @@ async function readVersion(manifest, spawnImpl, timeoutMs) {
     }
     const timer = setTimeout(() => finish({ error: '探测超时（未响应 --version），仍可尝试连接。' }), timeoutMs)
     try {
-      child = spawnImpl(manifest.command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      child = spawnImpl(manifest.command, args, {
+        env: { ...process.env, ...manifest.env },
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
     } catch (error) {
       clearTimeout(timer)
       return resolve({ error: `无法启动探测：${messageOf(error)}` })

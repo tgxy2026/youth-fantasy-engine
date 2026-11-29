@@ -32,6 +32,7 @@ import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { acpWrite, assertAcpWritingCurrent } from '@/lib/agentHost/acpBridge'
 import { acpReportText } from '@/lib/agentHost/acpReport'
 import { acpStructuredText } from '@/lib/agentHost/acpStructured'
+import { longTaskReuseKey } from '@/lib/agentHost/acpRegistry'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { applyProofReplacement, reanchorIssues, APPLY_FAILURE_TEXT } from '@/lib/editor/proofApply'
 import type { Props } from '@/components/jiewenji/jieWenJiParts'
@@ -221,6 +222,7 @@ export function useJieWenJiModel(props: Props) {
       const acpText = generation
         ? acpStructuredText({
           task: 'proofread', generation, agentName, signal: job.signal,
+          reuseKey: longTaskReuseKey('proofread'),
           // 🔴 逻辑层会带设定资料，必须如实写进确认文案；文字层只发正文
           scopeText: scope === 'logic' ? '本章正文与设定资料' : '本章正文',
           // 校对按块多次发送：整章只确认一次，逐块弹窗等于逼作者连点同意

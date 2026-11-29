@@ -7,6 +7,7 @@
  */
 import { confirmDialog } from '@/components/dialogs/dialogs'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
+import { longTaskReuseKey } from '@/lib/agentHost/acpRegistry'
 
 export interface RegenAcpContext {
   generation: string
@@ -20,6 +21,7 @@ export interface RegenAcpContext {
  *    `signal` 用任务中心的取消信号，点「中止」后正在跑的那一次也会收到取消。
  */
 export function createRegenAcpSend(acp: RegenAcpContext, signal: AbortSignal) {
+  const reuseKey = longTaskReuseKey('batch-summary')
   return acpGatedText({
     task: 'batch-summary',
     generation: acp.generation,
@@ -29,5 +31,6 @@ export function createRegenAcpSend(acp: RegenAcpContext, signal: AbortSignal) {
     ask: confirmDialog,
     askOnce: true,
     signal,
+    ...(reuseKey ? { reuseKey } : {}),
   })
 }

@@ -24,6 +24,8 @@ import SamplingGuardNotice from '@/components/settings/SamplingGuardNotice'
 export default function ModelSettingsPanel() {
   // 模型配置改动后要让下方额度面板/提示词板块重新取一次数（它们读的是同一份配置）
   const [cfgVer, setCfgVer] = useState(0)
+  // 顶部采样守护确认落盘后，也要通知下方 AIConfigPanel 同步重读 providers，防止旧状态覆写
+  const [providersVer, setProvidersVer] = useState(0)
 
   return (
     <div className="w-full page-enter">
@@ -42,11 +44,11 @@ export default function ModelSettingsPanel() {
 
       <div className="space-y-4">
         {/* 3.8.0 · M1-A：刚被端点拒绝过采样参数时，在最上方给出「一键写入配置」的确认入口 */}
-        <SamplingGuardNotice />
+        <SamplingGuardNotice onChanged={() => { setProvidersVer(v => v + 1); setCfgVer(v => v + 1) }} />
 
         {/* 模型配置（全局）：决定下面几块跟着谁走，所以放最上面 */}
         <div data-guide="settings-models" className="space-y-4">
-          <AIConfigPanel onChange={() => setCfgVer(v => v + 1)} />
+          <AIConfigPanel refreshSignal={providersVer} onChange={() => setCfgVer(v => v + 1)} />
         </div>
 
         {/* 3.7.0 · W7：语音转写（独立 BYOK 配置，不参与聊天模型列表） */}

@@ -12,7 +12,7 @@ export interface WcpOutboxCardProps {
   entries: WcpWorkspaceOutboxEntry[]
   busy: boolean
   error: string
-  loaded: { base: string; projectName: string } | null
+  loaded: { base: string; projectName: string; source?: 'outbox' | 'inbox' } | null
   preview: { name: string; text: string } | null
   onScan: () => void
   onLoadJson: (entry: WcpWorkspaceOutboxEntry) => void
@@ -59,7 +59,7 @@ export default function WcpOutboxCard({
       {entries.length > 0 && (
         <div className="mt-2 max-h-52 overflow-auto space-y-1.5">
           {entries.map(entry => (
-            <div key={entry.base} className="rounded-md border border-ink-700 bg-ink-900/50 px-2.5 py-1.5">
+            <div key={`${entry.source ?? 'outbox'}:${entry.base}`} className="rounded-md border border-ink-700 bg-ink-900/50 px-2.5 py-1.5">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="min-w-0 flex-1 truncate text-12 text-ink-200">{entry.base}</span>
                 <span className="text-10 text-ink-500">{new Date(entry.mtimeMs).toLocaleString()}</span>
@@ -95,7 +95,7 @@ export default function WcpOutboxCard({
       {loaded && (
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5">
           <span className="text-11 text-emerald-300">已载入：{loaded.base}（{loaded.projectName}）</span>
-          <span className="text-11 text-ink-500">导入成功后会成对归档到 outbox/imported/。</span>
+          <span className="text-11 text-ink-500">导入成功后会成对归档到 {loaded.source === 'inbox' ? 'inbox/imported/' : 'outbox/imported/'}。</span>
           <Button variant="secondary" size="xs" className="ml-auto" onClick={onArchive}>
             <Archive size={12} /> 立即归档
           </Button>

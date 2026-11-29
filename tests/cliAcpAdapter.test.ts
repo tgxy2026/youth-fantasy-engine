@@ -176,7 +176,30 @@ async function main() {
     ok('一次性任务不复用会话', longTaskReuseKey('summary') === undefined && longTaskReuseKey('continuation') === undefined)
     const app = fs.readFileSync('src/App.tsx', 'utf8')
     const creative = fs.readFileSync('src/components/creative/useCreativeWritingModel.ts', 'utf8')
-    ok('两条长任务发送器都接入复用键', app.includes('longTaskReuseKey(task)') && creative.includes('longTaskReuseKey(task)'))
+    const modals = fs.readFileSync('src/components/editor/EditorModals.tsx', 'utf8')
+    const jiewenji = fs.readFileSync('src/components/jiewenji/useJieWenJiModel.ts', 'utf8')
+    const bookbreak = fs.readFileSync('src/components/bookbreak/BookBreakPanel.tsx', 'utf8')
+    const regen = fs.readFileSync('src/components/editor/regenAcp.ts', 'utf8')
+    ok('全部五类长任务调用方均接入复用键',
+      app.includes('longTaskReuseKey(task)')
+      && creative.includes('longTaskReuseKey(task)')
+      && modals.includes("longTaskReuseKey('proofread')")
+      && jiewenji.includes("longTaskReuseKey('proofread')")
+      && bookbreak.includes("longTaskReuseKey('bookbreak')")
+      && regen.includes("longTaskReuseKey('batch-summary')"))
+  }
+
+  // ⑦ 冲突内置 ID 写入前被拒绝，不污染 settings.json
+  {
+    const collideRoot = path.join(root, 'runtime-collide')
+    const customRuntime = createAcpRuntime({
+      root: collideRoot,
+      adapters: [{ id: 'custom-builtin', name: 'Builtin', launch: async () => ({}) }],
+    })
+    const rejected = await customRuntime.saveAdapter({ ...manifest, id: 'custom-builtin' })
+      .then(() => false, error => String(error.message).includes('重复'))
+    const intact = await customRuntime.status()
+    ok('保存与任意内置标识冲突的外部 CLI 时写前拒绝且不损坏配置', rejected && intact.selected === 'custom-builtin')
   }
 
   console.log(`\nCLI ACP: ${pass} passed, ${fail} failed`)

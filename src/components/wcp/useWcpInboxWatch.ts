@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import * as db from '@/lib/db'
 import { showToast } from '@/components/dialogs/dialogs'
 import { loadWcpGlobalConfig } from '@/lib/wcp/wcpSettings'
@@ -6,6 +6,7 @@ import { wcpWorkspaceFolderName } from '@/lib/wcp/wcpWorkspaceBuilder'
 import {
   hasWcpWorkspaceBridge, workspaceDefaultRoot, workspaceWatchInbox,
 } from '@/lib/wcp/wcpWorkspaceClient'
+import { WCP_WORKSPACE_CONFIG_EVENT } from '@/components/wcp/useWcpWorkspaceSync'
 
 /** 打开的回流弹窗监听这个事件刷新收件箱；没有监听者时只提示。 */
 export const WCP_INBOX_EVENT = 'yfe-wcp-inbox'
@@ -17,6 +18,14 @@ export const WCP_INBOX_EVENT = 'yfe-wcp-inbox'
  * 监听失败（旧安装包没有 watchInbox）静默降级 —— 收件箱手动扫描照旧可用。
  */
 export function useWcpInboxWatch(projectId: string | null): void {
+  const [configSeq, setConfigSeq] = useState(0)
+
+  useEffect(() => {
+    const onConfig = () => setConfigSeq(v => v + 1)
+    window.addEventListener(WCP_WORKSPACE_CONFIG_EVENT, onConfig)
+    return () => window.removeEventListener(WCP_WORKSPACE_CONFIG_EVENT, onConfig)
+  }, [])
+
   useEffect(() => {
     if (!projectId || !hasWcpWorkspaceBridge()) return
     let active = true
@@ -38,5 +47,5 @@ export function useWcpInboxWatch(projectId: string | null): void {
       })
     })()
     return () => { active = false; stop?.() }
-  }, [projectId])
+  }, [projectId, configSeq])
 }

@@ -82,7 +82,7 @@ const LIST_GRID = 'grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(19rem,23r
 const MODE_LABELS = { api: 'API 模式', agent: 'MCP 模式', acp: 'ACP 模式' } as const
 type Mode = keyof typeof MODE_LABELS
 
-export default function AIConfigPanel({ onChange }: { onChange?: () => void }) {
+export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChange?: () => void; refreshSignal?: number }) {
   const [connectionView, setConnectionView] = useState<Mode>('api')
   /**
    * 3.7.3 · WCP 第 4 模式：**纯本地视图态**。
@@ -212,7 +212,7 @@ export default function AIConfigPanel({ onChange }: { onChange?: () => void }) {
     setTimeoutSec(await loadAiTimeoutSec())
   }, [])
 
-  useEffect(() => { refresh() }, [refresh])
+  useEffect(() => { refresh() }, [refresh, refreshSignal])
 
   /**
    * 换过模型后，把酒馆模式的「上下文预算 + 记忆档」同步成新模型的推荐值。

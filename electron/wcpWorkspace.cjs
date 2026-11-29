@@ -286,8 +286,8 @@ async function readDirFile(payload, dirName, label) {
   const abs = resolveInside(folderAbs, `${dirName}/${name}`)
   if (!abs) return { ok: false, error: '文件越界，已拒绝读取。', text: '' }
   try {
-    const stat = await fsp.stat(abs)
-    if (!stat.isFile()) return { ok: false, error: '目标不是文件。', text: '' }
+    const stat = await fsp.lstat(abs)
+    if (!stat.isFile()) return { ok: false, error: '目标不是普通文件（已拒绝链接或目录）。', text: '' }
     if (stat.size > MAX_READ_BYTES) return { ok: false, error: '文件超过 8 MB，已拒绝读取。', text: '' }
     return { ok: true, text: await fsp.readFile(abs, 'utf-8'), name }
   } catch (err) {
@@ -324,21 +324,24 @@ async function archiveOutbox(payload) {
   const folder = safeFolder(payload && payload.folder)
   const folderAbs = folder ? resolveInside(root, folder) : null
   if (!folderAbs) return { ok: false, error: '工作区目录不合法。', archived: [] }
+  const dirName = payload && payload.source === 'inbox' ? INBOX_DIR : OUTBOX_DIR
   const requested = [payload && payload.jsonName, payload && payload.mdName]
-    .filter(n => typeof n === 'string' && /^[^\\/]+\.(wcp\.json|md)$/i.test(n))
+    .filter(n => typeof n === 'string' && /^[^\\/]+\.(wcp\.json|yfe-reply\.json|md)$/i.test(n))
   if (!requested.length) return { ok: false, error: '没有可归档的文件名。', archived: [] }
-  const outbox = path.join(folderAbs, OUTBOX_DIR)
-  const imported = path.join(outbox, IMPORTED_DIR)
+  const boxDir = path.join(folderAbs, dirName)
+  const imported = path.join(boxDir, IMPORTED_DIR)
   try { await fsp.mkdir(imported, { recursive: true }) } catch (err) { return { ok: false, error: String(err && err.message || err), archived: [] } }
 
   const archived = []
   const errors = []
   for (const name of requested) {
-    const src = path.join(outbox, name)
+    const src = path.join(boxDir, name)
     let stat = null
-    try { stat = await fsp.stat(src) } catch { continue }
+    try { stat = await fsp.lstat(src) } catch { continue }
     if (!stat.isFile()) continue
-    const ext = name.endsWith('.wcp.json') ? '.wcp.json' : '.md'
+    const ext = name.endsWith('.yfe-reply.json')
+      ? '.yfe-reply.json'
+      : name.endsWith('.wcp.json') ? '.wcp.json' : '.md'
     const stem = name.slice(0, -ext.length)
     let dest = path.join(imported, `${stem}${ext}`)
     for (let n = 2; fs.existsSync(dest) && n < 100; n++) dest = path.join(imported, `${stem}-${n}${ext}`)
@@ -350,7 +353,7 @@ async function archiveOutbox(payload) {
     }
   }
   if (!archived.length && errors.length) return { ok: false, error: errors.join('；'), archived }
-  if (!archived.length) return { ok: false, error: '收件箱里已找不到对应文件。', archived }
+  if (!archived.length) return { ok: false, error: `${dirName === INBOX_DIR ? '回传目录' : '收件箱'}里已找不到对应文件。`, archived }
   return { ok: true, archived, error: errors.length ? errors.join('；') : '' }
 }
 

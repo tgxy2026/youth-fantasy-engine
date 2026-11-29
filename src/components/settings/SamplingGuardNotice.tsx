@@ -18,7 +18,7 @@ import {
 } from '@/lib/aiCore/samplingGuard'
 import { loadProviders, saveProviders } from '@/lib/aiCore/session'
 
-export default function SamplingGuardNotice() {
+export default function SamplingGuardNotice({ onChanged }: { onChanged?: () => void }) {
   useSyncExternalStore(subscribeSamplingGuard, samplingGuardVersion)
   const rejected = listSamplingRejected()
   if (!rejected.length) return null
@@ -42,6 +42,7 @@ export default function SamplingGuardNotice() {
       }
       if (hit.disableSampling !== true) {
         await saveProviders(providers.map(p => (p.id === providerId ? { ...p, disableSampling: true } : p)))
+        onChanged?.()
       }
       clearSamplingRejected(providerId, model)
       showToast('已保存：之后调用该模型不再发送采样参数', 'success')
