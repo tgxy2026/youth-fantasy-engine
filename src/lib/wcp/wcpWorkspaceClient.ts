@@ -15,6 +15,8 @@ export interface WcpWorkspaceOutboxEntry {
   mdName: string
   size: number
   mtimeMs: number
+  /** 3.8.0 · M4：来源目录（缺省 = outbox） */
+  source?: 'outbox' | 'inbox'
 }
 
 export interface WcpWorkspaceApplyResult {
@@ -32,9 +34,14 @@ export interface ElectronWcpWorkspaceAPI {
   chooseRoot(): Promise<string | null>
   apply(payload: { root: string; folder: string; files: { path: string; content: string }[]; deletions: string[] }): Promise<WcpWorkspaceApplyResult>
   scan(payload: { root: string; folder: string }): Promise<{ ok: boolean; error?: string; entries?: WcpWorkspaceOutboxEntry[] }>
+  scanInbox?(payload: { root: string; folder: string }): Promise<{ ok: boolean; error?: string; entries?: WcpWorkspaceOutboxEntry[] }>
   read(payload: { root: string; folder: string; name: string }): Promise<{ ok: boolean; error?: string; text?: string; name?: string }>
+  readInbox?(payload: { root: string; folder: string; name: string }): Promise<{ ok: boolean; error?: string; text?: string; name?: string }>
   archive(payload: { root: string; folder: string; jsonName?: string; mdName?: string }): Promise<{ ok: boolean; error?: string; archived?: string[] }>
   reveal(payload: { root: string; folder: string }): Promise<{ ok: boolean; error?: string }>
+  watchInbox?(payload: { root: string; folder: string }): Promise<{ ok: boolean; error?: string; path?: string }>
+  unwatchInbox?(): Promise<{ ok: boolean }>
+  onInbox?(callback: (event: { folder: string; file: string }) => void): () => void
 }
 
 /** 运行时取桥（不用模块级常量：测试可注入 mock window） */
@@ -75,8 +82,7 @@ export async function workspaceReveal(root: string, folder: string): Promise<{ o
   return { ok: !!r.ok, error: r.error ?? '' }
 }
 
-/** 落盘一份增量计划（永不抛：失败以 ok:false 返回，调用方照实提示） */
-export async function workspaceApplyPlan(root: string, folder: string, plan: WcpWorkspacePlan): Promise<WcpWorkspaceApplyResult> {
+/** 落盘一份增量计划（永不抛：失败以 ok:false 返回，调用方照实提示） */export async function workspaceApplyPlan(root: string, folder: string, plan: WcpWorkspacePlan): Promise<WcpWorkspaceApplyResult> {
   const api = wcpWorkspaceBridge()
   if (!api) return { ok: false, error: '当前形态没有本地写盘桥接。' }
   return api.apply({
@@ -94,6 +100,20 @@ export async function workspaceScanOutbox(root: string, folder: string): Promise
   return { ok: !!r.ok, error: r.error ?? '', entries: r.entries ?? [] }
 }
 
+export async function workspaceScanInbox(root: string, folder: string): Promise<{ ok: boolean; error: string; entries: WcpWorkspaceOutboxEntry[] }> {
+  const api = wcpWorkspaceBridge()
+  if (!api?.scanInbox) return { ok: true, error: '', entries: [] }
+  const r = await api.scanInbox({ root, folder }).catch(e => ({ ok: false, error: String(e), entries: [] }))
+  return { ok: !!r.ok, error: r.error ?? '', entries: (r.entries ?? []).map(entry => ({ ...entry, source: 'inbox' as const })) }
+}
+
+export async function workspaceReadInbox(root: string, folder: string, name: string): Promise<{ ok: boolean; error: string; text: string }> {
+  const api = wcpWorkspaceBridge()
+  if (!api?.readInbox) return { ok: false, error: '当前形态不能读取主动回传目录。', text: '' }
+  const r = await api.readInbox({ root, folder, name }).catch(e => ({ ok: false, error: String(e), text: '' }))
+  return { ok: !!r.ok, error: r.error ?? '', text: r.text ?? '' }
+}
+
 export async function workspaceReadOutbox(root: string, folder: string, name: string): Promise<{ ok: boolean; error: string; text: string }> {
   const api = wcpWorkspaceBridge()
   if (!api) return { ok: false, error: '当前形态不能读取本地收件箱。', text: '' }
@@ -109,6 +129,24 @@ export async function workspaceArchiveOutbox(
   const r = await api.archive({ root, folder, jsonName: names.jsonName, mdName: names.mdName })
     .catch(e => ({ ok: false, error: String(e), archived: [] }))
   return { ok: !!r.ok, error: r.error ?? '', archived: r.archived ?? [] }
+}
+
+/** 3.8.0 · M4：监听 `inbox/`（仅桌面桥接）。返回停止函数；无桥接时返回空操作。 */
+export function workspaceWatchInbox(root: string, folder: string, onChange: (file: string) => void): () => void {
+  const api = wcpWorkspaceBridge()
+  if (!api?.watchInbox || !api.onInbox) return () => {}
+  let active = true
+  const off = api.onInbox(event => {
+    if (!active || !event || event.folder !== folder) return
+    if (event.file && !/\.(json|md)$/i.test(event.file)) return
+    onChange(event.file ?? '')
+  })
+  void api.watchInbox({ root, folder }).catch(() => undefined)
+  return () => {
+    active = false
+    off()
+    void api.unwatchInbox?.().catch(() => undefined)
+  }
 }
 
 function dateStamp(ts: number): string {

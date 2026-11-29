@@ -65,6 +65,7 @@ export default function WcpOutboxCard({
                 <span className="text-10 text-ink-500">{new Date(entry.mtimeMs).toLocaleString()}</span>
                 {entry.jsonName && <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1 py-0.5 text-10 text-emerald-300">JSON</span>}
                 {entry.mdName && <span className="rounded border border-ink-700 bg-ink-800/60 px-1 py-0.5 text-10 text-ink-400">MD</span>}
+                {entry.source === 'inbox' && <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1 py-0.5 text-10 text-sky-300">主动回传</span>}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 {entry.jsonName && (

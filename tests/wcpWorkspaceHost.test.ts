@@ -22,8 +22,11 @@ interface HostApi {
   diagnoseRoot(root: string, installDirs?: string[]): Promise<{ ok: boolean; writable: boolean; error: string }>
   applyPlan(payload: { root: string; folder: string; files: { path: string; content: string }[]; deletions: string[] }, installDirs?: string[]): Promise<ApplyResult>
   scanOutbox(payload: { root: string; folder: string }): Promise<{ ok: boolean; entries: OutboxEntry[] }>
+  scanInbox(payload: { root: string; folder: string }): Promise<{ ok: boolean; entries: OutboxEntry[] }>
   readOutboxFile(payload: { root: string; folder: string; name: string }): Promise<{ ok: boolean; text: string; error: string }>
+  readInboxFile(payload: { root: string; folder: string; name: string }): Promise<{ ok: boolean; text: string; error: string }>
   archiveOutbox(payload: { root: string; folder: string; jsonName?: string; mdName?: string }): Promise<{ ok: boolean; archived: string[]; error: string }>
+  registerWcpWorkspaceIpc(deps: unknown): void
 }
 
 const requireCjs = createRequire(import.meta.url)
@@ -159,6 +162,46 @@ async function main() {
     }, [installRoot])
     ok('增量写盘同样拒绝安装目录', !blockedApply.ok && blockedApply.error.includes('安装目录'))
     ok('拒绝后零写入', !fs.existsSync(path.join(ROOT, 'install-dir-workspace')))
+  }
+
+  // ---------- ⑦ 3.8.0 · M4：inbox/ 监听与安全读取 ----------
+  {
+    const handlers = new Map<string, (event: unknown, payload: unknown) => Promise<unknown>>()
+    const ipcMain = { handle: (name: string, fn: (event: unknown, payload: unknown) => Promise<unknown>) => handlers.set(name, fn) }
+    host.registerWcpWorkspaceIpc({
+      ipcMain,
+      app: { getPath: () => ROOT },
+      shell: { openPath: async () => '' },
+      dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+      dataFile: () => path.join(ROOT, 'data.json'),
+      ownsCurrentData: () => true,
+    })
+    const events: { folder: string; file: string }[] = []
+    const sender = { isDestroyed: () => false, send: (_channel: string, payload: { folder: string; file: string }) => events.push(payload) }
+    const watch = handlers.get('wcpWorkspace:watchInbox')!
+    const started = await watch({ sender }, { root: ROOT, folder: FOLDER }) as { ok: boolean }
+    ok('inbox 监听启动成功（目录不存在时自动建立）', started.ok === true && fs.existsSync(path.join(folderAbs(), 'inbox')))
+    const inboxName = '20261129-1200-reply.yfe-reply.json'
+    fs.writeFileSync(path.join(folderAbs(), 'inbox', inboxName), JSON.stringify({ schemaVersion: 'wcp-output/v1' }), 'utf-8')
+    const deadline = Date.now() + 2000
+    let notifyMs = -1
+    const begin = Date.now()
+    while (Date.now() < deadline && events.length === 0) await new Promise(resolve => setTimeout(resolve, 50))
+    if (events.length) notifyMs = Date.now() - begin
+    ok('写入 inbox 后 2 秒内推送提醒', events.length > 0 && notifyMs >= 0 && notifyMs <= 2000, JSON.stringify({ events, notifyMs }))
+    ok('提醒带目录与文件名', events[0]?.folder === FOLDER && events[0]?.file === inboxName, JSON.stringify(events[0]))
+    const scanned = await host.scanInbox({ root: ROOT, folder: FOLDER })
+    ok('scanInbox 识别 .yfe-reply.json', scanned.ok && scanned.entries.some(entry => entry.jsonName === inboxName), JSON.stringify(scanned.entries))
+    const read = await host.readInboxFile({ root: ROOT, folder: FOLDER, name: inboxName })
+    ok('readInboxFile 只读 inbox 内合法文件', read.ok && read.text.includes('schemaVersion'), JSON.stringify(read))
+    const outside = await host.readInboxFile({ root: ROOT, folder: FOLDER, name: '../manifest.json' })
+    ok('inbox 读取拒绝路径穿越', !outside.ok)
+    const badFolder = await watch({ sender }, { root: ROOT, folder: '../evil' }) as { ok: boolean }
+    ok('非法目录拒绝监听', badFolder.ok === false)
+    await handlers.get('wcpWorkspace:unwatchInbox')!({}, {})
+    fs.writeFileSync(path.join(folderAbs(), 'inbox', 'after-stop.md'), '# stop', 'utf-8')
+    await new Promise(resolve => setTimeout(resolve, 600))
+    ok('停止监听后不再推送', events.length === 1, String(events.length))
   }
 
   fs.rmSync(ROOT, { recursive: true, force: true })

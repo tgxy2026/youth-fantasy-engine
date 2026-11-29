@@ -274,9 +274,18 @@ contextBridge.exposeInMainWorld('electronWcpWorkspace', {
   chooseRoot: () => ipcRenderer.invoke('wcpWorkspace:chooseRoot'),
   apply: payload => ipcRenderer.invoke('wcpWorkspace:apply', payload),
   scan: payload => ipcRenderer.invoke('wcpWorkspace:scan', payload),
+  scanInbox: payload => ipcRenderer.invoke('wcpWorkspace:scanInbox', payload),
   read: payload => ipcRenderer.invoke('wcpWorkspace:read', payload),
+  readInbox: payload => ipcRenderer.invoke('wcpWorkspace:readInbox', payload),
   archive: payload => ipcRenderer.invoke('wcpWorkspace:archive', payload),
   reveal: payload => ipcRenderer.invoke('wcpWorkspace:reveal', payload),
+  watchInbox: payload => ipcRenderer.invoke('wcpWorkspace:watchInbox', payload),
+  unwatchInbox: () => ipcRenderer.invoke('wcpWorkspace:unwatchInbox'),
+  onInbox: callback => {
+    const listener = (_event, payload) => callback(payload)
+    ipcRenderer.on('wcpWorkspace:inbox', listener)
+    return () => ipcRenderer.removeListener('wcpWorkspace:inbox', listener)
+  },
 })
 
 // 3.0 · W0-2 老用户数据迁移：探测旧版（novel-studio）数据、读旧整库 JSON、写新整库 JSON、

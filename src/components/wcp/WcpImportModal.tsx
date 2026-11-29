@@ -11,6 +11,7 @@
  * 🔴 未登记条目（伏笔 / 关系 / 物品 / 小传）只提示，不提供勾选框。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { WCP_INBOX_EVENT } from '@/components/wcp/useWcpInboxWatch'
 import {
   AlertTriangle, Copy, FileText, Replace, Save, Upload,
 } from 'lucide-react'
@@ -42,6 +43,8 @@ import {
   workspaceArchiveOutbox,
   workspaceDefaultRoot,
   workspaceReadOutbox,
+  workspaceScanInbox,
+  workspaceReadInbox,
   workspaceScanOutbox,
   type WcpWorkspaceOutboxEntry,
 } from '@/lib/wcp/wcpWorkspaceClient'
@@ -117,14 +120,24 @@ export default function WcpImportModal({
       const loc = await locateWorkspace()
       wsLocRef.current = loc
       if (!loc) { setOutbox([]); return }
-      const r = await workspaceScanOutbox(loc.root, loc.folder)
+      const [r, inbox] = await Promise.all([
+        workspaceScanOutbox(loc.root, loc.folder),
+        workspaceScanInbox(loc.root, loc.folder),
+      ])
       if (!r.ok) { setOutboxError(r.error || '扫描收件箱失败。'); setOutbox([]); return }
       setOutboxError('')
-      setOutbox(r.entries)
+      setOutbox([...r.entries, ...(inbox.ok ? inbox.entries : [])])
     } finally {
       setOutboxBusy(false)
     }
   }, [hasOutbox, locateWorkspace])
+
+  useEffect(() => {
+    if (!open || !hasOutbox) return
+    const refresh = () => { void scanOutbox() }
+    window.addEventListener(WCP_INBOX_EVENT, refresh)
+    return () => window.removeEventListener(WCP_INBOX_EVENT, refresh)
+  }, [open, hasOutbox, scanOutbox])
 
   useEffect(() => {
     if (!open) return
@@ -173,10 +186,12 @@ export default function WcpImportModal({
     ? [content.trimEnd(), parsed.body].filter(Boolean).join('\n\n')
     : content
 
-  const readOutboxText = async (name: string): Promise<string | null> => {
+  const readOutboxText = async (name: string, source?: 'outbox' | 'inbox'): Promise<string | null> => {
     const loc = wsLocRef.current
     if (!loc) { showToast('还没有定位到工作区目录。', 'error'); return null }
-    const r = await workspaceReadOutbox(loc.root, loc.folder, name)
+    const r = source === 'inbox'
+      ? await workspaceReadInbox(loc.root, loc.folder, name)
+      : await workspaceReadOutbox(loc.root, loc.folder, name)
     if (!r.ok) { showToast(r.error || '读取收件箱文件失败。', 'error', 6000); return null }
     return r.text
   }
@@ -232,13 +247,13 @@ export default function WcpImportModal({
   /** 一键载入收件箱 `.wcp.json` */
   const loadOutboxJson = async (entry: WcpWorkspaceOutboxEntry) => {
     if (!entry.jsonName) return
-    const raw = await readOutboxText(entry.jsonName)
+    const raw = await readOutboxText(entry.jsonName, entry.source)
     if (raw == null) return
     await applyWorkspaceJson(raw, {
       base: entry.base,
-      jsonName: entry.jsonName,
-      ...(entry.mdName ? { mdName: entry.mdName } : {}),
-      archiveable: true,
+      ...(entry.source !== 'inbox' && entry.jsonName ? { jsonName: entry.jsonName } : {}),
+      ...(entry.source !== 'inbox' && entry.mdName ? { mdName: entry.mdName } : {}),
+      archiveable: entry.source !== 'inbox',
     })
   }
 
@@ -272,26 +287,26 @@ export default function WcpImportModal({
   /** 载入同名 `.md`（人类可读产物）：直接走既有双段解析 */
   const loadOutboxMarkdown = async (entry: WcpWorkspaceOutboxEntry) => {
     if (!entry.mdName) return
-    const textMd = await readOutboxText(entry.mdName)
+    const textMd = await readOutboxText(entry.mdName, entry.source)
     if (textMd == null) return
     setOutboxError('')
     setOutboxPreview(null)
     setLoadedJson(null)
     setText(textMd)
-    setOutboxLoaded({ base: entry.base, ...(entry.jsonName ? { jsonName: entry.jsonName } : {}), mdName: entry.mdName, projectName: '当前作品' })
+    setOutboxLoaded(entry.source === 'inbox' ? null : { base: entry.base, ...(entry.jsonName ? { jsonName: entry.jsonName } : {}), mdName: entry.mdName, projectName: '当前作品' })
     showToast(`已载入「${entry.base}.md」；可复制正文或比对候选。`, 'success')
   }
 
   const previewOutboxMarkdown = async (entry: WcpWorkspaceOutboxEntry) => {
     if (!entry.mdName) return
-    const textMd = await readOutboxText(entry.mdName)
+    const textMd = await readOutboxText(entry.mdName, entry.source)
     if (textMd == null) return
     setOutboxPreview({ name: entry.mdName, text: textMd })
   }
 
   const copyOutboxMarkdown = async (entry: WcpWorkspaceOutboxEntry) => {
     if (!entry.mdName) return
-    const textMd = await readOutboxText(entry.mdName)
+    const textMd = await readOutboxText(entry.mdName, entry.source)
     if (textMd == null) return
     await copyText(textMd, 'Markdown 产物已复制')
   }

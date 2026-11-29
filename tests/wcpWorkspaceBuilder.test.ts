@@ -65,6 +65,11 @@ function main() {
     const p = planWcpWorkspace(input())
     ok('目录树：AGENTS / CLAUDE / manifest 齐备',
       hasPath(p, 'AGENTS.md') && hasPath(p, 'CLAUDE.md') && hasPath(p, 'manifest.json'))
+    const delta = p.files.find(f => f.path === 'CHANGELOG-DELTA.md')
+    ok('M4 增量包 CHANGELOG-DELTA.md 存在且含指纹与场景',
+      !!delta && delta.content.includes('工作区指纹：') && delta.content.includes('02-context/task.md') && delta.content.includes(p.workspaceFingerprint),
+      delta?.content.slice(0, 200))
+    ok('增量包不读取上次同步时间（零写盘可重复）', !!delta && !delta.content.includes('上次同步'))
     ok('目录树：底包按模块拆成 01-base/NN-*.md',
       hasPath(p, '01-base/01-overview.md') && hasPath(p, '01-base/02-world.md'))
     ok('目录树：上下文拆成 task / outline / snapshot / prev',
@@ -129,8 +134,8 @@ function main() {
     const world = baseSections().map(s => s.id === 'base-world' ? { ...s, content: '灵脉分十品。' } : s)
     const changed = planWcpWorkspace(input({ sections: world, previous }))
     const paths = changed.toWrite.map(w => w.path).sort()
-    ok('改一处设定：只写该模块 + manifest', !changed.skipped
-      && paths.length === 2 && paths.includes('01-base/02-world.md') && paths.includes('manifest.json'))
+    ok('改一处设定：只写该模块 + manifest + 增量包', !changed.skipped
+      && paths.length === 3 && paths.includes('01-base/02-world.md') && paths.includes('manifest.json') && paths.includes('CHANGELOG-DELTA.md'))
     ok('改一处设定：其它文件不重写',
       !changed.toWrite.some(w => w.path === '02-context/task.md' || w.path === 'AGENTS.md'))
   }

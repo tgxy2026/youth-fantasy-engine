@@ -60,6 +60,7 @@ import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
 import { longTaskReuseKey, setAcpTextFactory } from '@/lib/agentHost/acpRegistry'
 import { useWcpWorkspaceSync } from '@/components/wcp/useWcpWorkspaceSync'
+import { useWcpInboxWatch } from '@/components/wcp/useWcpInboxWatch'
 import { abortAllTasks, resetTaskCenter, takeUnnotifiedRunning } from '@/lib/ai/aiTaskCenter'
 import { applyZoom, currentUiZoom, foldVh, getStoredZoom, isZoomAuto } from '@/lib/settings/theme'
 import { saveFailureMessage } from '@/lib/app/saveFailureHint'
@@ -87,6 +88,7 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0)
   // 3.7.4 · WCP-Local：打开提醒 / 定时静默刷新（只在已启用的书上工作）
   useWcpWorkspaceSync(projectId)
+  useWcpInboxWatch(projectId)
   const [booted, setBooted] = useState(false)
   // 2.6.3 · 启动自动检查到的更新（有则弹一次说明）
   const [updateOpen, setUpdateOpen] = useState(false)

@@ -18,8 +18,9 @@ const path = require('path')
 
 const ROOT_DIRNAME = 'wcp-workspaces'
 const OUTBOX_DIR = 'outbox'
+const INBOX_DIR = 'inbox'
 const IMPORTED_DIR = 'imported'
-const MANAGED_ROOT_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'manifest.json'])
+const MANAGED_ROOT_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'manifest.json', 'CHANGELOG-DELTA.md'])
 const MANAGED_PREFIXES = ['01-base/', '02-context/', '03-schemas/', '04-chapters/']
 const MAX_READ_BYTES = 8 * 1024 * 1024
 let tmpSeq = 0
@@ -230,13 +231,13 @@ async function applyPlan(payload, installDirs = []) {
   }
 }
 
-/** 扫描 `outbox/`：按同名双文件配对，按修改时间倒序 */
-async function scanOutbox(payload) {
+/** 扫描一个收件目录：按同名双文件配对，按修改时间倒序。 */
+async function scanDirEntries(payload, dirName) {
   const root = path.resolve(String(payload && payload.root || ''))
   const folder = safeFolder(payload && payload.folder)
   const folderAbs = folder ? resolveInside(root, folder) : null
   if (!folderAbs) return { ok: false, error: '工作区目录不合法。', entries: [] }
-  const dir = path.join(folderAbs, OUTBOX_DIR)
+  const dir = path.join(folderAbs, dirName)
   let names = []
   try {
     const entries = await fsp.readdir(dir, { withFileTypes: true })
@@ -246,16 +247,16 @@ async function scanOutbox(payload) {
   }
   const groups = new Map()
   for (const name of names) {
-    const isJson = name.endsWith('.wcp.json')
+    const jsonSuffix = ['.wcp.json', '.yfe-reply.json'].find(suffix => name.endsWith(suffix))
     const isMd = name.endsWith('.md')
-    if (!isJson && !isMd) continue
-    const base = isJson ? name.slice(0, -'.wcp.json'.length) : name.slice(0, -'.md'.length)
+    if (!jsonSuffix && !isMd) continue
+    const base = jsonSuffix ? name.slice(0, -jsonSuffix.length) : name.slice(0, -'.md'.length)
     if (!base) continue
     const abs = path.join(dir, name)
     let stat = null
     try { stat = await fsp.stat(abs) } catch { continue }
     const group = groups.get(base) || { base, jsonName: '', mdName: '', size: 0, mtimeMs: 0 }
-    if (isJson) group.jsonName = name
+    if (jsonSuffix) group.jsonName = name
     else group.mdName = name
     group.size += stat.size
     group.mtimeMs = Math.max(group.mtimeMs, stat.mtimeMs || 0)
@@ -265,15 +266,24 @@ async function scanOutbox(payload) {
   return { ok: true, entries, dir }
 }
 
-/** 只读一份收件箱文件（限制在 `outbox/` 内 + 大小上限） */
-async function readOutboxFile(payload) {
+/** 扫描 `outbox/`：按同名双文件配对，按修改时间倒序 */
+async function scanOutbox(payload) {
+  return scanDirEntries(payload, OUTBOX_DIR)
+}
+
+/** 扫描 `inbox/`（3.8.0 · M4 主动回传）。 */
+async function scanInbox(payload) {
+  return scanDirEntries(payload, INBOX_DIR)
+}
+
+async function readDirFile(payload, dirName, label) {
   const root = path.resolve(String(payload && payload.root || ''))
   const folder = safeFolder(payload && payload.folder)
   const name = payload && typeof payload.name === 'string' ? payload.name : ''
-  if (!/^[^\\/]+\.(wcp\.json|md)$/i.test(name)) return { ok: false, error: '文件名不合法。', text: '' }
+  if (!/^[^\\/]+\.(wcp\.json|yfe-reply\.json|md)$/i.test(name)) return { ok: false, error: '文件名不合法。', text: '' }
   const folderAbs = folder ? resolveInside(root, folder) : null
   if (!folderAbs) return { ok: false, error: '工作区目录不合法。', text: '' }
-  const abs = resolveInside(folderAbs, `${OUTBOX_DIR}/${name}`)
+  const abs = resolveInside(folderAbs, `${dirName}/${name}`)
   if (!abs) return { ok: false, error: '文件越界，已拒绝读取。', text: '' }
   try {
     const stat = await fsp.stat(abs)
@@ -281,8 +291,18 @@ async function readOutboxFile(payload) {
     if (stat.size > MAX_READ_BYTES) return { ok: false, error: '文件超过 8 MB，已拒绝读取。', text: '' }
     return { ok: true, text: await fsp.readFile(abs, 'utf-8'), name }
   } catch (err) {
-    return { ok: false, error: err && err.code === 'ENOENT' ? '文件已不在收件箱（可能已被归档）。' : String(err && err.message || err), text: '' }
+    return { ok: false, error: err && err.code === 'ENOENT' ? `文件已不在${label}（可能已被处理）。` : String(err && err.message || err), text: '' }
   }
+}
+
+/** 只读一份收件箱文件（限制在 `outbox/` 内 + 大小上限） */
+async function readOutboxFile(payload) {
+  return readDirFile(payload, OUTBOX_DIR, '收件箱')
+}
+
+/** 只读一份主动回传文件（限制在 `inbox/` 内）。 */
+async function readInboxFile(payload) {
+  return readDirFile(payload, INBOX_DIR, '回传目录')
 }
 
 async function moveFile(src, dest) {
@@ -402,6 +422,18 @@ function registerWcpWorkspaceIpc(deps) {
     }
   })
 
+  ipcMain.handle('wcpWorkspace:scanInbox', async (_e, payload) => {
+    try { return await scanInbox({ ...payload, root: rootOf(payload && payload.root) }) } catch (err) {
+      return { ok: false, error: String(err), entries: [] }
+    }
+  })
+
+  ipcMain.handle('wcpWorkspace:readInbox', async (_e, payload) => {
+    try { return await readInboxFile({ ...payload, root: rootOf(payload && payload.root) }) } catch (err) {
+      return { ok: false, error: String(err), text: '' }
+    }
+  })
+
   ipcMain.handle('wcpWorkspace:archive', async (_e, payload) => {
     const blocked = guardWrite()
     if (blocked) return { ...blocked, archived: [] }
@@ -422,6 +454,46 @@ function registerWcpWorkspaceIpc(deps) {
       return { ok: false, error: String(err) }
     }
   })
+
+  // 3.8.0 · M4：inbox/ 监听。外部 Agent 通过主动回传文件触发非阻塞提醒；
+  // 只监听、不读内容 —— 预览与入库仍走 read/scan + 既有契约校验。
+  let inboxWatcher = null
+  let inboxTimer = null
+  const closeInboxWatcher = () => {
+    if (inboxTimer) { clearTimeout(inboxTimer); inboxTimer = null }
+    if (inboxWatcher) { try { inboxWatcher.close() } catch { /* 已关闭 */ } inboxWatcher = null }
+  }
+
+  ipcMain.handle('wcpWorkspace:watchInbox', async (event, payload) => {
+    try {
+      const folder = safeFolder(payload && payload.folder)
+      const abs = folder ? resolveInside(rootOf(payload && payload.root), folder) : null
+      if (!abs) return { ok: false, error: '工作区目录不合法。' }
+      const inbox = path.join(abs, INBOX_DIR)
+      await fsp.mkdir(inbox, { recursive: true })
+      closeInboxWatcher()
+      const sender = event.sender
+      let lastFile = ''
+      inboxWatcher = fs.watch(inbox, { persistent: false }, (_type, file) => {
+        lastFile = file ? String(file) : lastFile
+        if (inboxTimer) clearTimeout(inboxTimer)
+        inboxTimer = setTimeout(() => {
+          inboxTimer = null
+          if (!sender.isDestroyed()) sender.send('wcpWorkspace:inbox', { folder, file: lastFile })
+        }, 250)
+      })
+      inboxWatcher.on('error', () => closeInboxWatcher())
+      return { ok: true, path: inbox }
+    } catch (err) {
+      closeInboxWatcher()
+      return { ok: false, error: String(err) }
+    }
+  })
+
+  ipcMain.handle('wcpWorkspace:unwatchInbox', () => {
+    closeInboxWatcher()
+    return { ok: true }
+  })
 }
 
 module.exports = {
@@ -432,7 +504,9 @@ module.exports = {
   diagnoseRoot,
   applyPlan,
   scanOutbox,
+  scanInbox,
   readOutboxFile,
+  readInboxFile,
   archiveOutbox,
   registerWcpWorkspaceIpc,
 }
