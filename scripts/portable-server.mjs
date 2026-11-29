@@ -48,6 +48,7 @@ import { createPortableVault } from './storage/portableVault.mjs'
 import { createVaultRoutes } from './storage/portableVaultRoutes.mjs'
 // 3.8.0 · S2：分域存储（manifest + shards + wal）—— 与桌面主进程共用 shared/v3Store.cjs
 import { createPortableV3 } from './storage/v3Routes.mjs'
+import { createPortableIndex } from './storage/indexRoutes.mjs'
 import { createCasRoutes } from './storage/casRoutes.mjs'
 import { createBlobFs } from './storage/blobFs.mjs'
 import { createCasStore } from '../shared/casStore.cjs'
@@ -93,8 +94,20 @@ const TMP_FILE = path.join(DATA_DIR, '.data.json.tmp')
 const PORTABLE_VAULT = createPortableVault({ dataDir: DATA_DIR })
 const handleVaultRequest = createVaultRoutes(PORTABLE_VAULT)
 /** 分域存储：目录固定在 data-v3（引擎自己管 shards / wal / manifest） */
+let PORTABLE_INDEX = null
 const PORTABLE_V3 = createPortableV3({
   dataDir: DATA_DIR, schema: STORE_SCHEMA, sendJson, readBody,
+  onOpsApplied: (ops, rev) => PORTABLE_INDEX?.applyOpsSafe(ops, rev),
+})
+PORTABLE_INDEX = createPortableIndex({
+  dataDir: DATA_DIR, schema: STORE_SCHEMA, sendJson,
+  getSource: () => ({
+    revision: PORTABLE_V3.exists() ? PORTABLE_V3.revision() : currentRevision(),
+    loadStores: () => {
+      if (PORTABLE_V3.exists()) return PORTABLE_V3.store.assemble()?.data?.stores ?? null
+      try { return existsSync(DATA_FILE) ? JSON.parse(readFileSync(DATA_FILE, 'utf8')).stores ?? null : null } catch { return null }
+    },
+  }),
 })
 /** 3.8.0 · S1-2：宿主主密钥在便携凭证仓，配置文件里只写会话 token */
 function portableAgentToken() {
@@ -655,8 +668,9 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 404, { ok: false, error: 'unknown agent api' })
       }
 
-      // ---- 分域存储增量接口（3.8.0 · S2）----
+      // ---- 分域存储增量接口（3.8.0 · S2）与本地索引路由（S4）----
       if (await PORTABLE_V3.handle(req, res, url)) return
+      if (await PORTABLE_INDEX.handle(req, res, url)) return
 
       if (url.startsWith('/api/data')) {
         if (req.method === 'GET') {
@@ -677,6 +691,7 @@ const server = createServer(async (req, res) => {
             if (r.missing || r.text === null) {
               return sendJson(res, 404, { missing: true, path: DATA_FILE, revision, v3: true })
             }
+            PORTABLE_INDEX.ensureSynced({ revision, fallbackText: r.text })
             return sendJson(res, 200, { text: r.text, path: DATA_FILE, revision, v3: true })
           }
           let text = null
@@ -691,6 +706,7 @@ const server = createServer(async (req, res) => {
             // 404 = 首次使用（文件还不存在），前端据此按空库启动，**不是错误**；版本照给，后续写入才能带前置条件
             return sendJson(res, 404, { missing: true, path: DATA_FILE, revision, v3: false })
           }
+          PORTABLE_INDEX.ensureSynced({ revision, fallbackText: text })
           return sendJson(res, 200, { text, path: DATA_FILE, revision, v3: false })
         }
         if (req.method === 'PUT' || req.method === 'POST') {
@@ -738,6 +754,7 @@ const server = createServer(async (req, res) => {
                 return sendJson(res, 500, { ok: false, code: 'WRITE_FAILED', error: r.error ?? '写入失败' })
               }
               const revision = PORTABLE_V3.revision()
+              PORTABLE_INDEX.rebuildFromText(text, revision)
               res.setHeader('ETag', revision)
               return sendJson(res, 200, { ok: true, path: DATA_FILE, revision })
             })
@@ -772,6 +789,7 @@ const server = createServer(async (req, res) => {
               return sendJson(res, 500, { ok: false, code: 'WRITE_FAILED', error: String(e?.message ?? e) })
             }
             const revision = dataRevision(text)
+            PORTABLE_INDEX.rebuildFromText(text, revision)
             res.setHeader('ETag', revision)
             return sendJson(res, 200, { ok: true, path: DATA_FILE, revision })
           })
@@ -1184,6 +1202,7 @@ async function main() {
   }
 
   const shutdown = () => {
+    try { PORTABLE_INDEX?.close() } catch { /* 忽略 */ }
     try { if (existsSync(PORT_LOCK)) writeFileSync(PORT_LOCK, '', 'utf8') } catch { /* 忽略 */ }
     for (const controller of modeSwitchControllers.values()) {
       try { controller.abort() } catch { /* 退出阶段不阻断 */ }

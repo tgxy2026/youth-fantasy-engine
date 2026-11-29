@@ -38,6 +38,8 @@ const desktopAuth = require('./desktopAuth.cjs')
 const { createSecretVault, registerVaultIpc } = require('./secretVault.cjs')
 // 3.8.0 · S1-3：流式网络代理（密钥在主进程注入，SSE/上传都不经渲染层）
 const { createNetProxy } = require('./netProxy.cjs')
+// 3.8.0 · S4-1：可重建本地索引层（node:sqlite WAL + FTS5，固定 userData/cache）
+const { createDesktopIndexManager } = require('./indexIpc.cjs')
 // 3.3.2 · §16 老板键（全局快捷键隐藏/恢复 + 通知渲染层保存）
 const bossKey = require('./bossKey.cjs')
 // 3.3.2 · 桌面端同步整链自检（`--desktop-sync-selftest`，见文件内注释与 syncSelftest.cjs 头）
@@ -63,6 +65,8 @@ const DEFAULT_CLOUD_BASE = String(process.env.YFE_CLOUD_BASE || 'https://youth-f
 let tray = null
 /** 凭证仓句柄（S1-2；netProxy / remoteSync 在注册时按需取用） */
 let secretVault = null
+/** 本地索引管理器（S4-1；will-quit 时关闭 WAL 句柄） */
+let desktopIndex = null
 /**
  * data-v3 引擎实例（3.8.0 · S2），按目录缓存。
  * 🔴 引擎持有 WAL 会话句柄（持久 fd）：每次 new 一个会「每批 op 开一个新文件 + 旧句柄泄漏」。
@@ -593,6 +597,17 @@ app.whenReady().then(async () => {
     return v3Instances.get(dir)
   }
 
+  desktopIndex = createDesktopIndexManager({
+    cacheDir: path.join(app.getPath('userData'), 'cache'),
+    schema: STORE_SCHEMA,
+    getSource: () => ({
+      dataFilePath: dataFile(),
+      v3Store: v3Of(dataFile()),
+      readV2Text: () => readDataFileSync().text,
+    }),
+  })
+  desktopIndex.registerIpc({ ipcMain, ownsCurrentData })
+
   /**
    * 启动装载：v3 已存在就直接装配（分片 + WAL 回放）；
    * 否则读老库并**一次性升级**（老文件原样留盘当回滚副本，绝不再写它）。
@@ -603,6 +618,7 @@ app.whenReady().then(async () => {
     const store = v3Of(dataFile())
     if (store.exists()) {
       const r = store.readAll()
+      if (!r.error && !r.missing && r.text) desktopIndex.ensureSynced({ dataFilePath: dataFile(), revision: r.revision ?? null, text: r.text })
       return {
         text: r.text, path: dataFile(), missing: r.missing === true,
         error: r.error ?? null, v3: r.v3, revision: r.revision ?? null, walSeq: r.walSeq ?? 0,
@@ -614,6 +630,7 @@ app.whenReady().then(async () => {
       if (m.ok) {
         const rr = store.readAll()
         if (rr.text) {
+          desktopIndex.ensureSynced({ dataFilePath: dataFile(), revision: rr.revision ?? null, text: rr.text })
           return {
             text: rr.text, path: dataFile(), missing: false, error: null,
             v3: true, revision: rr.revision ?? null, walSeq: rr.walSeq ?? 0,
@@ -621,6 +638,7 @@ app.whenReady().then(async () => {
         }
       }
       console.warn('[v3] 老库升级到 data-v3 失败，本次沿用整库 JSON：', m.error)
+      desktopIndex.ensureSynced({ dataFilePath: dataFile(), revision: null, text: r.text })
     }
     return { text: r.text, path: dataFile(), missing: r.missing === true, error: r.error ?? null, v3: false, revision: null, walSeq: 0 }
   })
@@ -630,10 +648,12 @@ app.whenReady().then(async () => {
     if (!ownsCurrentData()) return { ok: false, error: '数据目录未取得独占权，已禁止写入。' }
     const store = v3Of(dataFile())
     if (!store.exists()) return { ok: false, error: 'data-v3 尚未初始化' }
-    return store.appendOps(payload?.ops, {
+    const res = await store.appendOps(payload?.ops, {
       expectRevision: payload?.expectRevision ?? null,
       savedAt: payload?.savedAt,
     })
+    if (res && res.ok) desktopIndex.applyOpsSafe(payload?.ops, { dataFilePath: dataFile(), revision: res.revision })
+    return res
   })
 
   /** 关窗同步写 WAL（阻塞但只写本批 op，毫秒级；这是 ≤50ms 的关键） */
@@ -642,10 +662,12 @@ app.whenReady().then(async () => {
     try {
       const store = v3Of(dataFile())
       if (!store.exists()) { e.returnValue = { ok: false, error: 'data-v3 尚未初始化' }; return }
-      e.returnValue = store.appendOpsSync(payload?.ops, {
+      const res = store.appendOpsSync(payload?.ops, {
         expectRevision: payload?.expectRevision ?? null,
         savedAt: payload?.savedAt,
       })
+      if (res && res.ok) desktopIndex.applyOpsSafe(payload?.ops, { dataFilePath: dataFile(), revision: res.revision })
+      e.returnValue = res
     } catch (err) {
       e.returnValue = { ok: false, error: String(err) }
     }
@@ -668,9 +690,11 @@ app.whenReady().then(async () => {
       if (store.exists()) {
         const r = await store.replaceAll(String(text))
         if (!r.ok) return { ok: false, error: r.error ?? '写入失败' }
+        desktopIndex.rebuildAfterReplace({ dataFilePath: dataFile(), revision: r.revision ?? null, text: String(text) })
         return { ok: true, error: null, revision: r.revision }
       }
       await writeAtomic(dataFile(), String(text))
+      desktopIndex.rebuildAfterReplace({ dataFilePath: dataFile(), revision: null, text: String(text) })
       return { ok: true, error: null }
     } catch (err) {
       return { ok: false, error: String(err) }
@@ -1361,8 +1385,10 @@ ipcMain.handle('store:path', () => dataFile())
       }
       await fsp.writeFile(locationFile(), JSON.stringify({ path: p }), 'utf-8')
       customDataPath = p
+      const rev = v3Of(p).currentRevision()
+      desktopIndex.ensureSynced({ dataFilePath: p, revision: rev })
       // 3.8.0 · S2：把目标位置的清单版本一并回传，渲染层据此重建分域运行时
-      return { ok: true, path: p, adopted, copied, error: null, revision: v3Of(p).currentRevision() }
+      return { ok: true, path: p, adopted, copied, error: null, revision: rev }
     } catch (err) {
       return { ok: false, path: null, adopted: false, error: String(err) }
     }
@@ -1408,7 +1434,9 @@ ipcMain.handle('store:path', () => dataFile())
         /* 本来就没有自定义配置 */
       }
       customDataPath = null
-      return { ok: true, path: p, adopted, copied, error: null, revision: v3Of(p).currentRevision() }
+      const rev = v3Of(p).currentRevision()
+      desktopIndex.ensureSynced({ dataFilePath: p, revision: rev })
+      return { ok: true, path: p, adopted, copied, error: null, revision: rev }
     } catch (err) {
       return { ok: false, path: null, adopted: false, error: String(err) }
     }
@@ -2049,8 +2077,9 @@ app.on('window-all-closed', () => {
 
 // 退出时释放全局热键：不释放的话，程序都退了 Ctrl+Shift+F9 仍被系统认为"已被占用"
 app.on('will-quit', () => {
-  // data-v3 的 WAL 会话句柄必须先关：Windows 上句柄未释放会拖住退出与后续删除
+  // data-v3 的 WAL 会话句柄与本地索引必须先关：Windows 上句柄未释放会拖住退出与后续删除
   try { closeAllV3() } catch { /* 引擎未初始化 */ }
+  try { desktopIndex?.close() } catch { /* 索引未初始化 */ }
   bossKey.dispose()
   // 托盘图标不销毁会残留在右下角，直到用户把鼠标划过去（Windows 常见表现）
   try { if (tray) { tray.destroy(); tray = null } } catch { /* ignore */ }
