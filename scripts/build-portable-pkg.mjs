@@ -284,6 +284,8 @@ for (const v of VARIANTS) {
   // 3.8.0 · S1-1：表定义真源随包分发（便携服务启动时读取）
   mkdirSync(path.join(dir, 'shared'), { recursive: true })
   copyFileSync(path.join(root, 'shared', 'storeSchema.json'), path.join(dir, 'shared', 'storeSchema.json'))
+  // 3.8.0 · S2：分域存储引擎随包分发（便携服务与桌面主进程共用同一份实现）
+  copyFileSync(path.join(root, 'shared', 'v3Store.cjs'), path.join(dir, 'shared', 'v3Store.cjs'))
   mkdirSync(path.join(dir, 'docs', 'agent'), { recursive: true })
   copyFileSync(path.join(root, 'docs', 'agent', 'MCP第三方开发者适配规范.md'), path.join(dir, 'docs', 'agent', 'MCP第三方开发者适配规范.md'))
   copyFileSync(path.join(root, 'docs', 'agent', 'API与Agent互斥模式设计.md'), path.join(dir, 'docs', 'agent', 'API与Agent互斥模式设计.md'))

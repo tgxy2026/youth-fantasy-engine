@@ -69,6 +69,25 @@ export const LOCAL_ONLY_STORES: readonly string[] = Object.freeze(
 /** 主键字段别名（syncCore 的历史导出名）—— 与桌面视图一致，不含便携专属三表 */
 export const KEY_FIELD: Readonly<Record<string, string>> = DESKTOP_KEY_PATHS
 
+/**
+ * 分片字段（3.8.0 · Phase S2）
+ *
+ * 🔴 与 `electron/v3Store.cjs` 的 `SHARD_FIELD` 必须逐字一致：渲染层按它切分片、主进程按它
+ *   写文件，两边口径不同会得到「Checkpoint 写了一个没人读的分片」这种最难查的错。
+ */
+export const SHARD_FIELD = 'projectId'
+/** 没有项目归属的记录（全局表 / 历史脏数据）落这个分片 */
+export const SHARD_NONE_VALUE = '_none'
+
+/** 按项目分片的表（`indexes` 声明了 projectId） */
+export const SHARDED_STORES: readonly string[] = Object.freeze(
+  STORES.filter(d => (d.indexes as readonly string[]).includes(SHARD_FIELD)).map(d => d.name),
+)
+
+export function isShardedStore(name: string): boolean {
+  return (SHARDED_STORES as readonly string[]).includes(name)
+}
+
 /** 某端需要外置到独立文件的 store */
 export function sidecarStores(platform: 'desktop' | 'portable'): readonly string[] {
   return Object.freeze(STORES.filter(d => d.external[platform]).map(d => d.name))

@@ -17,19 +17,23 @@ const fsp = require('fs/promises')
 
 /** 外置目录名（与 main.cjs 的 blobRoot() 必须一致） */
 const BLOB_DIR = 'blobs'
+/** 分域存储目录名（与 electron/v3Store.cjs 的 V3_DIR 必须一致） */
+const V3_DIR = 'data-v3'
 
 /**
- * 把 `oldFile` 旁边的 blobs 目录整棵复制到 `newFile` 旁边。
+ * 把 `oldFile` 旁边的某个子目录整棵复制到 `newFile` 旁边。
+ *
+ * 🔴 三条铁律原样适用于**任何**子目录（blobs / data-v3）：
+ *    不用 `fs.cpSync`、失败返回 ok:false 不抛、逐份比对字节数。
  *
  * @param {string} oldFile 旧数据文件绝对路径
  * @param {string} newFile 新数据文件绝对路径
+ * @param {string} [subdir] 子目录名（默认 blobs）
  * @returns {Promise<{ok: boolean, copied: number, error: string|null}>}
- *   `copied` = 实际复制的文件数（0 表示本来就没有外置数据）。
- *   `ok:false` 时**调用方不许切配置**，原位置一律保持可用。
  */
-async function copyBlobsAlong(oldFile, newFile) {
-  const src = path.join(path.dirname(String(oldFile)), BLOB_DIR)
-  const dst = path.join(path.dirname(String(newFile)), BLOB_DIR)
+async function copyTreeAlong(oldFile, newFile, subdir = BLOB_DIR) {
+  const src = path.join(path.dirname(String(oldFile)), subdir)
+  const dst = path.join(path.dirname(String(newFile)), subdir)
   // 同一目录（例如从默认位置"迁移"到默认位置）：什么都不用做
   if (path.resolve(src) === path.resolve(dst)) return { ok: true, copied: 0, error: null }
   // 没有外置数据 = 无需搬（全新库 / 从未做过备份）
@@ -75,4 +79,19 @@ async function copyBlobsAlong(oldFile, newFile) {
   return { ok: true, copied: expect.length, error: null }
 }
 
-module.exports = { copyBlobsAlong, BLOB_DIR }
+/**
+ * 把 `oldFile` 旁边的 blobs 目录整棵复制到 `newFile` 旁边。
+ * @returns {Promise<{ok: boolean, copied: number, error: string|null}>}
+ *   `copied` = 实际复制的文件数（0 表示本来就没有外置数据）。
+ *   `ok:false` 时**调用方不许切配置**，原位置一律保持可用。
+ */
+function copyBlobsAlong(oldFile, newFile) {
+  return copyTreeAlong(oldFile, newFile, BLOB_DIR)
+}
+
+/** data-v3（清单 + 分片 + WAL）整棵搬迁；同一套校验与失败语义 */
+function copyV3Along(oldFile, newFile) {
+  return copyTreeAlong(oldFile, newFile, V3_DIR)
+}
+
+module.exports = { copyBlobsAlong, copyTreeAlong, copyV3Along, BLOB_DIR, V3_DIR }

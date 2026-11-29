@@ -27,6 +27,9 @@ import { decideDataFileLoad } from './desktopDataFile'
 import { writeFailureText } from './desktopWriteError'
 import { DESKTOP_SIDECAR, sidecarProxy } from './desktopSidecar'
 import { DESKTOP_KEY_PATHS } from '@/lib/storage/schemaRegistry'
+// 3.8.0 · S2：分域存储（脏域追踪 → 增量 WAL → 空闲 Checkpoint）
+import { createV3Glue } from '@/lib/storage/v3Glue'
+import { desktopV3Endpoint } from '@/lib/storage/v3Endpoint'
 
 // 3.8.0 拆分收尾：既有 import 路径保持不变（类型 / 图标 / 全屏 / 网络 / 更新 / 读文件判定 / 外置通道）
 export type {
@@ -103,6 +106,22 @@ let isCustomPath = false
 let writeLocked = false
 /** 锁定的原因（界面常驻提示用） */
 let writeLockReason = ''
+/**
+ * 分域存储胶水（3.8.0 · S2）。`active()` 为真表示本次数据来自 `data-v3`：
+ * 日常写盘只追加 WAL，整库 JSON 不再参与写入。未启用 = 老库整文件模式（行为与 3.8.0 一致）。
+ */
+/**
+ * 「下一次落盘必须是整库替换」标记。
+ * 🔴 导入数据文件 / 换数据目录之后必须置位：这两个动作替换的是**全部数据**，
+ *   增量 WAL 表达不了「把不存在的记录也删掉」，只发几个 op 会让旧分片原样留在磁盘上。
+ */
+let v3FullReplace = false
+
+const v3 = createV3Glue({
+  endpoint: desktopV3Endpoint(),
+  rowsOf: (store) => Object.values((data.stores[store] ?? {}) as Record<string, Record<string, unknown>>),
+  onError: (msg) => { lastError = msg; emit() },
+})
 
 const listeners = new Set<() => void>()
 
@@ -202,6 +221,8 @@ export async function initDesktopStore(): Promise<void> {
       data = outcome.data
       lastSavedAt = data.savedAt || Date.now()
       loaded = true
+      // 🔴 只有主进程真的把数据摊成了 data-v3 才启用增量写盘；否则保持整库 JSON 老路径
+      if (r.v3 === true) v3.start(typeof r.revision === 'string' ? r.revision : null)
     }
     // outcome.kind === 'empty'（首次使用，文件还不存在）：空库启动属正常，可以写
   } catch (e) {
@@ -259,11 +280,31 @@ export async function flushDesktop(): Promise<boolean> {
   const seqAtStart = writeSeq
   emit()
   try {
+    if (v3.active() && !v3FullReplace) {
+      // 🔴 只写本批 op（几十字节）：整库 stringify 已彻底退出日常写盘路径
+      const r = await v3.flush()
+      if (!r.ok) {
+        lastError = writeFailureText(r.error)
+        return false
+      }
+      savedSeq = seqAtStart
+      dirty = writeSeq !== savedSeq
+      lastSavedAt = Date.now()
+      lastError = ''
+      v3.scheduleCheckpoint()
+      return true
+    }
     data.savedAt = Date.now()
     const r = await api().save(JSON.stringify(data))
     if (!r.ok) {
       lastError = writeFailureText(r.error)
       return false
+    }
+    if (v3FullReplace) {
+      // 整库替换完成：旧 runtime 的版本与脏分片都属于上一份数据
+      v3FullReplace = false
+      v3.reset()
+      v3.start(typeof r.revision === 'string' ? r.revision : null)
     }
     savedSeq = seqAtStart
     dirty = writeSeq !== savedSeq
@@ -303,6 +344,18 @@ export function interpretSaveSyncResult(
 export function flushDesktopSync(): void {
   if (!DESKTOP || !inited || (!dirty && !saving)) return
   if (writeLocked) return // 🔴 锁定期绝不落盘
+  if (v3.active()) {
+    // 🔴 关窗只同步刷 WAL（毫秒级）：这是「关窗 Flush ≤ 50ms」的实现方式
+    const r = v3.flushSync()
+    if (!r.ok) {
+      lastError = writeFailureText(r.error)
+      emit()
+      return
+    }
+    savedSeq = writeSeq
+    dirty = writeSeq !== savedSeq
+    return
+  }
   data.savedAt = Date.now()
   try {
     // 🔴 判定走 interpretSaveSyncResult（三态都算清）—— 失败时**必须保留 dirty**，
@@ -444,6 +497,8 @@ export async function importDesktopData(): Promise<{ ok: boolean; cancelled?: bo
   data = { ...imported, stores: stripLocalTaskStores(imported.stores) }
   invalidateStorageContext()
   dirty = true
+  // 导入 = 整库替换：下一次落盘必须重写全部分片
+  if (v3.active()) v3FullReplace = true
   // 🔴 导入一个**校验通过**的数据文件正是「锁写盘」的恢复手段：锁着 flushDesktop 直接返回 false，
   //    导入的数据根本落不了盘（用户只会看到「写入本地数据失败」，莫名其妙）。
   //    用户是拿合法文件主动覆盖，这份数据就是他要的 —— 显式解锁。
@@ -512,6 +567,8 @@ export async function relocateDesktopDataFile(
   dataFilePath = r.path
   isCustomPath = true
   invalidateStorageContext()
+  // 新位置的清单版本与内存里的不同：重建运行时，避免下一次写盘拿旧 revision 撞冲突
+  if (v3.active()) { v3.reset(); v3.start(typeof r.revision === 'string' ? r.revision : null) }
   return { ok: true, path: r.path, adopted: r.adopted, copied: r.copied ?? 0 }
 }
 
@@ -529,6 +586,7 @@ export async function resetDesktopDataPath(): Promise<{ ok: boolean; path: strin
   dataFilePath = r.path
   isCustomPath = false
   invalidateStorageContext()
+  if (v3.active()) { v3.reset(); v3.start(typeof r.revision === 'string' ? r.revision : null) }
   return { ok: true, path: r.path, adopted: r.adopted, copied: r.copied ?? 0 }
 }
 
@@ -545,6 +603,7 @@ const baseDesktopStore: StoreOps = {
     const key = String((value as Record<string, unknown>)[kp])
     const st = data.stores[store] ?? (data.stores[store] = {})
     st[key] = value
+    v3.notePut(store, key, value)
     // 🔴 写回同 key → 清墓碑（允许「删掉之后又重建」）
     clearDeleted(store, [key])
     scheduleSave()
@@ -552,7 +611,10 @@ const baseDesktopStore: StoreOps = {
   async del(store: string, key: string): Promise<void> {
     const st = data.stores[store]
     const had = !!st && key in st
+    const prev = had && st ? st[key] : undefined
     if (had && st) delete st[key]
+    // 删除也要进 WAL：否则 WAL 回放会把这条记录又「带回来」
+    v3.noteDel(store, key, prev)
     // 🔴 记墓碑**不能以「本地此刻有这条记录」为前提**（2026-10-04 六维审计）：
     //    · 关闭同步期间（走本地库）的删除必须记住，否则重开同步后云端那份旧记录会在合并时
     //      被判成「另一端新增」而复活（幽灵项目，2026-09-19）；
@@ -573,6 +635,7 @@ const baseDesktopStore: StoreOps = {
       const key = String((v as Record<string, unknown>)[kp])
       const st = data.stores[store] ?? (data.stores[store] = {})
       st[key] = v
+      v3.notePut(store, key, v)
     }
     clearDeleted(store, values.map((v) => String((v as Record<string, unknown>)[kp])))
     scheduleSave()
@@ -582,7 +645,11 @@ const baseDesktopStore: StoreOps = {
     let changed = false
     if (st) {
       for (const k of keys) {
-        if (k in st) { delete st[k]; changed = true }
+        if (k in st) {
+          v3.noteDel(store, String(k), st[k])
+          delete st[k]
+          changed = true
+        }
       }
     }
     // 🔴 同 `del`：墓碑不以「本地真删到了东西」为前提 ——

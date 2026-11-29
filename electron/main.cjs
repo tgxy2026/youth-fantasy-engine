@@ -27,6 +27,9 @@ const { webdavRequest, s3Request } = require('./remoteSync.cjs')
 const appIcon = require('./appIcon.cjs')
 // 3.2.2 · 审计 C2：换数据位置时把外置目录（blobs）一起搬走的内核（可被单测直接验）
 const blobMove = require('./blobMove.cjs')
+// 3.8.0 · S2：分域存储引擎（manifest + shards + wal）。放在 shared/ 是因为
+// 便携服务的 Node 进程要用同一份实现（两端分片口径必须完全一致）。
+const v3 = require('../shared/v3Store.cjs')
 // 3.3.2 · P1-5b 桌面账号登录（浏览器授权 + 回环端口 + safeStorage 存令牌）
 const desktopAuth = require('./desktopAuth.cjs')
 // 3.8.0 · S1-2：本机凭证仓（safeStorage 加密，固定 userData，不随数据目录搬迁）
@@ -58,6 +61,18 @@ const DEFAULT_CLOUD_BASE = String(process.env.YFE_CLOUD_BASE || 'https://youth-f
 let tray = null
 /** 凭证仓句柄（S1-2；netProxy / remoteSync 在注册时按需取用） */
 let secretVault = null
+/**
+ * data-v3 引擎实例（3.8.0 · S2），按目录缓存。
+ * 🔴 引擎持有 WAL 会话句柄（持久 fd）：每次 new 一个会「每批 op 开一个新文件 + 旧句柄泄漏」。
+ */
+const v3Instances = new Map()
+/** 关掉全部引擎句柄（退出 / 换数据目录前必须调） */
+function closeAllV3() {
+  for (const inst of v3Instances.values()) {
+    try { inst.close?.() } catch { /* 已关 */ }
+  }
+  v3Instances.clear()
+}
 
 /**
  * 从 `Set-Cookie` 里取出会话令牌。
@@ -563,17 +578,96 @@ app.whenReady().then(async () => {
   createNetProxy({ ipcMain, session, getVault: () => secretVault })
 
   // ---- 存储相关 IPC ----
-  // 启动时读取本地数据文件
-  ipcMain.handle('store:load', () => {
+  /**
+   * 分域存储（data-v3）实例。目录**跟随数据文件**（与 blobs 同口径），
+   * 这样把数据位置改到云盘/移动盘时，分片与 WAL 一起走。
+   */
+  /** 按目录取引擎实例（缓存见模块级 `v3Instances`） */
+  const v3Of = (file) => {
+    const dir = path.join(path.dirname(file), v3.V3_DIR)
+    if (!v3Instances.has(dir)) {
+      v3Instances.set(dir, v3.createV3Store({ dir, schema: STORE_SCHEMA }))
+    }
+    return v3Instances.get(dir)
+  }
+
+  /**
+   * 启动装载：v3 已存在就直接装配（分片 + WAL 回放）；
+   * 否则读老库并**一次性升级**（老文件原样留盘当回滚副本，绝不再写它）。
+   * 升级失败不影响启动 —— 退回老库整文件模式，由渲染层按老路径读写。
+   */
+  ipcMain.handle('store:load', async () => {
     if (!ownsCurrentData()) return { text: null, path: dataFile(), missing: false, error: '数据目录正在被其他实例使用，当前实例已禁止写入。' }
+    const store = v3Of(dataFile())
+    if (store.exists()) {
+      const r = store.readAll()
+      return {
+        text: r.text, path: dataFile(), missing: r.missing === true,
+        error: r.error ?? null, v3: r.v3, revision: r.revision ?? null, walSeq: r.walSeq ?? 0,
+      }
+    }
     const r = readDataFileSync()
-    return { text: r.text, path: dataFile(), missing: r.missing === true, error: r.error ?? null }
+    if (!r.error && !r.missing && r.text) {
+      const m = await store.migrateFromV2(r.text)
+      if (m.ok) {
+        const rr = store.readAll()
+        if (rr.text) {
+          return {
+            text: rr.text, path: dataFile(), missing: false, error: null,
+            v3: true, revision: rr.revision ?? null, walSeq: rr.walSeq ?? 0,
+          }
+        }
+      }
+      console.warn('[v3] 老库升级到 data-v3 失败，本次沿用整库 JSON：', m.error)
+    }
+    return { text: r.text, path: dataFile(), missing: r.missing === true, error: r.error ?? null, v3: false, revision: null, walSeq: 0 }
   })
 
-  // 防抖后的异步写盘（渲染层每次数据变更后调用）。原子写，见 writeAtomic 注释。
+  /** 增量 WAL 写入（日常写盘全部走这里：一次编辑几十字节） */
+  ipcMain.handle('store:v3-ops', async (_e, payload) => {
+    if (!ownsCurrentData()) return { ok: false, error: '数据目录未取得独占权，已禁止写入。' }
+    const store = v3Of(dataFile())
+    if (!store.exists()) return { ok: false, error: 'data-v3 尚未初始化' }
+    return store.appendOps(payload?.ops, {
+      expectRevision: payload?.expectRevision ?? null,
+      savedAt: payload?.savedAt,
+    })
+  })
+
+  /** 关窗同步写 WAL（阻塞但只写本批 op，毫秒级；这是 ≤50ms 的关键） */
+  ipcMain.on('store:v3-ops-sync', (e, payload) => {
+    if (!ownsCurrentData()) { e.returnValue = { ok: false, error: '数据目录未取得独占权，已禁止写入。' }; return }
+    try {
+      const store = v3Of(dataFile())
+      if (!store.exists()) { e.returnValue = { ok: false, error: 'data-v3 尚未初始化' }; return }
+      e.returnValue = store.appendOpsSync(payload?.ops, {
+        expectRevision: payload?.expectRevision ?? null,
+        savedAt: payload?.savedAt,
+      })
+    } catch (err) {
+      e.returnValue = { ok: false, error: String(err) }
+    }
+  })
+
+  /** 空闲 Checkpoint：重写脏分片后回收已被覆盖的 WAL */
+  ipcMain.handle('store:v3-checkpoint', async (_e, payload) => {
+    if (!ownsCurrentData()) return { ok: false, error: '数据目录未取得独占权，已禁止写入。' }
+    const store = v3Of(dataFile())
+    if (!store.exists()) return { ok: false, error: 'data-v3 尚未初始化' }
+    return store.checkpoint(payload ?? {})
+  })
+
+  // 防抖后的异步写盘（整库 JSON 路径）。原子写，见 writeAtomic 注释。
+  // 🔴 v3 已生效时改走整库替换：否则会写出一个「比 v3 旧的 JSON」，下次启动却读 v3 —— 静默丢稿。
   ipcMain.handle('store:save', async (_e, text) => {
     if (!ownsCurrentData()) return { ok: false, error: '数据目录未取得独占权，已禁止写入。' }
     try {
+      const store = v3Of(dataFile())
+      if (store.exists()) {
+        const r = await store.replaceAll(String(text))
+        if (!r.ok) return { ok: false, error: r.error ?? '写入失败' }
+        return { ok: true, error: null, revision: r.revision }
+      }
       await writeAtomic(dataFile(), String(text))
       return { ok: true, error: null }
     } catch (err) {
@@ -681,6 +775,13 @@ app.whenReady().then(async () => {
   ipcMain.on('store:save-sync', (e, text) => {
     if (!ownsCurrentData()) { e.returnValue = { ok: false, error: '数据目录未取得独占权，已禁止写入。' }; return }
     try {
+      // 🔴 与 store:save 同一判断：v3 生效时必须写进 v3，不能只更新老 JSON
+      const store = v3Of(dataFile())
+      if (store.exists()) {
+        const r = store.replaceAllSync(String(text))
+        e.returnValue = r.ok ? { ok: true, error: null, revision: r.revision } : { ok: false, error: r.error ?? '写入失败' }
+        return
+      }
       writeAtomicSync(dataFile(), String(text))
       e.returnValue = { ok: true, error: null }
     } catch (err) {
@@ -1193,6 +1294,8 @@ ipcMain.handle('store:path', () => dataFile())
   /** 迁移数据文件到新位置。目标已存在数据文件时「改用那份」（adopted），不覆盖。 */
   ipcMain.handle('store:setDataPath', async (_e, target, text) => {
     try {
+      // 先把当前目录的 WAL 刷完、句柄关掉，再谈搬家（否则新目录里少最后一批 op）
+      closeAllV3()
       const p = String(target || '')
       if (!p || !path.isAbsolute(p)) return { ok: false, path: null, adopted: false, error: '路径无效' }
       await fsp.mkdir(path.dirname(p), { recursive: true })
@@ -1204,8 +1307,12 @@ ipcMain.handle('store:path', () => dataFile())
         adopted = true // 目标已有数据文件 → 通常是另一台设备同步过来的，改用那份
         // 🔴 接管别人的资料时**不搬外置文件**：两套备份混进同一个 blobs 目录会互相覆盖。
         //    提示口径由渲染层负责（adopted 已回传），这里只保证不静默混库。
+        // 3.8.0 · S2：接管目标若还是整库 JSON，就地升级成 data-v3（已有 v3 则幂等跳过）
+        try {
+          await v3Of(p).migrateFromV2(await fsp.readFile(p, 'utf-8'))
+        } catch { /* 读不出/升级失败：沿用老库整文件模式，不影响接管 */ }
       } catch {
-        // 真正"搬家"：先把外置目录整棵搬过去并校验，成功才动主 JSON 与配置
+        // 真正"搬家"：先把外置目录与分域目录整棵搬过去并校验，成功才动主 JSON 与配置
         const moved = await copyBlobsAlong(dataFile(), p)
         if (!moved.ok) {
           return {
@@ -1213,12 +1320,22 @@ ipcMain.handle('store:path', () => dataFile())
             error: `历史备份文件没能一起搬过去，已取消迁移（原位置未改动）：${moved.error}`,
           }
         }
+        const movedV3 = await blobMove.copyV3Along(dataFile(), p)
+        if (!movedV3.ok) {
+          return {
+            ok: false, path: null, adopted: false,
+            error: `分域存储目录没能一起搬过去，已取消迁移（原位置未改动）：${movedV3.error}`,
+          }
+        }
         copied = moved.copied
         await writeAtomic(p, String(text ?? ''))
+        // 源库还是整库 JSON（刚升级失败或从未写过 v3）⇒ 在目标位置补建一份
+        await v3Of(p).migrateFromV2(String(text ?? ''))
       }
       await fsp.writeFile(locationFile(), JSON.stringify({ path: p }), 'utf-8')
       customDataPath = p
-      return { ok: true, path: p, adopted, copied, error: null }
+      // 3.8.0 · S2：把目标位置的清单版本一并回传，渲染层据此重建分域运行时
+      return { ok: true, path: p, adopted, copied, error: null, revision: v3Of(p).currentRevision() }
     } catch (err) {
       return { ok: false, path: null, adopted: false, error: String(err) }
     }
@@ -1227,6 +1344,7 @@ ipcMain.handle('store:path', () => dataFile())
   /** 恢复默认存放位置（userData 目录）。原位置的数据文件不会被删除。 */
   ipcMain.handle('store:resetDataPath', async (_e, text) => {
     try {
+      closeAllV3()
       const p = path.join(app.getPath('userData'), 'youth-fantasy-engine-data.json')
       if (!await acquireDataGuard(p)) return { ok: false, path: null, adopted: false, error: '目标数据文件正被其他实例使用或无法取得独占权。' }
       let adopted = false
@@ -1234,8 +1352,11 @@ ipcMain.handle('store:path', () => dataFile())
       try {
         await fsp.access(p)
         adopted = true // 默认位置原本就有数据 → 沿用那份
+        try {
+          await v3Of(p).migrateFromV2(await fsp.readFile(p, 'utf-8'))
+        } catch { /* 同上：失败就沿用老库整文件模式 */ }
       } catch {
-        // 同上：回迁也要把外置目录带回去，否则「换了位置再换回来」备份就断链
+        // 同上：回迁也要把外置目录与分域目录带回去，否则「换了位置再换回来」备份就断链
         const moved = await copyBlobsAlong(dataFile(), p)
         if (!moved.ok) {
           return {
@@ -1243,8 +1364,16 @@ ipcMain.handle('store:path', () => dataFile())
             error: `历史备份文件没能一起搬回去，已取消切换（当前位置未改动）：${moved.error}`,
           }
         }
+        const movedV3 = await blobMove.copyV3Along(dataFile(), p)
+        if (!movedV3.ok) {
+          return {
+            ok: false, path: null, adopted: false,
+            error: `分域存储目录没能一起搬回去，已取消切换（当前位置未改动）：${movedV3.error}`,
+          }
+        }
         copied = moved.copied
         await writeAtomic(p, String(text ?? ''))
+        await v3Of(p).migrateFromV2(String(text ?? ''))
       }
       try {
         await fsp.unlink(locationFile())
@@ -1252,7 +1381,7 @@ ipcMain.handle('store:path', () => dataFile())
         /* 本来就没有自定义配置 */
       }
       customDataPath = null
-      return { ok: true, path: p, adopted, copied, error: null }
+      return { ok: true, path: p, adopted, copied, error: null, revision: v3Of(p).currentRevision() }
     } catch (err) {
       return { ok: false, path: null, adopted: false, error: String(err) }
     }
@@ -1893,6 +2022,8 @@ app.on('window-all-closed', () => {
 
 // 退出时释放全局热键：不释放的话，程序都退了 Ctrl+Shift+F9 仍被系统认为"已被占用"
 app.on('will-quit', () => {
+  // data-v3 的 WAL 会话句柄必须先关：Windows 上句柄未释放会拖住退出与后续删除
+  try { closeAllV3() } catch { /* 引擎未初始化 */ }
   bossKey.dispose()
   // 托盘图标不销毁会残留在右下角，直到用户把鼠标划过去（Windows 常见表现）
   try { if (tray) { tray.destroy(); tray = null } } catch { /* ignore */ }

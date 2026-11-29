@@ -46,6 +46,13 @@ contextBridge.exposeInMainWorld('electronStore', {
   payloadDel: (store, id) => ipcRenderer.invoke('payload:del', store, id),
   /** 列该 store 的全部外置 id */
   payloadList: (store) => ipcRenderer.invoke('payload:list', store),
+  // ---- 分域存储（3.8.0 · S2）：增量 WAL + 空闲 Checkpoint ----
+  /** 追加一批增量 op（日常写盘） */
+  v3Ops: (payload) => ipcRenderer.invoke('store:v3-ops', payload),
+  /** 关窗同步写 WAL（只写本批 op，毫秒级） */
+  v3OpsSync: (payload) => ipcRenderer.sendSync('store:v3-ops-sync', payload),
+  /** 重写脏分片并回收已覆盖的 WAL */
+  v3Checkpoint: (payload) => ipcRenderer.invoke('store:v3-checkpoint', payload),
 })
 
 // Agent 可写工具宿主（3.4.3）：主进程持本地 HTTP + 幂等账本，页面只负责执行。

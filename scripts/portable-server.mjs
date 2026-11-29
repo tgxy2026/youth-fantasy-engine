@@ -46,6 +46,8 @@ import { createPageQueue, sameOriginPage as isSameOriginAgentPage } from './agen
 import { createModeService, recoverConnectionFiles } from './agent-host/mode-service.mjs'
 import { createPortableVault } from './storage/portableVault.mjs'
 import { createVaultRoutes } from './storage/portableVaultRoutes.mjs'
+// 3.8.0 · S2：分域存储（manifest + shards + wal）—— 与桌面主进程共用 shared/v3Store.cjs
+import { createPortableV3 } from './storage/v3Routes.mjs'
 // 3.8.0 · S1-1：表定义真源（与桌面主进程 / 渲染层共用同一份 JSON）
 const STORE_SCHEMA = JSON.parse(readFileSync(new URL('../shared/storeSchema.json', import.meta.url), 'utf8'))
 
@@ -87,6 +89,10 @@ const DATA_FILE = path.join(DATA_DIR, 'youth-fantasy-engine-data.json')
 const TMP_FILE = path.join(DATA_DIR, '.data.json.tmp')
 const PORTABLE_VAULT = createPortableVault({ dataDir: DATA_DIR })
 const handleVaultRequest = createVaultRoutes(PORTABLE_VAULT)
+/** 分域存储：目录固定在 data-v3（引擎自己管 shards / wal / manifest） */
+const PORTABLE_V3 = createPortableV3({
+  dataDir: DATA_DIR, schema: STORE_SCHEMA, sendJson, readBody,
+})
 /** 3.8.0 · S1-2：宿主主密钥在便携凭证仓，配置文件里只写会话 token */
 function portableAgentToken() {
   const ref = 'vault:agent:host-token'
@@ -673,10 +679,30 @@ const server = createServer(async (req, res) => {
         return sendJson(res, 404, { ok: false, error: 'unknown agent api' })
       }
 
+      // ---- 分域存储增量接口（3.8.0 · S2）----
+      if (await PORTABLE_V3.handle(req, res, url)) return
+
       if (url.startsWith('/api/data')) {
         if (req.method === 'GET') {
           // 读失败必须明确 500：把异常直接抛出去会让整个服务进程退出，
           // 作者只会看到「页面连不上」，无从知道是数据文件读不出来。
+          // 3.8.0 · S2：v3 已接管就直接装配（分片 + WAL 回放）；否则读整库文件并在首次顺手升级
+          try {
+            if (!PORTABLE_V3.exists() && existsSync(DATA_FILE)) {
+              const legacy = readFileSync(DATA_FILE, 'utf8')
+              if (legacy.trim()) await PORTABLE_V3.store.migrateFromV2(legacy)
+            }
+          } catch { /* 升级失败不影响读取：下面照旧读老文件 */ }
+          if (PORTABLE_V3.exists()) {
+            const r = PORTABLE_V3.readAll()
+            if (r.error) return sendJson(res, 500, { ok: false, error: `数据读取失败，未改动原文件：${r.error}` })
+            const revision = PORTABLE_V3.revision()
+            res.setHeader('ETag', revision)
+            if (r.missing || r.text === null) {
+              return sendJson(res, 404, { missing: true, path: DATA_FILE, revision, v3: true })
+            }
+            return sendJson(res, 200, { text: r.text, path: DATA_FILE, revision, v3: true })
+          }
           let text = null
           try {
             if (existsSync(DATA_FILE)) text = readFileSync(DATA_FILE, 'utf8')
@@ -687,9 +713,9 @@ const server = createServer(async (req, res) => {
           res.setHeader('ETag', revision)
           if (text === null) {
             // 404 = 首次使用（文件还不存在），前端据此按空库启动，**不是错误**；版本照给，后续写入才能带前置条件
-            return sendJson(res, 404, { missing: true, path: DATA_FILE, revision })
+            return sendJson(res, 404, { missing: true, path: DATA_FILE, revision, v3: false })
           }
-          return sendJson(res, 200, { text, path: DATA_FILE, revision })
+          return sendJson(res, 200, { text, path: DATA_FILE, revision, v3: false })
         }
         if (req.method === 'PUT' || req.method === 'POST') {
           const buf = await readBody(req).catch(e => {
@@ -715,6 +741,31 @@ const server = createServer(async (req, res) => {
           }
           // ---- 条件写：缺前置条件 428、版本不符 409（都不动磁盘）----
           const expected = req.headers['if-match']
+          // 3.8.0 · S2：v3 已接管 ⇒ 整库 PUT 也写进分片（不能只更新老 JSON，否则两套数据分叉）
+          if (PORTABLE_V3.exists()) {
+            return withWriteLock(async () => {
+              const current = PORTABLE_V3.revision()
+              if (!expected) {
+                return sendJson(res, 428, {
+                  ok: false, code: 'REVISION_REQUIRED', revision: current,
+                  error: '请刷新页面后再保存（数据文件现在要求带版本提交，重开本页即可）',
+                })
+              }
+              if (expected !== current) {
+                return sendJson(res, 409, {
+                  ok: false, code: 'DATA_CONFLICT', revision: current,
+                  error: '数据文件已在另一个窗口更新；请先导出本窗口草稿，再重新打开并合并',
+                })
+              }
+              const r = await PORTABLE_V3.replaceAll(text)
+              if (!r.ok) {
+                return sendJson(res, 500, { ok: false, code: 'WRITE_FAILED', error: r.error ?? '写入失败' })
+              }
+              const revision = PORTABLE_V3.revision()
+              res.setHeader('ETag', revision)
+              return sendJson(res, 200, { ok: true, path: DATA_FILE, revision })
+            })
+          }
           return withWriteLock(() => {
             let current
             try { current = currentRevision() } catch {

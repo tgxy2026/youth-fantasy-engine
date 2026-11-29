@@ -1,0 +1,238 @@
+/**
+ * data-v3 引擎闸（3.8.0 · Phase S2）
+ *
+ * 覆盖「搬到分片后最容易静默丢稿」的四类场景：
+ *   ① 老库升级：分片摊平后装配回来的数据与老库**逐字节等价**；
+ *   ② 增量 WAL：put / del 追加后不 Checkpoint 也能读回（这就是关窗不丢的依据）；
+ *   ③ Checkpoint：只重写脏分片，且**只回收被覆盖的 WAL**（未覆盖的一条都不许删）；
+ *   ④ 断电截断：WAL 尾部半行必须被跳过，而不是让整库读不出来。
+ */
+import { createRequire } from 'node:module'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const require = createRequire(import.meta.url)
+const { createV3Store } = require('../shared/v3Store.cjs') as {
+  createV3Store: (opts: { dir: string; schema: unknown }) => V3Store
+}
+
+interface V3Store {
+  exists(): boolean
+  readAll(): { text: string | null; missing: boolean; error: string | null; revision: string | null; walSeq?: number }
+  appendOps(ops: unknown[], opts?: { expectRevision?: string | null; savedAt?: number }): Promise<{
+    ok: boolean; error?: string | null; revision?: string | null; endSeq?: number; conflict?: boolean; skipped?: boolean
+  }>
+  appendOpsSync(ops: unknown[], opts?: { expectRevision?: string | null; savedAt?: number }): {
+    ok: boolean; error?: string | null; revision?: string | null; endSeq?: number
+  }
+  checkpoint(payload: unknown): Promise<{ ok: boolean; error?: string | null; revision?: string | null; conflict?: boolean }>
+  migrateFromV2(input: unknown): Promise<{ ok: boolean; error?: string; shards?: number }>
+  replaceAll(input: unknown): Promise<{ ok: boolean; error?: string; revision?: string }>
+  info(): { exists: boolean; walFiles: number; shardFiles: number; shardedStores: string[]; persistedStores: string[] }
+}
+
+const schema = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'shared/storeSchema.json'), 'utf8'))
+
+let pass = 0, fail = 0
+function ok(name: string, cond: boolean, extra = '') {
+  if (cond) { pass++; console.log(`PASS ${name}`) }
+  else { fail++; console.log(`FAIL ${name}${extra ? ' :: ' + extra : ''}`) }
+}
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'yfe-v3-'))
+const dirOf = (root: string) => path.join(root, 'data-v3')
+
+const chapter = (id: string, projectId: string, text: string) => ({ id, projectId, title: `第${id}章`, text })
+
+interface LegacyRow { id?: string; projectId?: string; key?: string; text?: string; name?: string; value?: unknown }
+const legacy: {
+  app: string; kind: string; fileVersion: number; savedAt: number
+  stores: Record<string, LegacyRow[]>
+} = {
+  app: 'youth-fantasy-engine',
+  kind: 'portable-data',
+  fileVersion: 2,
+  savedAt: 1700000000000,
+  stores: {
+    projects: [{ id: 'p1', name: '长夜' }, { id: 'p2', name: '短歌' }],
+    chapters: [
+      chapter('c1', 'p1', '正文一'),
+      chapter('c2', 'p1', '正文二'),
+      chapter('c3', 'p2', '正文三'),
+      // 没有 projectId 的历史脏数据 ⇒ 必须落 _none 且不丢
+      { id: 'c9', text: '孤儿章节' },
+    ],
+    meta: [{ key: 'theme', value: 'dark' }],
+    settingsKV: [{ key: 'a', value: 1 }],
+  },
+}
+
+// ---------- ① 升级 + 装配 ----------
+{
+  const root = tmp()
+  const store = createV3Store({ dir: dirOf(root), schema })
+  ok('① 未初始化时 exists() 为假', store.exists() === false)
+  const r = await store.migrateFromV2(JSON.stringify(legacy))
+  ok('① 迁移成功', r.ok === true, String(r.error ?? ''))
+  ok('① 清单已落盘', store.exists() === true)
+  const read = store.readAll()
+  const back = JSON.parse(String(read.text)) as typeof legacy
+  ok('① 表数量一致', Object.keys(back.stores).length === Object.keys(legacy.stores).length, JSON.stringify(Object.keys(back.stores)))
+  ok('① chapters 一条不丢（含孤儿章节）', back.stores.chapters.length === 4, String(back.stores.chapters.length))
+  ok('① 项目分片正确（p1 两章）',
+    back.stores.chapters.filter(c => c.projectId === 'p1').length === 2)
+  ok('① 整表 store 原样保留',
+    JSON.stringify(back.stores.settingsKV) === JSON.stringify(legacy.stores.settingsKV))
+  ok('① 文件头（kind/fileVersion）保持', back.kind === 'portable-data' && back.fileVersion === 2)
+  const info = store.info()
+  ok('① chapters 被认定为分片表', info.shardedStores.includes('chapters'))
+  ok('① 分片文件数与项目数一致（p1/p2/_none）', info.shardFiles >= 3, JSON.stringify(info))
+  // 幂等：再迁一次不覆盖
+  const again = await store.migrateFromV2(JSON.stringify({ ...legacy, stores: { chapters: [] } }))
+  ok('① 重复迁移是幂等的（不把已有数据清空）',
+    again.ok === true && JSON.parse(String(store.readAll().text)).stores.chapters.length === 4)
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+// ---------- ② 增量 WAL ----------
+{
+  const root = tmp()
+  const store = createV3Store({ dir: dirOf(root), schema })
+  await store.migrateFromV2(legacy)
+  const rev0 = store.readAll().revision
+  const a = await store.appendOps([
+    { t: 'put', s: 'chapters', k: 'c1', v: chapter('c1', 'p1', '改过的正文') },
+    { t: 'put', s: 'projects', k: 'p3', v: { id: 'p3', name: '新书' } },
+    { t: 'del', s: 'chapters', k: 'c3' },
+  ])
+  ok('② 追加 WAL 成功', a.ok === true, String(a.error ?? ''))
+  ok('② 版本已推进', typeof a.revision === 'string' && a.revision !== rev0)
+  ok('② 返回末尾序号（Checkpoint 的覆盖依据）', typeof a.endSeq === 'number' && a.endSeq >= 3, String(a.endSeq))
+  const back = JSON.parse(String(store.readAll().text))
+  ok('② put 生效（正文已更新）', back.stores.chapters.find((c: { id: string }) => c.id === 'c1')?.text === '改过的正文')
+  ok('② 新增记录可见', back.stores.chapters.some((c: { id: string }) => c.id === 'c2'))
+  ok('② del 生效（c3 已移除）', !back.stores.chapters.some((c: { id: string }) => c.id === 'c3'))
+  // c1 改写（条数不变）、c3 删除 ⇒ 3 条；projects 因新增 p3 变 3 条
+  ok('② 删除只影响目标记录', back.stores.chapters.length === 3, String(back.stores.chapters.length))
+  ok('② 其他表按 op 生效（projects 新增 1 条）', back.stores.projects.length === 3, String(back.stores.projects.length))
+  const sync = store.appendOpsSync([{ t: 'put', s: 'chapters', k: 'c4', v: chapter('c4', 'p2', '同步写的') }])
+  ok('② 同步通道可用', sync.ok === true, String(sync.error ?? ''))
+  ok('② 同步写的记录可读回',
+    JSON.parse(String(store.readAll().text)).stores.chapters.some((c: { id: string }) => c.id === 'c4'))
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+// ---------- ③ Checkpoint 与 WAL 回收 ----------
+{
+  const root = tmp()
+  const store = createV3Store({ dir: dirOf(root), schema })
+  await store.migrateFromV2(legacy)
+  const a = await store.appendOps([{ t: 'put', s: 'chapters', k: 'c1', v: chapter('c1', 'p1', '新正文') }])
+  const cover = Number(a.endSeq)
+  const before = store.info().walFiles
+  ok('③ Checkpoint 前存在 WAL 文件', before >= 1)
+
+  const ck = await store.checkpoint({
+    groups: [
+      { store: 'chapters', shard: 'p1', rows: [chapter('c1', 'p1', '新正文'), chapter('c2', 'p1', '正文二')] },
+    ],
+    coverSeq: cover,
+    counts: { chapters: 4 },
+  })
+  ok('③ Checkpoint 成功', ck.ok === true, String(ck.error ?? ''))
+  ok('③ 已覆盖的 WAL 被回收', store.info().walFiles === 0, JSON.stringify(store.info()))
+  const back = JSON.parse(String(store.readAll().text))
+  ok('③ 分片落盘后数据仍正确', back.stores.chapters.find((c: { id: string }) => c.id === 'c1')?.text === '新正文')
+  ok('③ 未被覆盖的分片不受影响（p2 仍在）', back.stores.chapters.some((c: { id: string }) => c.id === 'c3'))
+
+  // 覆盖范围之外的新 op 不许被误删
+  const a2 = await store.appendOps([{ t: 'put', s: 'chapters', k: 'c5', v: chapter('c5', 'p2', '更新的') }])
+  const late = Number(a2.endSeq)
+  await store.checkpoint({ groups: [], coverSeq: cover, counts: {} })
+  ok('③ coverSeq 未推进时，新 WAL 必须保留', store.info().walFiles === 1, JSON.stringify(store.info()))
+  await store.checkpoint({ groups: [], coverSeq: late, counts: {} })
+  ok('③ 覆盖范围推进后才回收', store.info().walFiles === 0)
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+// ---------- ④ 断电截断 ----------
+{
+  const root = tmp()
+  const store = createV3Store({ dir: dirOf(root), schema })
+  await store.migrateFromV2(legacy)
+  await store.appendOps([{ t: 'put', s: 'chapters', k: 'c1', v: chapter('c1', 'p1', '完整一条') }])
+  // 手工制造「尾部半行」：模拟写到一半断电
+  const walDir = path.join(dirOf(root), 'wal')
+  const files = fs.readdirSync(walDir)
+  ok('④ 找到 WAL 文件', files.length === 1, JSON.stringify(files))
+  fs.appendFileSync(path.join(walDir, files[0]), '{"t":"put","s":"chapters","k":"c2","v":{"id":"c2"', 'utf8')
+  const r = store.readAll()
+  ok('④ 半行 WAL 不让整库读失败', r.error === null && !!r.text, String(r.error))
+  ok('④ 完整的那条仍然生效',
+    JSON.parse(String(r.text)).stores.chapters.find((c: { id: string }) => c.id === 'c1')?.text === '完整一条')
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+// ---------- ⑤ 整库替换（老客户端 PUT /api/data）----------
+{
+  const root = tmp()
+  const store = createV3Store({ dir: dirOf(root), schema })
+  await store.migrateFromV2(legacy)
+  const replaced = {
+    ...legacy,
+    stores: { ...legacy.stores, chapters: [chapter('x1', 'p1', '只有这一章')] },
+  }
+  const r = await store.replaceAll(JSON.stringify(replaced))
+  ok('⑤ 整库替换成功', r.ok === true, String(r.error ?? ''))
+  const back = JSON.parse(String(store.readAll().text))
+  ok('⑤ 旧分片被清掉（不留幽灵章节）', back.stores.chapters.length === 1, String(back.stores.chapters.length))
+  ok('⑤ 清单序号归零（WAL 已清空）', store.info().walFiles === 0)
+  const bad = await store.replaceAll('{"kind":"not-ours"}')
+  ok('⑤ 非法整库被拒绝', bad.ok === false)
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+// ---------- ⑥ 条件写 ----------
+{
+  const root = tmp()
+  const store = createV3Store({ dir: dirOf(root), schema })
+  await store.migrateFromV2(legacy)
+  const rev = store.readAll().revision
+  const stale = await store.appendOps([{ t: 'put', s: 'meta', k: 'k', v: { key: 'k' } }], { expectRevision: '"yfe-stale"' })
+  ok('⑥ 版本不符 ⇒ 冲突且不写', stale.ok === false && stale.conflict === true)
+  const good = await store.appendOps([{ t: 'put', s: 'meta', k: 'k', v: { key: 'k' } }], { expectRevision: rev })
+  ok('⑥ 版本相符 ⇒ 写入成功', good.ok === true, String(good.error ?? ''))
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+// ---------- ⑦ 外置表：升级时不能把还没迁出的载荷弄丢 ----------
+{
+  const root = tmp()
+  const store = createV3Store({ dir: dirOf(root), schema })
+  const withPayload = {
+    ...legacy,
+    stores: {
+      ...legacy.stores,
+      // 老库里 backupPayloads 还没走 sidecar（首次升级就会遇到）
+      backupPayloads: [{ id: 'b1', data: { chapters: ['很长的正文'] } }],
+    },
+  }
+  await store.migrateFromV2(JSON.stringify(withPayload))
+  const first = JSON.parse(String(store.readAll().text))
+  ok('⑦ 升级后未迁出的外置载荷仍可读', first.stores.backupPayloads?.length === 1, JSON.stringify(Object.keys(first.stores)))
+  // 业务层把载荷搬进 blobs 后，从内存删掉 → Checkpoint 写空分片 → 文件被清掉
+  const del = await store.appendOps([{ t: 'del', s: 'backupPayloads', k: 'b1' }])
+  ok('⑦ 外置表的删除 op 被接受', del.ok === true && del.skipped !== true, String(del.error ?? ''))
+  const ck = await store.checkpoint({
+    groups: [{ store: 'backupPayloads', shard: '_all', rows: [] }],
+    coverSeq: Number(del.endSeq), counts: { backupPayloads: 0 },
+  })
+  ok('⑦ Checkpoint 允许清空外置表', ck.ok === true, String(ck.error ?? ''))
+  const after = JSON.parse(String(store.readAll().text))
+  ok('⑦ 载荷迁出后不再出现在整库里', (after.stores.backupPayloads ?? []).length === 0)
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+console.log(`\n———— v3Store：${pass} 通过 / ${fail} 失败 ————`)
+if (fail > 0) process.exit(1)

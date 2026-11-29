@@ -20,13 +20,16 @@ import { invalidateStorageContext } from '@/lib/storage/contextEpoch'
 import { normalizePortableData, isPortableDataFile, describeFileVersionProblem } from '@/lib/storage/storeOps'
 // keyOfRecord / PORTABLE_KEY_FIELDS 的真源已上移到 storeOps（3.2.2 · D2），本文件下方 re-export
 import { keyOfRecord } from '@/lib/storage/storeOps'
-import type { SidecarApi, SidecarSpec, SidecarExportIssue, SidecarStoreOps } from '@/lib/storage/sidecar'
+import type { SidecarExportIssue, SidecarStoreOps } from '@/lib/storage/sidecar'
 import { withSidecar, migrateSidecar, collectSidecarForExport, registerSidecarApi } from '@/lib/storage/sidecar'
 import { PORTABLE_FILE_VERSION, describeDataFileReject } from '@/lib/storage/storeOps'
 import { SAVE_DEBOUNCE_MS } from '@/lib/constants'
 // 导出数据文件前剥敏感 meta（AI 密钥 / 检索密钥）—— 与桌面版 exportDesktopData 同口径
 import { stripLocalTaskStores, stripSensitiveMeta } from '@/lib/storage/sensitiveMeta'
 import { WEB_CLOUD } from '@/lib/app/platform'
+// 3.8.0 · S2：分域存储（脏域追踪 → 增量 WAL → 空闲 Checkpoint）
+import { createV3Glue } from '@/lib/storage/v3Glue'
+import { portableV3Endpoint } from '@/lib/storage/v3Endpoint'
 
 /** 服务注入到 window 的便携标记（见 portable-server.mjs 的注入注释） */
 declare global {
@@ -115,6 +118,27 @@ let writeLocked = false
 let writeLockReason = ''
 let cloudRevision: string | null = null
 let saveConflict = false
+/**
+ * 分域存储胶水（3.8.0 · S2）。`active()` 为真表示服务端已把数据摊成 `data-v3`：
+ * 日常写盘只追加 WAL。未启用 = 老整库模式（行为与 3.8.0 一致）。
+ */
+/**
+ * 「下一次落盘必须是整库替换」标记（导入数据文件时置位）。
+ * 🔴 增量 WAL 表达不了「把不存在的记录也删掉」：导入只发 op 会让旧分片原样留在磁盘上。
+ */
+let v3FullReplace = false
+
+const v3 = createV3Glue({
+  endpoint: portableV3Endpoint(apiBase),
+  rowsOf: (store) => {
+    const rows = data.stores[store]
+    return Array.isArray(rows)
+      ? (rows as unknown as Record<string, unknown>[])
+      : (Object.values(rows ?? {}) as Record<string, unknown>[])
+  },
+  onRevision: (rev) => { cloudRevision = rev },
+  onError: (msg) => { lastError = msg; emit() },
+})
 let uncertainText: string | null = null
 const validRevision = (value: string | null): value is string => !!value && /^"yfe-[a-f0-9]{64}"$/.test(value)
 const cloudOwnerId = () => (window as unknown as { __YFE_USER__?: { id?: string } }).__YFE_USER__?.id
@@ -163,7 +187,7 @@ export function unlockPortableWrite(): void {
 }
 
 /** 读一次数据文件（GET /api/data）；返回形状与桌面版 `DataFileLoadResult` 对齐 */
-async function loadFromServer(): Promise<{ text?: string | null; error?: string | null; missing?: boolean; path?: string; needReauth?: boolean; revision?: string; incompatible?: boolean }> {
+async function loadFromServer(): Promise<{ text?: string | null; error?: string | null; missing?: boolean; path?: string; needReauth?: boolean; revision?: string; incompatible?: boolean; v3?: boolean }> {
   try {
     const res = await fetch(apiBase() + '/api/data', { cache: 'no-store' })
     // 404 也要走正常解析：服务端在 404 里同样给了 revision（首次使用的空库也要能带前置条件写入）
@@ -176,7 +200,7 @@ async function loadFromServer(): Promise<{ text?: string | null; error?: string 
       if (res.status === 401) return { text: null, error: null, needReauth: true }
       return { text: null, error: `HTTP ${res.status}` }
     }
-    const j = (await res.json()) as { text?: string | null; path?: string; missing?: boolean; revision?: string; ownerId?: string }
+    const j = (await res.json()) as { text?: string | null; path?: string; missing?: boolean; revision?: string; ownerId?: string; v3?: boolean }
     // 🔴 条件写对**便携与云端都成立**（PORTABLE 恒为真），但账号归属只有云端才有：
     //    便携版没有 __YFE_USER__，若把 owner 校验也套上去，只会把正常页面判成"不兼容"。
     if (PORTABLE && (!validRevision(j.revision ?? null) || res.headers.get('ETag') !== j.revision)) {
@@ -185,7 +209,7 @@ async function loadFromServer(): Promise<{ text?: string | null; error?: string 
     if (WEB_CLOUD && (!cloudOwnerId() || j.ownerId !== cloudOwnerId())) {
       return { error: '云端账号与当前页面不一致，请先保留草稿并重新打开页面；未授权覆盖云端数据', incompatible: true }
     }
-    return { text: j.text ?? null, path: j.path, missing: j.missing === true, error: null, revision: j.revision }
+    return { text: j.text ?? null, path: j.path, missing: j.missing === true, error: null, revision: j.revision, v3: j.v3 === true }
   } catch (e) {
     return { text: null, error: e instanceof Error ? e.message : String(e) }
   }
@@ -199,8 +223,10 @@ export async function initPortableStore(): Promise<void> {
   if (!PORTABLE || inited) return
   const lock = (why: string, msg: string) => { writeLocked = true; writeLockReason = why; lastError = msg }
   let loaded = false
+  let r0v3 = false
   try {
     const r = await loadFromServer()
+    r0v3 = r.v3 === true
     // 会话过期：不锁写盘（重新登录后还要能存），但内存是空库 ⇒ 直接回登录页。
     // 放在最前面：锁写盘会挂上红条，而这件事只需要重新登录。
     if (r.needReauth) {
@@ -250,6 +276,8 @@ export async function initPortableStore(): Promise<void> {
   //    `flushPortable` 开头有 `if (!inited || saving) return false` 的守卫，
   //    写在 try 块内时 inited 仍是 false ⇒ 迁出去的数据写了，主 JSON 却**一动不动**
   //    （fileVersion 不升、外置 store 还在），下次启动又迁一遍 —— 白做且看不出异常。
+  // 🔴 启用时机必须在数据装载之后：运行时要读内存行来切分片
+  if (r0v3 && loaded && !writeLocked) v3.start(cloudRevision)
   if (loaded && !writeLocked) await migratePortableSidecar()
 }
 
@@ -317,6 +345,20 @@ export async function flushPortable(): Promise<boolean> {
   emit()
   let attemptedText: string | null = null
   try {
+    if (v3.active() && !v3FullReplace) {
+      // 🔴 只追加本批 op：不再 stringify 整库（这是「防抖写盘耗时下降」的来源）
+      const r = await v3.flush()
+      if (!r.ok) {
+        lastError = `写入便携数据文件失败：${r.error ?? '未知错误'}`
+        return false
+      }
+      savedSeq = seqAtStart
+      dirty = writeSeq !== savedSeq
+      lastSavedAt = Date.now()
+      lastError = ''
+      v3.scheduleCheckpoint()
+      return true
+    }
     if (PORTABLE) {
       if (!cloudRevision) { blockCloudSave(`${conflictWhere()}保存缺少版本凭据，请先导出当前数据并重新打开页面`); return false }
       if (uncertainText !== null) {
@@ -358,6 +400,12 @@ export async function flushPortable(): Promise<boolean> {
       if (!validRevision(revision)) { blockCloudSave(`${conflictWhere()}未返回保存版本，暂不确认已保存；请先导出当前数据并重新打开页面`); return false }
       cloudRevision = revision
     }
+    if (v3FullReplace) {
+      // 整库替换完成：旧 runtime 的版本/脏分片属于上一份数据
+      v3FullReplace = false
+      v3.reset()
+      v3.start(cloudRevision)
+    }
     savedSeq = seqAtStart
     dirty = writeSeq !== savedSeq
     lastSavedAt = Date.now()
@@ -386,6 +434,14 @@ export async function flushPortable(): Promise<boolean> {
 export function flushPortableBeacon(): boolean {
   if (!PORTABLE || !inited || !dirty || writeLocked) return false
   if (saveConflict) return false
+  if (v3.active()) {
+    // 🔴 关页只同步刷 WAL（同步 XHR）：整库序列化在这里同样已不存在
+    const r = v3.flushSync()
+    if (!r.ok) { lastError = `关页前写入失败：${r.error ?? '未知错误'}`; emit(); return false }
+    savedSeq = writeSeq
+    dirty = writeSeq !== savedSeq
+    return true
+  }
   data.savedAt = Date.now()
   const text = JSON.stringify(data)
 
@@ -473,168 +529,11 @@ function setRows(store: string, rows: unknown[]) {
 //     · backupPayloads → per-id：一份一个文件，写新备份不必重写全部历史
 //     · vecRows / kbDocs / kbBodies → whole：整表一个文件。它们本来就是一次性全量加载，
 //       若按条分片，一次 `getAllByIndex(projectId)` 就是数千次 HTTP —— 必然卡死。
-export const PORTABLE_SIDECAR: SidecarSpec = {
-  backupPayloads: { layout: 'per-id', keyField: 'id' },
-  vecRows: { layout: 'whole', keyField: 'id' },
-  kbDocs: { layout: 'whole', keyField: 'id' },
-  kbBodies: { layout: 'whole', keyField: 'id' },
-}
-
-/** 外置通道的 HTTP 实现（对 `/api/blob`，见 portable-server.mjs） */
-const httpSidecarApi: SidecarApi = {
-  async read(store, id) {
-    const res = await fetch(
-      `${apiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
-      { cache: 'no-store' },
-    )
-    if (res.status === 404) return undefined
-    if (!res.ok) throw new Error(`外置载荷读取失败：HTTP ${res.status}`)
-    const j = (await res.json()) as { value?: unknown }
-    return j.value
-  },
-  async write(store, id, value) {
-    try {
-      const res = await fetch(
-        `${apiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(value),
-        },
-      )
-      return res.ok
-    } catch {
-      return false
-    }
-  },
-  /**
-   * 带版本读取：整表 store 的读改写必须先拿到内容版本。
-   * 🔴 404 也读 `revision`：首写（文件还不存在）同样要带前置条件，否则两个标签同时首写会互相覆盖。
-   * 🔴 200 但没有 revision（旧服务）返回 null，`withSidecar` 会退化为无条件写，不假装有保护。
-   */
-  async readVersioned(store, id) {
-    const res = await fetch(
-      `${apiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
-      { cache: 'no-store' },
-    )
-    const j = (await res.json().catch(() => ({}))) as { value?: unknown; revision?: string }
-    const revision = typeof j.revision === 'string' ? j.revision : null
-    if (res.status === 404) return { value: undefined, revision }
-    if (!res.ok) throw new Error(`外置载荷读取失败：HTTP ${res.status}`)
-    return { value: j.value, revision }
-  },
-  /**
-   * 条件写：带 If-Match。冲突（409/428）必须如实返回 `conflict`，不能当成功。
-   * 🔴 传输中断无法判断是否已落盘 ⇒ `unknown`，调用方不得盲目重试。
-   */
-  async writeConditional(store, id, value, expectedRevision) {
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (expectedRevision) headers['If-Match'] = expectedRevision
-      const res = await fetch(
-        `${apiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
-        { method: 'PUT', headers, body: JSON.stringify(value) },
-      )
-      const j = (await res.json().catch(() => ({}))) as { revision?: string }
-      const revision = typeof j.revision === 'string' ? j.revision : null
-      if (res.status === 409 || res.status === 428) return { ok: false, conflict: true, revision }
-      if (!res.ok) return { ok: false, revision }
-      return { ok: true, revision }
-    } catch {
-      return { ok: false, unknown: true }
-    }
-  },
-  async remove(store, id) {
-    try {
-      const res = await fetch(
-        `${apiBase()}/api/blob?store=${encodeURIComponent(store)}&id=${encodeURIComponent(id)}`,
-        { method: 'DELETE' },
-      )
-      return res.ok
-    } catch {
-      return false
-    }
-  },
-  async listIds(store) {
-    const res = await fetch(
-      `${apiBase()}/api/blob/list?store=${encodeURIComponent(store)}`,
-      { cache: 'no-store' },
-    )
-    if (!res.ok) throw new Error(`外置载荷目录读取失败：HTTP ${res.status}`)
-    const j = (await res.json()) as { ids?: string[] }
-    if (!Array.isArray(j.ids)) throw new Error('外置载荷目录响应无效')
-    return j.ids
-  },
-  /**
-   * 知识库两整表的原子提交（服务端 /api/kb-txn：同一把锁核对双版本 + 恢复日志）。
-   * 🔴 旧服务没有该端点（404）⇒ `unsupported`，业务层回退旧路径；不得拆成两次条件写冒充原子。
-   */
-  async commitWhole(entries) {
-    const stores = entries.map(e => e.store).sort()
-    if (stores.length !== 2 || stores[0] !== 'kbBodies' || stores[1] !== 'kbDocs') {
-      return { ok: false, unsupported: true }
-    }
-    const of = (store: string) => entries.find(e => e.store === store)!
-    try {
-      const res = await fetch(`${apiBase()}/api/kb-txn`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          expect: { kbDocs: of('kbDocs').expectedRevision, kbBodies: of('kbBodies').expectedRevision },
-          next: { kbDocs: of('kbDocs').value, kbBodies: of('kbBodies').value },
-        }),
-      })
-      if (res.status === 404) return { ok: false, unsupported: true }
-      const j = (await res.json().catch(() => ({}))) as { code?: string; revisions?: Record<string, string | null> }
-      if (res.status === 409 && j.code === 'DATA_CONFLICT') return { ok: false, conflict: true }
-      if (!res.ok) return { ok: false }
-      return { ok: true, revisions: j.revisions }
-    } catch {
-      return { ok: false, unknown: true }
-    }
-  },
-}
-
-let activeSidecarApi: SidecarApi = httpSidecarApi
-
-/**
- * 测试注入点：把外置通道换成内存实现。
- *
- * 🔴 为什么要有它：Node 单测里**没有便携服务**，`httpSidecarApi` 的 fetch 必然失败
- *    ⇒ 所有走外置的 store 读出来全是空，测试会一片红却与真实逻辑无关。
- *    这里沿用项目既有的「后端注入」套路（`setVecBackend` / `setKbBackend` 就是这么做的），
- *    让单测能在不伪造 `PORTABLE`（const 绑定改不了）的前提下跑通全链路。
- */
-export function setPortableSidecarApi(api: SidecarApi): void { activeSidecarApi = api }
-/** 复位回 HTTP 实现（测试收尾用） */
-export function resetPortableSidecarApi(): void { activeSidecarApi = httpSidecarApi }
-
-/**
- * 🔴 必须是**代理**而不是直接把 `httpSidecarApi` 传进 `withSidecar`：
- *    `withSidecar` 只在模块级调用一次，直接传会把实现**固化**进闭包，
- *    之后 `setPortableSidecarApi` 就再也换不动了（这类"捕获了可变状态"的坑很隐蔽）。
- */
-const sidecarProxy: SidecarApi = {
-  read: (s, i) => activeSidecarApi.read(s, i),
-  write: (s, i, v) => activeSidecarApi.write(s, i, v),
-  remove: (s, i) => activeSidecarApi.remove(s, i),
-  listIds: (s) => activeSidecarApi.listIds(s),
-  /**
-   * 🔴 必须转发可选的版本能力：`withSidecar` 在模块级只拿到这个代理，
-   *    若不转发，整表条件写永远退化为无条件写（而测试注入的内存实现却“通过”）。
-   *    旧注入实现没有版本能力时回落到普通读/写，并明确给 null（不伪造版本）。
-   */
-  readVersioned: (s, i) => activeSidecarApi.readVersioned
-    ? activeSidecarApi.readVersioned(s, i)
-    : activeSidecarApi.read(s, i).then(value => ({ value, revision: null })),
-  writeConditional: (s, i, v, expected) => activeSidecarApi.writeConditional
-    ? activeSidecarApi.writeConditional(s, i, v, expected)
-    : activeSidecarApi.write(s, i, v).then(ok => ({ ok })),
-  // 🔴 原子提交没有安全降级：注入实现缺失时如实回 unsupported，绝不能用两次独立写冒充。
-  commitWhole: (entries) => activeSidecarApi.commitWhole
-    ? activeSidecarApi.commitWhole(entries)
-    : Promise.resolve({ ok: false, unsupported: true }),
-}
+// 3.8.0 · S2：外置载荷的 HTTP 通道已拆到 portableSidecarHttp（本文件只做 re-export，路径不变）
+import { PORTABLE_SIDECAR, sidecarProxy } from '@/lib/storage/portableSidecarHttp'
+export {
+  PORTABLE_SIDECAR, setPortableSidecarApi, resetPortableSidecarApi, sidecarProxy,
+} from '@/lib/storage/portableSidecarHttp'
 
 /** 原生的（未外置）便携 StoreOps：只管内存 cache + 防抖落盘 */
 const basePortableStore: StoreOps = {
@@ -647,10 +546,13 @@ const basePortableStore: StoreOps = {
   },
   async put(store: string, value: unknown) {
     if (writeLocked) return
+    v3.notePut(store, keyOfRecord(store, value), value)
     setRows(store, upsertRows(store, rowsOf(store), [value]))
   },
   async del(store: string, key: string) {
     if (writeLocked) return
+    const prev = rowsOf(store).find(r => keyOfRecord(store, r) === String(key))
+    v3.noteDel(store, String(key), prev)
     setRows(store, deleteRowsOf(store, rowsOf(store), [key]))
   },
   async getAllByIndex<T>(store: string, indexName: string, value: unknown): Promise<T[]> {
@@ -658,11 +560,17 @@ const basePortableStore: StoreOps = {
   },
   async bulkPut(store: string, values: unknown[]) {
     if (writeLocked || !values.length) return
+    for (const v of values) v3.notePut(store, keyOfRecord(store, v), v)
     setRows(store, upsertRows(store, rowsOf(store), values))
   },
   async bulkDel(store: string, keys: (string | number)[]) {
     if (writeLocked || !keys.length) return
-    setRows(store, deleteRowsOf(store, rowsOf(store), keys))
+    const rows = rowsOf(store)
+    for (const k of keys) {
+      const prev = rows.find(r => keyOfRecord(store, r) === String(k))
+      v3.noteDel(store, String(k), prev)
+    }
+    setRows(store, deleteRowsOf(store, rows, keys))
   },
 }
 
@@ -691,6 +599,9 @@ if (PORTABLE) registerSidecarApi(sidecarProxy)
  */
 export function replacePortableData(parsed: unknown): void {
   data = normalizePortableData(parsed)
+  // 导入是整库替换：旧 op / 旧脏分片属于另一份数据
+  v3.reset()
+  if (v3.active()) v3FullReplace = true
   invalidateStorageContext()
   dirty = true
   if (writeLocked) unlockPortableWrite()

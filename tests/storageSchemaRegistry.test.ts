@@ -82,8 +82,12 @@ const mockSrc = read('tests/mock-memory.ts')
 ok('测试桩主键映射来自注册表', /DESKTOP_KEY_PATHS/.test(mockSrc) && !/tavernReports: 'id',\s*\n\s*aiRuns/.test(mockSrc))
 
 // ---------- 四、打包清单带真源 ----------
-ok('桌面打包包含 shared/storeSchema.json', read('electron-builder.yml').includes('shared/storeSchema.json'))
+// 3.8.0 · S2：shared/ 下多了两端共用的分域引擎（v3Store.cjs），打包改成整目录通配
+const builderYml = read('electron-builder.yml')
+ok('桌面打包包含 shared/（真源 + 分域引擎）',
+  /shared\/\*\*\/\*/.test(builderYml) || builderYml.includes('shared/storeSchema.json'))
 ok('便携打包复制 shared/storeSchema.json', read('scripts/build-portable-pkg.mjs').includes("'shared', 'storeSchema.json'"))
+ok('便携打包复制 shared/v3Store.cjs', read('scripts/build-portable-pkg.mjs').includes("'shared', 'v3Store.cjs'"))
 
 console.log(`\n———— storageSchemaRegistry：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

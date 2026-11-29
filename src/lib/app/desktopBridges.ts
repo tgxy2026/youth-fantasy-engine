@@ -9,9 +9,16 @@
  */
 /** preload 注入的 IPC 接口结构（仅桌面版存在） */
 export interface ElectronStoreAPI {
-  /** missing=true 表示数据文件尚不存在（首次使用）；与"读取失败"必须区分，见 readDataFileSync */
-  load(): Promise<{ text: string | null; path: string; missing?: boolean; error: string | null }>
-  save(text: string): Promise<{ ok: boolean; error: string | null }>
+  /**
+   * missing=true 表示数据文件尚不存在（首次使用）；与"读取失败"必须区分，见 readDataFileSync。
+   * `v3=true` 表示数据来自 data-v3（分片 + WAL 装配），此时日常写盘走 `v3Ops`；
+   * `revision` 是清单版本（条件写用），`walSeq` 是当前 WAL 末尾序号。
+   */
+  load(): Promise<{
+    text: string | null; path: string; missing?: boolean; error: string | null
+    v3?: boolean; revision?: string | null; walSeq?: number
+  }>
+  save(text: string): Promise<{ ok: boolean; error: string | null; revision?: string | null }>
   /** 同步写盘；失败时主进程返回 { ok:false } 而**不抛异常**，调用方必须查返回值 */
   saveSync(text: string): { ok: boolean; error: string | null } | undefined
   exportFile(text: string): Promise<string | null>
@@ -33,9 +40,9 @@ export interface ElectronStoreAPI {
    * 迁移数据文件到新位置；adopted=目标已有数据文件、改用那份。
    * `copied` = 本次一并搬走的外置备份文件数（3.2.2 · 审计 C2；旧主进程不返回，按 0 处理）
    */
-  setDataPath(target: string, text: string): Promise<{ ok: boolean; path: string; adopted: boolean; copied?: number; error: string | null }>
+  setDataPath(target: string, text: string): Promise<{ ok: boolean; path: string; adopted: boolean; copied?: number; error: string | null; revision?: string | null }>
   /** 恢复默认存放位置（同样会搬外置文件，`copied` 含义同上） */
-  resetDataPath(text: string): Promise<{ ok: boolean; path: string; adopted: boolean; copied?: number; error: string | null }>
+  resetDataPath(text: string): Promise<{ ok: boolean; path: string; adopted: boolean; copied?: number; error: string | null; revision?: string | null }>
   // ---- 外置大块数据（sidecar）：备份载荷存独立文件，主 JSON 只留元数据 ----
   /** 读一条外置记录；`missing:true` 表示还没有（不是错误） */
   payloadRead(store: string, id: string): Promise<{ ok: boolean; missing?: boolean; value?: unknown; error?: string }>
@@ -45,6 +52,24 @@ export interface ElectronStoreAPI {
   payloadDel(store: string, id: string): Promise<{ ok: boolean; error?: string }>
   /** 列该 store 当前全部外置 id */
   payloadList(store: string): Promise<{ ok: boolean; ids: string[]; error?: string }>
+
+  // ---- 分域存储（3.8.0 · S2）----
+  /** 追加一批增量 op（成功即已写入 WAL） */
+  v3Ops?(payload: { ops: unknown[]; expectRevision: string | null; savedAt: number }): Promise<{
+    ok: boolean; error?: string | null; revision?: string | null; endSeq?: number; conflict?: boolean
+  }>
+  /** 关窗同步写 WAL；失败返回 `{ ok:false }` 而不抛 */
+  v3OpsSync?(payload: { ops: unknown[]; expectRevision: string | null; savedAt: number }): {
+    ok: boolean; error?: string | null; revision?: string | null; endSeq?: number; conflict?: boolean
+  } | undefined
+  /** 重写脏分片并回收已覆盖的 WAL */
+  v3Checkpoint?(payload: {
+    groups: { store: string; shard: string; rows: unknown[] }[]
+    coverSeq: number
+    counts: Record<string, number>
+    savedAt: number
+    expectRevision: string | null
+  }): Promise<{ ok: boolean; error?: string | null; revision?: string | null; conflict?: boolean }>
 }
 
 /** 主进程代发请求的结果（**永不抛**：失败走 ok:false，好让界面如实提示） */

@@ -23,8 +23,10 @@ import { createRequire } from 'node:module'
  */
 const nodeRequire = createRequire(import.meta.url)
 const blobMovePath = ['..', 'electron', 'blobMove.cjs'].join(path.sep)
-const { copyBlobsAlong } = nodeRequire(blobMovePath) as {
+const { copyBlobsAlong, copyV3Along, copyTreeAlong } = nodeRequire(blobMovePath) as {
   copyBlobsAlong: (oldFile: string, newFile: string) => Promise<{ ok: boolean; copied: number; error: string | null }>
+  copyV3Along: (oldFile: string, newFile: string) => Promise<{ ok: boolean; copied: number; error: string | null }>
+  copyTreeAlong: (oldFile: string, newFile: string, subdir: string) => Promise<{ ok: boolean; copied: number; error: string | null }>
 }
 
 let pass = 0, fail = 0
@@ -112,7 +114,40 @@ function mkSet(name: string, files: Record<string, string>): { dir: string; file
   ok('⑤ 同目录 ⇒ 直接成功、copied = 0（不做无谓复制）', r.ok === true && r.copied === 0, JSON.stringify(r))
 }
 
-// ---------- ⑥ 源码闸：main.cjs 必须复用该内核，不许再内联一份 ----------
+// ---------- ⑥ data-v3 整树搬迁（3.8.0 · S2）----------
+{
+  // 造一个「数据文件 + data-v3（清单/分片/WAL）」的资料集
+  const a = mkSet('v3-src', { 'youth-fantasy-engine-data.json': '{"kind":"portable-data"}' })
+  const v3dir = path.join(a.dir, 'data-v3')
+  fs.mkdirSync(path.join(v3dir, 'shards', 'chapters'), { recursive: true })
+  fs.mkdirSync(path.join(v3dir, 'wal'), { recursive: true })
+  fs.writeFileSync(path.join(v3dir, 'manifest.json'), '{"version":3}', 'utf-8')
+  fs.writeFileSync(path.join(v3dir, 'shards', 'chapters', 'p1.json'), '{"v":1,"rows":[1,2,3]}', 'utf-8')
+  fs.writeFileSync(path.join(v3dir, 'wal', '1-3.ndjson'), '{"t":"put"}\n', 'utf-8')
+
+  const target = path.join(tmpRoot, 'v3-dst', 'youth-fantasy-engine-data.json')
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  const r = await copyV3Along(a.file, target)
+  ok('⑥ data-v3 整树复制成功', r.ok === true, String(r.error))
+  ok('⑥ 文件数一致（清单 + 分片 + WAL）', r.copied === 3, String(r.copied))
+  ok('⑥ 分片内容逐字节一致',
+    fs.readFileSync(path.join(tmpRoot, 'v3-dst', 'data-v3', 'shards', 'chapters', 'p1.json'), 'utf-8')
+      === '{"v":1,"rows":[1,2,3]}')
+  ok('⑥ WAL 一并搬走（否则关窗前的改动会留在旧目录）',
+    fs.existsSync(path.join(tmpRoot, 'v3-dst', 'data-v3', 'wal', '1-3.ndjson')))
+
+  // 源没有 data-v3 ⇒ 成功且 copied=0（老库/从未写过）
+  const b = mkSet('v3-none', { 'youth-fantasy-engine-data.json': '{}' })
+  const r2 = await copyV3Along(b.file, path.join(tmpRoot, 'v3-none-dst', 'x.json'))
+  ok('⑥ 没有分域目录 ⇒ 成功且 copied = 0', r2.ok === true && r2.copied === 0)
+
+  // 通用子目录搬迁（copyTreeAlong）也要遵守同一套校验
+  const c = mkSet('tree-src', { 'a.bin': 'AAAA' }) // mkSet 把文件放在 blobs/ 下
+  const r3 = await copyTreeAlong(c.file, path.join(tmpRoot, 'tree-dst', 'y.json'), 'blobs')
+  ok('⑥ 通用子目录搬迁可用', r3.ok === true && r3.copied === 1, `${JSON.stringify(r3)}`)
+}
+
+// ---------- ⑦ 源码闸：main.cjs 必须复用该内核，不许再内联一份 ----------
 {
   const mainSrc = fs.readFileSync('electron/main.cjs', 'utf8')
   ok('⑥ main.cjs 引入了 blobMove.cjs', /require\('\.\/blobMove\.cjs'\)/.test(mainSrc))
