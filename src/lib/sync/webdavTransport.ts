@@ -26,6 +26,10 @@ export interface WebdavConfig {
   remotePath: string
   username: string
   password: string
+  /** 3.8.0 · S1-2：密码迁入凭证仓后的不透明引用（password 置空） */
+  secretRef?: string
+  /** 已保存密码的脱敏预览 */
+  keyMask?: string
   /**
    * 🔴 信任自签证书（默认关）：自建 NAS（群晖 / 威联通 / 极空间）常用自签证书，
    * 打开后本传输层会请主进程放行「证书链不受信」这类错误（详见 electron/remoteSync.cjs）。
@@ -60,6 +64,7 @@ async function call(init: Record<string, unknown>): Promise<BridgeResult> {
       body: init.body,
       username: init.username,
       password: init.password,
+      secretRef: init.secretRef,
       // 🔴 逐请求显式授权：开关关时传 false，主进程保持系统严格校验
       trustSelfSigned: init.trustSelfSigned === true,
     })) as BridgeResult | undefined

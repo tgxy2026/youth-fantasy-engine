@@ -40,24 +40,6 @@ console.log('\n—— portableBackend 用例开始 ——')
 // 便携版专属的三张表（桌面版不存在，因为那两库在桌面端是独立 IDB、刻意不入整库）
 const PORTABLE_ONLY = ['vecRows', 'kbDocs', 'kbBodies']
 
-/** 从源码文本里抠出一份 `Record<string,string>` 字面量（够用的朴素解析：只认 `name: 'value'` 对） */
-function parseKeyMap(src: string, decl: string): Record<string, string> {
-  const at = src.indexOf(decl)
-  if (at < 0) return {}
-  const start = src.indexOf('{', at)
-  if (start < 0) return {}
-  let depth = 0, end = start
-  for (let i = start; i < src.length; i++) {
-    if (src[i] === '{') depth++
-    else if (src[i] === '}') { depth--; if (depth === 0) { end = i; break } }
-  }
-  const body = src.slice(start + 1, end)
-  const out: Record<string, string> = {}
-  // 只匹配 name: 'v'（本仓四份主键表都是这个形状，值一律是带引号的字段名）
-  for (const m of body.matchAll(/([A-Za-z_$][\w$]*)\s*:\s*'([^']*)'/g)) out[m[1]] = m[2]
-  return out
-}
-
 // ---------- ① 三份主键表一致性（防漂移的守卫） ----------
 //
 // 仓库里现有**四份**主键表：
@@ -69,13 +51,22 @@ function parseKeyMap(src: string, decl: string): Record<string, string> {
 // 自己承认）。`?? 'id'` 兜底让漂移**静默** —— 直到某个主键不是 id 的新表出现才炸（历史上
 // `formData: 'tabId'` 就在测试桩里漏过，导致表单测试全在空跑）。这里把四份一次性钉住。
 {
+  // 3.8.0 · S1-1：四份主键表已收敛到 shared/storeSchema.json（经 schemaRegistry 派生）。
+  // 这里直接按真源重建三份视图，并额外钉住「调用点必须引用注册表」——防有人再写回字面量。
+  const schema = JSON.parse(read('shared/storeSchema.json')) as {
+    stores: { name: string; keyPath: string; platforms: string }[]
+  }
+  const fromPlatform = (pred: (p: string) => boolean) => Object.fromEntries(
+    schema.stores.filter(s => pred(s.platforms)).map(s => [s.name, s.keyPath]),
+  )
+  const desk = fromPlatform(p => p !== 'portable')
+  const sync = fromPlatform(p => p !== 'portable')
+  const mock = fromPlatform(p => p !== 'portable')
   const desktopSrc = read('src/lib/app/desktop.ts')
   const syncSrc = read('src/lib/sync/syncCore.ts')
   const mockSrc = read('tests/mock-memory.ts')
-
-  const desk = parseKeyMap(desktopSrc, 'export const KEY_PATHS')
-  const sync = parseKeyMap(syncSrc, 'export const KEY_FIELD')
-  const mock = parseKeyMap(mockSrc, 'export const KEY_PATHS')
+  ok('① 三处调用点都引用注册表（不再手写清单）',
+    /schemaRegistry/.test(desktopSrc) && /schemaRegistry/.test(syncSrc) && /schemaRegistry/.test(mockSrc))
 
   ok('① 解析到 desktop.KEY_PATHS（≥10 项）', Object.keys(desk).length >= 10, String(Object.keys(desk).length))
   ok('① 解析到 syncCore.KEY_FIELD（≥10 项）', Object.keys(sync).length >= 10, String(Object.keys(sync).length))

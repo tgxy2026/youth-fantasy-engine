@@ -16,6 +16,7 @@
 import { fetchWithTimeout, isCancelled, openaiBaseOf } from '@/lib/aiCore/transport'
 import { withApiModeLease } from '@/lib/agentHost/modeBridge'
 import { mergeHeaders } from '@/lib/aiCore/headers'
+import { vaultRequest, type VaultInit } from '@/lib/aiCore/proxyFetch'
 
 export interface EmbedConfig {
   /** 3.4.2：新增 gemini；anthropic 不提供 embedding 接口，不会出现在这里 */
@@ -23,6 +24,8 @@ export interface EmbedConfig {
   /** Ollama 默认 http://localhost:11434；OpenAI 兼容填到 …/v1 之类前缀 */
   baseUrl: string
   apiKey?: string
+  /** 3.8.0 · S1-2：密钥迁入凭证仓后的不透明引用 */
+  secretRef?: string
   model: string
   /**
    * 该 provider 的**自定义请求头**（3.1.1 第 4 项）——嵌入与对话复用同一份模型配置，
@@ -83,8 +86,8 @@ export function embedConfigError(cfg: EmbedConfig | null | undefined): string {
   if (!stripSlash(cfg.baseUrl)) return '嵌入模型缺少接口地址'
   if (!(cfg.model ?? '').trim()) return '嵌入模型缺少模型名'
   // 非本机的 OpenAI 兼容端必须有密钥；ollama 与 local 走免密钥
-  if (cfg.type === 'gemini' && !(cfg.apiKey ?? '').trim()) return 'Gemini 嵌入模型缺少 API 密钥'
-  if (cfg.type === 'openai' && !(cfg.apiKey ?? '').trim()) {
+  if (cfg.type === 'gemini' && !(cfg.apiKey ?? '').trim() && !cfg.secretRef) return 'Gemini 嵌入模型缺少 API 密钥'
+  if (cfg.type === 'openai' && !(cfg.apiKey ?? '').trim() && !cfg.secretRef) {
     const host = embedBaseOf(cfg)
     const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(host)
     if (!local) return '远程嵌入服务缺少 API 密钥'
@@ -97,7 +100,7 @@ export function embedConfigError(cfg: EmbedConfig | null | undefined): string {
  * 两种平台的**请求体形状恰好相同**（`{ model, input: string[] }`），差异只在响应解析 —— 
  * 但 URL 与鉴权头不同，故仍按平台分支，方便将来某一端改协议时只动一处。
  */
-export function buildEmbedRequest(cfg: EmbedConfig, texts: string[]): { url: string; init: RequestInit } {
+export function buildEmbedRequest(cfg: EmbedConfig, texts: string[]): { url: string; init: VaultInit } {
   const url = embedPath(cfg)
   const clipped = texts.map(t => (t ?? '').slice(0, EMBED_TEXT_CAP))
   // 3.4.2 · Gemini：官方 batchEmbedContents（requests[].content.parts[].text）
@@ -113,7 +116,7 @@ export function buildEmbedRequest(cfg: EmbedConfig, texts: string[]): { url: str
         content: { parts: [{ text }] },
       })),
     }
-    return { url, init: { method: 'POST', headers, body: JSON.stringify(body) } }
+    return { url, init: { method: 'POST', headers, body: JSON.stringify(body), vault: vaultRequest(cfg.secretRef, 'x-goog-api-key') } }
   }
   // 与对话链路同一出口：自定义头走 mergeHeaders（合法名放行、浏览器禁止的头不静默丢弃）。
   // 🔴 口径与 `aiCore/chat.ts` 对齐：自定义头**只对 OpenAI 兼容端点有意义** ——
@@ -128,7 +131,7 @@ export function buildEmbedRequest(cfg: EmbedConfig, texts: string[]): { url: str
     : { 'Content-Type': 'application/json', ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}) }
   const body: Record<string, unknown> = { model: (cfg.model ?? '').trim(), input: clipped }
   if (cfg.type === 'openai') body.encoding_format = 'float'
-  return { url, init: { method: 'POST', headers, body: JSON.stringify(body) } }
+  return { url, init: { method: 'POST', headers, body: JSON.stringify(body), vault: vaultRequest(cfg.secretRef) } }
 }
 
 /**

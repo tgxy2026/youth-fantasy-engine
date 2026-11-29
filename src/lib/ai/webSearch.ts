@@ -25,6 +25,7 @@
  * 🔴 本文件只负责「查」，不负责「决定要不要查」：模式、开关、回退都在调用方（draft / 界面）里判。
  */
 import { HAS_NET_BRIDGE, netFetch } from '@/lib/app/desktop'
+import { aiFetch, vaultRequest, type VaultRequest } from '@/lib/aiCore/proxyFetch'
 import { withApiModeLease } from '@/lib/agentHost/modeBridge'
 
 export type SearchEngine = 'bocha' | 'searxng' | 'custom'
@@ -41,6 +42,10 @@ export type SearchSettings = {
   /** 接口地址（engine='searxng' 留空即用本地默认；engine='bocha' 留空即用博查默认地址） */
   endpoint: string
   apiKey: string
+  /** 3.8.0 · S1-2：密钥迁入凭证仓后的不透明引用（此时 apiKey 为空） */
+  secretRef?: string
+  /** 已保存密钥的脱敏预览 */
+  keyMask?: string
   /** 每次取几条结果（1–10） */
   topK: number
 }
@@ -92,6 +97,8 @@ export type SearchRequest = {
   method: 'GET' | 'POST'
   headers: Record<string, string>
   body?: string
+  /** 3.8.0 · S1-3：凭证意图（桌面由主进程注入，便携/网页先取密） */
+  vault?: VaultRequest
 }
 
 /** 一次请求的结果。失败也照常返回（**不抛**），由调用方如实上报 */
@@ -127,7 +134,7 @@ export function searchBlockedReason(s: SearchSettings): string | null {
   if (s.mode === 'off') return null
   if (s.mode === 'model') return null
   // api 档
-  if (s.engine === 'bocha' && !s.apiKey.trim()) {
+  if (s.engine === 'bocha' && !s.apiKey.trim() && !s.secretRef) {
     return '博查这一档还没填密钥 —— 起草时会自动退回「模型已有知识 + 粘贴素材」。'
   }
   if (s.engine === 'custom' && !s.endpoint.trim()) {
@@ -166,12 +173,13 @@ export function buildSearchRequest(
   const n = Math.max(1, Math.min(10, Math.round(count || 5)))
   const key = settings.apiKey.trim()
   const auth: Record<string, string> = key ? { Authorization: `Bearer ${key}` } : {}
+  const vault = vaultRequest(settings.secretRef)
 
   if (endpoint.includes('{query}')) {
     const url = endpoint
       .split('{query}').join(encodeURIComponent(q))
       .split('{count}').join(String(n))
-    return { req: { url, method: 'GET', headers: { Accept: 'application/json', ...auth } } }
+    return { req: { url, method: 'GET', headers: { Accept: 'application/json', ...auth }, ...(vault ? { vault } : {}) } }
   }
 
   // SearXNG 选了却给了个没有占位符的地址 —— 直接说清楚，别让它去 POST 一个 GET 接口然后报「没返回结果」
@@ -192,6 +200,7 @@ export function buildSearchRequest(
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify(body),
+      ...(vault ? { vault } : {}),
     },
   }
 }
@@ -206,6 +215,21 @@ const NET_TIMEOUT_MS = 20000
  */
 const defaultTransport: SearchTransport = async (req, signal) => {
   if (signal?.aborted) return { ok: false, error: '已取消' }
+  // 3.8.0 · S1-3：带凭证意图时统一走 aiFetch（桌面主进程注入 / 便携网页先取密）
+  if (req.vault) {
+    try {
+      const res = await aiFetch(req.url, {
+        method: req.method,
+        headers: req.headers,
+        ...(req.body ? { body: req.body } : {}),
+        vault: req.vault,
+        ...(signal ? { signal } : {}),
+      })
+      return { ok: true, status: res.status, text: await res.text() }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
   if (HAS_NET_BRIDGE) {
     const r = await netFetch(req.url, { method: req.method, headers: req.headers, body: req.body }, signal)
     return r.ok ? { ok: true, status: r.status, text: r.text } : { ok: false, error: r.error }

@@ -184,6 +184,7 @@ const remote = nodeRequire(path.join(process.cwd(), 'electron/remoteSync.cjs')) 
   const remoteSrc = read('electron/remoteSync.cjs')
   const dcs = read('src/lib/sync/desktopCloudSync.ts')
   const core = read('src/lib/sync/syncCore.ts')
+  const keySrc = read('src/lib/vault/storageKeys.ts')
 
   ok('主进程 · 注册 cloud:webdav / cloud:s3 两条 IPC', /ipcMain\.handle\('cloud:webdav'/.test(main) && /ipcMain\.handle\('cloud:s3'/.test(main))
   ok('preload · 暴露 webdav / s3 桥', /webdav: \(url, init\)/.test(preload) && /s3: \(spec\)/.test(preload))
@@ -193,8 +194,12 @@ const remote = nodeRequire(path.join(process.cwd(), 'electron/remoteSync.cjs')) 
   ok('主进程内核 · 永不 throw（结构化结果）', /function fail\(/.test(remoteSrc))
 
   // 🔴🔴 凭据必须存 localStorage（本机专属、永不进同步载荷），绝不放 meta / 整库 JSON
-  ok('🔴🔴 凭据存 localStorage（不进同步载荷）',
-    /localStorage\.setItem\(key, JSON\.stringify\(value\)\)/.test(dcs) && /const WEBDAV_KEY = 'yfe-sync-webdav'/.test(dcs))
+  ok('🔴🔴 凭据仍在本机 localStorage（键名真源在 vault/storageKeys）',
+    /localStorage\.setItem\(key, JSON\.stringify\(value\)\)/.test(dcs)
+    && keySrc.includes("'yfe-sync-webdav'") && keySrc.includes("'yfe-sync-s3'"))
+  ok('🔴🔴 S1-3：保存时密码进凭证仓，localStorage 只留 ref + 掩码',
+    /stashSecret\(REF_SYNC_WEBDAV/.test(dcs) && /stashSecret\(REF_SYNC_S3/.test(dcs)
+    && /password: ''/.test(dcs) && /secretKey: ''/.test(dcs))
   ok('🔴🔴 凭据键不在 meta（不落整库 JSON）', !/setMeta\(WEBDAV_KEY/.test(dcs) && !/setMeta\(S3_KEY/.test(dcs))
   ok('🔴 syncCore 排除表未被滥用（该机制仍只服务 meta）', !/app\.sync\.webdav/.test(core))
   ok('关闭同步会清凭据（不残留）', /clearRemoteConfig/.test(dcs))

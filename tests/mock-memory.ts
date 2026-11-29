@@ -1,26 +1,11 @@
 // 内存版 StoreOps：Node 端测试用，替换掉 IndexedDB / 文件后端。
 //
-// 🔴 主键映射**必须与 src/lib/app/desktop.ts 的 KEY_PATHS 逐项一致**。
-//    漏一项的后果不是报错，而是**静默错位**：put/get 的 key 取成 `String(undefined)`，
-//    该 store 的所有记录都落到同一个 `'undefined'` 键上互相覆盖，而按正常 key 又一条都读不到。
-//    2026-09-18 实测：这里原先漏了 `formData: 'tabId'` —— 于是**所有表单型页签在测试里都读回空**，
-//    依赖表单数据的断言全在空跑（`tests/antiSpoiler.test.ts` 的排查中顺出来的）。
-export const KEY_PATHS: Record<string, string> = {
-  tavernReports: 'id',
-  aiRuns: 'id',
-  projects: 'id', volumes: 'id', chapters: 'id', tableRows: 'id',
-  cardRecords: 'id', snapshots: 'id', trash: 'id',
-  // C2：备份元数据与载荷分开存（须与 src/lib/app/desktop.ts 逐项一致）
-  backups: 'id', backupPayloads: 'id',
-  formData: 'tabId', meta: 'key', dailyStats: 'key', settingsKV: 'key',
-  // 3.0 · 多世界：本桩原先漏了这一项（`?? 'id'` 兜底让它静默没炸 —— 主键恰好也是 id）。
-  // 由 tests/portableBackend.test.ts 的四表一致性守卫抓出（2026-10-11 审计）。
-  worlds: 'id',
-  // 3.2.0 · W2 工作产物存储：revisionJobs 项目级、revisionPayloads 本地专属
-  revisionJobs: 'id', revisionPayloads: 'id',
-  // 3.3.3 · P1 长任务单元台账（本机专属；与 desktop.KEY_PATHS 逐项一致）
-  taskHeads: 'id', taskUnits: 'id',
-}
+// 🔴 主键映射的真源是 `shared/storeSchema.json`（经 schemaRegistry 派生），**不再手工对齐**。
+//    历史教训：这里原先漏了 `formData: 'tabId'`，所有表单型页签在测试里都读回空，断言全在空跑
+//    （2026-09-18 antiSpoiler 排查顺出）。3.8.0 · S1-1 起改为直接消费同一注册表，结构上不可能再漏。
+import { DESKTOP_KEY_PATHS } from '../src/lib/storage/schemaRegistry'
+
+export const KEY_PATHS: Record<string, string> = DESKTOP_KEY_PATHS
 
 const stores = new Map<string, Map<string, unknown>>()
 

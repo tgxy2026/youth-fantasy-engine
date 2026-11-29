@@ -289,7 +289,11 @@ async function webdavRequest(url, init) {
   setTrustSelfSigned(opts.trustSelfSigned === true)
   const headers = Object.assign({}, opts.headers || {})
   const user = typeof opts.username === 'string' ? opts.username : ''
-  const pass = typeof opts.password === 'string' ? opts.password : ''
+  let pass = typeof opts.password === 'string' ? opts.password : ''
+  // 3.8.0 · S1-3：密码已迁入凭证仓的，由主进程按 ref 解出（渲染层不再持有）
+  if (!pass && opts.secretRef && typeof opts.getSecret === 'function') {
+    try { pass = await opts.getSecret(String(opts.secretRef)) } catch { /* 走下方鉴权失败分支 */ }
+  }
   // Basic 认证：WebDAV 服务（坚果云 / Nextcloud / Synology / 群晖 WebDAV 等）均支持
   if (user || pass) {
     headers['Authorization'] = 'Basic ' + Buffer.from(user + ':' + pass, 'utf-8').toString('base64')

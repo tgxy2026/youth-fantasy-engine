@@ -17,6 +17,7 @@ import {
   describeApiError, AIRefusalError, type SseLineOutcome, type StreamReport,
 } from '@/lib/aiCore/transport'
 import { mergeHeaders } from '@/lib/aiCore/headers'
+import { vaultRequest } from '@/lib/aiCore/proxyFetch'
 import { isSamplingRejected, markSamplingRejected } from '@/lib/aiCore/samplingGuard'
 import { mergeUsage, usageFromAnthropic, type RealUsage } from '@/lib/aiCore/usageParse'
 import { defineDriver, type ChatDriver, type DriverCallOpts, type DriverResult } from '@/lib/aiCore/protocols/contract'
@@ -57,10 +58,10 @@ export function anthropicStreamParser(payload: string): SseLineOutcome | null {
 }
 
 /** GET /v1/models：取可用模型（过滤已退役 lifecycle=retired） */
-async function listAnthropicModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'headers'>): Promise<string[]> {
+async function listAnthropicModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'secretRef' | 'headers'>): Promise<string[]> {
   const base = anthropicBaseOf(config.baseUrl || '')
   if (!base) throw new Error('未填写 API 接口地址（baseUrl）。Anthropic 官方地址为 https://api.anthropic.com。')
-  if (!config.apiKey.trim()) throw new Error('未填写 Anthropic API 密钥（x-api-key）。')
+  if (!config.apiKey.trim() && !config.secretRef) throw new Error('未填写 Anthropic API 密钥（x-api-key）。')
   let res: Response
   try {
     res = await fetchWithTimeout(`${base}/models`, {
@@ -84,7 +85,7 @@ async function listAnthropicModelsInner(config: Pick<AIProvider, 'baseUrl' | 'ap
 }
 
 /** 模型清单请求同样持有 API 租约（Agent 模式下直接拒绝）。 */
-export function listAnthropicModels(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'headers'>): Promise<string[]> {
+export function listAnthropicModels(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'secretRef' | 'headers'>): Promise<string[]> {
   return withApiModeLease(() => listAnthropicModelsInner(config))
 }
 
@@ -101,7 +102,7 @@ async function anthropicChat(config: AIProvider, messages: ChatMessage[], o: Dri
   const base = anthropicBaseOf(config.baseUrl || '')
   if (!base) throw new Error('未填写 API 接口地址（baseUrl）。Anthropic 官方地址为 https://api.anthropic.com。')
   if (!config.model) throw new Error('未填写模型名称。')
-  if (!config.apiKey.trim()) throw new Error('未填写 Anthropic API 密钥（x-api-key）。')
+  if (!config.apiKey.trim() && !config.secretRef) throw new Error('未填写 Anthropic API 密钥（x-api-key）。')
 
   // 系统提示在顶层；其余消息去掉 system 后按 assistant / user 映射
   const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n')
@@ -145,7 +146,7 @@ async function anthropicChat(config: AIProvider, messages: ChatMessage[], o: Dri
   let lastErrorText = ''
   const doFetch = (f: WireFlags, stream: boolean) => fetchWithTimeout(
     `${base}/messages`,
-    { method: 'POST', headers, body: JSON.stringify(buildBody(f, stream)) },
+    { method: 'POST', headers, body: JSON.stringify(buildBody(f, stream)), vault: vaultRequest(config.secretRef, 'x-api-key') },
     timeoutMs,
     o.signal,
     stream ? (ct) => { clearTimer = ct } : undefined,
@@ -230,7 +231,7 @@ async function anthropicChat(config: AIProvider, messages: ChatMessage[], o: Dri
       attempts += 1
       const retry = await fetchWithTimeout(
         `${base}/messages`,
-        { method: 'POST', headers, body: JSON.stringify(buildBody(flags, false)) },
+        { method: 'POST', headers, body: JSON.stringify(buildBody(flags, false)), vault: vaultRequest(config.secretRef, 'x-api-key') },
         timeoutMs, o.signal,
       )
       if (retry.ok) {

@@ -24,43 +24,12 @@ import { webcrypto, hasWebCrypto } from '@/lib/storage/webcrypto'
 // 敏感 meta 键清单（叶子模块）—— 云同步 / 数据文件导出 / 项目包导出三处共用一份判据
 import { SENSITIVE_META_KEYS, isSensitiveMetaKey } from '@/lib/storage/sensitiveMeta'
 
-// 对象库清单（与 db.ts 中对象库一致，作为对账依据）。
-// ⚠️ 注意 'backups' / 'backupPayloads' 是**本地专属**（详见下方 LOCAL_ONLY_STORES）。
-export const SYNC_STORES = [
-  'projects', 'volumes', 'chapters', 'formData', 'tableRows', 'cardRecords',
-  'meta', 'snapshots', 'dailyStats', 'settingsKV', 'trash', 'backups', 'backupPayloads', 'tavernReports',
-  'aiRuns', 'worlds', 'revisionJobs',
-  // 🔴 revisionPayloads 是**本地专属**（LOCAL_ONLY_STORES），但仍要登记在这里：
-  //    这份清单是「对象库对账依据」，漏登记会让 seed/对账逻辑与库里的 store 数量对不上
-  //    （cloudStoreWrapper 的守恒断言就是这么红的）。
-  'revisionPayloads',
-  // 🔴 3.3.3 · P1：长任务单元台账同为**本地专属**（规划 §14.1）。登记理由同上（对账依据）。
-  'taskHeads', 'taskUnits',
-] as const
-
-// 各 store 的主键字段（keyPath）
-export const KEY_FIELD: Record<string, string> = {
-  projects: 'id', volumes: 'id', chapters: 'id', tableRows: 'id',
-  cardRecords: 'id', snapshots: 'id', trash: 'id', backups: 'id', backupPayloads: 'id', tavernReports: 'id',
-  aiRuns: 'id', worlds: 'id', revisionJobs: 'id', revisionPayloads: 'id',
-  taskHeads: 'id', taskUnits: 'id',
-  formData: 'tabId', meta: 'key', settingsKV: 'key', dailyStats: 'key',
-}
-
-/**
- * **本地专属 store**（云端永不参与其增删）—— 唯一判据，所有路径都从这里取。
- *
- * 🔴 当前包含：backups / backupPayloads / revisionPayloads / taskHeads / taskUnits。
- *    revisionJobs 是项目级数据，随项目走，故**不在**本地专属清单中。
- *    taskHeads / taskUnits 是"这台机器上的一次运行结果"（规划 §14.1：不自动进入
- *    云端快照、项目包或另一设备），故**属于**本地专属。
- */
-export const LOCAL_ONLY_STORES = [
-  'backups', 'backupPayloads', 'revisionPayloads', 'taskHeads', 'taskUnits',
-] as const
-export function isLocalOnlyStore(store: string): boolean {
-  return (LOCAL_ONLY_STORES as readonly string[]).includes(store)
-}
+// 3.8.0 · S1-1：对象库清单 / 主键 / 本地专属判据的唯一真源已上移到
+// `shared/storeSchema.json`（经 `storage/schemaRegistry` 派生）。这里 re-export 保持既有导入路径。
+// 🔴 revisionPayloads / taskHeads / taskUnits 虽为本地专属，仍登记在 SYNC_STORES 里作为对账依据 ——
+//    该口径已写进 JSON 的 syncPolicy 与 registry 的过滤规则，别再在调用点各写一份。
+import { SYNC_STORES, KEY_FIELD, LOCAL_ONLY_STORES, isLocalOnlyStore } from '@/lib/storage/schemaRegistry'
+export { SYNC_STORES, KEY_FIELD, LOCAL_ONLY_STORES, isLocalOnlyStore }
 
 // 不同步的敏感 meta（含密钥；UI 已承诺「仅本地保存，不上传」）
 //

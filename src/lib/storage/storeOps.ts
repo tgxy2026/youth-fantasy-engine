@@ -59,18 +59,11 @@ export interface PortableData {
  *    但便携版是 U 盘自包含、IDB 不跟盘走 ⇒ 这两库的数据必须并入整库 JSON 才能随盘携带。
  *    ⚠️ 桌面端的 `syncCore.KEY_FIELD` / `desktop.KEY_PATHS` **不该**加这三项 —— 它们不属于主库。
  */
-export const PORTABLE_KEY_FIELDS: Record<string, string> = {
-  projects: 'id', volumes: 'id', chapters: 'id', tableRows: 'id',
-  cardRecords: 'id', snapshots: 'id', trash: 'id', backups: 'id', backupPayloads: 'id',
-  formData: 'tabId', meta: 'key', dailyStats: 'key', settingsKV: 'key',
-  tavernReports: 'id', aiRuns: 'id', worlds: 'id',
-  // 3.2.0 · W2 修订任务与载荷（与 desktop.KEY_PATHS 逐项一致）
-  revisionJobs: 'id', revisionPayloads: 'id',
-  // 3.3.3 · P1 长任务单元台账（与 desktop.KEY_PATHS 逐项一致）
-  taskHeads: 'id', taskUnits: 'id',
-  // ---- 便携版专属（语义检索 / 知识库并入整库，方案 A）----
-  vecRows: 'id', kbDocs: 'id', kbBodies: 'id',
-}
+import { PORTABLE_KEY_FIELDS } from '@/lib/storage/schemaRegistry'
+
+// 3.8.0 · S1-1：主键映射的唯一真源已上移到 `shared/storeSchema.json`（经 schemaRegistry 派生）。
+// 这里 re-export 只为不打断既有导入路径；新增 store 只改 JSON，**不要**在本文件再写一份字面量。
+export { PORTABLE_KEY_FIELDS }
 
 /**
  * 取某条记录的主键值（字符串化）。

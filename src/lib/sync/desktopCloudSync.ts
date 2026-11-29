@@ -57,8 +57,12 @@ const MODE_KEY = 'yfe-desktop-cloud-mode' // 传输模式（缺省视为 'dir'�
 //       比「存 meta + 加排除表」更省事且更难漏（漏了排除列表就是把网盘密码传给所有同步端）。
 //    ② 也避免了 db 层的循环依赖（曾用 db/meta 触发 core → desktopCloudSync → meta → core 成环）。
 //    ③ 安全边界与 aiProviders（存整库 JSON 的明文）同级：都是本机明文，本就不比 localStorage 更安全。
-const WEBDAV_KEY = 'yfe-sync-webdav' // JSON: { baseUrl, remotePath, username, password }
-const S3_KEY = 'yfe-sync-s3' // JSON: { endpoint, bucket, objectKey, region, accessKey, secretKey, style }
+// 3.8.0 · S1-2：键名真源在 vault/storageKeys（迁移与同步共用，防两处拼错）
+import { SYNC_WEBDAV_KEY as WEBDAV_KEY, SYNC_S3_KEY as S3_KEY } from '@/lib/vault/storageKeys'
+import { stashSecret } from '@/lib/vault/storeSecret'
+import { REF_SYNC_S3, REF_SYNC_WEBDAV } from '@/lib/vault/refs'
+// JSON: WEBDAV { baseUrl, remotePath, username, password | secretRef, keyMask }
+// JSON: S3 { endpoint, bucket, objectKey, region, accessKey, secretKey | secretRef, keyMask, style }
 
 function readJson<T>(key: string): T | null {
   try {
@@ -161,14 +165,17 @@ export async function getWebdavConfig(): Promise<WebdavConfig | null> {
   return c && c.baseUrl ? c : null
 }
 export async function saveWebdavConfig(cfg: WebdavConfig): Promise<void> {
-  writeJson(WEBDAV_KEY, cfg)
+  // 3.8.0 · S1-3：密码进凭证仓，localStorage 只留 ref + 掩码
+  const st = await stashSecret(REF_SYNC_WEBDAV, cfg.password, cfg)
+  writeJson(WEBDAV_KEY, st.secretRef ? { ...cfg, password: '', ...st } : cfg)
 }
 export async function getS3Config(): Promise<S3Config | null> {
   const c = readJson<S3Config>(S3_KEY)
   return c && c.endpoint && c.bucket ? c : null
 }
 export async function saveS3Config(cfg: S3Config): Promise<void> {
-  writeJson(S3_KEY, cfg)
+  const st = await stashSecret(REF_SYNC_S3, cfg.secretKey, cfg)
+  writeJson(S3_KEY, st.secretRef ? { ...cfg, secretKey: '', ...st } : cfg)
 }
 /** 清除私有网盘配置（关闭同步 / 更换模式时调用，避免凭据留在本地）。 */
 export async function clearRemoteConfig(): Promise<void> {

@@ -17,6 +17,7 @@ directories:
 files:
   - electron/**/*
   - dist/**/*
+  - shared/storeSchema.json
   - package.json
 
 extraResources:

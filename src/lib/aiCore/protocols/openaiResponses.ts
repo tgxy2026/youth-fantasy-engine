@@ -18,6 +18,7 @@ import {
   type SseLineOutcome, type StreamReport,
 } from '@/lib/aiCore/transport'
 import { mergeHeaders } from '@/lib/aiCore/headers'
+import { vaultRequest } from '@/lib/aiCore/proxyFetch'
 import { isSamplingRejected, markSamplingRejected } from '@/lib/aiCore/samplingGuard'
 import { mergeUsage, usageFromResponses, type RealUsage } from '@/lib/aiCore/usageParse'
 import { defineDriver, type ChatDriver, type DriverCallOpts, type DriverResult } from '@/lib/aiCore/protocols/contract'
@@ -117,7 +118,7 @@ async function responsesChat(config: AIProvider, messages: ChatMessage[], o: Dri
   let lastErrorText = ''
   const doFetch = (f: WireFlags, stream: boolean) => fetchWithTimeout(
     `${base}/responses`,
-    { method: 'POST', headers, body: JSON.stringify(buildBody(f, stream)) },
+    { method: 'POST', headers, body: JSON.stringify(buildBody(f, stream)), vault: vaultRequest(config.secretRef) },
     timeoutMs,
     o.signal,
     stream ? (ct) => { clearTimer = ct } : undefined,
@@ -192,7 +193,7 @@ async function responsesChat(config: AIProvider, messages: ChatMessage[], o: Dri
       attempts += 1
       const retry = await fetchWithTimeout(
         `${base}/responses`,
-        { method: 'POST', headers, body: JSON.stringify(buildBody(flags, false)) },
+        { method: 'POST', headers, body: JSON.stringify(buildBody(flags, false)), vault: vaultRequest(config.secretRef) },
         timeoutMs, o.signal,
       )
       if (retry.ok) {

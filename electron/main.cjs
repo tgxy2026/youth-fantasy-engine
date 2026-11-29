@@ -8,6 +8,8 @@
 //    `require('electron')` 的解构列表要跟着改。
 const { app, BrowserWindow, ipcMain, dialog, shell, session, safeStorage, Tray, Menu, nativeImage } = require('electron')
 const path = require('path')
+// 3.8.0 · S1-1：表定义真源（与 src/lib/storage/schemaRegistry.ts 共用同一份 JSON）
+const STORE_SCHEMA = require('../shared/storeSchema.json')
 const fs = require('fs')
 const fsp = require('fs/promises')
 const net = require('net')
@@ -27,6 +29,10 @@ const appIcon = require('./appIcon.cjs')
 const blobMove = require('./blobMove.cjs')
 // 3.3.2 · P1-5b 桌面账号登录（浏览器授权 + 回环端口 + safeStorage 存令牌）
 const desktopAuth = require('./desktopAuth.cjs')
+// 3.8.0 · S1-2：本机凭证仓（safeStorage 加密，固定 userData，不随数据目录搬迁）
+const { createSecretVault, registerVaultIpc } = require('./secretVault.cjs')
+// 3.8.0 · S1-3：流式网络代理（密钥在主进程注入，SSE/上传都不经渲染层）
+const { createNetProxy } = require('./netProxy.cjs')
 // 3.3.2 · §16 老板键（全局快捷键隐藏/恢复 + 通知渲染层保存）
 const bossKey = require('./bossKey.cjs')
 // 3.3.2 · 桌面端同步整链自检（`--desktop-sync-selftest`，见文件内注释与 syncSelftest.cjs 头）
@@ -50,6 +56,8 @@ const DEFAULT_CLOUD_BASE = String(process.env.YFE_CLOUD_BASE || 'https://youth-f
 
 /** 系统托盘句柄（模块级：`will-quit` 在模块作用域，必须能拿到它才能销毁） */
 let tray = null
+/** 凭证仓句柄（S1-2；netProxy / remoteSync 在注册时按需取用） */
+let secretVault = null
 
 /**
  * 从 `Set-Cookie` 里取出会话令牌。
@@ -545,6 +553,15 @@ app.whenReady().then(async () => {
     return
   }
 
+  // ---- 凭证仓（S1-2）----
+  secretVault = createSecretVault({
+    safeStorage,
+    fsp,
+    file: path.join(app.getPath('userData'), 'vault.enc.json'),
+  })
+  registerVaultIpc({ ipcMain, vault: secretVault })
+  createNetProxy({ ipcMain, session, getVault: () => secretVault })
+
   // ---- 存储相关 IPC ----
   // 启动时读取本地数据文件
   ipcMain.handle('store:load', () => {
@@ -575,7 +592,10 @@ app.whenReady().then(async () => {
   //    差异只在传输（这里是 IPC，那边是 HTTP）。
   //
   // 🔴 外置目录**跟随数据文件**（含用户自定义到云盘的情况）：否则换位置后载荷就找不到了。
-  const BLOB_STORES = new Set(['backupPayloads'])
+  // 3.8.0 · S1-1：外置白名单由 shared/storeSchema.json 派生，不再手写字面量。
+  const BLOB_STORES = new Set(
+    (STORE_SCHEMA.stores || []).filter(s => s.external && s.external.desktop).map(s => s.name),
+  )
   const BLOB_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
   function blobRoot() {
     return path.join(path.dirname(dataFile()), 'blobs')
@@ -810,6 +830,18 @@ ipcMain.handle('store:path', () => dataFile())
     return app.isPackaged ? process.resourcesPath : path.join(__dirname, '..')
   }
 
+  /** 3.8.0 · S1-2：宿主主密钥入凭证仓，进程内派生一次性会话 token（文件里只有会话 token） */
+  async function agentSessionToken() {
+    const ref = 'vault:agent:host-token'
+    let master = ''
+    try { master = await secretVault.get(ref) } catch {
+      master = randomUUID() + randomUUID()
+      const r = await secretVault.set(ref, master)
+      if (!r.ok) return ''
+    }
+    return createHash('sha256').update(`agent:${master}:${process.pid}`).digest('hex')
+  }
+
   async function startModeService() {
     if (modeService) return modeService
     if (modeServiceStarting) return modeServiceStarting
@@ -834,6 +866,7 @@ ipcMain.handle('store:path', () => dataFile())
       }
       const service = await module.createModeService({
         dataDir: app.getPath('userData'),
+        tokenOverride: await agentSessionToken().catch(() => ''),
         callPage: payload => callAgentPage(payload),
         clientCount: () => (agentBridgeReady ? 1 : 0),
         acp: acpRuntime,
@@ -1293,8 +1326,18 @@ ipcMain.handle('store:path', () => dataFile())
   //    ⚠️ 渲染层也不把凭据写进 localStorage 明文？——不：凭据存 settingsKV（本地专属、已被
   //     EXCLUDED_META_KEYS 排除出同步载荷，永不随 .yfe 上云），见 desktopCloudSync.ts。
   // 🔴 这两条 handler 只做「URL 协议白名单 + 转发」，具体请求语义在 electron/remoteSync.cjs。
-  ipcMain.handle('cloud:webdav', async (_e, url, init) => webdavRequest(url, init))
-  ipcMain.handle('cloud:s3', async (_e, spec) => s3Request(spec))
+  // 3.8.0 · S1-3：网盘凭据可按 secretRef 由主进程解出（渲染层不再持有密码 / secretKey）
+  ipcMain.handle('cloud:webdav', async (_e, url, init) => webdavRequest(url, {
+    ...(init || {}),
+    getSecret: ref => secretVault.get(ref),
+  }))
+  ipcMain.handle('cloud:s3', async (_e, spec) => {
+    const p = { ...(spec || {}) }
+    if (!p.secretKey && p.secretRef) {
+      try { p.secretKey = await secretVault.get(String(p.secretRef)) } catch { /* 交给 s3Request 报鉴权失败 */ }
+    }
+    return s3Request(p)
+  })
 
   // ---- 主进程代发 HTTP 请求（联网检索用）----
   // 为什么必须绕到主进程：搜索接口（自建 SearXNG、Jina、Exa 等）不返回 Access-Control-Allow-Origin，

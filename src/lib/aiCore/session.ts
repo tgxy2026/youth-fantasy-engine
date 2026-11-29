@@ -6,6 +6,8 @@
  */
 
 import * as db from '@/lib/db'
+import { stashSecret } from '@/lib/vault/storeSecret'
+import { REF_AI } from '@/lib/vault/refs'
 import {
   precheck, setChatTimeoutMs, protocolOf,
   AI_TIMEOUT_MIN_SEC, AI_TIMEOUT_MAX_SEC, AI_TIMEOUT_DEFAULT_SEC,
@@ -127,15 +129,27 @@ export async function loadProviders(): Promise<AIProvider[]> {
   return (await db.getMeta<AIProvider[]>(K_PROVIDERS, [])) ?? []
 }
 export async function saveProviders(list: AIProvider[]): Promise<void> {
+  // 3.8.0 · S1-3：明文密钥写进凭证仓，meta 只留 ref + 掩码
+  const originals = list
+  const stashed: AIProvider[] = []
+  for (const item of list) {
+    const st = await stashSecret(REF_AI(item.id), item.apiKey, item)
+    stashed.push(st.secretRef ? { ...item, apiKey: '', ...st } : { ...item })
+  }
+  list = stashed
   const store = ops
   const context = storageWriteContext()
   const current = () => store === ops && context === storageWriteContext()
   const prior = (await store.get<{ key: string; value: AIProvider[] }>('meta', K_PROVIDERS))?.value ?? []
   if (!current()) throw new Error('存储空间或账号已切换，模型配置未保存。')
-  for (const provider of list) {
+  for (let i = 0; i < list.length; i++) {
+    const provider = list[i]
     const previous = prior.find(item => item.id === provider.id)
-    provider.capabilityVersion = previous && previous.apiKey === provider.apiKey && previous.capabilityVersion
+    provider.capabilityVersion = previous && previous.apiKey === provider.apiKey
+      && previous.secretRef === provider.secretRef && previous.capabilityVersion
       ? previous.capabilityVersion : uid()
+    // 保持旧行为：调用方传入的对象也能读回新代次（有测试钉住）
+    if (originals[i]) originals[i].capabilityVersion = provider.capabilityVersion
   }
   await store.put('meta', { key: K_PROVIDERS, value: list })
   if (!current()) throw new Error('存储空间或账号已切换，请回到原空间检查模型配置。')

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "comment": "青春幻想引擎结构化存储 · 唯一表定义真源。新增/修改 store 只改这里；src/lib/storage/schemaRegistry.ts 与 electron/main.cjs、scripts/portable-server.mjs 都从本文件派生。tier：hot/warm/cold-cas/ledger/derived；syncPolicy：sync/local-only；exportPolicy：inline/cas/strip（S3 起 cold-cas 会翻成 cas）；platforms：both/desktop/portable；external：是否走外置 sidecar 文件。",
+  "stores": [
+    { "name": "projects", "keyPath": "id", "tier": "hot", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": [], "external": { "desktop": false, "portable": false } },
+    { "name": "volumes", "keyPath": "id", "tier": "hot", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": [], "external": { "desktop": false, "portable": false } },
+    { "name": "chapters", "keyPath": "id", "tier": "warm", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId", "volumeId"], "external": { "desktop": false, "portable": false } },
+    { "name": "formData", "keyPath": "tabId", "tier": "hot", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": [], "external": { "desktop": false, "portable": false } },
+    { "name": "tableRows", "keyPath": "id", "tier": "warm", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId", "tabId"], "external": { "desktop": false, "portable": false } },
+    { "name": "cardRecords", "keyPath": "id", "tier": "warm", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId", "tabId"], "external": { "desktop": false, "portable": false } },
+    { "name": "meta", "keyPath": "key", "tier": "hot", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": [], "external": { "desktop": false, "portable": false } },
+    { "name": "snapshots", "keyPath": "id", "tier": "cold-cas", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId"], "external": { "desktop": false, "portable": false } },
+    { "name": "dailyStats", "keyPath": "key", "tier": "hot", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": [], "external": { "desktop": false, "portable": false } },
+    { "name": "settingsKV", "keyPath": "key", "tier": "hot", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": [], "external": { "desktop": false, "portable": false } },
+    { "name": "trash", "keyPath": "id", "tier": "warm", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId"], "external": { "desktop": false, "portable": false } },
+    { "name": "backups", "keyPath": "id", "tier": "cold-cas", "syncPolicy": "local-only", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId"], "external": { "desktop": false, "portable": false } },
+    { "name": "backupPayloads", "keyPath": "id", "tier": "cold-cas", "syncPolicy": "local-only", "exportPolicy": "inline", "platforms": "both", "indexes": [], "external": { "desktop": true, "portable": true, "portableMode": "per-id" } },
+    { "name": "tavernReports", "keyPath": "id", "tier": "warm", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId"], "external": { "desktop": false, "portable": false } },
+    { "name": "aiRuns", "keyPath": "id", "tier": "warm", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId", "startedAt"], "external": { "desktop": false, "portable": false } },
+    { "name": "worlds", "keyPath": "id", "tier": "hot", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": [], "external": { "desktop": false, "portable": false } },
+    { "name": "revisionJobs", "keyPath": "id", "tier": "warm", "syncPolicy": "sync", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId"], "external": { "desktop": false, "portable": false } },
+    { "name": "revisionPayloads", "keyPath": "id", "tier": "cold-cas", "syncPolicy": "local-only", "exportPolicy": "inline", "platforms": "both", "indexes": [], "external": { "desktop": false, "portable": false } },
+    { "name": "taskHeads", "keyPath": "id", "tier": "warm", "syncPolicy": "local-only", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId"], "external": { "desktop": false, "portable": false } },
+    { "name": "taskUnits", "keyPath": "id", "tier": "warm", "syncPolicy": "local-only", "exportPolicy": "inline", "platforms": "both", "indexes": ["projectId"], "external": { "desktop": false, "portable": false } },
+    { "name": "vecRows", "keyPath": "id", "tier": "derived", "syncPolicy": "local-only", "exportPolicy": "inline", "platforms": "portable", "indexes": ["kind", "model"], "external": { "desktop": false, "portable": true, "portableMode": "whole" } },
+    { "name": "kbDocs", "keyPath": "id", "tier": "derived", "syncPolicy": "local-only", "exportPolicy": "inline", "platforms": "portable", "indexes": [], "external": { "desktop": false, "portable": true, "portableMode": "whole" } },
+    { "name": "kbBodies", "keyPath": "id", "tier": "derived", "syncPolicy": "local-only", "exportPolicy": "inline", "platforms": "portable", "indexes": [], "external": { "desktop": false, "portable": true, "portableMode": "whole" } }
+  ]
+}

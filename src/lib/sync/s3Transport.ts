@@ -25,6 +25,10 @@ export interface S3Config {
   region: string
   accessKey: string
   secretKey: string
+  /** 3.8.0 · S1-2：secretKey 迁入凭证仓后的不透明引用（secretKey 置空） */
+  secretRef?: string
+  /** 已保存密钥的脱敏预览 */
+  keyMask?: string
   /** path 风格（MinIO 常用）或 virtual 风格（AWS 常用，bucket 作子域） */
   style?: 'path' | 'virtual'
   /**
@@ -64,7 +68,7 @@ async function callS3Path(cfg: S3Config, path: string, method: string, body?: st
       endpoint: cfg.endpoint, path, method,
       body: body == null ? null : body,
       bucket: cfg.bucket, style: cfg.style || 'path',
-      accessKey: cfg.accessKey, secretKey: cfg.secretKey, region: cfg.region,
+      accessKey: cfg.accessKey, secretKey: cfg.secretKey, secretRef: cfg.secretRef, region: cfg.region,
       // 🔴 逐请求显式授权：开关关时传 false，主进程保持系统严格校验
       trustSelfSigned: cfg.trustSelfSigned === true,
     })) as BridgeResult | undefined

@@ -11,6 +11,7 @@
 
 import { OLLAMA_DEFAULT_URL, protocolOf } from '@/lib/aiCore/core'
 import { DEFAULT_TIMEOUTS } from '@/lib/ai/streaming'
+import { aiFetch, type VaultInit } from '@/lib/aiCore/proxyFetch'
 import { mergeHeaders } from '@/lib/aiCore/headers'
 import { shouldDegradeSamplingOn400 } from '@/lib/aiCore/protocols/shared'
 import type { AIProvider } from '@/lib/aiCore/core'
@@ -179,14 +180,15 @@ export function listOpenAIModels(config: Pick<AIProvider, 'baseUrl' | 'apiKey' |
  * - 流式场景（onResponse 提供）把「清总超时定时器」交出去，由 readSSE 在收到首个 token 时调用，
  *   这样慢模型边出边显时不会被总超时一刀切中断（首字出来即代表模型活着）。
  */
-export async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number, external?: AbortSignal, onResponse?: (clearTimer: () => void) => void): Promise<Response> {
+export async function fetchWithTimeout(url: string, init: VaultInit, timeoutMs: number, external?: AbortSignal, onResponse?: (clearTimer: () => void) => void): Promise<Response> {
   if (external?.aborted) throw new AICancelled()
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   const onAbort = () => ctrl.abort()
   external?.addEventListener('abort', onAbort)
   try {
-    const res = await fetch(url, { ...init, signal: ctrl.signal })
+    // 3.8.0 · S1-3：统一入口 —— 带 secretRef 时走主进程代理/本端凭证仓
+    const res = await aiFetch(url, { ...init, signal: ctrl.signal })
     if (onResponse && res.ok) {
       // 成功流保持原始 body；首字之后由流解析器接管空闲超时和取消。
       onResponse(() => clearTimeout(timer))

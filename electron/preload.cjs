@@ -98,6 +98,19 @@ contextBridge.exposeInMainWorld('electronAcp', {
   },
 })
 
+/**
+ * 凭证仓（3.8.0 · S1-2）：只暴露 status / has / set / delete / preview。
+ * 🔴 **没有 get** —— 桌面端密钥明文永远不出主进程；请求头注入由 netProxy 在主进程完成。
+ */
+contextBridge.exposeInMainWorld('electronVault', {
+  status: () => ipcRenderer.invoke('vault:status'),
+  has: ref => ipcRenderer.invoke('vault:has', ref),
+  set: (ref, value) => ipcRenderer.invoke('vault:set', ref, value),
+  delete: ref => ipcRenderer.invoke('vault:delete', ref),
+  preview: ref => ipcRenderer.invoke('vault:preview', ref),
+  retry: () => ipcRenderer.invoke('vault:retry'),
+})
+
 contextBridge.exposeInMainWorld('electronNet', {
   /**
    * 代发一次 HTTP 请求。
@@ -106,6 +119,15 @@ contextBridge.exposeInMainWorld('electronNet', {
    */
   fetch: (url, init) => ipcRenderer.invoke('net:fetch', url, init),
   cancel: requestId => ipcRenderer.invoke('net:cancel', requestId),
+  /** 3.8.0 · S1-3：流式代发（SSE / multipart）。返回元信息，数据走 onStreamEvent。 */
+  streamStart: payload => ipcRenderer.invoke('net:stream:start', payload),
+  streamCancel: id => ipcRenderer.invoke('net:stream:cancel', id),
+  onStreamEvent: cb => {
+    const h = (_e, msg) => cb(msg)
+    ipcRenderer.on('net:stream:event', h)
+    return () => ipcRenderer.removeListener('net:stream:event', h)
+  },
+  streamDispose: () => ipcRenderer.send('net:stream:dispose'),
   /**
    * 推送网络代理配置（2026-09-28）：用户在「模型设置 → 网络代理」自填的出口地址。
    * 配置持久化在渲染层 localStorage（仅本机、不进云盘同步），主进程不落盘 —— 每次启动由渲染层重推。

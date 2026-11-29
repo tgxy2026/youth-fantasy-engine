@@ -3,6 +3,7 @@ import { showToast } from '@/components/dialogs/dialogs'
 import { createStorageFailureNotice } from '@/lib/app/storageFailureNotice'
 import { storageWriteContext } from '@/lib/storage/writeOwner'
 import { DESKTOP, initDesktopStore, flushDesktopSync, getDesktopState, subscribeDesktop, installFullscreenShortcuts } from '@/lib/app/desktop'
+import { ensureVaultMigrated } from '@/lib/vault/boot'
 import { desktopAuthStatus } from '@/lib/cloud/desktopLogin'
 import { startAutoSync, getSyncAccountId } from '@/lib/app/syncBoot'
 import { WEB, WEB_GUEST } from '@/lib/app/platform'
@@ -40,15 +41,18 @@ export function usePlatformRuntime(): boolean {
   useEffect(() => {
     if (DESKTOP) {
       let alive = true
-      void initDesktopStore().then(() => {
+      void initDesktopStore().then(async () => {
+        // 3.8.0 · S1-2：数据文件就绪后再迁移凭证（S1-3 前为空操作）
+        await ensureVaultMigrated()
         if (alive) { installAgentHostBridge(); setFileReady(true) }
       })
       return () => { alive = false }
     }
     if (PORTABLE) {
       let alive = true
-      void initPortableStore().then(() => {
+      void initPortableStore().then(async () => {
         installPortableVecKb()
+        await ensureVaultMigrated()
         if (alive) { installAgentHostBridge(); setFileReady(true) }
       })
       return () => { alive = false }

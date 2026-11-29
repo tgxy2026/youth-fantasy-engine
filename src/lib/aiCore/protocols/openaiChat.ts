@@ -13,6 +13,7 @@ import {
   AIStreamStalledError, listOpenAIModels, type SseChunk, type StreamReport,
 } from '@/lib/aiCore/transport'
 import { mergeHeaders } from '@/lib/aiCore/headers'
+import { vaultRequest } from '@/lib/aiCore/proxyFetch'
 import { isSamplingRejected, markSamplingRejected } from '@/lib/aiCore/samplingGuard'
 import { mergeUsage, usageFromOpenAI, usageFromStreamChunk, type RealUsage } from '@/lib/aiCore/usageParse'
 import { defineDriver, type ChatDriver, type DriverCallOpts, type DriverResult } from '@/lib/aiCore/protocols/contract'
@@ -78,6 +79,7 @@ async function openaiChat(config: AIProvider, messages: ChatMessage[], o: Driver
         ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
       }, config.headers),
       body: JSON.stringify(buildBody(f, !!o.onToken)),
+      vault: vaultRequest(config.secretRef), // 3.8.0 · S1-3
     },
     timeoutMs,
     o.signal,
@@ -171,6 +173,7 @@ async function openaiChat(config: AIProvider, messages: ChatMessage[], o: Driver
           }, config.headers),
           // 同一组参数换成非流式：格式开关沿用已经谈好的 flags，不再从头赌一次
           body: JSON.stringify(buildBody(flags, false)),
+          vault: vaultRequest(config.secretRef), // 3.8.0 · S1-3
         },
         timeoutMs, o.signal,
       )

@@ -27,6 +27,8 @@ export const SENSITIVE_META_KEYS: readonly string[] = [
   'aiActiveProviderId', // 当前活动模型 id（本身无密钥，但同属「本地专属、换机重填」这一族）
   'aiConfigMigratedToGlobal', // 旧项目级 AI 配置的迁移标记（本地专属，无密钥）
   'app.search', // 检索服务密钥
+  // 3.8.0 · S1-2：语音转写 OpenAI 兼容 apiKey（原先只靠二级递归探测兜底，清单里没有它）
+  'transcribeConfig',
 ]
 
 /**

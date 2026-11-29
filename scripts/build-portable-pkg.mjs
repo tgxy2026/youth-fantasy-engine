@@ -279,6 +279,11 @@ for (const v of VARIANTS) {
   copyFileSync(path.join(root, 'scripts', 'mcp', 'yfe-agent.mjs'), path.join(dir, 'scripts', 'mcp', 'yfe-agent.mjs'))
   // 3.4.3：Agent 宿主核心（便携服务与之共用；页面轮询执行写工具）
   copyTree(path.join(root, 'scripts', 'agent-host'), path.join(dir, 'scripts', 'agent-host'))
+  // 3.8.0 · S1-2：便携凭证仓服务（本地加密/免密文件）随包分发
+  copyTree(path.join(root, 'scripts', 'storage'), path.join(dir, 'scripts', 'storage'))
+  // 3.8.0 · S1-1：表定义真源随包分发（便携服务启动时读取）
+  mkdirSync(path.join(dir, 'shared'), { recursive: true })
+  copyFileSync(path.join(root, 'shared', 'storeSchema.json'), path.join(dir, 'shared', 'storeSchema.json'))
   mkdirSync(path.join(dir, 'docs', 'agent'), { recursive: true })
   copyFileSync(path.join(root, 'docs', 'agent', 'MCP第三方开发者适配规范.md'), path.join(dir, 'docs', 'agent', 'MCP第三方开发者适配规范.md'))
   copyFileSync(path.join(root, 'docs', 'agent', 'API与Agent互斥模式设计.md'), path.join(dir, 'docs', 'agent', 'API与Agent互斥模式设计.md'))

@@ -41,6 +41,7 @@ import {
 import { runBossSaveBarrier } from '@/lib/app/bossSave'
 import { bootSync } from '@/lib/app/syncBoot'
 import { DesktopWriteLockBanner } from '@/components/app/DesktopWriteLockBanner'
+import { VaultStatusBanner } from '@/components/app/VaultStatusBanner'
 import { AppBootFailure, AppBootLoading } from '@/components/app/AppBootScreens'
 import TaskNoticeBridge from '@/components/common/TaskNoticeBridge'
 import { PortableWriteLockBanner } from '@/components/app/PortableWriteLockBanner'
@@ -630,6 +631,7 @@ export default function App() {
     return (
       <>
         <DesktopWriteLockBanner />
+        <VaultStatusBanner />
         <PortableWriteLockBanner />
         {needWelcome ? <WelcomeWizard onDone={onWelcomeDone} /> : <ProjectHub onOpen={openProject} onReplayWelcome={() => setNeedWelcome(true)} />}
         {/* 3.0 · W0-2：首启迁移向导（叠在最上层；关闭后回到欢迎向导 / 项目首页） */}
@@ -652,6 +654,7 @@ export default function App() {
   return (
     <div key={`proj-${projectId}`} className="relative flex h-screen overflow-hidden bg-transparent">
       <DesktopWriteLockBanner />
+        <VaultStatusBanner />
       <PortableWriteLockBanner />
       {/* 3.5.6：任务完成提示的全站出口（任务页签没打开时也要能收到 toast） */}
       <TaskNoticeBridge />

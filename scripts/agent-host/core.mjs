@@ -96,14 +96,16 @@ function readJson(file) {
 
 // ---------- 配置 ----------
 
-export function loadConfig(file) {
+export function loadConfig(file, tokenOverride = '') {
   const raw = readJson(file)
+  // 3.8.0 · S1-2：主密钥在凭证仓，配置文件里只写每次启动派生的会话 token
+  const derived = typeof tokenOverride === 'string' && tokenOverride.length >= 32 ? tokenOverride : ''
   return {
     version: HOST_VERSION,
     enabled: raw && raw.enabled === true,
     scope: normalizeScope(raw && raw.scope),
     port: raw && Number.isInteger(raw.port) ? raw.port : 0,
-    token: raw && typeof raw.token === 'string' && raw.token.length >= 32 ? raw.token : randomBytes(32).toString('hex'),
+    token: derived || (raw && typeof raw.token === 'string' && raw.token.length >= 32 ? raw.token : randomBytes(32).toString('hex')),
     updatedAt: raw && typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
   }
 }
@@ -333,7 +335,7 @@ function sendJson(res, code, obj, extra = {}) {
  * @param {(payload:object)=>Promise<object>} opts.callPage  把调用交给页面执行
  * @param {()=>number} [opts.clientCount]
  */
-export function createAgentHost({ configFile, callPage, clientCount = () => 0, modeGate = null, callReadonly }) {
+export function createAgentHost({ configFile, callPage, clientCount = () => 0, modeGate = null, callReadonly, tokenOverride = '' }) {
   const configPending = `${configFile}.pending`
   try {
     fs.lstatSync(configPending)
@@ -343,7 +345,7 @@ export function createAgentHost({ configFile, callPage, clientCount = () => 0, m
   }
   const ledgerFile = path.join(path.dirname(configFile), LEDGER_FILE_NAME)
   const ledger = createLedger(ledgerFile)
-  let config = loadConfig(configFile)
+  let config = loadConfig(configFile, tokenOverride)
   let server = null
   let port = 0
   let configBlocked = false

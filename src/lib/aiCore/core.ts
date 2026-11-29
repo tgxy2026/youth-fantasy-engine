@@ -31,6 +31,10 @@ export interface AIProvider {
   /** Ollama 默认 http://localhost:11434；OpenAI 兼容填到 …/v1 之类前缀 */
   baseUrl: string
   apiKey: string
+  /** 3.8.0 · S1-2：密钥已迁入凭证仓时不透明引用（apiKey 置空）；网络层按它取密 */
+  secretRef?: string
+  /** 已保存密钥的脱敏预览（界面留空占位用，不含明文） */
+  keyMask?: string
   /** Ollama 用 /api/tags 拉到的本地模型名；OpenAI 兼容自由填写（如 deepseek-chat） */
   model: string
   /**
@@ -423,7 +427,8 @@ export function precheck(config: AIProvider): string {
   }
   if (!config.model.trim()) return '未填写模型名称。'
   // 本地 OpenAI 兼容服务（LM Studio / LocalAI 等）大多免密钥，故仅联网模型强制要求密钥
-  if (!config.local && !config.apiKey.trim()) {
+  // 3.8.0 · S1-3：已迁入凭证仓的配置 apiKey 为空但 secretRef 存在，不能判成「未填写」
+  if (!config.local && !config.apiKey.trim() && !config.secretRef) {
     if (proto === 'anthropic') return '未填写 Anthropic API 密钥（x-api-key）。'
     if (proto === 'gemini') return '未填写 Gemini API 密钥（x-goog-api-key）。'
     return '未填写 API 密钥（本地兼容服务可留空）。'

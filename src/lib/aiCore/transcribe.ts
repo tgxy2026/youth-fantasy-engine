@@ -9,6 +9,9 @@
 //   · 失败即弃（内存里的 Blob 随调用结束被回收），提示重试、不静默重发；
 //   · 本模块不打印 apiKey / 请求头，错误文案只说「检查 apiKey」，不回显值。
 import * as db from '@/lib/db'
+import { aiFetch, vaultRequest } from '@/lib/aiCore/proxyFetch'
+import { stashSecret } from '@/lib/vault/storeSecret'
+import { REF_TRANSCRIBE } from '@/lib/vault/refs'
 
 export const TRANSCRIBE_CONFIG_KEY = 'transcribeConfig'
 export const TRANSCRIBE_DEFAULT_MODEL = 'whisper-1'
@@ -19,6 +22,10 @@ export const VOICE_MAX_BYTES = 10 * 1024 * 1024
 export interface TranscribeConfig {
   baseUrl: string
   apiKey: string
+  /** 3.8.0 · S1-2：密钥迁入凭证仓后的不透明引用（此时 apiKey 为空） */
+  secretRef?: string
+  /** 已保存密钥的脱敏预览 */
+  keyMask?: string
   model: string
 }
 
@@ -29,6 +36,8 @@ export function normalizeConfig(raw: unknown): TranscribeConfig {
   return {
     baseUrl: typeof v.baseUrl === 'string' ? v.baseUrl.trim() : '',
     apiKey: typeof v.apiKey === 'string' ? v.apiKey.trim() : '',
+    ...(typeof v.secretRef === 'string' && v.secretRef ? { secretRef: v.secretRef } : {}),
+    ...(typeof v.keyMask === 'string' && v.keyMask ? { keyMask: v.keyMask } : {}),
     model: typeof v.model === 'string' && v.model.trim() ? v.model.trim() : TRANSCRIBE_DEFAULT_MODEL,
   }
 }
@@ -43,12 +52,17 @@ export async function loadTranscribeConfig(): Promise<TranscribeConfig> {
 
 export async function saveTranscribeConfig(config: TranscribeConfig): Promise<void> {
   const next = normalizeConfig(config)
+  // 3.8.0 · S1-3：密钥进凭证仓，meta 只留 ref + 掩码
+  const st = await stashSecret(REF_TRANSCRIBE, next.apiKey, next)
+  if (st.secretRef) { next.apiKey = ''; Object.assign(next, st) }
   await db.setMeta(TRANSCRIBE_CONFIG_KEY, next)
 }
 
 /** 「能用」判据：地址合法且 Key/model 不为空（不做连通性探测 —— 那会在作者没录音时就发请求） */
 export function transcribeReady(config: TranscribeConfig): boolean {
-  return /^https?:\/\//i.test(config.baseUrl.trim()) && !!config.apiKey.trim() && !!config.model.trim()
+  return /^https?:\/\//i.test(config.baseUrl.trim())
+    && (!!config.apiKey.trim() || !!config.secretRef)
+    && !!config.model.trim()
 }
 
 export function transcribeEndpoint(baseUrl: string): string {
@@ -85,14 +99,23 @@ export async function transcribeAudio(
   const form = new FormData()
   form.append('file', blob, `voice.${blob.type.includes('ogg') ? 'ogg' : 'webm'}`)
   form.append('model', cfg.model)
-  const doFetch = opts.fetchImpl ?? fetch
+  const endpoint = transcribeEndpoint(cfg.baseUrl)
   try {
-    const res = await doFetch(transcribeEndpoint(cfg.baseUrl), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${cfg.apiKey}` },
-      body: form,
-      ...(opts.signal ? { signal: opts.signal } : {}),
-    })
+    // 3.8.0 · S1-3：桌面走主进程代理（multipart 由主进程组装），便携/网页先取密再普通 fetch
+    const res = opts.fetchImpl
+      ? await opts.fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${cfg.apiKey}` },
+          body: form,
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        })
+      : await aiFetch(endpoint, {
+          method: 'POST',
+          ...(cfg.apiKey.trim() ? { headers: { Authorization: `Bearer ${cfg.apiKey}` } } : {}),
+          body: form,
+          vault: vaultRequest(cfg.secretRef),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        })
     if (res.status === 401 || res.status === 403) {
       return { ok: false, failure: 'auth', detail: '转写服务拒绝了请求（鉴权失败）：请检查 apiKey 是否有效。' }
     }

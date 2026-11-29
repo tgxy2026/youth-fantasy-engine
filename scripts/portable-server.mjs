@@ -44,6 +44,10 @@ import { randomBytes, createHash } from 'node:crypto'
 // （模式真源 / 独占所有权 / 配置 / 幂等账本 / 本地端点）。页面通过本服务的 /api/agent/* 轮询任务。
 import { createPageQueue, sameOriginPage as isSameOriginAgentPage } from './agent-host/core.mjs'
 import { createModeService, recoverConnectionFiles } from './agent-host/mode-service.mjs'
+import { createPortableVault } from './storage/portableVault.mjs'
+import { createVaultRoutes } from './storage/portableVaultRoutes.mjs'
+// 3.8.0 · S1-1：表定义真源（与桌面主进程 / 渲染层共用同一份 JSON）
+const STORE_SCHEMA = JSON.parse(readFileSync(new URL('../shared/storeSchema.json', import.meta.url), 'utf8'))
 
 // 【路径解析】直接用 import.meta.url 定位本脚本所在目录。
 //   （2026-10-14：Node SEA 单文件 exe 方案已放弃 —— 原因见 memory/2026-10-14.md。
@@ -81,6 +85,18 @@ const DIST_DIR = path.join(APP_ROOT, 'dist')
 const DATA_DIR = path.join(APP_ROOT, 'data')
 const DATA_FILE = path.join(DATA_DIR, 'youth-fantasy-engine-data.json')
 const TMP_FILE = path.join(DATA_DIR, '.data.json.tmp')
+const PORTABLE_VAULT = createPortableVault({ dataDir: DATA_DIR })
+const handleVaultRequest = createVaultRoutes(PORTABLE_VAULT)
+/** 3.8.0 · S1-2：宿主主密钥在便携凭证仓，配置文件里只写会话 token */
+function portableAgentToken() {
+  const ref = 'vault:agent:host-token'
+  let master = ''
+  try { master = PORTABLE_VAULT.get(ref) } catch {
+    master = randomBytes(32).toString('hex')
+    if (!PORTABLE_VAULT.set(ref, master).ok) return ''
+  }
+  return createHash('sha256').update(`agent:${master}:${process.pid}`).digest('hex')
+}
 const PORT_LOCK = path.join(DATA_DIR, '.port')
 // 与运行实例标记分开保存，退出后保留，用于尽量让已有浏览器页面在重启后重新连接。
 const LAST_PORT = path.join(DATA_DIR, '.last-port')
@@ -100,7 +116,10 @@ const BLOB_DIR = path.join(DATA_DIR, 'blobs')
  * `store` / `id` 都会进文件路径，若放行任意字符串就是赤裸裸的路径穿越（`../../xxx`）。
  * 故两边都按「登记过的名字 + 受限字符集」双重校验，非法一律拒绝。
  */
-const BLOB_STORES = new Set(['backupPayloads', 'vecRows', 'kbDocs', 'kbBodies'])
+// 3.8.0 · S1-1：白名单由 shared/storeSchema.json 派生（external.portable），不再手写。
+const BLOB_STORES = new Set(
+  (STORE_SCHEMA.stores || []).filter(s => s.external && s.external.portable).map(s => s.name),
+)
 /**
  * 整表布局 store：客户端把整个 store 写成一个 `__all__` 文件。
  * 🔴 这类写必然是「读整表 → 改内存 → 写整表」，若没有版本前置条件，
@@ -108,7 +127,9 @@ const BLOB_STORES = new Set(['backupPayloads', 'vecRows', 'kbDocs', 'kbBodies'])
  *    故这里的 PUT 强制带 `If-Match`（缺失 428、版本不符 409），与 /api/data 同口径。
  *    per-id store（backupPayloads）各条独立、载荷写完不变，保持无条件写以兼容旧客户端。
  */
-const BLOB_WHOLE_STORES = new Set(['vecRows', 'kbDocs', 'kbBodies'])
+const BLOB_WHOLE_STORES = new Set(
+  (STORE_SCHEMA.stores || []).filter(s => s.external && s.external.portableMode === 'whole').map(s => s.name),
+)
 /** id 字符集：真实主键是 uid（字母数字）或 whole 布局的固定键 `__all__` */
 const BLOB_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 
@@ -261,6 +282,7 @@ function ensureModeService() {
   if (modeServiceStarting) return modeServiceStarting
   modeServiceStarting = createModeService({
     dataDir: DATA_DIR,
+    tokenOverride: portableAgentToken(),
     callPage: payload => agentQueue.push(payload),
     clientCount: () => agentQueue.clients.size,
   }).then(service => {
@@ -601,6 +623,9 @@ const server = createServer(async (req, res) => {
         }
         return sendJson(res, 404, { ok: false, error: 'unknown mode api' })
       }
+
+      // ---- 凭证仓（3.8.0 · S1-2）：只在本机回环上提供 status/has/preview/set/delete ----
+      if (await handleVaultRequest(req, res, url)) return
 
       // ---- Agent 可写工具（3.4.3）----
       // 页面端点（status / config / next / result）只接受同源页面请求；

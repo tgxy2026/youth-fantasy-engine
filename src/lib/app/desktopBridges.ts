@@ -57,7 +57,30 @@ export type NetFetchResult =
  * ⚠️ 只有**桌面（Electron）版**有这一层 —— 便携版是单文件 HTML、跑在系统浏览器里，
  *   不存在主进程，因此仍然受同源策略限制（只能用自带 CORS 头的搜索接口）。
  */
+export interface NetStreamEvent {
+  id: string
+  type: 'chunk' | 'end' | 'error'
+  chunk?: Uint8Array
+  error?: string
+}
+
 export interface ElectronNetAPI {
+  /** 3.8.0 · S1-3：流式代发；返回响应元信息，数据经 onStreamEvent 推送 */
+  streamStart?(payload: {
+    id: string
+    url: string
+    method?: string
+    headers?: Record<string, string>
+    body?: string | ArrayBuffer
+    /** multipart：由主进程组装 FormData（上传音频用） */
+    multipart?: { fields?: Record<string, string>; file?: { field?: string; name?: string; mime?: string; bytes: ArrayBuffer }; size?: number }
+    secretRef?: string
+    auth?: 'bearer' | 'x-api-key' | 'x-goog-api-key'
+    timeoutMs?: number
+  }): Promise<{ ok: boolean; id?: string; status?: number; statusText?: string; headers?: Record<string, string>; error?: string }>
+  streamCancel?(id: string): Promise<{ ok: boolean }>
+  onStreamEvent?(cb: (e: NetStreamEvent) => void): () => void
+  streamDispose?(): void
   fetch(url: string, init?: {
     method?: string
     headers?: Record<string, string>
@@ -150,6 +173,16 @@ export interface ElectronAppIconAPI {
   reset(): Promise<AppIconResult>
 }
 
+/** 3.8.0 · S1-2 凭证仓桥（**没有 get**：明文不出主进程） */
+export interface ElectronVaultAPI {
+  status(): Promise<{ available: boolean; locked: boolean; backend: string; count: number; needsReEncryption: boolean; reason?: string }>
+  has(ref: string): Promise<boolean>
+  set(ref: string, value: string): Promise<{ ok: boolean; error?: string }>
+  delete(ref: string): Promise<{ ok: boolean; error?: string }>
+  preview(ref: string): Promise<{ ok: boolean; mask?: string; error?: string }>
+  retry(): Promise<{ available: boolean; locked: boolean; backend: string; count: number; needsReEncryption: boolean; reason?: string }>
+}
+
 declare global {
   interface Window {
     electronStore?: ElectronStoreAPI
@@ -157,5 +190,6 @@ declare global {
     electronWindow?: ElectronWindowAPI
     electronUpdate?: ElectronUpdateAPI
     electronAppIcon?: ElectronAppIconAPI
+    electronVault?: ElectronVaultAPI
   }
 }

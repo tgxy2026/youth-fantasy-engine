@@ -86,7 +86,7 @@ export async function resolveEmbedConfig(
   // Anthropic 不提供 embedding 接口；Responses 走 OpenAI /embeddings
   const type = proto === 'ollama' ? 'ollama' : proto === 'gemini' ? 'gemini' : proto === 'anthropic' ? null : 'openai'
   if (!type) return null
-  return { type, baseUrl: p.baseUrl, apiKey: p.apiKey, model, headers: p.headers }
+  return { type, baseUrl: p.baseUrl, apiKey: p.apiKey, ...(p.secretRef ? { secretRef: p.secretRef } : {}), model, headers: p.headers }
 }
 
 export interface EmbeddingStatus {

@@ -26,6 +26,7 @@ import { desktopIpcApi } from './desktopIpc'
 import { decideDataFileLoad } from './desktopDataFile'
 import { writeFailureText } from './desktopWriteError'
 import { DESKTOP_SIDECAR, sidecarProxy } from './desktopSidecar'
+import { DESKTOP_KEY_PATHS } from '@/lib/storage/schemaRegistry'
 
 // 3.8.0 拆分收尾：既有 import 路径保持不变（类型 / 图标 / 全屏 / 网络 / 更新 / 读文件判定 / 外置通道）
 export type {
@@ -55,35 +56,10 @@ function api() {
 }
 
 // ---- 主键映射（store 名 -> 记录主键字段名）----
-// 🔬 导出供 db/core.ts 的「云端 cache → 本地库」镜像复用：那边要按主键判断「本地是否已有这条」
-//    （闩锁期不能整体覆盖，见 db/core.ts 的 mirrorCloudCacheToLocal）。
-// ⚠️ 这份映射还有**第二份副本**：`tests/mock-memory.ts` 的 KEY_PATHS（测试桩，靠 `?? 'id'` 兜底）。
-//    增删 store 键时**两处都要改** —— 而且**目前没有任何测试钉住二者一致**
-//    （2026-09-21 六维审计核实：原注释所称的 `tests/cloudStoreWrapper.test.ts` 比对并不存在，
-//     已按事实更正注释，避免后人以为有护栏）。
-export const KEY_PATHS: Record<string, string> = {
-  projects: 'id', volumes: 'id', chapters: 'id', tableRows: 'id',
-  cardRecords: 'id', snapshots: 'id', trash: 'id',
-  // C2：备份元数据与载荷分开存（都是本地专属，不进同步）
-  backups: 'id', backupPayloads: 'id',
-  formData: 'tabId', meta: 'key', dailyStats: 'key', settingsKV: 'key',
-  // 2.4.4 六维审计：与 syncCore.KEY_FIELD 对齐（后者有 tavernReports，这里漏了 ——
-  // 虽有 ?? 'id' 兜底，但两份口径应逐项一致，避免下一个新表再漂移）
-  tavernReports: 'id',
-  // 3.0 · W1-1：AI 运行账本（务必与 syncCore.KEY_FIELD 同步）
-  aiRuns: 'id',
-  // 3.0 · 多世界（务必与 syncCore.KEY_FIELD 同步）
-  // 🔴 2026-10-10 六维审计 P2：`worlds` 已经进了同步层的 KEY_FIELD，这份副本漏了 ——
-  //    虽有 `?? 'id'` 兜底（worlds 主键恰好也是 id，行为上没炸），但两份口径必须逐项一致，
-  //    否则下一个换主键的新表会在这里静默走错（正是本注释上一段要防的漂移）。
-  worlds: 'id',
-  // 3.2.0 · W2：修订任务（项目级，随项目落盘）。🔴 与 syncCore.KEY_FIELD 同步。
-  revisionJobs: 'id',
-  // 3.2.0 · W2：修订载荷（**本地专属**：不进云同步，但必须落本机盘 —— 漏了就是"重启即丢候选"）。
-  revisionPayloads: 'id',
-  // 3.3.3 · P1：长任务单元台账（**本机专属**：不进云同步；漏了就是"重启即丢进度"）。
-  taskHeads: 'id', taskUnits: 'id',
-}
+// 3.8.0 · S1-1：唯一真源是 `shared/storeSchema.json`（这里取**桌面端视图**：不含 vecRows/kbDocs/kbBodies）。
+// 🔬 仍单独导出 KEY_PATHS：db/core.ts 的「云端 cache → 本地库」镜像要用它判断本地是否已有这条。
+// 测试桩 tests/mock-memory.ts 已改为消费同一注册表，历史上「两份副本手工对齐」的欠账就此结清。
+export const KEY_PATHS: Record<string, string> = DESKTOP_KEY_PATHS
 
 export interface DesktopState {
   connected: boolean

@@ -17,6 +17,7 @@ import {
   describeApiError, AIRefusalError, type SseLineOutcome, type StreamReport,
 } from '@/lib/aiCore/transport'
 import { mergeHeaders } from '@/lib/aiCore/headers'
+import { vaultRequest } from '@/lib/aiCore/proxyFetch'
 import { isSamplingRejected, markSamplingRejected } from '@/lib/aiCore/samplingGuard'
 import { mergeUsage, usageFromGemini, type RealUsage } from '@/lib/aiCore/usageParse'
 import { defineDriver, type ChatDriver, type DriverCallOpts, type DriverResult } from '@/lib/aiCore/protocols/contract'
@@ -34,10 +35,10 @@ function geminiBaseOf(raw: string): string {
 }
 
 /** GET /v1beta/models：取支持 generateContent 的模型（去掉 `models/` 前缀） */
-async function listGeminiModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'headers'>): Promise<string[]> {
+async function listGeminiModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'secretRef' | 'headers'>): Promise<string[]> {
   const base = geminiBaseOf(config.baseUrl || '')
   if (!base) throw new Error('未填写 API 接口地址（baseUrl）。Gemini 官方地址为 https://generativelanguage.googleapis.com。')
-  if (!config.apiKey.trim()) throw new Error('未填写 Gemini API 密钥（x-goog-api-key）。')
+  if (!config.apiKey.trim() && !config.secretRef) throw new Error('未填写 Gemini API 密钥（x-goog-api-key）。')
   let res: Response
   try {
     res = await fetchWithTimeout(`${base}/models`, {
@@ -65,7 +66,7 @@ async function listGeminiModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKe
 }
 
 /** 模型清单请求同样持有 API 租约（Agent 模式下直接拒绝）。 */
-export function listGeminiModels(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'headers'>): Promise<string[]> {
+export function listGeminiModels(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'secretRef' | 'headers'>): Promise<string[]> {
   return withApiModeLease(() => listGeminiModelsInner(config))
 }
 
@@ -116,7 +117,7 @@ async function geminiChat(config: AIProvider, messages: ChatMessage[], o: Driver
   const base = geminiBaseOf(config.baseUrl || '')
   if (!base) throw new Error('未填写 API 接口地址（baseUrl）。Gemini 官方地址为 https://generativelanguage.googleapis.com。')
   if (!config.model) throw new Error('未填写模型名称。')
-  if (!config.apiKey.trim()) throw new Error('未填写 Gemini API 密钥（x-goog-api-key）。')
+  if (!config.apiKey.trim() && !config.secretRef) throw new Error('未填写 Gemini API 密钥（x-goog-api-key）。')
 
   const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n')
   const contents = toGeminiContents(messages)
@@ -161,7 +162,7 @@ async function geminiChat(config: AIProvider, messages: ChatMessage[], o: Driver
   let lastErrorText = ''
   const doFetch = (f: WireFlags, stream: boolean) => fetchWithTimeout(
     urlOf(stream),
-    { method: 'POST', headers, body: JSON.stringify(buildBody(f)) },
+    { method: 'POST', headers, body: JSON.stringify(buildBody(f)), vault: vaultRequest(config.secretRef, 'x-goog-api-key') },
     timeoutMs,
     o.signal,
     stream ? (ct) => { clearTimer = ct } : undefined,
@@ -237,7 +238,7 @@ async function geminiChat(config: AIProvider, messages: ChatMessage[], o: Driver
       attempts += 1
       const retry = await fetchWithTimeout(
         urlOf(false),
-        { method: 'POST', headers, body: JSON.stringify(buildBody(flags)) },
+        { method: 'POST', headers, body: JSON.stringify(buildBody(flags)), vault: vaultRequest(config.secretRef, 'x-goog-api-key') },
         timeoutMs, o.signal,
       )
       if (retry.ok) {
