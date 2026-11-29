@@ -8,12 +8,12 @@
  */
 import { portableVaultResolve } from './portableVault'
 import { webVaultResolve } from './webVault'
-import { hasPortableFlag } from '@/lib/app/platform'
+import { hasPortableFlag, hasWebFlag } from '@/lib/app/platform'
 
 export async function resolveSecretForRequest(ref: string): Promise<string> {
   if (typeof window !== 'undefined' && window.electronVault) {
     throw new Error('桌面端不允许在渲染层取密：请走主进程流式代理（secretRef）')
   }
-  if (hasPortableFlag()) return portableVaultResolve(ref)
+  if (hasPortableFlag() && !hasWebFlag()) return portableVaultResolve(ref)
   return webVaultResolve(ref)
 }

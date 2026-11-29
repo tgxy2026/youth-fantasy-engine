@@ -8,11 +8,12 @@ import { desktopVault } from './desktopVault'
 import { portableVault } from './portableVault'
 import { webVault } from './webVault'
 import type { VaultApi } from './types'
-import { hasPortableFlag } from '@/lib/app/platform'
+import { hasPortableFlag, hasWebFlag } from '@/lib/app/platform'
 
 export function vaultApi(): VaultApi {
   if (typeof window !== 'undefined' && window.electronVault) return desktopVault
-  if (hasPortableFlag()) return portableVault
+  // 网页云端账号也会注入 __YFE_PORTABLE__ 以复用 HTTP 存储，必须先判 WEB 走浏览器 WebCrypto 仓
+  if (hasPortableFlag() && !hasWebFlag()) return portableVault
   return webVault
 }
 

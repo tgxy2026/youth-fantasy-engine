@@ -5,12 +5,13 @@
  */
 import type { VecBackend, VecIndex, VecRow, VecStats } from '@/lib/semantic/store'
 import { decodeVecWire, encodeVecWire } from '@/lib/storage/vecWireCodec'
-import { portableApiBase } from '@/lib/app/platform'
+import { hasWebFlag, portableApiBase } from '@/lib/app/platform'
 
 export class VecRouteUnsupportedError extends Error {}
 
 /** 整库导入前/后清空便携端已迁移的二进制向量分片（静默兼容无 `/api/vec` 路由的场景） */
 export async function clearAllPortableVec(): Promise<void> {
+  if (hasWebFlag()) return
   try {
     await fetch(`${portableApiBase()}/api/vec/clearAll`, { method: 'POST' })
   } catch { /* 忽略：由服务端或下次迁移收敛 */ }

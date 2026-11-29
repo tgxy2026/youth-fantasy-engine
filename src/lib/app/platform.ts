@@ -50,6 +50,11 @@ function currentFlags(): WebFlags {
   return typeof window !== 'undefined' ? (window as unknown as WebFlags) : flags
 }
 
+/** 运行时探测是否注入了网页版标记（用于先判 WEB 再判 PORTABLE，避免网页云端账号误走便携本地接口） */
+export function hasWebFlag(): boolean {
+  return !!currentFlags().__YFE_WEB__
+}
+
 /** 运行时探测是否注入了便携/云端HTTP标记（集中于 rawFlagAdapters 真源，供 vault/storage 运行时适配器复用） */
 export function hasPortableFlag(): boolean {
   return !!currentFlags().__YFE_PORTABLE__

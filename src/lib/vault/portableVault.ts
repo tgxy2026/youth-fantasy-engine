@@ -15,8 +15,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
   })
-  const body = (await res.json().catch(() => null)) as T | null
-  if (!body) throw new Error(`本地凭证服务无响应（HTTP ${res.status}）`)
+  const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null
+  if (!res.ok || !body) {
+    throw new Error(body?.error || `本地凭证服务无响应（HTTP ${res.status}）`)
+  }
   return body
 }
 

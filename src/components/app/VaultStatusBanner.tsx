@@ -10,7 +10,7 @@ import { KeyRound, RotateCcw } from 'lucide-react'
 import { Z } from '@/lib/app/zLayer'
 import { Button } from '@/components/common/Button'
 import { vault } from '@/lib/vault'
-import { vaultMigrationSnapshot } from '@/lib/vault/boot'
+import { ensureVaultMigrated, vaultMigrationSnapshot } from '@/lib/vault/boot'
 import type { VaultStatus } from '@/lib/vault/types'
 
 export function VaultStatusBanner() {
@@ -36,6 +36,7 @@ export function VaultStatusBanner() {
     setBusy(true)
     try {
       await window.electronVault?.retry?.()
+      if (failed > 0) await ensureVaultMigrated()
       refresh()
     } finally {
       setBusy(false)
