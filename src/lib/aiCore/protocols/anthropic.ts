@@ -14,7 +14,7 @@ import type { AIProvider, ChatMessage } from '@/lib/aiCore/core'
 import {
   fetchWithTimeout, readSSE, secs, stripSlash, stripThink, isAbortError, isCancelled,
   AICancelled, isStreamStalled, STREAM_IDLE_TIMEOUT_MS, AIStreamStalledError,
-  describeApiError, AIRefusalError, type SseLineOutcome, type StreamReport,
+  describeApiError, AIHttpError, AIRefusalError, type SseLineOutcome, type StreamReport,
 } from '@/lib/aiCore/transport'
 import { mergeHeaders } from '@/lib/aiCore/headers'
 import { vaultRequest } from '@/lib/aiCore/proxyFetch'
@@ -75,7 +75,7 @@ async function listAnthropicModelsInner(config: Pick<AIProvider, 'baseUrl' | 'ap
     if (isAbortError(e)) throw new Error('获取 Anthropic 模型列表超时（10 秒）：请检查接口地址与网络。')
     throw new Error('无法连接 Anthropic：请检查接口地址与网络；网页版还可能受到浏览器跨域（CORS）限制。')
   }
-  if (!res.ok) throw new Error(describeApiError(res.status, await res.text().catch(() => '')))
+  if (!res.ok) throw new AIHttpError(res.status, describeApiError(res.status, await res.text().catch(() => '')))
   const data = await res.json().catch(() => ({}))
   const rows = Array.isArray(data?.data) ? data.data as { id?: unknown; lifecycle?: unknown }[] : []
   return rows
@@ -185,7 +185,7 @@ async function anthropicChat(config: AIProvider, messages: ChatMessage[], o: Dri
     if (res.status === 401 || res.status === 403) {
       throw new Error(`Anthropic 鉴权失败（HTTP ${res.status}）：请检查 x-api-key 是否正确、是否有该模型权限。`)
     }
-    throw new Error(describeApiError(res.status, txt))
+    throw new AIHttpError(res.status, describeApiError(res.status, txt))
   }
 
   if (o.onToken) {

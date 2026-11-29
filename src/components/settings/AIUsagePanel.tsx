@@ -90,6 +90,7 @@ export default function AIUsagePanel() {
           <div className="space-y-1.5 text-11 leading-relaxed">
             <p>这里只统计<b>本机</b>发生的调用：调用次数、累计耗时、被内容策略拒绝的次数，按模型与用途分开列。表里的数字来自运行账本，<b>不联网、也不上报</b>。</p>
             <p>「被内容拒绝」是厂商侧拒绝（例如触发安全策略），不是额度用尽；它单列出来，是为了让你分得清"没生成"和"生成失败"。</p>
+            <p>「切到备用模型」是主模型遇到网络超时 / 429 / 5xx 后按用途路由的备用链自动切换的次数；每条会标出实际使用的模型与切换原因。</p>
             <p>换模型或换设备后，历史数字不会跟过来 —— 两份账不在一个地方，不能相加。</p>
           </div>
         </HelpPopover>
@@ -115,10 +116,11 @@ export default function AIUsagePanel() {
 
       {sum !== null && sum.calls > 0 && (
         <>
-          <div className="grid grid-cols-3 gap-3 mb-3">
+          <div className="grid grid-cols-2 gap-3 mb-3 sm:grid-cols-4">
             <Stat label="调用次数" value={sum.calls.toLocaleString()} />
             <Stat label="累计耗时" value={fmtMs(sum.totalMs)} />
             <Stat label="被内容拒绝" value={sum.refusalCalls.toLocaleString()} danger={sum.refusalCalls > 0} />
+            <Stat label="切到备用模型" value={sum.fallbackCalls.toLocaleString()} danger={sum.fallbackCalls > 0} />
           </div>
 
           {sum.byModel.length > 0 && (
@@ -126,9 +128,30 @@ export default function AIUsagePanel() {
               <div className="text-11 text-ink-400 mb-1.5">按模型</div>
               <ul className="space-y-1">
                 {sum.byModel.map(m => (
-                  <li key={m.model} className="flex items-center gap-2 text-12">
+                  <li key={m.model} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-12">
                     <span className="text-ink-200 truncate">{m.model}</span>
-                    <span className="ml-auto shrink-0 text-ink-400 tabular-nums">{m.calls} 次 · {fmtMs(m.ms)}</span>
+                    <span className="ml-auto shrink-0 text-ink-400 tabular-nums">
+                      {m.calls} 次 · {fmtMs(m.ms)}
+                      {m.ttftMs !== undefined && <span className="text-ink-500"> · 首字 {(m.ttftMs / 1000).toFixed(1)}s</span>}
+                      {m.tokensPerSec !== undefined && <span className="text-ink-500"> · {m.tokensPerSec} tok/s</span>}
+                      {(m.fallbackCalls ?? 0) > 0 && <span className="text-amber/90"> · 备用 {m.fallbackCalls}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {sum.recentFallbacks.length > 0 && (
+            <div className="mb-3">
+              <div className="text-11 text-ink-400 mb-1.5">最近的备用切换（实际使用的模型 / 从哪切来 / 原因）</div>
+              <ul className="space-y-1">
+                {sum.recentFallbacks.slice(0, 8).map((f, i) => (
+                  <li key={`${f.at}-${i}`} className="flex flex-wrap items-center gap-x-2 text-11">
+                    <span className="text-ink-200 truncate">{f.model}</span>
+                    <span className="text-ink-500">← {f.from}</span>
+                    <span className="ml-auto shrink-0 text-amber/90">{f.reason}</span>
+                    <span className="shrink-0 text-ink-600 tabular-nums">{new Date(f.at).toLocaleString('zh-CN')}</span>
                   </li>
                 ))}
               </ul>
@@ -152,8 +175,10 @@ export default function AIUsagePanel() {
       )}
 
       <p className="mt-3 text-10 leading-relaxed text-ink-500">
-        口径：每次模型调用记一条（模型 / 耗时 / 是否被内容政策拒绝）。费用由服务商按其价目收取，本页只记用量、不折算金额。
-        token 数暂未采集（多数平台的流式响应不回 usage）。数据只在本机账本里，随项目导出 / 备份一并带走。
+        口径：每次模型调用记一条（实际模型 / 耗时 / 首字耗时 / 是否被内容政策拒绝）。
+        费用由服务商按其价目收取，本页只记用量、不折算金额。
+        token 与速度只在厂商返回真实用量时记录（流式多数不回 usage，缺失时留空而不估算）。
+        数据只在本机账本里，随项目导出 / 备份一并带走。
       </p>
 
       {/**

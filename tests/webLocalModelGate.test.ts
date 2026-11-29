@@ -87,7 +87,9 @@ function openai(baseUrl: string, local?: boolean): ProbeProvider { return { type
     /disabled=\{LOCAL_MODEL_DISABLED\}/.test(panel) && /data-local-model-blocked/.test(panel))
   ok('🔴 用途下拉与语义检索只列可用配置（选了也用不上就不给选）',
     /const usable = usableProviders\(providers\)/.test(panel)
-    && /usable\.map\(p => \(/.test(panel)
+    && /<AIRoutingPanel[\s\S]*?usable=\{usable\}/.test(panel)
+    // 3.8.0 · M1-D：用途下拉抽到 AIRoutingPanel，仍只遍历 usable（受控组件，过滤口径未变）
+    && /usable\.map\(p => \(/.test(read('src/components/settings/AIRoutingPanel.tsx'))
     && /<EmbeddingIndexPanel providers=\{usable\} \/>/.test(panel))
   ok('有被禁配置时列表上方给出统一说明', /data-local-model-notice/.test(panel))
 }

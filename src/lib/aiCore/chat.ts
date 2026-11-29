@@ -19,6 +19,12 @@ import { driverFor } from '@/lib/aiCore/protocols'
 import { type DriverCallOpts, type DriverResult } from '@/lib/aiCore/protocols/contract'
 import { samplingOptionsOf } from '@/lib/ai/modelSampling'
 import { AICancelled, AIRefusalError } from '@/lib/aiCore/transport'
+// 3.8.0 · M1：用途标记 + 备用链故障转移（不切换 401/403/400，详见 roleFailover 头注释）
+import { taskRoleOf } from '@/lib/aiCore/roleTag'
+import { resolveProviderChainFor } from '@/lib/ai/aiRouting'
+import {
+  classifyFailover, coolingReasonOf, FAILOVER_REASON_LABEL, isProviderCoolingDown, markProviderCooldown,
+} from '@/lib/aiCore/roleFailover'
 // 3.2.0 · WQ6：请求生命周期（本轮只做**旁路记录**，不接管超时语义）
 import { createLifecycle, transitionLifecycle } from '@/lib/ai/streaming'
 // 3.2.0 · WQ5：输出结构与推理需求分开解析（唯一口径）
@@ -170,8 +176,63 @@ async function chatRaw(config: AIProvider, messages: ChatMessage[], o: CallOpts)
 
 /**
  * 统一对话入口：按 provider 的线协议分发。
+ *
+ * 3.8.0 · M1：解析结果带「用途」标记时（`resolveProviderFor` 产物），
+ * 按该用途的备用链做故障转移；未标记的调用行为与改造前逐字一致。
  */
 export async function chat(config: AIProvider, messages: ChatMessage[], opts: ChatOptions = {}): Promise<string> {
+  const role = taskRoleOf(config)
+  if (!role) return chatOnce(config, messages, opts)
+  const chain = await resolveProviderChainFor(role).catch(() => [] as AIProvider[])
+  const ordered = chain.length ? chain : [config]
+  if (!ordered.some(p => p.id === config.id)) ordered.unshift(config)
+  return chatWithFailover(ordered, messages, opts)
+}
+
+interface FallbackMeta {
+  /** 从哪个模型切过来（模型名，供账本 / 统计展示） */
+  from: string
+  /** 切换原因（人话） */
+  reason: string
+}
+
+/**
+ * 沿调用链逐个尝试。
+ * 🔴 只在「还没吐过任何内容」时切换 —— 已输出后再换模型会把两段不同文字拼在一起。
+ * 🔴 冷却中的配置排在后面时先跳过；全都冷却时照顺序真实试一次（不把功能锁死）。
+ */
+async function chatWithFailover(chain: AIProvider[], messages: ChatMessage[], opts: ChatOptions): Promise<string> {
+  const anyWarm = chain.some(p => !isProviderCoolingDown(p))
+  let lastErr: unknown = null
+  let fallback: FallbackMeta | null = null
+  for (let i = 0; i < chain.length; i++) {
+    const provider = chain[i]
+    if (anyWarm && isProviderCoolingDown(provider) && i < chain.length - 1) {
+      const why = coolingReasonOf(provider)
+      fallback ??= { from: provider.model || provider.id, reason: `冷却中（${why ? FAILOVER_REASON_LABEL[why] : '最近一次失败'}）` }
+      continue
+    }
+    let emitted = false
+    const onToken = opts.onToken
+      ? (delta: string) => { emitted = true; opts.onToken!(delta) }
+      : undefined
+    try {
+      return await chatOnce(provider, messages, onToken ? { ...opts, onToken } : opts, fallback ?? undefined)
+    } catch (e) {
+      lastErr = e
+      if (emitted) throw e
+      const reason = classifyFailover(e)
+      if (!reason) throw e
+      markProviderCooldown(provider, reason)
+      fallback = { from: provider.model || provider.id, reason: FAILOVER_REASON_LABEL[reason] }
+    }
+  }
+  throw lastErr ?? new Error('所有模型都在冷却或不可用，请稍后重试。')
+}
+
+async function chatOnce(
+  config: AIProvider, messages: ChatMessage[], opts: ChatOptions = {}, fallback?: FallbackMeta,
+): Promise<string> {
   // 输出结构与推理需求在这里**一次**解析（唯一口径在 `ai/outputProtocol.ts`）。
   //
   // 历史备案（3.1.x，仍然有效的一部分）：本地思考型模型思考开 ⇒ 实测 50.5 秒 / 思考链 12687 字 /
@@ -305,6 +366,7 @@ export async function chat(config: AIProvider, messages: ChatMessage[], opts: Ch
       ...(hasRealPrompt && real?.completionTokens !== undefined ? {} : { tokensEstimated: true }),
       // 流式才有首字；非流式整段一次到，首字耗时没有独立意义（不写 0 冒充）。
       ...(lifecycle.firstByteAt !== undefined ? { firstByteMs: lifecycle.firstByteAt - lifecycle.startedAt } : {}),
+      ...(fallback ? { fallback } : {}),
     })
     return out
   } catch (e) {
@@ -322,6 +384,7 @@ export async function chat(config: AIProvider, messages: ChatMessage[], opts: Ch
       //    串得起来 —— 只记成功那一次，会让「试了三次才通」看起来像一次就通。
       request,
       ...(e instanceof AIRefusalError ? { finishReason: 'content_filter' } : {}),
+      ...(fallback ? { fallback } : {}),
     })
     throw e
   }

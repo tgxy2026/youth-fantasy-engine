@@ -16,13 +16,18 @@ import {
   loadCapabilityTests, persistCapabilityTest, type CapabilityTestRecord,
 } from '@/lib/ai/capabilityProfile'
 import { CAPABILITY_TEST_TIMEOUT_MS, testModelCapability } from '@/lib/ai/capabilityTest'
+import { resolveModelFacts } from '@/lib/ai/modelCapabilityCatalog'
+import { saveProviders } from '@/lib/aiCore/session'
 
 export default function ModelCapabilityPanel({
   providers,
   activeId,
+  onChanged,
 }: {
   providers: AIProvider[]
   activeId: string | null
+  /** 按词典写入 provider 后通知父面板重读（缺省只刷新本组件） */
+  onChanged?: () => void
 }) {
   const provider = useMemo(
     () => providers.find(p => p.id === activeId) ?? providers[0] ?? null,
@@ -60,6 +65,45 @@ export default function ModelCapabilityPanel({
   }, [provider, hydrated])
 
   const diagnosis = useMemo(() => (caps ? describeCapability(caps, test) : null), [caps, test])
+
+  const facts = useMemo(() => (provider ? resolveModelFacts(provider.model, {
+    override: {
+      ...(provider.contextWindow !== undefined ? { contextWindow: provider.contextWindow } : {}),
+      ...(provider.structuredOutput ? { structuredOutput: provider.structuredOutput } : {}),
+      ...(provider.disableSampling !== undefined ? { disableSampling: provider.disableSampling } : {}),
+      ...(provider.reasoningWithStructure !== undefined ? { reasoningWithStructure: provider.reasoningWithStructure } : {}),
+    },
+    tested: test,
+  }) : null), [provider, test])
+
+  /** 把词典建议写进模型配置（作者点确认才算数；不覆盖已有的手动值） */
+  const applyCatalogFacts = async () => {
+    if (!provider || !facts) return
+    const patch: Partial<AIProvider> = {}
+    if (facts.contextWindow && facts.contextWindow !== provider.contextWindow) patch.contextWindow = facts.contextWindow
+    if (facts.structuredOutput && facts.structuredOutput !== provider.structuredOutput) patch.structuredOutput = facts.structuredOutput
+    if (facts.disableSampling && provider.disableSampling !== true) patch.disableSampling = true
+    if (facts.reasoningWithStructure === true && provider.reasoningWithStructure !== true) patch.reasoningWithStructure = true
+    if (!Object.keys(patch).length) { showToast('当前配置已覆盖词典建议，无需填写', 'info'); return }
+    const ok = await confirmDialog({
+      title: '按内置词典填写这个模型的能力',
+      message: `将写入「${provider.model || provider.id}」：\n`
+        + `${patch.contextWindow ? `· 上下文窗口 ${patch.contextWindow} tokens\n` : ''}`
+        + `${patch.structuredOutput ? `· 结构输出 ${patch.structuredOutput}（会改变请求形态，点确认即视为作者明确声明）\n` : ''}`
+        + `${patch.disableSampling ? '· 不发送采样参数（推理型模型固定采样）\n' : ''}`
+        + `${patch.reasoningWithStructure ? '· 推理 + 结构可共存\n' : ''}`
+        + '\n词典只是建议；写入后以你的模型配置为准，可随时改回。',
+      confirmText: '确认写入',
+    })
+    if (!ok) return
+    try {
+      await saveProviders(providers.map(p => (p.id === provider.id ? { ...p, ...patch } : p)))
+      showToast('已按内置词典写入模型配置', 'success')
+      onChanged?.()
+    } catch {
+      showToast('模型配置没保存成功，请重试', 'error')
+    }
+  }
 
   const runTest = async () => {
     if (!provider) return
@@ -121,6 +165,21 @@ export default function ModelCapabilityPanel({
       )}
 
       {diagnosis && <p className="mt-1.5 text-10 leading-relaxed text-ink-500">{diagnosis.explain}</p>}
+
+      {facts && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-10 text-ink-400">
+          <span>词典：<b className="text-ink-200">{facts.sourceLabel}</b></span>
+          <span>窗口：{facts.contextWindow} tokens</span>
+          {facts.structuredOutput && <span>结构：{facts.structuredOutput}</span>}
+          {facts.disableSampling && <span className="text-amber/90">固定采样</span>}
+          {facts.source === 'catalog' && (
+            <Button variant="secondary" size="xs" onClick={() => void applyCatalogFacts()}>
+              按词典填写
+            </Button>
+          )}
+          <span className="basis-full text-ink-600 leading-relaxed">{facts.note}</span>
+        </div>
+      )}
       {outcome && <p className="mt-1.5 rounded border border-ink-700 bg-ink-900/50 px-2 py-1 text-10 text-ink-300">{outcome}</p>}
       <p className="mt-1.5 text-10 leading-relaxed text-ink-600">
         实测会真实调用模型、可能计费；可跳过、超时、取消，不是使用前必经步骤。结论按「端点 + 模型 + 协议 + 配置」隔离，换端点或改配置后需重测。

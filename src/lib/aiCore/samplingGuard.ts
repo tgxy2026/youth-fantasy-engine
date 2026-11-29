@@ -18,6 +18,8 @@
  */
 const SEP = '\u0000'
 const rejected = new Set<string>()
+const listeners = new Set<() => void>()
+let version = 0
 
 function keyOf(providerId: string, model: string): string {
   const id = String(providerId || '').trim()
@@ -25,10 +27,51 @@ function keyOf(providerId: string, model: string): string {
   return id + SEP + String(model || '').trim()
 }
 
+function notify(): void {
+  version += 1
+  for (const fn of listeners) {
+    try { fn() } catch { /* 订阅者异常不得打断调用链 */ }
+  }
+}
+
 /** 记录「该端点 + 模型」的采样参数被服务端拒绝过（本会话内不再发采样参数） */
 export function markSamplingRejected(providerId: string, model: string): void {
   const k = keyOf(providerId, model)
-  if (k) rejected.add(k)
+  if (!k || rejected.has(k)) return
+  rejected.add(k)
+  // 3.8.0 · M1：撞到 400 时向设置页发信号，作者确认后落 `disableSampling = true`
+  notify()
+}
+
+/** 一条待作者确认的采样拒绝记录 */
+export interface SamplingRejection {
+  providerId: string
+  model: string
+}
+
+/** 当前会话里被拒绝过的「端点 + 模型」清单（设置页据此提示作者勾开关） */
+export function listSamplingRejected(): SamplingRejection[] {
+  const out: SamplingRejection[] = []
+  for (const k of rejected) {
+    const i = k.indexOf(SEP)
+    if (i <= 0) continue
+    out.push({ providerId: k.slice(0, i), model: k.slice(i + SEP.length) })
+  }
+  return out
+}
+
+/**
+ * 订阅采样拒绝记忆的变化（UI 用）。
+ * 🔴 只做会话内提醒；真正的持久化是作者在设置页勾选后写进 provider 的 `disableSampling`。
+ */
+export function subscribeSamplingGuard(fn: () => void): () => void {
+  listeners.add(fn)
+  return () => { listeners.delete(fn) }
+}
+
+/** 变化计数（useSyncExternalStore 的快照，引用稳定的数字） */
+export function samplingGuardVersion(): number {
+  return version
 }
 
 /** 该端点 + 模型是否已在本会话里因采样参数被拒 */
@@ -40,5 +83,7 @@ export function isSamplingRejected(providerId: string, model: string): boolean {
 /** 作者在设置页取消勾选后清掉记忆（下次会重新真实试一次，避免"永远不敢发"） */
 export function clearSamplingRejected(providerId: string, model: string): void {
   const k = keyOf(providerId, model)
-  if (k) rejected.delete(k)
+  if (!k || !rejected.has(k)) return
+  rejected.delete(k)
+  notify()
 }

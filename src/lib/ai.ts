@@ -76,10 +76,11 @@ export type { AIReadyInfo } from '@/lib/aiCore/session'
 // ---- AI 用途路由（2.8.0 · 台账 #014）：创作 / 审校 / 整理各自指定模型 ----
 // 🔴 aiRouting 只依赖 `./aiCore/session`（**不 import 本门面**），故此处再导出不成环。
 export {
-  TASK_ROLES, ROLE_LABEL, ROLE_HINT, DEFAULT_ROUTING,
-  loadRouting, saveRouting, resolveProviderFor, requireProviderFor, rolesOf,
+  TASK_ROLES, ROLE_LABEL, ROLE_HINT, DEFAULT_ROUTING, MAX_FALLBACKS,
+  loadRouting, saveRouting, loadFallbacks, saveFallbacks,
+  resolveProviderFor, resolveProviderChainFor, requireProviderFor, rolesOf,
 } from '@/lib/ai/aiRouting'
-export type { TaskRole, RoutingMap } from '@/lib/ai/aiRouting'
+export type { TaskRole, RoutingMap, FallbackMap } from '@/lib/ai/aiRouting'
 
 // ---- P9 · 形态对本机模型的禁用（3.3.1：网页版统一禁用）----
 // 🔴 判据在 `aiCore/localModelAccess`（叶子层），这里只做门面再导出，界面统一从 `@/lib/ai` 取。

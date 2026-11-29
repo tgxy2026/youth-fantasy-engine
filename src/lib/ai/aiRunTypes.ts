@@ -82,6 +82,11 @@ export interface AiRunCall {
   finishReason?: string
   /** 这次逻辑调用实际发了几次请求（>1 才写） */
   attempts?: number
+  /**
+   * 由备用链切换而来（3.8.0 · M1）：`from` = 上一个失败模型，`reason` = 切换原因。
+   * 主模型直通的调用没有这个字段。
+   */
+  fallback?: { from: string; reason: string }
   /** 请求上下文（WQ7）：这次调用自报属于谁 */
   request?: AiRunCallRequest
   /**

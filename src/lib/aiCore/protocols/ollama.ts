@@ -9,7 +9,7 @@ import { OLLAMA_DEFAULT_URL, type AIProvider, type ChatMessage } from '@/lib/aiC
 import {
   fetchWithTimeout, readSSE, secs, stripSlash, stripThink, isAbortError, isCancelled,
   AICancelled, isStreamStalled, STREAM_IDLE_TIMEOUT_MS, withWebLocalConnectionHint,
-  AIStreamStalledError, listOllamaModels, type SseChunk, type StreamReport,
+  AIStreamStalledError, listOllamaModels, AIHttpError, type SseChunk, type StreamReport,
 } from '@/lib/aiCore/transport'
 import { mergeUsage, usageFromOllama, usageFromStreamChunk, type RealUsage } from '@/lib/aiCore/usageParse'
 import { defineDriver, type ChatDriver, type DriverCallOpts, type DriverResult } from '@/lib/aiCore/protocols/contract'
@@ -78,8 +78,9 @@ async function ollamaChat(config: AIProvider, messages: ChatMessage[], o: Driver
   }
   if (!res.ok) {
     const txt = await res.text().catch(() => '')
-    if (res.status === 404) throw new Error(`模型「${config.model}」不存在（HTTP 404），请确认已执行 ollama pull ${config.model}。`)
-    throw new Error(`Ollama 调用失败（HTTP ${res.status}）：${txt.slice(0, 200)}`)
+    // 3.8.0 · M1：带上状态码，备用链才能按 429 / 5xx 决策（404 等仍立即阻断）
+    if (res.status === 404) throw new AIHttpError(404, `模型「${config.model}」不存在（HTTP 404），请确认已执行 ollama pull ${config.model}。`)
+    throw new AIHttpError(res.status, `Ollama 调用失败（HTTP ${res.status}）：${txt.slice(0, 200)}`)
   }
   // 流式：边读边回调，本地大参数模型首字出来就不转圈
   if (o.onToken) {

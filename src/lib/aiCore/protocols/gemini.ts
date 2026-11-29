@@ -14,7 +14,7 @@ import type { AIProvider, ChatMessage } from '@/lib/aiCore/core'
 import {
   fetchWithTimeout, readSSE, secs, stripSlash, stripThink, isAbortError, isCancelled,
   AICancelled, isStreamStalled, STREAM_IDLE_TIMEOUT_MS, AIStreamStalledError,
-  describeApiError, AIRefusalError, type SseLineOutcome, type StreamReport,
+  describeApiError, AIHttpError, AIRefusalError, type SseLineOutcome, type StreamReport,
 } from '@/lib/aiCore/transport'
 import { mergeHeaders } from '@/lib/aiCore/headers'
 import { vaultRequest } from '@/lib/aiCore/proxyFetch'
@@ -48,7 +48,7 @@ async function listGeminiModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKe
     if (isAbortError(e)) throw new Error('获取 Gemini 模型列表超时（10 秒）：请检查接口地址与网络。')
     throw new Error('无法连接 Gemini：请检查接口地址与网络；网页版还可能受到浏览器跨域（CORS）限制。')
   }
-  if (!res.ok) throw new Error(describeApiError(res.status, await res.text().catch(() => '')))
+  if (!res.ok) throw new AIHttpError(res.status, describeApiError(res.status, await res.text().catch(() => '')))
   const data = await res.json().catch(() => ({}))
   const rows = Array.isArray(data?.models) ? data.models as { name?: unknown; supportedGenerationMethods?: unknown }[] : []
   return rows
@@ -201,7 +201,7 @@ async function geminiChat(config: AIProvider, messages: ChatMessage[], o: Driver
     if (res.status === 401 || res.status === 403) {
       throw new Error(`Gemini 鉴权失败（HTTP ${res.status}）：请检查 x-goog-api-key 是否有效、该模型是否已开通。`)
     }
-    throw new Error(describeApiError(res.status, txt))
+    throw new AIHttpError(res.status, describeApiError(res.status, txt))
   }
 
   if (o.onToken) {

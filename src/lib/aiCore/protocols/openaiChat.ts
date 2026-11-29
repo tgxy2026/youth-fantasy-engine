@@ -7,7 +7,7 @@
 
 import type { AIProvider, ChatMessage } from '@/lib/aiCore/core'
 import {
-  fetchWithTimeout, readSSE, secs, openaiBaseOf, describeApiError, AIRefusalError,
+  fetchWithTimeout, readSSE, secs, openaiBaseOf, describeApiError, AIHttpError, AIRefusalError,
   isRefusalStatus, looksLikeSafetyMessage, looksLikeRefusalText, extractPlatformMessage,
   isAbortError, isCancelled, AICancelled, isStreamStalled, STREAM_IDLE_TIMEOUT_MS, stripThink,
   AIStreamStalledError, listOpenAIModels, type SseChunk, type StreamReport,
@@ -110,7 +110,7 @@ async function openaiChat(config: AIProvider, messages: ChatMessage[], o: Driver
     if (isRefusalStatus(res.status) && looksLikeSafetyMessage(txt)) {
       throw new AIRefusalError('safety-http', extractPlatformMessage(txt))
     }
-    throw new Error(describeApiError(res.status, txt))
+    throw new AIHttpError(res.status, describeApiError(res.status, txt))
   }
   // 流式：边收边回调（联网模型首字出来即可见，本地慢模型不再整轮转圈）
   if (o.onToken) {

@@ -8,6 +8,7 @@ import SearchSettingsPanel from '@/components/settings/SearchSettingsPanel'
 import AIPromptSettings from '@/components/settings/AIPromptSettings'
 import NetworkProxyPanel from '@/components/settings/NetworkProxyPanel'
 import AIUsagePanel from '@/components/settings/AIUsagePanel'
+import SamplingGuardNotice from '@/components/settings/SamplingGuardNotice'
 
 /**
  * 「模型设置」页签（2026-09-19 新增，老大要求）。
@@ -40,6 +41,9 @@ export default function ModelSettingsPanel() {
       </header>
 
       <div className="space-y-4">
+        {/* 3.8.0 · M1-A：刚被端点拒绝过采样参数时，在最上方给出「一键写入配置」的确认入口 */}
+        <SamplingGuardNotice />
+
         {/* 模型配置（全局）：决定下面几块跟着谁走，所以放最上面 */}
         <div data-guide="settings-models" className="space-y-4">
           <AIConfigPanel onChange={() => setCfgVer(v => v + 1)} />

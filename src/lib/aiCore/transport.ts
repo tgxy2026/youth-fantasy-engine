@@ -59,6 +59,28 @@ export function isCancelled(e: unknown): boolean {
 }
 
 /**
+ * 带 HTTP 状态码的失败（3.8.0 · M1）。
+ *
+ * 【为什么要有它】`describeApiError()` 只产出中文文案，故障转移却要按**状态码**决策：
+ *   只有 429 / 502 / 503 / 504 才值得冷却并切备用模型；401 / 403 / 400 必须立即阻断，
+ *   不能靠文案正则去猜（换一种语言或平台改写措辞就会失效）。
+ *   `message` 仍是同一份中文文案，既有界面与测试看到的内容不变。
+ */
+export class AIHttpError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'AIHttpError'
+    this.status = status
+  }
+}
+
+/** 取 HTTP 状态码；不是 {@link AIHttpError} 返回 undefined */
+export function httpStatusOf(e: unknown): number | undefined {
+  return e instanceof AIHttpError ? e.status : undefined
+}
+
+/**
  * 从一块 SSE 负载里抠出服务端错误文案。
  * OpenAI 兼容是 `{error:{message,type}}`，Ollama 是 `{error:"..."}`，也有裸 `{message:"..."}` 的。
  */
@@ -148,7 +170,7 @@ async function listOpenAIModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKe
     if (isAbortError(e)) throw new Error('获取模型列表超时（10 秒）：请检查接口地址与网络。')
     throw new Error('无法获取模型列表：请检查接口地址与网络；浏览器 / 桌面端也可能因 CORS 拦下跨域请求。')
   }
-  if (!res.ok) throw new Error(describeApiError(res.status, await res.text().catch(() => '')))
+  if (!res.ok) throw new AIHttpError(res.status, describeApiError(res.status, await res.text().catch(() => '')))
   const data = await res.json().catch(() => ({}))
   const rows: Array<Record<string, unknown>> =
     (Array.isArray(data?.data) && data.data) ||

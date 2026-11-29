@@ -62,6 +62,11 @@ export interface ChatUsage {
   attempts?: number
   /** 结束原因（stop / length / content_filter…） */
   finishReason?: string
+  /**
+   * 本次调用是从备用链切换过来的（3.8.0 · M1）：`from` = 上一个失败模型，`reason` = 切换原因。
+   * 🔴 只在真正切换后成功（或切换后的失败）时写；主模型直通时没有这个字段。
+   */
+  fallback?: { from: string; reason: string }
   /** 来源通道（3.4.2：新增协议按线协议如实记录，旧两值保持不变） */
   source: 'openai' | 'ollama' | 'anthropic' | 'gemini' | 'openai-responses'
   at: number

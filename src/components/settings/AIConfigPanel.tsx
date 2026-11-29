@@ -24,6 +24,8 @@ import AgentBridgeSetup from '@/components/settings/AgentBridgeSetup'
 import EmbeddingIndexPanel from '@/components/settings/EmbeddingIndexPanel'
 import AcpSemanticNotice from '@/components/settings/AcpSemanticNotice'
 import ModelCapabilityPanel from '@/components/settings/ModelCapabilityPanel'
+import AIRoutingPanel from '@/components/settings/AIRoutingPanel'
+import ConnectionModeCapsule from '@/components/settings/ConnectionModeCapsule'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { syncTuningWithModel } from '@/lib/tavern/settings'
 import AcpSettings from './AcpSettings'
@@ -35,8 +37,9 @@ import {
   LOCAL_PRESETS, ONLINE_PRESETS, LOCAL_OPENAI_PRESETS, providerFromPreset,
   listOllamaModels, listModelsFor, testProvider,
   loadProviders, saveProviders, loadActiveId, saveActiveId, typeLabel,
-  TASK_ROLES, ROLE_LABEL, ROLE_HINT, DEFAULT_ROUTING, loadRouting, saveRouting, rolesOf,
-  type TaskRole, type RoutingMap,
+  ROLE_LABEL, ROLE_HINT, DEFAULT_ROUTING, MAX_FALLBACKS,
+  loadRouting, saveRouting, saveFallbacks, rolesOf,
+  type TaskRole, type RoutingMap, type FallbackMap,
   loadAiTimeoutSec, saveAiTimeoutSec, AI_TIMEOUT_DEFAULT_SEC,
   LOCAL_MODEL_DISABLED, WEB_LOCAL_MODEL_NOTICE, WEB_LOCAL_MODEL_BADGE,
   isLocalModelBlocked, usableProviders, protocolOf, protocolSwitchPatch,
@@ -191,6 +194,8 @@ export default function AIConfigPanel({ onChange }: { onChange?: () => void }) {
   const [rowResults, setRowResults] = useState<Record<string, AITestResult>>({})
   /** AI 用途路由（2.8.0 · #014）：三格留空 = 全部跟随当前模型 */
   const [routing, setRouting] = useState<RoutingMap>({ ...DEFAULT_ROUTING })
+  /** 3.8.0 · M1：每用途的顺位备用模型（最多 MAX_FALLBACKS 个，存同一份 aiRouting） */
+  const [fallbacks, setFallbacks] = useState<FallbackMap>({})
   /** 「请求超时」（秒 · 2.9.0）：全局设置，与模型配置同层（超时是模型的属性，不随小说项目走） */
   const [timeoutSec, setTimeoutSec] = useState(AI_TIMEOUT_DEFAULT_SEC)
 
@@ -203,6 +208,7 @@ export default function AIConfigPanel({ onChange }: { onChange?: () => void }) {
     setProviders(list)
     setActiveId(list.some(p => p.id === aid) ? aid : (list[0]?.id ?? null))
     setRouting(rt)
+    setFallbacks(rt.fallbacks ?? {})
     setTimeoutSec(await loadAiTimeoutSec())
   }, [])
 
@@ -276,6 +282,27 @@ export default function AIConfigPanel({ onChange }: { onChange?: () => void }) {
       if (w.changed) showToast(`正文写作基准已按「创作」模型调整为 ${w.base} 字`, 'success')
     }
     onChange?.()
+  }
+
+  /**
+   * 改某用途的第 index 位备用模型（3.8.0 · M1）。
+   * 传空串 = 清空该位及其后的顺位（下拉是链式的：第 2 位依赖第 1 位）。
+   */
+  const changeFallback = async (role: TaskRole, index: number, id: string) => {
+    const list = [...(fallbacks[role] ?? [])]
+    if (id) list[index] = id
+    else list.length = index
+    const next: FallbackMap = { ...fallbacks }
+    const cleaned = list.filter(Boolean).slice(0, MAX_FALLBACKS)
+    if (cleaned.length) next[role] = cleaned
+    else delete next[role]
+    setFallbacks(next)
+    try {
+      setFallbacks(await saveFallbacks(next))
+      onChange?.()
+    } catch {
+      showToast('备用模型没存进去，请重试', 'error')
+    }
   }
 
   /** 配置变动后旧测试结论即失效，清掉避免误导 */
@@ -473,10 +500,7 @@ export default function AIConfigPanel({ onChange }: { onChange?: () => void }) {
             data-connection-mode-tab="wcp"
           >WCP 模式</Button>
         </div>
-        {modeStatus && <span className={`ml-auto inline-flex items-center gap-1.5 text-11 ${modeStatus.phase === 'stable' ? 'text-ink-500' : 'text-amber'}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${modeStatus.phase === 'switching' ? 'bg-amber animate-pulse' : modeStatus.phase === 'blocked' ? 'bg-amber' : 'bg-emerald-400'}`} />
-          {modeStatus.phase === 'switching' ? '切换中' : modeStatus.phase === 'blocked' ? '不可用' : '已生效'}
-        </span>}
+        <ConnectionModeCapsule status={modeStatus} />
       </div>
       {!wcpView && !(connectionView === 'acp' && modeStatus?.phase === 'stable' && modeStatus.mode === 'acp') && <div className="px-4 pt-2.5" data-connection-mode-state={modeStatus?.phase ?? 'loading'}>
         {modeStatus === null ? <p className="text-11 text-ink-500">正在读取连接模式…</p> : modeStatus.phase === 'switching' ? (
@@ -652,7 +676,8 @@ export default function AIConfigPanel({ onChange }: { onChange?: () => void }) {
                     <Globe size={13} /> 添加联网模型
                   </Button>
                 </div>
-                <ModelCapabilityPanel providers={providers} activeId={activeId} />
+                <ModelCapabilityPanel providers={providers} activeId={activeId}
+                  onChanged={() => { void refresh(); onChange?.() }} />
                 {LOCAL_MODEL_DISABLED && (
                   <p id="local-model-blocked" className="mt-2 text-11 text-amber/90 leading-relaxed" data-local-model-blocked>
                     {WEB_LOCAL_MODEL_NOTICE}
@@ -699,42 +724,13 @@ export default function AIConfigPanel({ onChange }: { onChange?: () => void }) {
                   🔴 2026-10-12 移到右栏：三格下拉本就窄，放左栏会与 440px 死区一起显空。 */}
               {/* 右栏首块不加上边框：单栏堆叠时它上方是左栏尾（语义检索已有上边框），
                   双线叠在一起会显得脏；两栏并列时更需要「并列声明」而非「延续」的视觉。 */}
-              <div>
-                <div className="flex items-center gap-1.5 mb-1">
-                  <h3 className="text-12 font-semibold text-ink-200">AI 用途路由</h3>
-                  <HelpPopover title="AI 用途路由怎么用" width="23rem" size={13}>
-                    <p>给不同用途的 AI 任务分别指定模型：<b>创作</b>写好正文、<b>审校</b>材料读得多、<b>整理</b>调用最频繁。</p>
-                    <p className="mt-1.5">三格全部留空 ⇒ 所有功能都跟随上面的「当前模型」，与你从没设过它时完全一样。</p>
-                    <p className="mt-1.5">指定的模型被删除、或没填全配置 ⇒ 自动回落到当前模型，不会报错。</p>
-                    <p className="mt-1.5">典型用法：正文用质量最好的模型，「整理」指向一个便宜 / 快的模型，几十次整理调用就不必都占用主力模型。</p>
-                  </HelpPopover>
-                </div>
-                <p className="text-11 text-ink-500 mb-2.5 leading-relaxed">
-                  留空即跟随当前模型。悬停每一项可看它在管哪些功能。
-                </p>
-                <div className="space-y-2">
-                  {TASK_ROLES.map(role => {
-                    // 指向已删除 / 被本形态禁用的模型时，按「跟随当前模型」显示 —— 与真实解析一致（回落）
-                    const val = usable.some(p => p.id === routing[role]) ? routing[role] : ''
-                    return (
-                      <div key={role} className="flex items-center gap-2">
-                        <span className="w-14 shrink-0 text-12 text-ink-300">{ROLE_LABEL[role]}</span>
-                        <select
-                          className="min-w-0 flex-1 bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40"
-                          value={val}
-                          onChange={e => void changeRouting(role, e.target.value)}
-                          title={ROLE_HINT[role]}
-                        >
-                          <option value="">（跟随当前模型）</option>
-                          {usable.map(p => (
-                            <option key={p.id} value={p.id}>{p.name} · {p.model || '未设模型'}</option>
-                          ))}
-                        </select>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
+              <AIRoutingPanel
+                routing={routing}
+                fallbacks={fallbacks}
+                usable={usable}
+                onRoute={(role, id) => void changeRouting(role, id)}
+                onFallback={(role, index, id) => void changeFallback(role, index, id)}
+              />
 
               <AITimeoutSection timeoutSec={timeoutSec} changeTimeout={changeTimeout} />
 

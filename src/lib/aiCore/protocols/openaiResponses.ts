@@ -14,7 +14,7 @@ import type { AIProvider, ChatMessage } from '@/lib/aiCore/core'
 import {
   fetchWithTimeout, readSSE, secs, stripSlash, stripThink, isAbortError, isCancelled,
   AICancelled, isStreamStalled, STREAM_IDLE_TIMEOUT_MS, AIStreamStalledError,
-  describeApiError, AIRefusalError, listOpenAIModels,
+  describeApiError, AIHttpError, AIRefusalError, listOpenAIModels,
   type SseLineOutcome, type StreamReport,
 } from '@/lib/aiCore/transport'
 import { mergeHeaders } from '@/lib/aiCore/headers'
@@ -154,7 +154,7 @@ async function responsesChat(config: AIProvider, messages: ChatMessage[], o: Dri
     if (res.status === 401 || res.status === 403) {
       throw new Error(`Responses 鉴权失败（HTTP ${res.status}）：请检查 API 密钥与模型权限。`)
     }
-    throw new Error(describeApiError(res.status, txt))
+    throw new AIHttpError(res.status, describeApiError(res.status, txt))
   }
 
   if (o.onToken) {
