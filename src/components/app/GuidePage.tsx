@@ -263,7 +263,7 @@ export default function GuidePage({ onNavigate, ctx }: Props) {
         </div>
       </section>
 
-      {/* 3.7.x–3.8.0 近期版本更新说明（与内置手册 version-index 同源，按版本倒序展示） */}
+      {/* 3.7.x–3.8.1 近期版本更新说明（与内置手册 version-index 同源，按版本倒序展示） */}
       {[...ALL_VERSION_NOTES].reverse().map(art => (
         <section key={art.id} className="mb-6 bg-ink-850/95 rounded-xl border border-ink-700/75 overflow-hidden ws-surface">
           <div className="px-5 py-3 bg-ink-800/80 border-b border-ink-700/70 flex items-center gap-2">

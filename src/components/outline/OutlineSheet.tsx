@@ -11,6 +11,8 @@ import {
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
 import AutoTextarea from '@/components/common/AutoTextarea'
+import SettingDraftBox from '@/components/common/SettingDraftBox'
+import { FREE_DRAFT_KEY, isInternalFieldKey } from '@/lib/world/worldSets'
 import PromptModal from '@/components/dialogs/PromptModal'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import TemplateLibrary from '@/components/library/TemplateLibrary'
@@ -113,6 +115,8 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
   // AI 新增弹窗（凭空建一条新大纲）／AI 补全弹窗（在**当前这一条**上补空白，已填的保留）
   const [showFillNew, setShowFillNew] = useState(false)
   const [showFillExisting, setShowFillExisting] = useState(false)
+  // 3.8.1：AI 整理（把这张卡的设定草稿箱整理进上方未填字段；与补全的区别只是草稿已备好）
+  const [showOrganize, setShowOrganize] = useState(false)
   /** 3.7.3 · WCP 大纲/细纲推演：导出完整包 / 粘回细纲文本（只复制，不自动覆盖已有细纲） */
   const [wcpOpen, setWcpOpen] = useState(false)
   const [wcpImportOpen, setWcpImportOpen] = useState(false)
@@ -659,7 +663,9 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
                 </button>
                 <div className="text-10 text-ink-500 mt-0.5 truncate">
                   {Object.entries(rec.data)
-                    .filter(([k, v]) => v && v.trim() && k !== nameKey)
+                    // 🔴 内部字段（设定草稿箱）不参与摘要 —— 否则列表里会显示那段没整理的草稿，
+                    //    作者会以为那是这一条正式填的内容（AI 与导出同样挡掉，见 isInternalFieldKey）。
+                    .filter(([k, v]) => v && v.trim() && k !== nameKey && !isInternalFieldKey(k))
                     .map(([, v]) => v)[0] || '未填写'}
                 </div>
                 {/* 悬停操作：排序 / 删除 */}
@@ -793,6 +799,27 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
                   )
                 })()}
               </div>
+
+              {/* ---------- 设定草稿箱（3.8.1 · 每张卡一份，与世界设定页签同一块 UI） ----------
+                  🔴 存在本卡 `data.__freeDraft__` 里，所以切条目 / 复制卡片 / 自动落库都天然跟着走；
+                     内部字段在 AI 上下文、语义索引、设定集导出、左侧摘要与「已填 N 项」里统一挡掉。 */}
+              <SettingDraftBox
+                value={draft.data[FREE_DRAFT_KEY] ?? ''}
+                onChange={v => updateField(FREE_DRAFT_KEY, v)}
+                placeholder={isVolume
+                  ? '这一卷还没想清楚的部分先丢这儿：卷内几个想写的事件、和前后卷的衔接、暂时没法的伏笔……之后再整理成上面那些字段。'
+                  : '这一章还没想清楚的部分先丢这儿：几个想用的场景、对话灵感、章末想留下的钩子……之后再整理成上面那些字段。'}
+                help={`还没想好上面那些字段怎么填时，先把想法堆在这儿 —— 一句话、一大段、杂乱无章都行，不做任何格式要求，框子会跟着文字一路长高。\n\n`
+                  + `· 这块内容「不发给 AI」：它只是你自己的落档处，不会进模型上下文、也不会进设定集导出。\n`
+                  + `· 想让它变成真正的设定 → 点「AI 整理到上方字段」：AI 读这段草稿，把内容整理进上面还没填的字段（已填的不动），你可以逐条改完再采用。\n`
+                  + `· 每张${noun}各有一份草稿箱，切换条目时各自独立保存；复制卡片时草稿也会一起复制。\n`
+                  + `· 整理进字段之后，那份内容才会被 AI 读到 —— 所以「填了草稿箱但 AI 不知道」是正常的。\n`}
+                onOrganize={() => setShowOrganize(true)}
+                organizeDisabled={!writingReady || (draft.data[FREE_DRAFT_KEY] ?? '').trim().length === 0}
+                organizeTitle={writingReady
+                  ? ((draft.data[FREE_DRAFT_KEY] ?? '').trim().length === 0 ? '先在草稿箱里写点什么，再让 AI 整理' : '让 AI 读这段草稿，整理进上方未填的字段')
+                  : blockedHint}
+              />
             </div>
           ) : (
             <div className="h-full flex items-center justify-center text-ink-500 text-sm border border-dashed border-ink-700 rounded-xl">
@@ -840,6 +867,28 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
           sketchPlaceholder={`补充「${draft.name}」已填内容的背景 / 细节，让 AI 补全其余空白字段（已填的不会动）…`}
           onSubmit={handleFillExisting}
           onClose={() => setShowFillExisting(false)}
+        />
+      )}
+
+      {/* 3.8.1：AI 整理 —— 读这张卡的设定草稿箱，整理进未填字段（已填的不动）。
+          🔴 传了 initialSketch 就**不传 draftScope**（两处同质文本会让人不知道改哪一处）。 */}
+      {showOrganize && draft && (
+        <AITemplateFill
+          fields={cardFields}
+          tabId={tab.id}
+          context={fillContext}
+          existing={draft.data}
+          initialSketch={draft.data[FREE_DRAFT_KEY] ?? ''}
+          sketchLabel="待整理的草稿（来自草稿箱，可随手改）"
+          title={`AI 整理 · ${draft.name}`}
+          onSubmit={values => {
+            if (!draft) return
+            const next: CardRecord = { ...draft, data: { ...draft.data } }
+            for (const [k, v] of Object.entries(values)) if (v && v.trim()) next.data[k] = v
+            setDraft(next)
+            setShowOrganize(false)
+          }}
+          onClose={() => setShowOrganize(false)}
         />
       )}
       <WcpExportModal

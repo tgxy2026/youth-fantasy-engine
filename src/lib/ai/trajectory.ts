@@ -23,6 +23,7 @@ import type { Chapter, Volume, CardRecord } from '@/lib/types'
 import { snapshotSourceOf, type Snapshot, type SnapshotSource } from '@/lib/db'
 import { chapterSeqMap } from '@/lib/outline/chapterSeq'
 import { chapterNoOf } from '@/lib/outline/outlineCard'
+import { isInternalFieldKey } from '@/lib/world/worldSets'
 import { formatDate } from '@/lib/app/date'
 import { MAX_SNAPSHOTS_PER_CHAPTER } from '@/lib/db/chapters'
 
@@ -74,6 +75,9 @@ function previewOf(text: string): string {
 export function outlineTextOf(card: CardRecord): string {
   const lines: string[] = []
   for (const [k, v] of Object.entries(card.data ?? {})) {
+    // 🔴 3.8.1：设定草稿箱（`__` 前缀）不是细纲内容 —— 混进「细纲」节点会让人以为
+    //    这段落档杂记就是当时的正式规划，也会跟着创作轨迹 / 证据包一起导出。
+    if (isInternalFieldKey(k)) continue
     const val = String(v ?? '').trim()
     if (!val) continue
     const label = k.includes('::') ? k.split('::').pop()! : k

@@ -116,16 +116,26 @@ function main() {
     /for \(const \[k, v\] of Object\.entries\(values\)\) if \(v && v\.trim\(\)\) next\.data\[k\] = v/.test(os))
   ok('🔴 AI 新增落在目录最上方（order = 最小 order − 1，与本页「新建」一致）',
     os.includes('Math.min(...records.map(r => r.order)) - 1'))
-  ok('🔴 两条弹窗各带自己的补全语境（分卷 / 章节），且都透传给 AITemplateFill',
-    os.includes("isVolume ? 'outline-volume' : 'outline-chapter'") && (os.match(/context=\{fillContext\}/g) ?? []).length === 2)
+  ok('🔴 三条弹窗（新增 / 补全 / 3.8.1 草稿箱整理）各带自己的补全语境，且都透传给 AITemplateFill',
+    os.includes("isVolume ? 'outline-volume' : 'outline-chapter'") && (os.match(/context=\{fillContext\}/g) ?? []).length === 3)
 
   const fs3 = read('src/components/sheets/FormSheet.tsx')
   ok('🔴 全书总纲：表单页也给「AI 新增」（只挂 master 一个 id）',
     fs3.includes("const isOutlineMaster = tab.id === 'master'") && fs3.includes('AI 新增'))
   ok('🔴 全书总纲的 AI 新增：已填非空时先确认（起草全份不可逆）',
     fs3.includes('onClick={() => void openFillNew()}') && /if \(filled > 0 && !await confirmDialog/.test(fs3))
-  ok('🔴 「起草全份」与「补全」的分界：全文只允许一条弹窗传 existing={data}',
-    (fs3.match(/existing=\{data\}/g) ?? []).length === 1)
+  /**
+   * 「起草全份」与「补全 / 整理」的分界（3.8.1 更新口径）：
+   *   · `showFillNew` 那条弹窗**必须不传 existing** —— 传了就等于「只补空白」，不再是起草全份；
+   *   · 「AI 补全」与「AI 整理到上方字段」两条都该传 existing（已填的不动），共 2 处。
+   * 原先只数「全文恰好 1 处 existing={data}」——3.8.1 新增草稿箱整理弹窗后，
+   * 那条断言会把**合法的第三类入口**当成违规，故改为按弹窗块精确定位。
+   */
+  const fillNewBlock = (fs3.match(/\{showFillNew && \([\s\S]*?\n      \)\}/) ?? [''])[0]
+  ok('🔴 「起草全份」弹窗不传 existing（传了就不再是整体替换）',
+    fillNewBlock.length > 0 && !fillNewBlock.includes('existing={data}'))
+  ok('🔴 「补全」与「草稿箱整理」两条弹窗都传 existing（已填字段不动）',
+    (fs3.match(/existing=\{data\}/g) ?? []).length === 2)
   ok('🔴 其余表单页不受影响：作品信息仍保持「AI 补全」且传 existing={data}',
     fs3.includes('AI 补全 · ${tab.name}') && fs3.includes('existing={data}'))
 

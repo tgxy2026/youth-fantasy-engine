@@ -24,6 +24,8 @@ import { supportsModuleCustomFields, useModuleCustomFields } from '@/lib/forms/c
 import StyleTools from '@/components/sheets/StyleTools'
 import { SaveFab } from '@/components/common/SaveFab'
 import { LoadingState } from '@/components/common/LoadingState'
+import SettingDraftBox from '@/components/common/SettingDraftBox'
+import { FREE_DRAFT_KEY, isInternalFieldKey } from '@/lib/world/worldSets'
 import MarketRadarDialog from '@/components/dialogs/MarketRadarDialog'
 // 3.3.1 · P2：首次进入页签的分步引导（讲解模式，只读不改数据）
 import { usePageGuide } from '@/components/help/usePageGuide'
@@ -48,8 +50,20 @@ export default function FormSheet({ tab }: Props) {
   const [showFill, setShowFill] = useState(false)
   // AI 新增弹窗（仅「全书总纲」：起草一整份新总纲，会替换已填内容 —— 见下方 openFillNew）
   const [showFillNew, setShowFillNew] = useState(false)
+  // 「AI 整理」弹窗（3.8.1：把设定草稿箱里那段话整理进上方未填字段 —— 与 showFill 的区别只是草稿已备好）
+  const [showOrganize, setShowOrganize] = useState(false)
   // 市场雷达弹窗（仅「作品信息」：联网检索 + 模型归纳，给选题做参考 —— 台账 #018）
   const [showRadar, setShowRadar] = useState(false)
+  /**
+   * 3.8.1 · 哪些表单页挂「设定草稿箱」。
+   *
+   * 🔴 刻意用**显式清单**而不是「所有表单页」：
+   *   · 本版只对「作品信息」与「全书总纲」定案（世界设定 / 力量体系走 WorldSetSheet，
+   *     政治 / 经济 / 信仰 / 司法走 ParallelSetSheet，两边都有自己的草稿箱）；
+   *   · 「写作规范」等其余表单页不在本版范围内 —— 要开就把 id 加进来，草稿箱本体与
+   *     AI 整理链路都已参数化，不需要再改结构。
+   */
+  const withDraftBox = tab.id === 'positioning' || tab.id === 'master'
   const canCustomFields = supportsModuleCustomFields(tab)
   const customState = useModuleCustomFields(tab, canCustomFields)
   const formFields = useMemo<TemplateField[]>(
@@ -223,7 +237,9 @@ export default function FormSheet({ tab }: Props) {
 
   /** 已填内容非空时先确认（起草全份会替换它们，且本页没有撤销） */
   const openFillNew = async () => {
-    const filled = Object.values(data).filter(v => v && v.trim()).length
+    // 🔴 内部字段（设定草稿箱 `__freeDraft__`）不算「已填」——
+    //    否则只在草稿箱写了一段字，也会弹「本页已填 1 项会被替换」，把作者吓退。
+    const filled = Object.entries(data).filter(([k, v]) => !isInternalFieldKey(k) && v && v.trim()).length
     if (filled > 0 && !await confirmDialog({
       title: `AI 新增 · ${tab.name}`,
       message: `AI 会起草一整份新的${tab.name}，采用后本页已填的 ${filled} 项内容会被替换（没有撤销）。继续？`,
@@ -238,6 +254,14 @@ export default function FormSheet({ tab }: Props) {
   ], [tab, customState.activeFields])
   const filledCount = useMemo(() => activeFieldKeys.filter(k => (data[k] ?? "").trim().length > 0).length, [activeFieldKeys, data])
   const totalFields = activeFieldKeys.length
+  /**
+   * 3.8.1 · 设定草稿箱：存在本页表单数据的 `__freeDraft__` 里（与「模块::字段」同一份存储，
+   * 所以切页签 / 卸载前那套自动落库逻辑原样生效，不用另开一处存放）。
+   * 🔴 它是内部字段：`isInternalFieldKey` 已在 AI 上下文、语义索引、设定集导出、
+   *    「已填 N 项」四处统一挡掉 —— 这里只负责取文本与字数。
+   */
+  const freeDraft = data[FREE_DRAFT_KEY] ?? ''
+  const freeDraftChars = freeDraft.trim().length
   /** 3.3.1 · P2：本页分步引导。只有「自管页」在组件内托管（其余表单页由 App 层统一托管，见 guides.ts） */
   const pageGuide = usePageGuide({ tabId: tab.id, ready: loaded, busy: dirty, enabled: SELF_MANAGED_GUIDE_TABS.has(tab.id) })
   // 🔴 2026-11-15：登记给侧栏「本页指引」—— 否则左下角写「此页无」、页头却有按钮，自相矛盾。
@@ -365,6 +389,27 @@ export default function FormSheet({ tab }: Props) {
         />
       </div>
 
+      {/* ---------- 设定草稿箱（3.8.1 · 与世界设定页签同一块 UI，仅作品信息 / 全书总纲挂） ----------
+          🔴 只在本页签接 AI 填写（aiCap === 'fill'）时给「AI 整理」入口；
+             其余情况仍保留草稿箱本体 —— 落档这件事本来就不依赖模型。 */}
+      {withDraftBox && (
+        <SettingDraftBox
+          className="mt-4"
+          value={freeDraft}
+          onChange={v => setField(FREE_DRAFT_KEY, v)}
+          help={`还没想好上面那些字段怎么填时，先把想法堆在这儿 —— 一句话、一大段、杂乱无章都行，不做任何格式要求，框子会跟着文字一路长高。\n\n`
+            + `· 这块内容「不发给 AI」：它只是你自己的落档处，不会进模型上下文、也不会进设定集导出。\n`
+            + `· 想让它变成真正的设定 → 点「AI 整理到上方字段」：AI 读这段草稿，把内容整理进上面还没填的字段（已填的不动），你可以逐条改完再采用。\n`
+            + `· 「${tab.name}」这一页只有一份草稿箱，随本页一起保存。\n`
+            + `· 整理进字段之后，那份内容才会被 AI 读到 —— 所以「填了草稿箱但 AI 不知道」是正常的。\n`}
+          onOrganize={aiCap !== 'none' ? () => setShowOrganize(true) : undefined}
+          organizeDisabled={!writingReady || freeDraftChars === 0}
+          organizeTitle={writingReady
+            ? (freeDraftChars === 0 ? '先在草稿箱里写点什么，再让 AI 整理' : '让 AI 读这段草稿，整理进上方未填的字段')
+            : blockedHint}
+        />
+      )}
+
       {/* 底部浮动保存按钮（页面很长时方便） */}
       {dirty && <SaveFab onClick={save} label="保存修改" />}
 
@@ -404,6 +449,26 @@ export default function FormSheet({ tab }: Props) {
           sketchPlaceholder="例如：一个废脉少年吞噬神体、逆天改命的故事，三卷走完「觉醒—复仇—封神」，反派按宗门 → 世家 → 神族逐层升级……"
           onSubmit={handleFillNew}
           onClose={() => setShowFillNew(false)}
+        />
+      )}
+
+      {/* 3.8.1：AI 整理 —— 读草稿箱那段话，整理进本页未填字段（已填的不动）。
+          🔴 传 initialSketch 就**不传 draftScope**：材料已经在框里了，
+             再摆一个草稿本区块会变成两处同质文本（见 AITemplateFill 的 props 说明）。 */}
+      {withDraftBox && showOrganize && (
+        <AITemplateFill
+          fields={formFields}
+          tabId={tab.id}
+          context={fillContext}
+          existing={data}
+          initialSketch={freeDraft}
+          sketchLabel="待整理的草稿（来自草稿箱，可随手改）"
+          title={`AI 整理 · ${tab.name}`}
+          onSubmit={values => {
+            for (const [k, v] of Object.entries(values)) if (v && v.trim()) setField(k, v)
+            setShowOrganize(false)
+          }}
+          onClose={() => setShowOrganize(false)}
         />
       )}
 

@@ -225,7 +225,9 @@ console.log('\n—— auditFixes2 用例开始 ——')
   // ---- C1 · 源码：编号引用扫描必须覆盖「多套条目」页签 ----
   const cref = read('src/lib/app/codeRefs.ts')
   ok('🔴 codeRefs 扫「多套条目」页签（世界设定/力量体系/制度四页签，条目不在 TABS 里）',
-    /import \{ MULTI_SET_TABS \} from '(?:\.\/worldSets|@\/lib\/world\/worldSets)'/.test(cref)
+    // 3.8.1：同一 import 里新增了 isInternalFieldKey（草稿箱属内部字段，不能算引用），
+    // 故由「恰好只导 MULTI_SET_TABS」放宽为「命名导入里包含它」—— 要钉的是扫不扫，不是导几个。
+    /import \{[^}]*\bMULTI_SET_TABS\b[^}]*\} from '(?:\.\/worldSets|@\/lib\/world\/worldSets)'/.test(cref)
     && /for \(const tabId of MULTI_SET_TABS\) \{/.test(cref)
     && /await db\.getSubSets\(tabId\)/.test(cref))
 

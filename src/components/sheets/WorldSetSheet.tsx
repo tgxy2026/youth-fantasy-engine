@@ -17,7 +17,7 @@
  *      删除子项时清理活跃列表的逻辑在存储层，绕过去就会留下幽灵 id。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Copy, Globe2, Layers, NotebookPen, Pencil, Plus, Save, Sparkles, Trash2, Wand2 } from 'lucide-react'
+import { BookOpen, Copy, Globe2, Layers, Pencil, Plus, Save, Sparkles, Trash2 } from 'lucide-react'
 import { useManualDraftSave } from '@/components/common/useManualDraftSave'
 import DraftSaveFeedback from '@/components/common/DraftSaveFeedback'
 import PageInfoNotes from '@/components/common/PageInfoNotes'
@@ -37,7 +37,7 @@ import { Button } from '@/components/common/Button'
 import { useFrozenDetailScroll } from '@/components/common/useFrozenDetailScroll'
 import { useAgentWorldSetSync } from '@/components/sheets/useAgentWorldSetSync'
 import { cardLeaseKey, registerFormEditor, waitForAgentForm } from '@/lib/agentHost/formLease'
-import AutoTextarea from '@/components/common/AutoTextarea'
+import SettingDraftBox from '@/components/common/SettingDraftBox'
 import HelpPopover from '@/components/common/HelpPopover'
 import { Z } from '@/lib/app/zLayer'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
@@ -522,47 +522,25 @@ export default function WorldSetSheet({ tab }: Props) {
             <SchemaFieldGrid modules={modules} data={draft} onFieldChange={setField} tabId={tab.id} customFields={customState.activeFields} />
           </div>
 
-          {/* ---------- 设定草稿箱（本层一份，不发给 AI） ---------- */}
-          <div className="mt-4 overflow-hidden rounded-xl border border-ink-600 bg-ink-850/40">
-            <div className="flex items-center gap-2 border-b border-ink-700 px-3 py-2">
-              <NotebookPen size={12} className="shrink-0 text-ink-300" />
-              <span className="text-12 text-ink-100">设定草稿箱</span>
-              <span className="rounded border border-ink-600 bg-ink-800 px-1 py-px text-10 text-ink-300"
-                title="这块内容不会进入 AI 上下文，也不会进设定集导出"
-              >不发给 AI</span>
-              <HelpPopover title="设定草稿箱 · 怎么用" width="22rem" size={13}>
-                {`还没想好上面那些字段怎么填时，先把想法堆在这儿 —— 一句话、一大段、杂乱无章都行，不做任何格式要求，框子会跟着文字一路长高。\n\n`
-                  + `· 这块内容「不发给 AI」：它只是你自己的落档处，不会进模型上下文、也不会进设定集导出。\n`
-                  + `· 想让它变成真正的设定 → 点「AI 整理到上方字段」：AI 读这段草稿，把内容整理进上面还没填的字段（已填的不动），你可以逐条改完再采用。\n`
-                  + `· 母级与每个子世界「各有一份」草稿箱，切层时各自独立保存。\n`
-                  + `· 整理进字段之后，那份内容才会被 AI 读到 —— 所以「填了草稿箱但 AI 不知道」是正常的。\n`}
-              </HelpPopover>
-              <span className="ml-auto text-10 text-ink-500 tabular-nums">{freeDraftChars} 字</span>
-              <Button variant="secondary" size="xs"
-                onClick={() => setShowOrganize(true)}
-                disabled={!writingReady || freeDraftChars === 0}
-                className="flex items-center gap-1"
-                title={writingReady
-                  ? (freeDraftChars === 0 ? '先在草稿箱里写点什么，再让 AI 整理' : '让 AI 读这段草稿，整理进上方未填的字段')
-                  : blockedHint}
-              >
-                <Wand2 size={11} /> AI 整理到上方字段
-              </Button>
-            </div>
-            <div className="p-3">
-              <AutoTextarea
-                value={freeDraft}
-                onChange={v => setField(FREE_DRAFT_KEY, v)}
-                placeholder="想到什么就往这儿丢：一段没理顺的世界规则、几个互相打架的点子、跟朋友聊出来的碎片……先落档，之后再整理成上面那些字段。"
-                className="text-13 leading-relaxed"
-                minRows={7}
-                maxHeight={0}
-              />
-              <div className="mt-1.5 text-10 leading-relaxed text-ink-400">
-                随内容自动增高，无字数上限；改完点顶部的「保存」落库（切层 / 离开页签也会自动保存）。
-              </div>
-            </div>
-          </div>
+          {/* ---------- 设定草稿箱（本层一份，不发给 AI） ----------
+              3.8.1：结构收进 `SettingDraftBox`（作品信息与大纲三页签复用同一块 UI），
+              这里只保留「本页语境」的文案 —— 改样式请改组件，别在本文件另写一份。 */}
+          <SettingDraftBox
+            className="mt-4"
+            value={freeDraft}
+            onChange={v => setField(FREE_DRAFT_KEY, v)}
+            placeholder="想到什么就往这儿丢：一段没理顺的世界规则、几个互相打架的点子、跟朋友聊出来的碎片……先落档，之后再整理成上面那些字段。"
+            help={`还没想好上面那些字段怎么填时，先把想法堆在这儿 —— 一句话、一大段、杂乱无章都行，不做任何格式要求，框子会跟着文字一路长高。\n\n`
+              + `· 这块内容「不发给 AI」：它只是你自己的落档处，不会进模型上下文、也不会进设定集导出。\n`
+              + `· 想让它变成真正的设定 → 点「AI 整理到上方字段」：AI 读这段草稿，把内容整理进上面还没填的字段（已填的不动），你可以逐条改完再采用。\n`
+              + `· 母级与每个子世界「各有一份」草稿箱，切层时各自独立保存。\n`
+              + `· 整理进字段之后，那份内容才会被 AI 读到 —— 所以「填了草稿箱但 AI 不知道」是正常的。\n`}
+            onOrganize={() => setShowOrganize(true)}
+            organizeDisabled={!writingReady || freeDraftChars === 0}
+            organizeTitle={writingReady
+              ? (freeDraftChars === 0 ? '先在草稿箱里写点什么，再让 AI 整理' : '让 AI 读这段草稿，整理进上方未填的字段')
+              : blockedHint}
+          />
 
           {/* 3.7.5（Q-06）：与表格 / 表单页统一成「信息说明」折叠块（这里在内容流里，不夹表格，故位置不动） */}
           <PageInfoNotes tips={tab.tips} className="mt-4" />

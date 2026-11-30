@@ -17,6 +17,7 @@ import { candidateApplyContext } from '@/lib/ai/candidateContext'
 import { registerAuxiliaryLeaveGuard, type LeaveFlushResult } from '@/lib/editor/leaveBarrier'
 import { useListWorkspaceView } from '@/components/common/useListWorkspaceView'
 import { useAliasRevision, sanitizeAliases, defaultLabelOf, type AliasMap } from '@/lib/settings/fieldAlias'
+import { isInternalFieldKey } from '@/lib/world/worldSets'
 import { loadFieldLabels } from '@/lib/templates/labels'
 import { loadEffectiveSearchMeta, type EffectiveSearchMeta } from '@/lib/templates/effectiveSearchMeta'
 import { useFieldDefinitionRevision } from '@/lib/templates/useFieldRenames'
@@ -222,7 +223,8 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
               recordId: rec.id,
               title: rec.name,
               fields: Object.entries(rec.data)
-                .filter(([k, v]) => v && v.trim() && (!known || known.keys.has(k)))
+                // 🔴 3.8.1：设定草稿箱（`__` 前缀内部字段）不是设定内容，不进检索列表
+                .filter(([k, v]) => !isInternalFieldKey(k) && v && v.trim() && (!known || known.keys.has(k)))
                 .map(([k, v]) => {
                   // 🔴 显示名的默认值走单一真源 `defaultLabelOf`（取**最后**一段 `::`）——
                   //    别在这里自己 split('::')[1]：键含多段 `::` 时两者会取到不同的段。

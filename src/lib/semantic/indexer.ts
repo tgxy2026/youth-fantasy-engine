@@ -23,7 +23,7 @@
 
 import * as db from '@/lib/db'
 import { isPrunedForAI, isSecretRow, SYSTEM_META_FIELDS } from '@/lib/ai/aiContext'
-import { isParallelSetTab, isWorldSetTab, splitActive } from '@/lib/world/worldSets'
+import { isInternalFieldKey, isParallelSetTab, isWorldSetTab, splitActive } from '@/lib/world/worldSets'
 import { TABS } from '@/lib/schema'
 import { loadFieldRules, type FieldRules } from '@/lib/semantic/fieldRules'
 import type { IndexFieldRule } from '@/lib/templates/consumers'
@@ -135,6 +135,10 @@ function renderRow(
     if (!val) continue
     // 内部字段（子集标记之类）不参与语义 —— 它们只是结构占位
     if (!k.trim() || k.endsWith('::')) continue
+    // 🔴 3.8.1：设定草稿箱（`__` 前缀）**绝不进语义索引** —— 索引文本会经〖语义召回〗
+    //    原样注回提示词，放进来就等于把界面写着「不发给 AI」的整段草稿静默发出去。
+    //    与 `aiContext.renderForm` 的兜底循环同一口径（见 worldSets.FREE_DRAFT_KEY）。
+    if (isInternalFieldKey(k)) continue
     // 🔴 隐藏列（坐标串之类）与系统元数据列（保密等级）不进索引文本 ——
     //    与 `aiContext.renderTable` 同一口径。
     if (opts.hiddenCols?.has(k) || SYSTEM_META_FIELDS.has(k)) continue

@@ -37,6 +37,7 @@ import { newAuthorFence, authorBlock } from '@/lib/ai/promptGuard'
 import { deAiGenerateRule } from '@/lib/ai/deAiStyle'
 import { cleanChapterOutput } from '@/lib/aiTasks/rewrite'
 import { normalizeChapterContextBinding } from '@/lib/revision/chapterContext'
+import { isInternalFieldKey } from '@/lib/world/worldSets'
 import type { RecordRef } from '@/lib/revision/revisionTypes'
 import { saveCandidate } from '@/lib/revision/candidateStore'
 import type { RevisionCandidate } from '@/lib/revision/revisionCandidate'
@@ -147,7 +148,9 @@ export async function getPinnedMaterialsForChapter(
         const card = cards.find(c => c.id === ref.id)
         if (card) {
           const pairs = Object.entries(card.data || {})
-            .filter(([, v]) => typeof v === 'string' && v.trim().length > 0)
+            // 🔴 3.8.1：固定资料会整段进提示词 —— 设定草稿箱（`__` 前缀）明示「不发给 AI」，
+            //    不能顺着这条「作者显式固定」的路径静默漏出去。
+            .filter(([k, v]) => !isInternalFieldKey(k) && typeof v === 'string' && v.trim().length > 0)
             .map(([k, v]) => `${k}=${v.trim()}`)
             .join(' · ')
           items.push({

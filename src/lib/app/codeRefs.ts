@@ -10,7 +10,7 @@
 
 import * as db from '@/lib/db'
 import { TABS } from '@/lib/schema'
-import { MULTI_SET_TABS } from '@/lib/world/worldSets'
+import { isInternalFieldKey, MULTI_SET_TABS } from '@/lib/world/worldSets'
 
 export interface CodeRefResult {
   /** 出现处数（不含被删行自身的编号格） */
@@ -66,7 +66,10 @@ export async function countCodeRefs(
       recs = await db.getCardRecords(tab.id)
     } catch { incomplete = true; continue }
     for (const rec of recs) {
-      for (const v of Object.values(rec.data ?? {})) {
+      // 🔴 3.8.1：设定草稿箱（`__` 前缀）是随手记的落档区，里面写到编号不代表「引用了这个条目」，
+      //    算进来会让删除确认凭空多报一处引用。
+      for (const [k, v] of Object.entries(rec.data ?? {})) {
+        if (isInternalFieldKey(k)) continue
         if (typeof v === 'string' && v.includes(target)) {
           total++
           if (hints.length < MAX_HINTS) hints.push(`《${tab.name}》·${rec.name}`)
@@ -84,6 +87,7 @@ export async function countCodeRefs(
       data = await db.getFormData(tab.id)
     } catch { incomplete = true; continue }
     for (const [k, v] of Object.entries(data ?? {})) {
+      if (isInternalFieldKey(k)) continue
       if (typeof v === 'string' && v.includes(target)) {
         total++
         if (hints.length < MAX_HINTS) hints.push(`《${tab.name}》·${k}`)

@@ -9,7 +9,7 @@
 import type { Volume, Chapter } from '@/lib/types'
 import * as db from '@/lib/db'
 import { TABS } from '@/lib/schema'
-import { isWorldSetTab, isParallelSetTab, splitActive } from '@/lib/world/worldSets'
+import { isInternalFieldKey, isWorldSetTab, isParallelSetTab, splitActive } from '@/lib/world/worldSets'
 import { ZipBuilder, downloadBlob } from '@/lib/storage/zip'
 import { flattenAll } from '@/lib/outline/chapterSeq'
 import { runComputeTask } from '@/lib/workers/computeBridge'
@@ -532,7 +532,9 @@ export async function buildSettingCompendium(projectName: string): Promise<strin
           }
         } else {
           for (const [k, v] of Object.entries(rec.data)) {
-            if (!k.startsWith('cf_') && v && v.trim()) {
+            // 🔴 3.8.1：设定草稿箱（`__` 前缀）是作者明确标注「不进设定集导出」的落档区，
+            //    与表单分支只按模块枚举不同，这里是**遍历全部键**的兜底 ⇒ 必须显式挡掉。
+            if (!k.startsWith('cf_') && !isInternalFieldKey(k) && v && v.trim()) {
               lines.push(`- **${aliases[k] ?? k.split('::').pop()}**：${v}`)
             }
           }

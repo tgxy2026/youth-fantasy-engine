@@ -39,10 +39,11 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 //   但漏了 +1 —— 索引内容已变而版本未变，缓存旧索引不会作废（网页版会搜不到 3.7.5 篇）。
 // 39（2026-11-28 · 3.7.6）：新增 whats-new-376，接入 version-index。
 // 40（2026-11-28 · 3.8.0）：新增 whats-new-380 接入 version-index，并同步快速开始与版本检查问答口径。
-export const CONTENT_VERSION = 40
+// 41（2026-11-30 · 3.8.1）：新增 whats-new-381（作品信息与大纲三页签补齐设定草稿箱），接入 version-index。
+export const CONTENT_VERSION = 41
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '3.8.0'
+export const SUPPORTED_APP_VERSION = '3.8.1'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [

@@ -26,13 +26,13 @@
  * · **AI 补全 / AI 数据源说明**：都在，照挂。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check, Globe2, Layers, NotebookPen, Pencil, Plus, Save, Sparkles, Trash2 } from 'lucide-react'
+import { Check, Globe2, Layers, Pencil, Plus, Save, Sparkles, Trash2 } from 'lucide-react'
 import type { CardRecord, TabDef } from '@/lib/types'
 import * as db from '@/lib/db'
 import { uid } from '@/lib/app/id'
-import { activeKeyOf, FREE_DRAFT_KEY, isInternalFieldKey, splitActive, subTabIdOf } from '@/lib/world/worldSets'
+import { activeKeyOf, FREE_DRAFT_KEY, splitActive, subTabIdOf } from '@/lib/world/worldSets'
 import { addButtonLabel, modulesFor, subItemLabel, getActivePack, type GenrePack } from '@/lib/schemaTemplates/index'
-import AutoTextarea from '@/components/common/AutoTextarea'
+import SettingDraftBox from '@/components/common/SettingDraftBox'
 import HelpPopover from '@/components/common/HelpPopover'
 import { Z } from '@/lib/app/zLayer'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
@@ -70,6 +70,8 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
   const [loading, setLoading] = useState(true)
   const [naming, setNaming] = useState<'new' | 'rename' | ''>('')
   const [showFill, setShowFill] = useState(false)
+  // 3.8.1：AI 整理（把这一条的设定草稿箱整理进上方未填字段；与世界设定页签同口径）
+  const [showOrganize, setShowOrganize] = useState(false)
   // 🔴 2.7.2：题材改在**新建项目**时选，页签内不再提供切换 ⇒ 不需要 setState，
   //    `getActivePack()` 读一次即可（App 打开项目时会按 `Project.genre` 设好全局值）。
   const pack = getActivePack()
@@ -557,25 +559,23 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
 
               <SchemaFieldGrid modules={modules} data={draft} onFieldChange={setField} tabId={tab.id} customFields={customState.activeFields} />
 
-              {/* 草稿箱（每条一份，与母子版同机制） */}
-              <div className="mt-4 rounded-xl border border-ink-700 bg-ink-850/40 p-3">
-                <div className="mb-2 flex items-center gap-1.5 text-11 text-ink-400">
-                  <NotebookPen size={12} />
-                  <span>设定草稿箱</span>
-                  <span className="text-ink-600">（这一条里没填完的零碎，先存这儿；不发给 AI）</span>
-                </div>
-                <AutoTextarea
-                  value={draft[FREE_DRAFT_KEY] ?? ''}
-                  onChange={v => setField(FREE_DRAFT_KEY, v)}
-                  placeholder="随手记点还没想好怎么归类的设定…"
-                  minRows={4}
-                />
-                {Object.keys(draft).filter(k => !isInternalFieldKey(k)).length > 0 && (
-                  <div className="mt-1.5 text-10 text-ink-600">
-                    已填 {Object.keys(draft).filter(k => !isInternalFieldKey(k)).length} 项
-                  </div>
-                )}
-              </div>
+              {/* ---------- 设定草稿箱（每条一份，3.8.1 起与其它页签共用同一块 UI） ---------- */}
+              <SettingDraftBox
+                className="mt-4"
+                value={draft[FREE_DRAFT_KEY] ?? ''}
+                onChange={v => setField(FREE_DRAFT_KEY, v)}
+                placeholder={`随手记点还没想好怎么归类的${subLabel}设定…`}
+                help={`还没想好上面那些字段怎么填时，先把想法堆在这儿 —— 一句话、一大段、杂乱无章都行，不做任何格式要求，框子会跟着文字一路长高。\n\n`
+                  + `· 这块内容「不发给 AI」：它只是你自己的落档处，不会进模型上下文、也不会进设定集导出。\n`
+                  + `· 想让它变成真正的设定 → 点「AI 整理到上方字段」：AI 读这段草稿，把内容整理进上面还没填的字段（已填的不动），你可以逐条改完再采用。\n`
+                  + `· 每个${subLabel}各有一份草稿箱，切条时各自独立保存。\n`
+                  + `· 整理进字段之后，那份内容才会被 AI 读到 —— 所以「填了草稿箱但 AI 不知道」是正常的。\n`}
+                onOrganize={() => setShowOrganize(true)}
+                organizeDisabled={!writingReady || (draft[FREE_DRAFT_KEY] ?? '').trim().length === 0}
+                organizeTitle={writingReady
+                  ? ((draft[FREE_DRAFT_KEY] ?? '').trim().length === 0 ? '先在草稿箱里写点什么，再让 AI 整理' : '让 AI 读这段草稿，整理进上方未填的字段')
+                  : blockedHint}
+              />
 
             </>
           )}
@@ -602,6 +602,24 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
             setShowFill(false)
           }}
           onClose={() => setShowFill(false)}
+        />
+      )}
+
+      {/* 3.8.1：AI 整理 —— 读这一条的草稿箱，整理进未填字段（已填的不动）。
+          🔴 传 initialSketch 就不再传 draftScope（两处同质文本会让作者不知道改哪一处）。 */}
+      {showOrganize && selSub && (
+        <AITemplateFill
+          fields={templates}
+          tabId={tab.id}
+          existing={draft}
+          initialSketch={draft[FREE_DRAFT_KEY] ?? ''}
+          sketchLabel="待整理的草稿（来自草稿箱，可随手改）"
+          title={`AI 整理 · 「${selSub.name}」`}
+          onSubmit={values => {
+            for (const [k, v] of Object.entries(values)) if (v && v.trim()) setField(k, v)
+            setShowOrganize(false)
+          }}
+          onClose={() => setShowOrganize(false)}
         />
       )}
 
