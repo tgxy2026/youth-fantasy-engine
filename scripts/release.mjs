@@ -39,6 +39,21 @@ const VERSION = pkg.version
 const TAG = `v${VERSION}`
 const TITLE = `青春幻想引擎 ${VERSION}`
 
+function readReleaseBody() {
+  const parts = String(VERSION || '').split('.')
+  if (parts.length >= 2) {
+    const dir = path.join(ROOT, 'docs', '归档', `${parts[0]}.${parts[1]}`)
+    try {
+      const files = fs.readdirSync(dir)
+        .filter((f) => f.startsWith(`${VERSION}-更新说明`) && f.endsWith('.md'))
+        .sort()
+        .reverse()
+      if (files.length) return fs.readFileSync(path.join(dir, files[0]), 'utf8').trim()
+    } catch { /* 缺失归档说明时回退标题 */ }
+  }
+  return TITLE
+}
+
 const STEPS = [
   'verify',
   'desktop',
@@ -147,12 +162,19 @@ async function uploadGiteeAssets() {
     }
   }
 
+  const body = readReleaseBody()
   let target = releases.find((r) => r.tag_name === TAG)
   if (!target) {
     target = await giteeRequest(`/repos/${owner}/${repo}/releases`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tag_name: TAG, name: TITLE, body: TITLE, target_commitish: 'main' }),
+      body: JSON.stringify({ tag_name: TAG, name: TITLE, body, target_commitish: 'main' }),
+    })
+  } else if (target.body !== body) {
+    target = await giteeRequest(`/repos/${owner}/${repo}/releases/${target.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tag_name: TAG, name: TITLE, body }),
     })
   }
 
@@ -197,14 +219,22 @@ async function uploadGithubAssets() {
   const owner = process.env.GITHUB_OWNER || 'tgxy2026'
   const repo = process.env.GITHUB_REPO || 'youth-fantasy-engine'
   const apiBase = `https://api.github.com/repos/${owner}/${repo}/releases`
+  const body = readReleaseBody()
   let release
   try {
     release = await githubRequest(`${apiBase}/tags/${encodeURIComponent(TAG)}`)
+    if (release.body !== body) {
+      release = await githubRequest(`${apiBase}/${release.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tag_name: TAG, name: TITLE, body }),
+      })
+    }
   } catch {
     release = await githubRequest(apiBase, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tag_name: TAG, name: TITLE, body: TITLE, target_commitish: 'main' }),
+      body: JSON.stringify({ tag_name: TAG, name: TITLE, body, target_commitish: 'main' }),
     })
   }
 

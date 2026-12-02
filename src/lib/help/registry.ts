@@ -40,9 +40,8 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 39（2026-11-28 · 3.7.6）：新增 whats-new-376，接入 version-index。
 // 40（2026-11-28 · 3.8.0）：新增 whats-new-380 接入 version-index，并同步快速开始与版本检查问答口径。
 // 41（2026-11-30 · 3.8.1）：新增 whats-new-381（作品信息与大纲三页签补齐设定草稿箱），接入 version-index。
-// 42（2026-12-01 · 3.8.2 开发基线）：仅跟进软件版本号与 README，**手册正文/目录/索引未改动**，
-//   故 CONTENT_VERSION 保持 41（改内容时才 +1，见上方「内容与代码同版本」约定）。
-export const CONTENT_VERSION = 41
+// 42（2026-12-02 · 3.8.2）：新增 whats-new-382（示范项目第 1–30 章正文重校与全站数据对齐），接入 version-index。
+export const CONTENT_VERSION = 42
 
 /** 这套内容核对时对应的软件版本 */
 export const SUPPORTED_APP_VERSION = '3.8.2'

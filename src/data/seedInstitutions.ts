@@ -301,7 +301,7 @@ export type CanvasCardSeedRow = [number, string, string, number, number]
 export const CANVAS_CARD_SEED: CanvasCardSeedRow[] = [
   [0, 'foreshadow', 'F0001 左腕暗金胎记：觉醒当夜发烫，指向神体封印', 170, 60],
   [0, 'hook', '识海苍老声音「三千年了……终于等到你」——第一章章末钩子', 170, 300],
-  [4, 'hook', '外门大比夺魁打脸全场；回收 F0004（彩头换桂花糖）', 530, 60],
+  [4, 'hook', '外门大比夺魁打脸全场；回收 F0004（陈瑶买桂花糖壮行、夺魁相庆）', 530, 60],
   [4, 'character', '陈渊破聚灵一重；萧景行授牌笑无温度', 530, 300],
   [9, 'foreshadow', 'F0008 第一道残简（藏经阁）→ F0014 第二道残简（南荒）闭环启动', 890, 60],
   [13, 'character', '枯血三成本命血留在陈渊体内 —— 一根两头都拉得动的线', 1250, 60],

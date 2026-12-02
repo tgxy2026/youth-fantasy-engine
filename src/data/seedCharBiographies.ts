@@ -28,8 +28,8 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
     lastScannedChapterNo: 30,
     prose: [
       '云州陈家遗孤，生于灵历三〇〇七年。七岁那年腊月初一，陈家遭遇血洗，陈渊左腕暗金胎记失控漏出一道冲天金光，惊动青岚后山半碑；老瞎子于乱夜将他与幼妹陈瑶救下，隐姓埋名蛰伏在青岚宗杂役院。',
-      '十六岁测灵大典被判「废脉」，当夜识海中锈迹斑斑的青铜小塔苏醒，由此踏上「以吞为道」的混沌神体修行路。卷一于雨夜反杀黑风、外门大比击败柳风夺魁、藏经阁拾得第一道无名残简；后于南荒秘境粉碎萧景行与顾长风借刀杀人之局，携第二道残简与血河铜牌归宗。',
-      '卷二再入南荒，救下被三护法围困的洛清欢，二人携手拆毁血魔教九层收割台；陈渊鲸吞血煞十息连破至聚灵九重，劈断枯血脊骨杖并夺其三成本命血。归宗执法堂与萧景行当堂对质后，上后山得掌门青玄子授墨玉牌并背走「不可开」断碑；南荒岗斩赤鸦夺半封焦信后北上中州，于望剑城外立碑，解封镇界塔第三层逼退血鸦，重新唤醒三千年万剑冢十万剑鸣。',
+      '十六岁测灵大典被判「废脉」，当夜识海中锈迹斑斑的青铜小塔苏醒，由此踏上「以吞为道」的混沌神体修行路。卷一于雨夜反创黑风、外门大比击败柳风夺魁、藏经阁拾得第一道无名残简；后于南荒秘境粉碎萧景行与顾长风借刀杀人之局，携第二道残简与血河铜牌归宗。',
+      '卷二再入南荒正期，救下被三护法围困的洛清欢，二人携手拆毁血魔教九层收割台；陈渊鲸吞血煞十息连破至聚灵九重，劈断枯血脊骨杖并夺其三成本命血，破门咒时更受听雪寒气激破凝罡一重。归宗执法堂与萧景行当堂对质后，上后山得掌门青玄子授墨玉牌并背走「不可开」断碑；南荒岗斩赤鸦夺半封焦信后北上中州，于望剑城外立碑，解封镇界塔第三层逼退血鸦，重新唤醒三千年万剑冢十万剑鸣。',
       '卷三「剑锁中州」中，陈渊于断碑底座发现血魔教私添第九弯倒钩的刻符，在望剑城暗灯戒严夜与洛崇比对八弯原拓，又在议事堂当众摊开半封焦信撕破萧景行伪装；随后逆用体内枯血本命血施展「闻血」反锁废弃铸剑窑，与破禁出关的洛清欢联手震碎九血锁魂阵、抽干枯血晋入凝罡二重。拂晓三路破台之战中，陈渊显化九层镇界塔影（三层亮青铜光）斩杀血鸦、轰塌三座黑台并破入凝罡三重；血鸦临死撑开三寸黑缝时，他以第九脉当「锁芯」按断碑硬扛，老瞎子燃尽残魂焊合门缝沉眠前将十年前腊月初一灭门记忆碎片压入其识海。醒转后获洛家家主颁授客卿剑令，携第三道残简线索与洛清欢、王铁柱打马南下中州腹地。',
     ].join('\n\n'),
     nodes: [
@@ -47,31 +47,31 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
         evidence: '识海中传来苍老声音：「三千年了……终于等到你。」',
       },
       {
-        phase: 'story', chapterNo: 5, order: 0, storyTime: '灵历3024年六月',
+        phase: 'story', chapterNo: 5, order: 0, storyTime: '灵历3024年七月初三',
         title: '杂役逆袭外门大比夺魁',
         summary: '徒手接住外门第一人柳风剑气并反掌夺魁，当夜借剑气破境聚灵一重。',
         tag: '高光时刻',
       },
       {
-        phase: 'story', chapterNo: 10, order: 0, storyTime: '灵历3024年八月',
+        phase: 'story', chapterNo: 10, order: 0, storyTime: '灵历3024年八月十一日',
         title: '南荒反杀夺第二道残简',
         summary: '识破并逆转顾长风与血魔教杀局，取得「吞灵」残简破聚灵二重，携血河铜牌归宗。',
         tag: '成长突破',
       },
       {
-        phase: 'story', chapterNo: 14, order: 0, storyTime: '灵历3024年冬',
+        phase: 'story', chapterNo: 14, order: 0, storyTime: '灵历3024年9月7日',
         title: '拆毁收割台，连破聚灵九重',
         summary: '鲸吞盆地十里血煞十息破六重，斩断枯血脊骨杖并抽取其三成本命血。',
         tag: '高光时刻',
       },
       {
-        phase: 'story', chapterNo: 17, order: 0, storyTime: '灵历3024年9月15日',
+        phase: 'story', chapterNo: 17, order: 0, storyTime: '灵历3024年9月19日',
         title: '后山受牌入中州，背走「不可开」断碑',
         summary: '掌门青玄子揭明三百年前借塔与十年金光旧事，授墨玉牌与遮气丹，陈渊扛东侧断碑北上中州。',
         tag: '身份变化',
       },
       {
-        phase: 'story', chapterNo: 20, order: 0, storyTime: '灵历3025年2月8日',
+        phase: 'story', chapterNo: 20, order: 0, storyTime: '灵历3025年2月9日',
         title: '万剑冢立碑，解封镇界塔第三层',
         summary: '于望剑城外立「不可开」断碑唤醒十万剑鸣，尽吞血鸦骨铃，初闻「你不是钥匙，你是那把锁」。',
         tag: '高光时刻',
@@ -130,15 +130,15 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
         tag: '前传背景',
       },
       {
-        phase: 'story', chapterNo: 12, order: 0, storyTime: '灵历3024年冬',
+        phase: 'story', chapterNo: 12, order: 0, storyTime: '灵历3024年9月4日',
         title: '石谷受困遇陈渊',
         summary: '肩中毒矢仍孤身断后，被陈渊救下后互换情报，二人携手直奔血魔教收割台。',
         tag: '关系转折',
       },
       {
-        phase: 'story', chapterNo: 15, order: 0,
+        phase: 'story', chapterNo: 15, order: 0, storyTime: '灵历3024年9月7日',
         title: '一剑碎阵眼，定万剑冢之约',
-        summary: '以听雪寒气助陈渊保住左臂，决意「不守冢、去撬门」，与陈渊相约来年春中州万剑冢再会。',
+        summary: '以听雪寒气助陈渊保住左臂并激其破入凝罡一重，决意「不守冢、去撬门」，与陈渊相约来年春中州万剑冢再会。',
         tag: '关系转折',
       },
       {
@@ -182,19 +182,19 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
         tag: '前传背景',
       },
       {
-        phase: 'story', chapterNo: 4, order: 0,
-        title: '雨夜截杀失败，墨玉令泄密',
-        summary: '暗派杀手黑风截杀陈渊反被吞杀，随身墨玉令落入陈渊之手。',
+        phase: 'story', chapterNo: 4, order: 0, storyTime: '灵历3024年六月',
+        title: '雨夜截杀失败，白玉令泄密',
+        summary: '暗派杀手黑风截杀陈渊反被吞杀，随身羊脂白玉令落入陈渊之手。',
         tag: '关系转折',
       },
       {
-        phase: 'story', chapterNo: 16, order: 0, storyTime: '灵历3024年九月',
+        phase: 'story', chapterNo: 16, order: 0, storyTime: '灵历3024年八月末',
         title: '执法堂对质彻底决裂',
-        summary: '被呈上血河铜牌与玉令后强硬甩锅顾长风，抛「砌台的人在天上」试探陈渊，自此彻底撕破脸。',
+        summary: '被呈上血河铜牌与白玉令后强硬甩锅顾长风，抛「砌台的人在天上」试探陈渊，自此彻底撕破脸。',
         tag: '关系转折',
       },
       {
-        phase: 'story', chapterNo: 18, order: 0, storyTime: '灵历3024年9月22日',
+        phase: 'story', chapterNo: 18, order: 0, storyTime: '灵历3024年9月23日',
         title: '十年前发往萧家的焦信曝光',
         summary: '陈渊斩杀赤鸦搜出「灵历三〇一四年腊月……报信的活交给血鸦」半封焦信，收信指向中州萧家。',
         tag: '身份变化',
@@ -228,7 +228,7 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
         tag: '前传背景',
       },
       {
-        phase: 'story', chapterNo: 17, order: 0, storyTime: '灵历3024年9月15日',
+        phase: 'story', chapterNo: 17, order: 0, storyTime: '灵历3024年9月19日',
         title: '后山三问授牌，托付断碑',
         summary: '向陈渊道尽借塔旧账，一句「等一个来还的人——今天等到了」，授墨玉牌遣其北上中州。',
         tag: '身份变化',
@@ -250,7 +250,7 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
         tag: '前传背景',
       },
       {
-        phase: 'story', chapterNo: 5, order: 0, storyTime: '灵历3024年六月',
+        phase: 'story', chapterNo: 5, order: 0, storyTime: '灵历3024年七月',
         title: '外门大比惜败陈渊',
         summary: '青锋剑气被陈渊徒手夺下后干脆认输，不屑暗算，成为陈渊初入宗门首个堂堂正正的对手。',
         tag: '关系转折',
@@ -258,7 +258,7 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
       {
         phase: 'story', chapterNo: 9, order: 0, storyTime: '灵历3024年八月',
         title: '赠符示警，南荒谷口并肩破暗桩',
-        summary: '暗中示警萧景行不怀好意，并在秘境谷口截杀血魔教暗桩协助陈渊搜出实证。',
+        summary: '暗中示警萧景行不怀好意，并在秘境谷口协助陈渊截杀血魔教暗桩、搜出实证（此后闭关冲击通脉，未随队入深处）。',
         tag: '高光时刻',
       },
     ],
@@ -267,7 +267,7 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
     name: '顾长风',
     lastScannedChapterNo: 30,
     prose: [
-      '青岚宗内门寒门弟子，聚灵二重修为，早年投靠萧景行成为其台前心腹打手，势利狠辣且好酒误事。第7章起盯梢陈渊，第8章借试炼令随队入南荒欲杀人夺简向萧景行邀功；结果第10章反被陈渊吞掉半截修为生擒，第14至16章当众供出全部主谋，归宗后彻底沦为萧景行弃子失势。',
+      '青岚宗内门寒门弟子，聚灵九重修为，早年投靠萧景行成为其台前心腹打手，势利狠辣且好酒误事。第7章起盯梢陈渊，第8章借试炼令随队入南荒欲杀人夺简向萧景行邀功；结果第10章反被陈渊斩去半只左耳并吞掉大半修为生擒，归宗后经萧景行保释戴罪随行；第14至16章再度败露供出全部主谋，彻底沦为萧景行弃子失势。',
     ].join('\n\n'),
     nodes: [
       {
@@ -278,14 +278,14 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
       },
       {
         phase: 'story', chapterNo: 10, order: 0, storyTime: '灵历3024年八月',
-        title: '秘境偷袭反被制伏',
-        summary: '南荒秘境内撕破脸偷袭，反被陈渊吞去修为生擒，身上血魔教暗令与计划彻底败露。',
+        title: '秘境偷袭反被削耳生擒',
+        summary: '南荒裂谷内撕破脸偷袭，反被陈渊一剑削去半只左耳并吞去大半修为生擒，随身血魔教暗令与阴谋败露。',
         tag: '重大失去',
       },
       {
-        phase: 'story', chapterNo: 14, order: 0, storyTime: '灵历3024年冬',
-        title: '供出全部主谋后彻底失势',
-        summary: '收割台大乱中供出萧景行密谋，虽留一命归宗却在执法堂对质中被萧景行撇清丢弃。',
+        phase: 'story', chapterNo: 15, order: 0, storyTime: '灵历3024年八月下旬',
+        title: '收割台大乱后再被押回待审',
+        summary: '被萧景行保释后随大队入南荒戴罪立功，收割台大乱中供出萧景行密谋，第15章末被陈渊与王铁柱押入飞舟铁笼回宗对质。',
         tag: '重大失去',
       },
     ],
@@ -305,15 +305,15 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
         tag: '前传背景',
       },
       {
-        phase: 'story', chapterNo: 11, order: 0, storyTime: '灵历3024年冬',
+        phase: 'story', chapterNo: 11, order: 0, storyTime: '灵历3024年八月下旬',
         title: '统领南荒试炼队石林入荒',
         summary: '手执青铜执事令牌带队入南荒石林，稳守规矩，在萧系与暗流夹缝中护住试炼弟子。',
         tag: '身份变化',
       },
       {
-        phase: 'story', chapterNo: 16, order: 0, storyTime: '灵历3024年九月',
+        phase: 'story', chapterNo: 16, order: 0, storyTime: '灵历3024年八月末',
         title: '接引坪密语示警，稳住堂审局势',
-        summary: '归宗接引坪迎见陈渊时压低声音点明掌门未归宗，使其未在执法堂孤军冒进。',
+        summary: '归宗接引坪迎见陈渊时压低声音点明掌门闭关未出，嘱其前往中州前务必先回后山，使其未在执法堂孤军冒进。',
         tag: '关系转折',
       },
     ],
@@ -333,13 +333,13 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
         tag: '前传背景',
       },
       {
-        phase: 'story', chapterNo: 13, order: 0, storyTime: '灵历3024年冬',
+        phase: 'story', chapterNo: 13, order: 0, storyTime: '灵历3024年八月下旬',
         title: '九柱祭坛埋伏三日，血缚擒陈渊',
         summary: '在南荒收割台地底静候三日骤然出手，以血缚死死锁住陈渊经脉准备验血收割。',
         tag: '高光时刻',
       },
       {
-        phase: 'story', chapterNo: 14, order: 0, storyTime: '灵历3024年冬',
+        phase: 'story', chapterNo: 14, order: 0, storyTime: '灵历3024年八月下旬',
         title: '脊骨杖断，被吞三成本命血败走',
         summary: '陈渊吞煞连破六重至聚灵九重，硬撼斩断其本命脊骨杖并吞去三成本命血，枯血被迫断臂逃生并种下后续隐患。',
         tag: '重大失去',
@@ -429,7 +429,7 @@ export const DEMO_CHAR_BIOGRAPHIES: SeedBioEntryLiteral[] = [
         tag: '前传背景',
       },
       {
-        phase: 'story', chapterNo: 18, order: 0, storyTime: '灵历3024年9月22日',
+        phase: 'story', chapterNo: 18, order: 0, storyTime: '灵历3024年9月23日',
         title: '胞弟赤鸦身死，结下必杀血仇',
         summary: '赤鸦在云州城外荒岗试图以铜铃血引拿陈渊反遭吞杀，血鸦记下此笔血账决意取陈渊心祭弟。',
         tag: '重大失去',
