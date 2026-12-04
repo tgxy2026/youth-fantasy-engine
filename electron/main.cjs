@@ -632,7 +632,9 @@ app.whenReady().then(async () => {
         console.warn('[v3] 数据索引为空，尝试从分片重建：', heal)
         if (!heal.ok) {
           const legacy = readDataFileSync()
-          if (!legacy.error && legacy.text) {
+          // 🔴 只有「确实没有任何分片文件」才用老库 force 重建；
+          //    分片文件存在但读不出来（权限/损坏）时绝不能 force —— 那会先删分片。
+          if (store.info().shardFiles === 0 && !legacy.error && legacy.text) {
             try {
               const parsed = JSON.parse(legacy.text)
               if (parsed?.stores && Object.keys(parsed.stores).length) {
@@ -1439,7 +1441,7 @@ ipcMain.handle('store:path', () => dataFile())
         // 3.8.2：目标 v3 索引为空时先自愈（分片 → 老库），再谈接管
         if (tStore.exists() && tStore.info().stores === 0) {
           const heal = tStore.rebuildManifest()
-          if (!heal.ok && targetStores && Object.keys(targetStores).length) {
+          if (!heal.ok && tStore.info().shardFiles === 0 && targetStores && Object.keys(targetStores).length) {
             await tStore.migrateFromV2(targetText, { force: true })
           }
         } else {
@@ -1507,7 +1509,7 @@ ipcMain.handle('store:path', () => dataFile())
         const tStore = v3Of(p)
         if (tStore.exists() && tStore.info().stores === 0) {
           const heal = tStore.rebuildManifest()
-          if (!heal.ok && targetStores && Object.keys(targetStores).length) {
+          if (!heal.ok && tStore.info().shardFiles === 0 && targetStores && Object.keys(targetStores).length) {
             await tStore.migrateFromV2(targetText, { force: true })
           }
         } else {

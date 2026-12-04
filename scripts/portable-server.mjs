@@ -700,7 +700,8 @@ const server = createServer(async (req, res) => {
              */
             if (PORTABLE_V3.store.info().stores === 0) {
               const heal = PORTABLE_V3.store.rebuildManifest()
-              if (!heal.ok && existsSync(DATA_FILE)) {
+              // 同上：分片文件存在但读不出来时不许 force（会先删分片）
+              if (!heal.ok && PORTABLE_V3.store.info().shardFiles === 0 && existsSync(DATA_FILE)) {
                 try {
                   const legacy = readFileSync(DATA_FILE, 'utf8')
                   const o = JSON.parse(legacy)
