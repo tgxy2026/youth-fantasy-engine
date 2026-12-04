@@ -496,6 +496,11 @@ export async function importDesktopData(): Promise<{ ok: boolean; cancelled?: bo
   const versionProblem = describeFileVersionProblem(parsed)
   if (versionProblem) return { ok: false, error: `${versionProblem}；已取消导入，本机数据未改动。` }
   const imported = normalizePortableData(parsed)
+  // 🔴 3.8.2：空库不是「一份可用的备份」—— 导入它会把本机全部分片清空（replaceAll force），
+  //    且在旧逻辑里还会留下空索引，让之后所有保存被静默丢弃。这里直接拒绝。
+  if (!Object.keys(imported.stores || {}).length) {
+    return { ok: false, error: '所选数据文件是空库（没有任何项目与设定），已取消导入，本机数据未改动。' }
+  }
   data = { ...imported, stores: stripLocalTaskStores(imported.stores) }
   invalidateStorageContext()
   dirty = true
@@ -570,7 +575,15 @@ export async function relocateDesktopDataFile(
   isCustomPath = true
   invalidateStorageContext()
   // 新位置的清单版本与内存里的不同：重建运行时，避免下一次写盘拿旧 revision 撞冲突
-  if (v3.active()) { v3.reset(); v3.start(typeof r.revision === 'string' ? r.revision : null) }
+  // 🔴 3.8.2：目标可能是「还没有 v3 的空库」—— 这时必须关掉运行时走整库路径，
+  //    否则 appendOps 会撞上 "data-v3 尚未初始化"，每次保存都报错。
+  if (r.v3 === true && typeof r.revision === 'string') {
+    if (v3.active()) v3.reset()
+    v3.start(r.revision)
+  } else {
+    if (v3.active()) v3.dispose()
+    v3FullReplace = false
+  }
   return { ok: true, path: r.path, adopted: r.adopted, copied: r.copied ?? 0 }
 }
 
@@ -588,7 +601,13 @@ export async function resetDesktopDataPath(): Promise<{ ok: boolean; path: strin
   dataFilePath = r.path
   isCustomPath = false
   invalidateStorageContext()
-  if (v3.active()) { v3.reset(); v3.start(typeof r.revision === 'string' ? r.revision : null) }
+  if (r.v3 === true && typeof r.revision === 'string') {
+    if (v3.active()) v3.reset()
+    v3.start(r.revision)
+  } else {
+    if (v3.active()) v3.dispose()
+    v3FullReplace = false
+  }
   return { ok: true, path: r.path, adopted: r.adopted, copied: r.copied ?? 0 }
 }
 

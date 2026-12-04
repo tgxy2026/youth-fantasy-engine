@@ -40,9 +40,9 @@ export interface ElectronStoreAPI {
    * 迁移数据文件到新位置；adopted=目标已有数据文件、改用那份。
    * `copied` = 本次一并搬走的外置备份文件数（3.2.2 · 审计 C2；旧主进程不返回，按 0 处理）
    */
-  setDataPath(target: string, text: string): Promise<{ ok: boolean; path: string; adopted: boolean; copied?: number; error: string | null; revision?: string | null }>
+  setDataPath(target: string, text: string): Promise<{ ok: boolean; path: string; adopted: boolean; copied?: number; error: string | null; revision?: string | null; v3?: boolean }>
   /** 恢复默认存放位置（同样会搬外置文件，`copied` 含义同上） */
-  resetDataPath(text: string): Promise<{ ok: boolean; path: string; adopted: boolean; copied?: number; error: string | null; revision?: string | null }>
+  resetDataPath(text: string): Promise<{ ok: boolean; path: string; adopted: boolean; copied?: number; error: string | null; revision?: string | null; v3?: boolean }>
   // ---- 外置大块数据（sidecar）：备份载荷存独立文件，主 JSON 只留元数据 ----
   /** 读一条外置记录；`missing:true` 表示还没有（不是错误） */
   payloadRead(store: string, id: string): Promise<{ ok: boolean; missing?: boolean; value?: unknown; error?: string }>

@@ -47,7 +47,9 @@ ok('② 升级失败退回整库模式（不阻断启动）', /老库升级到 d
 ok('③ store:save 在 v3 生效时走整库替换', /store\.exists\(\)[\s\S]{0,200}replaceAll\(/.test(main))
 ok('③ store:save-sync 同样不得只写老 JSON', /replaceAllSync\(/.test(main))
 ok('③ 🔴 不再出现「无条件 writeAtomic(dataFile)」的老写法（必须在 v3 判断之后）',
-  /if \(store\.exists\(\)\)[\s\S]{0,400}writeAtomic\(dataFile\(\)/.test(main))
+  // 3.8.2：v3 分支与写盘之间新增了「拒绝空库覆盖」守卫（约 400 字），窗口放宽到 1200；
+  // 要钉的是「先判 v3、后整库写」这个顺序，不是两行之间隔了多少字。
+  /if \(store\.exists\(\)\)[\s\S]{0,1200}writeAtomic\(dataFile\(\)/.test(main))
 
 // ---------- ④ 渲染层写原语 ----------
 const baseStore = desktop.slice(desktop.indexOf('const baseDesktopStore'), desktop.indexOf('export const desktopStore'))
@@ -69,6 +71,22 @@ ok('⑤ setDataPath 会搬 data-v3', /copyV3Along/.test(main))
 ok('⑤ 目标位置若还是整库 JSON，会补建 v3', /v3Of\(p\)\.migrateFromV2/.test(main))
 ok('⑤ 引擎实例按目录缓存（句柄复用，不然每批 op 开新文件）', /const v3Instances = new Map\(\)/.test(main))
 ok('⑤ 退出前关闭 WAL 句柄', /closeAllV3\(\)/.test(main))
+
+// ---------- ⑥ 空索引防线（3.8.2 · 线上丢稿事故）----------
+// 事故链见 v3Store ⑧：空清单 → 写入被静默过滤 → 返回成功。这里钉住各入口的护栏。
+ok('⑥ store:load 对空清单先自愈（从分片/老库重建）', /rebuildManifest\(\)/.test(main))
+ok('⑥ store:load 救不回来就明确报错（不用空库放行）', /本地数据索引为空/.test(main))
+ok('⑥ 派生索引只在真正写入后更新（skipped 不算）',
+  /if \(res && res\.ok && !res\.skipped\) desktopIndex\.applyOpsSafe/.test(main))
+ok('⑥ 换位置时空库不建 v3（hasStores 闸）', /let hasStores = false/.test(main) && /if \(hasStores\) await v3Of\(p\)\.migrateFromV2/.test(main))
+ok('⑥ 接管空库目标会被拒绝', /目标位置的数据文件是空库/.test(main))
+ok('⑥ 空库不得覆盖已有 JSON（legacy 落盘闸）', /拒绝用空库覆盖已有数据文件/.test(main))
+ok('⑥ 桌面导入拒绝空库', /所选数据文件是空库/.test(desktop))
+ok('⑥ 便携导入拒绝空库', /所选数据文件是空库/.test(read('src/lib/storage/fileBackend.ts')))
+ok('⑥ 便携服务读取空清单先自愈、救不回则 500', /rebuildManifest\(\)/.test(read('scripts/portable-server.mjs')))
+ok('⑥ 便携服务拒绝写入空库', /拒绝写入空库/.test(read('scripts/portable-server.mjs')))
+ok('⑥ 换位置返回 v3 标记，渲染层据此启停运行时',
+  /v3: v3Of\(p\)\.exists\(\)/.test(main) && /r\.v3 === true && typeof r\.revision === 'string'/.test(desktop))
 
 console.log(`\n———— v3DesktopWiring：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

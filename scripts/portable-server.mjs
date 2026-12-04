@@ -692,6 +692,38 @@ const server = createServer(async (req, res) => {
             }
           } catch { /* 升级失败不影响读取：下面照旧读老文件 */ }
           if (PORTABLE_V3.exists()) {
+            /**
+             * 🔴 3.8.2 修复：空清单不能当「空库」读（历史 bug 会让所有写入被静默丢弃）。
+             *   ① 分片还在 → 从分片重建清单；② 分片没有但老 JSON 有内容 → 用老库重建；
+             *   ③ 两者都没有（真空库）→ 按空库返回，首次写入由引擎自动登记表；
+             *   ④ 老库有内容却读不出来 → 明确 500，让前端锁写盘，绝不用空库覆盖。
+             */
+            if (PORTABLE_V3.store.info().stores === 0) {
+              const heal = PORTABLE_V3.store.rebuildManifest()
+              if (!heal.ok && existsSync(DATA_FILE)) {
+                try {
+                  const legacy = readFileSync(DATA_FILE, 'utf8')
+                  const o = JSON.parse(legacy)
+                  if (o?.stores && Object.keys(o.stores).length) await PORTABLE_V3.store.migrateFromV2(legacy, { force: true })
+                } catch { /* 下面统一判定 */ }
+              }
+              if (PORTABLE_V3.store.info().stores === 0) {
+                let legacyHasData = false
+                let legacyBad = false
+                if (existsSync(DATA_FILE)) {
+                  try {
+                    const o = JSON.parse(readFileSync(DATA_FILE, 'utf8'))
+                    legacyHasData = !!(o?.stores && Object.keys(o.stores).length)
+                  } catch { legacyBad = true }
+                }
+                if (legacyBad || legacyHasData) {
+                  return sendJson(res, 500, {
+                    ok: false,
+                    error: '本地数据索引为空（manifest 没有登记任何表），且分片与老库都无法恢复。为免覆盖原文件，已暂停写入。',
+                  })
+                }
+              }
+            }
             const r = PORTABLE_V3.readAll()
             if (r.error) return sendJson(res, 500, { ok: false, error: `数据读取失败，未改动原文件：${r.error}` })
             const revision = PORTABLE_V3.revision()
@@ -730,11 +762,15 @@ const server = createServer(async (req, res) => {
             })
           }
           const text = buf.toString('utf8')
-          // 最小校验：必须是本软件的 PortableData（kind 必查），挡住误写
+          // 最小校验：必须是本软件的 PortableData（kind 必查），挡住误写；
+          // 🔴 3.8.2：空库一律拒绝 —— 它会覆盖已有数据/分片，且旧逻辑会留下空索引导致后续保存被吞。
           try {
             const o = JSON.parse(text)
             if (!o || o.kind !== 'portable-data') {
               return sendJson(res, 400, { ok: false, error: '不是有效的便携数据（缺少 kind="portable-data"）' })
+            }
+            if (!o.stores || typeof o.stores !== 'object' || !Object.keys(o.stores).length) {
+              return sendJson(res, 400, { ok: false, error: '拒绝写入空库（没有任何项目与设定）：这会清空已有数据。' })
             }
           } catch {
             return sendJson(res, 400, { ok: false, error: '请求体不是有效 JSON' })

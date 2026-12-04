@@ -28,9 +28,11 @@ interface V3Store {
     ok: boolean; error?: string | null; revision?: string | null; endSeq?: number
   }
   checkpoint(payload: unknown): Promise<{ ok: boolean; error?: string | null; revision?: string | null; conflict?: boolean }>
-  migrateFromV2(input: unknown): Promise<{ ok: boolean; error?: string; shards?: number }>
-  replaceAll(input: unknown): Promise<{ ok: boolean; error?: string; revision?: string }>
-  info(): { exists: boolean; walFiles: number; shardFiles: number; shardedStores: string[]; persistedStores: string[] }
+  migrateFromV2(input: unknown, opts?: { force?: boolean }): Promise<{ ok: boolean; error?: string; shards?: number; rejected?: string }>
+  replaceAll(input: unknown, opts?: { allowEmpty?: boolean }): Promise<{ ok: boolean; error?: string; revision?: string; rejected?: string }>
+  writeAllShards(input: unknown, opts?: { allowEmpty?: boolean; force?: boolean }): Promise<{ ok: boolean; shards?: number; error?: string; rejected?: string }>
+  rebuildManifest(): { ok: boolean; skipped?: boolean; stores?: number; recovered?: number; error?: string }
+  info(): { exists: boolean; walFiles: number; shardFiles: number; stores: number; shardedStores: string[]; persistedStores: string[] }
 }
 
 const schema = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'shared/storeSchema.json'), 'utf8'))
@@ -241,6 +243,69 @@ const legacy: {
   ok('⑦ Checkpoint 允许清空外置表', ck.ok === true, String(ck.error ?? ''))
   const after = JSON.parse(String(store.readAll().text))
   ok('⑦ 载荷迁出后不再出现在整库里', (after.stores.backupPayloads ?? []).length === 0)
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+// ---------- ⑧ 空索引防线（3.8.2 · 线上「退出即丢项目」事故） ----------
+// 事故链：空库被写成 v3（manifest.stores 空）→ 每次 appendOps 被 active() 过滤光 →
+//        返回 ok:true → 项目只在内存里 → 重启消失。这里逐条钉住修复后的口径。
+{
+  const root = tmp()
+  const store = createV3Store({ dir: dirOf(root), schema })
+  const emptyData = {
+    app: 'youth-fantasy-engine', kind: 'portable-data', fileVersion: 2, savedAt: Date.now(), stores: {},
+  }
+
+  // ① 空库迁移必须被拒绝（旧行为：写出一份空清单 + 返回成功）
+  const m = await store.migrateFromV2(JSON.stringify(emptyData))
+  ok('⑧-① 空库迁移被拒绝，且不创建索引', m.ok === false && m.rejected === 'empty' && !store.exists(), String(m.error))
+
+  // ② 已知表未登记时自动登记并写入（自愈），绝不再静默丢
+  //    先用显式 allowEmpty 造出「历史遗留的空清单」（模拟线上被写坏的用户目录）
+  await store.writeAllShards(emptyData, { allowEmpty: true })
+  const poisoned = JSON.parse(fs.readFileSync(path.join(dirOf(root), 'manifest.json'), 'utf8'))
+  ok('⑧-② 复现空清单', Object.keys(poisoned.stores).length === 0)
+  const write = await store.appendOps([{ t: 'put', s: 'projects', k: 'p1', v: { id: 'p1', name: '长夜' } }])
+  ok('⑧-② 空清单上首次写入自动登记并落 WAL（不再 skipped）',
+    write.ok === true && write.skipped !== true && store.info().stores === 1, JSON.stringify(write))
+  const afterHeal = JSON.parse(String(store.readAll().text))
+  ok('⑧-② 重新装配能读回刚写的项目', afterHeal.stores.projects?.[0]?.name === '长夜')
+
+  // ③ 未知表必须整批拒绝（防止脏表名进 WAL）
+  const unknown = await store.appendOps([{ t: 'put', s: 'no_such_store', k: 'x', v: { id: 'x' } }])
+  ok('⑧-③ 未知表写入被明确拒绝', unknown.ok === false && /未知的数据表/.test(String(unknown.error)))
+
+  // ④ 空 ops 仍然允许（关窗空刷不该报错）
+  const noop = await store.appendOps([])
+  ok('⑧-④ 空 ops 仍按 skipped 正常返回', noop.ok === true && noop.skipped === true)
+
+  // ⑤ 空库整库替换必须被拒绝，且已有分片/数据一个字都不许动
+  const before = JSON.parse(String(store.readAll().text))
+  const bad = await store.replaceAll(JSON.stringify(emptyData))
+  const after = JSON.parse(String(store.readAll().text))
+  ok('⑧-⑤ 空库整库替换被拒绝', bad.ok === false && bad.rejected === 'empty', String(bad.error))
+  ok('⑧-⑤ 被拒绝后原有项目仍在', before.stores.projects[0].name === after.stores.projects[0].name)
+
+  // ⑥ 清单丢失但分片还在 → 从分片重建索引（数据可救）
+  {
+    // 先 Checkpoint 出一份真实分片（否则数据只在 WAL 里，重建扫描不到——这是预期行为）
+    const ck = await store.checkpoint({
+      groups: [{ store: 'projects', rows: [{ id: 'p1', name: '长夜' }] }],
+      coverSeq: Number(write.endSeq) || 0,
+      counts: { projects: 1 },
+    })
+    ok('⑧-⑥ 先落一份项目分片', ck.ok === true, String(ck.error))
+    const mf = path.join(dirOf(root), 'manifest.json')
+    const cur = JSON.parse(fs.readFileSync(mf, 'utf8'))
+    fs.writeFileSync(mf, JSON.stringify({ ...cur, stores: {} }, null, 2)) // 模拟索引丢失
+    const emptyRead = JSON.parse(String(store.readAll().text))
+    const heal = store.rebuildManifest()
+    const healed = JSON.parse(String(store.readAll().text))
+    ok('⑧-⑥ 空清单读出来确实是空的（复现）', Object.keys(emptyRead.stores).length === 0)
+    ok('⑧-⑥ 从分片重建清单成功并恢复行数',
+      heal.ok === true && (heal.stores ?? 0) > 0 && healed.stores.projects?.length === 1, JSON.stringify(heal))
+  }
+
   fs.rmSync(root, { recursive: true, force: true })
 }
 

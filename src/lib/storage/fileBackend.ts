@@ -749,6 +749,11 @@ export async function importPortableData(
   if (versionProblem) return { ok: false, error: `${versionProblem}；已取消导入，本机数据未改动。` }
   // 旧数据文件可能包含别处的任务台账；不在本机激活，原文件不改动。
   const imported = normalizePortableData(parsed)
+  // 🔴 3.8.2：空库不是可用的备份 —— 导入它会清空本机全部分片，并在旧逻辑里留下空索引，
+  //    让之后所有保存被静默丢弃。直接拒绝，本机数据不动。
+  if (!Object.keys(imported.stores || {}).length) {
+    return { ok: false, error: '所选数据文件是空库（没有任何项目与设定），已取消导入，本机数据未改动。' }
+  }
   replacePortableData({ ...imported, stores: stripLocalTaskStores(imported.stores) })
   // 导入的文件里外置数据是**内联**的 ⇒ 拆开落盘（与老库升级同一条路径，幂等）
   await migratePortableSidecar()

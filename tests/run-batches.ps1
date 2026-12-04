@@ -58,7 +58,7 @@ if ($invalid.Count -gt 0) {
 
 $nodePath = $env:NODE_BIN
 if (-not $nodePath -or -not (Test-Path -LiteralPath $nodePath -PathType Leaf)) {
-  $managedNode = 'C:\Users\18223\.workbuddy\binaries\node\versions\22.22.2-6\node.exe'
+  $managedNode = 'C:\Users\18223\.workbuddy\binaries\node\versions\22.23.4-6\node.exe'
   if (Test-Path -LiteralPath $managedNode -PathType Leaf) {
     $nodePath = $managedNode
   } else {

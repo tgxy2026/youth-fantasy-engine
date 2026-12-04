@@ -26,10 +26,16 @@ set -u
 
 cd "$(dirname "$0")/.." || exit 1
 
-# 托管 node（与项目其余实机/构建脚本同源；旧版本号 22.22.2-3 已删除）
-NODE="${NODE_BIN:-C:/Users/18223/.workbuddy/binaries/node/versions/22.22.2-6/node.exe}"
-if [ ! -f "$NODE" ]; then
-  echo "❌ 找不到 node：$NODE" >&2
+# 托管 node（与项目其余实机/构建脚本同源）。
+# 🔴 WorkBuddy 升级会整目录换版本号（22.22.2-6 → 22.23.4-6 实测已发生），
+#    写死的路径一旦失效，整个测试入口会直接停摆；因此找不到托管路径时退回 PATH 里的 node。
+MANAGED_NODE="C:/Users/18223/.workbuddy/binaries/node/versions/22.23.4-6/node.exe"
+NODE="${NODE_BIN:-$MANAGED_NODE}"
+if [ ! -f "$NODE" ] && [ -z "${NODE_BIN:-}" ]; then
+  NODE="$(command -v node || true)"
+fi
+if [ -z "${NODE:-}" ] || [ ! -f "$NODE" ]; then
+  echo "❌ 找不到 node：${NODE:-<空>}" >&2
   echo "   可用 NODE_BIN=/path/to/node.exe bash tests/run-batches.sh 覆盖" >&2
   exit 1
 fi

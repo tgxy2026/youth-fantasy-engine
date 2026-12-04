@@ -617,7 +617,49 @@ app.whenReady().then(async () => {
     if (!ownsCurrentData()) return { text: null, path: dataFile(), missing: false, error: '数据目录正在被其他实例使用，当前实例已禁止写入。' }
     const store = v3Of(dataFile())
     if (store.exists()) {
-      const r = store.readAll()
+      /**
+       * 🔴 3.8.2 修复（线上丢稿事故）：空清单不能当「空库」放行。
+       *   历史 bug 会在没有项目时切换数据位置，把 `stores:{}` 写进 manifest；
+       *   此后所有保存都会被 active() 过滤掉却返回成功，项目只活在内存里。
+       *   这里按「能救就救、救不了就锁」处理：
+       *     ① 分片还在 → 从分片重建清单（数据没丢，只是索引丢了）；
+       *     ② 分片也没有 → 退回非空老库 JSON 重建（可能是升级前的整库）；
+       *     ③ 都没有 → 明确报错，渲染层锁写盘，绝不再展示"空库"让人继续写。
+       */
+      let r = store.readAll()
+      if (store.info().stores === 0) {
+        const heal = store.rebuildManifest()
+        console.warn('[v3] 数据索引为空，尝试从分片重建：', heal)
+        if (!heal.ok) {
+          const legacy = readDataFileSync()
+          if (!legacy.error && legacy.text) {
+            try {
+              const parsed = JSON.parse(legacy.text)
+              if (parsed?.stores && Object.keys(parsed.stores).length) {
+                const m2 = await store.migrateFromV2(legacy.text, { force: true })
+                console.warn('[v3] 已用老库 JSON 重建分域索引：', m2)
+              }
+            } catch { /* 老库也坏了：落到下面的明确报错 */ }
+          }
+        }
+        r = store.readAll()
+      }
+      if (store.info().stores === 0) {
+        // 走到这里：分片不可重建、老库也没能补上。再判一次老库是否真的「空」——
+        // 真空库没有可丢的数据，按空库放行（首次写入会自动登记表，见 appendOps 自愈）；
+        // 老库非空却读不出来 ⇒ 明确报错锁写盘，绝不用空库覆盖。
+        const legacy2 = readDataFileSync()
+        let legacyHasData = false
+        if (!legacy2.error && legacy2.text) {
+          try { const o = JSON.parse(legacy2.text); legacyHasData = !!(o?.stores && Object.keys(o.stores).length) } catch { legacyHasData = true }
+        }
+        if (legacy2.error || legacyHasData) {
+          return {
+            text: null, path: dataFile(), missing: false, error: '本地数据索引为空（manifest 没有登记任何表），且分片与老库都无法恢复。为免覆盖原文件，已暂停写入。',
+            v3: true, revision: null, walSeq: 0,
+          }
+        }
+      }
       if (!r.error && !r.missing && r.text) desktopIndex.ensureSynced({ dataFilePath: dataFile(), revision: r.revision ?? null, text: r.text })
       return {
         text: r.text, path: dataFile(), missing: r.missing === true,
@@ -652,7 +694,8 @@ app.whenReady().then(async () => {
       expectRevision: payload?.expectRevision ?? null,
       savedAt: payload?.savedAt,
     })
-    if (res && res.ok) desktopIndex.applyOpsSafe(payload?.ops, { dataFilePath: dataFile(), revision: res.revision })
+    // 🔴 3.8.2：只有真正写了 WAL 才更新派生索引；`skipped`（没有 op）不能当成已写入
+    if (res && res.ok && !res.skipped) desktopIndex.applyOpsSafe(payload?.ops, { dataFilePath: dataFile(), revision: res.revision })
     return res
   })
 
@@ -666,7 +709,7 @@ app.whenReady().then(async () => {
         expectRevision: payload?.expectRevision ?? null,
         savedAt: payload?.savedAt,
       })
-      if (res && res.ok) desktopIndex.applyOpsSafe(payload?.ops, { dataFilePath: dataFile(), revision: res.revision })
+      if (res && res.ok && !res.skipped) desktopIndex.applyOpsSafe(payload?.ops, { dataFilePath: dataFile(), revision: res.revision })
       e.returnValue = res
     } catch (err) {
       e.returnValue = { ok: false, error: String(err) }
@@ -695,6 +738,19 @@ app.whenReady().then(async () => {
         desktopIndex.rebuildAfterReplace({ dataFilePath: dataFile(), revision: r.revision ?? null, text: String(text) })
         return { ok: true, error: null, revision: r.revision }
       }
+      // 3.8.2：v3 尚未接管时也不能用「空库」覆盖非空文件（会清空全部项目，且后续可能留下空索引）
+      try {
+        const next = JSON.parse(String(text))
+        if (!next?.stores || !Object.keys(next.stores).length) {
+          const prev = readDataFileSync()
+          if (!prev.error && prev.text) {
+            const pj = JSON.parse(prev.text)
+            if (pj?.stores && Object.keys(pj.stores).length) {
+              return { ok: false, error: '拒绝用空库覆盖已有数据文件（会清空全部项目）。' }
+            }
+          }
+        }
+      } catch { /* 非法 JSON 交给下面原有逻辑 */ }
       await writeAtomic(dataFile(), String(text))
       desktopIndex.rebuildAfterReplace({ dataFilePath: dataFile(), revision: null, text: String(text) })
       return { ok: true, error: null }
@@ -1375,10 +1431,28 @@ ipcMain.handle('store:path', () => dataFile())
         adopted = true // 目标已有数据文件 → 通常是另一台设备同步过来的，改用那份
         // 🔴 接管别人的资料时**不搬外置文件**：两套备份混进同一个 blobs 目录会互相覆盖。
         //    提示口径由渲染层负责（adopted 已回传），这里只保证不静默混库。
-        // 3.8.0 · S2：接管目标若还是整库 JSON，就地升级成 data-v3（已有 v3 则幂等跳过）
-        try {
-          await v3Of(p).migrateFromV2(await fsp.readFile(p, 'utf-8'))
-        } catch { /* 读不出/升级失败：沿用老库整文件模式，不影响接管 */ }
+        let targetText = ''
+        try { targetText = await fsp.readFile(p, 'utf-8') } catch { targetText = '' }
+        let targetStores = null
+        try { const o = JSON.parse(targetText); if (o && o.stores && typeof o.stores === 'object') targetStores = o.stores } catch { /* 下面按读不出来处理 */ }
+        const tStore = v3Of(p)
+        // 3.8.2：目标 v3 索引为空时先自愈（分片 → 老库），再谈接管
+        if (tStore.exists() && tStore.info().stores === 0) {
+          const heal = tStore.rebuildManifest()
+          if (!heal.ok && targetStores && Object.keys(targetStores).length) {
+            await tStore.migrateFromV2(targetText, { force: true })
+          }
+        } else {
+          await tStore.migrateFromV2(targetText)
+        }
+        // 🔴 3.8.2：目标是一份**空库**时不能静默接管 —— 渲染层会以为「换过去成功」，
+        //    而作者看到的是一间空屋子（原位置数据虽然还在，但界面上"项目没了"）。
+        if (tStore.info().stores === 0 && targetStores && !Object.keys(targetStores).length) {
+          return {
+            ok: false, path: null, adopted: false,
+            error: '目标位置的数据文件是空库（没有项目和设定）。为免看起来像“资料消失”，已取消切换；如确实要用空库，请先在原位置新建项目再切换。',
+          }
+        }
       } catch {
         // 真正"搬家"：先把外置目录与分域目录整棵搬过去并校验，成功才动主 JSON 与配置
         const moved = await copyBlobsAlong(dataFile(), p)
@@ -1396,16 +1470,20 @@ ipcMain.handle('store:path', () => dataFile())
           }
         }
         copied = moved.copied
-        await writeAtomic(p, String(text ?? ''))
-        // 源库还是整库 JSON（刚升级失败或从未写过 v3）⇒ 在目标位置补建一份
-        await v3Of(p).migrateFromV2(String(text ?? ''))
+        const textJson = String(text ?? '')
+        let hasStores = false
+        try { const o = JSON.parse(textJson); hasStores = !!(o?.stores && Object.keys(o.stores).length) } catch { hasStores = false }
+        await writeAtomic(p, textJson)
+        // 🔴 3.8.2：空库**不建** data-v3 —— 空索引会让之后所有保存被丢弃（线上事故根因）。
+        //    首次真正有内容时（下一次整库保存或下次启动迁移）再建索引。
+        if (hasStores) await v3Of(p).migrateFromV2(textJson)
       }
       await fsp.writeFile(locationFile(), JSON.stringify({ path: p }), 'utf-8')
       customDataPath = p
       const rev = v3Of(p).currentRevision()
       desktopIndex.ensureSynced({ dataFilePath: p, revision: rev })
       // 3.8.0 · S2：把目标位置的清单版本一并回传，渲染层据此重建分域运行时
-      return { ok: true, path: p, adopted, copied, error: null, revision: rev }
+      return { ok: true, path: p, adopted, copied, error: null, revision: rev, v3: v3Of(p).exists() }
     } catch (err) {
       return { ok: false, path: null, adopted: false, error: String(err) }
     }
@@ -1422,9 +1500,25 @@ ipcMain.handle('store:path', () => dataFile())
       try {
         await fsp.access(p)
         adopted = true // 默认位置原本就有数据 → 沿用那份
-        try {
-          await v3Of(p).migrateFromV2(await fsp.readFile(p, 'utf-8'))
-        } catch { /* 同上：失败就沿用老库整文件模式 */ }
+        let targetText = ''
+        try { targetText = await fsp.readFile(p, 'utf-8') } catch { targetText = '' }
+        let targetStores = null
+        try { const o = JSON.parse(targetText); if (o && o.stores && typeof o.stores === 'object') targetStores = o.stores } catch { /* 读不出来按空处理 */ }
+        const tStore = v3Of(p)
+        if (tStore.exists() && tStore.info().stores === 0) {
+          const heal = tStore.rebuildManifest()
+          if (!heal.ok && targetStores && Object.keys(targetStores).length) {
+            await tStore.migrateFromV2(targetText, { force: true })
+          }
+        } else {
+          await tStore.migrateFromV2(targetText)
+        }
+        if (tStore.info().stores === 0 && targetStores && !Object.keys(targetStores).length) {
+          return {
+            ok: false, path: null, adopted: false,
+            error: '默认位置的数据文件是空库（没有项目和设定）。为免看起来像“资料消失”，已取消切换。',
+          }
+        }
       } catch {
         // 同上：回迁也要把外置目录与分域目录带回去，否则「换了位置再换回来」备份就断链
         const moved = await copyBlobsAlong(dataFile(), p)
@@ -1442,8 +1536,12 @@ ipcMain.handle('store:path', () => dataFile())
           }
         }
         copied = moved.copied
-        await writeAtomic(p, String(text ?? ''))
-        await v3Of(p).migrateFromV2(String(text ?? ''))
+        const textJson = String(text ?? '')
+        let hasStores = false
+        try { const o = JSON.parse(textJson); hasStores = !!(o?.stores && Object.keys(o.stores).length) } catch { hasStores = false }
+        await writeAtomic(p, textJson)
+        // 与 setDataPath 同一条红线：空库不建 v3
+        if (hasStores) await v3Of(p).migrateFromV2(textJson)
       }
       try {
         await fsp.unlink(locationFile())
@@ -1453,7 +1551,7 @@ ipcMain.handle('store:path', () => dataFile())
       customDataPath = null
       const rev = v3Of(p).currentRevision()
       desktopIndex.ensureSynced({ dataFilePath: p, revision: rev })
-      return { ok: true, path: p, adopted, copied, error: null, revision: rev }
+      return { ok: true, path: p, adopted, copied, error: null, revision: rev, v3: v3Of(p).exists() }
     } catch (err) {
       return { ok: false, path: null, adopted: false, error: String(err) }
     }

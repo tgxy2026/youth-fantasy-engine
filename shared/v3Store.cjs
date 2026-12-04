@@ -322,19 +322,77 @@ function createV3Store({ dir, schema }) {
   }
 
   /**
+   * 登记「schema 里有、清单里没有」的表（自愈）。
+   * 🔴 只登记 shared/storeSchema.json 认识的表：未知表名一律拒绝，避免把脏数据写进 WAL。
+   * 🔴 不修改 savedAt / revision（它们只跟 WAL 末尾 + save 时刻有关），否则调用方带的
+   *    expectRevision 会在写入前一刻失效，正常保存被误判成「数据已在另一处更新」。
+   */
+  function registerStores(names) {
+    const manifest = readManifest()
+    if (!manifest) return { ok: false, error: 'data-v3 尚未初始化' }
+    const next = { ...(manifest.stores || {}) }
+    const registered = []
+    for (const name of names) {
+      if (!byName.has(name) || next[name]) continue
+      next[name] = { sharded: sharded.has(name), count: 0, updatedAt: Date.now() }
+      registered.push(name)
+    }
+    if (!registered.length) return { ok: true, registered }
+    try {
+      writeAtomicSync(manifestFile, JSON.stringify({ ...manifest, stores: next }, null, 2))
+      invalidateActive()
+      return { ok: true, registered }
+    } catch (e) {
+      return { ok: false, error: String(e?.message ?? e) }
+    }
+  }
+
+  /**
+   * 校验 / 过滤一批 op。
+   *
+   * 🔴 3.8.2 修复（线上丢稿事故）：原先这里直接
+   *      `ops.filter(o => ... && active().has(o.s))`
+   *    清单为空时**整批被静默过滤**，`appendCore` 又对空列表返回 `ok:true` ——
+   *    作者看到「已保存」，磁盘上却一个字节都没有。
+   *    现在的口径：
+   *      · 未知表（不在 storeSchema）⇒ 整批拒绝，明确报错；
+   *      · 已知但清单没登记 ⇒ 先登记进清单再写（自愈），绝不丢数据；
+   *      · 只有「本来就没传 op」才返回空列表（= skipped，正常）。
+   */
+  function prepareOps(ops) {
+    if (!Array.isArray(ops) || !ops.length) return { list: [], error: null }
+    const requested = ops.filter(o => o && typeof o.s === 'string')
+    if (!requested.length) return { list: [], error: null }
+    const unknown = [...new Set(requested.filter(o => !byName.has(o.s)).map(o => o.s))]
+    if (unknown.length) {
+      return { list: [], error: `未知的数据表，已拒绝写入：${unknown.join('、')}` }
+    }
+    const act = active()
+    const missing = [...new Set(requested.filter(o => !act.has(o.s)).map(o => o.s))]
+    if (missing.length) {
+      const r = registerStores(missing)
+      if (!r.ok) return { list: [], error: `数据表登记失败：${r.error}` }
+      console.warn('[v3] 清单缺少数据表，已自动登记（自愈）：', missing.join('、'))
+    }
+    return { list: requested, error: null }
+  }
+
+  /**
    * 追加一批增量 ops（写 WAL）。**返回成功即已落盘**。
    * @param {Array<{t:'put'|'del', s:string, k:string, v?:unknown}>} ops
    * @param {{expectRevision?:string|null, savedAt?:number}} opts
    */
   async function appendOps(ops, opts = {}) {
-    const list = Array.isArray(ops) ? ops.filter(o => o && typeof o.s === 'string' && active().has(o.s)) : []
-    return appendCore(list, opts.expectRevision)
+    const prep = prepareOps(ops)
+    if (prep.error) return { ok: false, error: prep.error, revision: currentRevision() }
+    return appendCore(prep.list, opts.expectRevision)
   }
 
   /** 同步版（关窗路径）：与异步版同一条内核（本来就是同步写） */
   function appendOpsSync(ops, opts = {}) {
-    const list = Array.isArray(ops) ? ops.filter(o => o && typeof o.s === 'string' && active().has(o.s)) : []
-    return appendCore(list, opts.expectRevision)
+    const prep = prepareOps(ops)
+    if (prep.error) return { ok: false, error: prep.error, revision: currentRevision() }
+    return appendCore(prep.list, opts.expectRevision)
   }
 
   /**
@@ -414,6 +472,21 @@ function createV3Store({ dir, schema }) {
     if (!data || data.kind !== 'portable-data' || !data.stores || typeof data.stores !== 'object') {
       return { ok: false, error: '老库缺少 kind="portable-data" 或 stores' }
     }
+    /**
+     * 🔴 3.8.2 修复：**绝不允许用空库建立 v3 索引**。
+     *
+     * 线上事故（2026-12-05 用户反馈「每次退出项目就没了」）：在没有项目的空库上切换数据位置，
+     * `setDataPath` 把这份 `stores:{}` 同时写成 data.json 并 migrateFromV2 ⇒ 目标目录得到
+     * 一个 `manifest.stores:{}`、无 shards、无 wal 的「空索引」。此后 `appendOps` 按 active()
+     * 过滤，每一批 op 都被丢弃却返回 `ok:true`，项目只活在内存里，退出即消失。
+     *
+     * 空库根本**不需要** v3：第一次有内容时再迁移即可。故这里默认拒绝；
+     * 只有显式「清空库」这类操作才允许传 `allowEmpty: true`。
+     */
+    const storeNames = Object.keys(data.stores)
+    if (!storeNames.length && !opts.allowEmpty) {
+      return { ok: false, rejected: 'empty', error: '拒绝用空库建立分域索引（空索引会让之后所有保存被静默丢弃）' }
+    }
     if (exists() && !opts.force) return { ok: true, shards: 0 } // 幂等：已有 v3 就不覆盖
     let shardCount = 0
     const nextStores = {}
@@ -470,28 +543,32 @@ function createV3Store({ dir, schema }) {
   }
 
   /** 从整库 JSON 建立 data-v3（首次升级）。已存在则幂等返回。 */
-  async function migrateFromV2(input) {
+  async function migrateFromV2(input, opts = {}) {
     let data
     try { data = typeof input === 'string' ? JSON.parse(input) : input } catch { return { ok: false, error: '老库不是有效 JSON' } }
-    return writeAllShards(data)
+    return writeAllShards(data, { force: opts.force === true })
   }
 
   /** 整库替换（v3 已存在时旧客户端发来的整库 PUT：唯一真源仍在 v3） */
-  async function replaceAll(input) {
+  async function replaceAll(input, opts = {}) {
     let data
     try { data = typeof input === 'string' ? JSON.parse(input) : input } catch { return { ok: false, error: '数据不是有效 JSON' } }
-    return writeAllShards(data, { force: true })
+    return writeAllShards(data, { force: true, allowEmpty: opts.allowEmpty === true })
   }
 
   /**
    * 同步整库替换（关窗路径兜底）。
    * 🔴 只在「v3 已生效、但调用方只会发整库 JSON」时用；日常关窗走 `appendOpsSync`（毫秒级）。
    */
-  function replaceAllSync(input) {
+  function replaceAllSync(input, opts = {}) {
     let data
     try { data = typeof input === 'string' ? JSON.parse(input) : input } catch { return { ok: false, error: '数据不是有效 JSON' } }
     if (!data || data.kind !== 'portable-data' || !data.stores || typeof data.stores !== 'object') {
       return { ok: false, error: '数据缺少 kind="portable-data" 或 stores' }
+    }
+    // 与 writeAllShards 同一条红线：空库不得覆盖已有分片（force 会先 rm shards/wal，覆盖即不可逆）
+    if (!Object.keys(data.stores).length && !opts.allowEmpty) {
+      return { ok: false, rejected: 'empty', error: '拒绝用空库覆盖分域存储（会清空全部项目）' }
     }
     const nextStores = {}
     let shardCount = 0
@@ -541,6 +618,80 @@ function createV3Store({ dir, schema }) {
     }
   }
 
+  /**
+   * 从分片目录重建清单（3.8.2 自愈）。
+   *
+   * 场景：`manifest.json` 丢失或 `stores` 被写成空，但 `shards/` 还在 —— 数据其实没丢，
+   * 丢的只是索引。以前遇到这种情况会当成「空库」放行，随后每次保存都被静默丢弃。
+   *
+   * 🔴 只处理「清单为空」：非空清单一律不动（避免把手工登记的条目抹掉）。
+   * 🔴 只认 storeSchema 里登记过、且走 v3 的表；分片名/目录名都要过白名单。
+   * @returns {{ok:boolean, skipped?:boolean, stores?:number, recovered?:number, error?:string}}
+   */
+  function rebuildManifest() {
+    const manifest = readManifest()
+    const existing = Object.keys(manifest?.stores || {})
+    if (existing.length) return { ok: true, skipped: true, stores: existing.length, recovered: 0 }
+    const storesMap = {}
+    let recovered = 0
+    let entries = []
+    try { entries = fs.readdirSync(shardRoot) } catch { entries = [] }
+    for (const entry of entries) {
+      const abs = path.join(shardRoot, entry)
+      let st
+      try { st = fs.statSync(abs) } catch { continue }
+      if (st.isFile()) {
+        if (!entry.endsWith('.json')) continue
+        const name = entry.slice(0, -5)
+        if (!byName.has(name) || !persisted.has(name)) continue
+        try {
+          const parsed = JSON.parse(fs.readFileSync(abs, 'utf-8'))
+          if (!Array.isArray(parsed?.rows)) continue
+          storesMap[name] = { sharded: false, count: parsed.rows.length, updatedAt: Date.now() }
+          recovered += parsed.rows.length
+        } catch { /* 单个分片损坏：跳过，其余照救 */ }
+      } else if (st.isDirectory()) {
+        const name = entry
+        if (!byName.has(name) || !persisted.has(name) || !sharded.has(name)) continue
+        let files = []
+        try { files = fs.readdirSync(abs).filter(f => f.endsWith('.json')) } catch { continue }
+        let count = 0
+        for (const f of files) {
+          const shard = f.slice(0, -5)
+          if (!SHARD_RE.test(shard)) continue
+          try {
+            const parsed = JSON.parse(fs.readFileSync(path.join(abs, f), 'utf-8'))
+            if (Array.isArray(parsed?.rows)) count += parsed.rows.length
+          } catch { /* 同上 */ }
+        }
+        storesMap[name] = { sharded: true, count, updatedAt: Date.now() }
+        recovered += count
+      }
+    }
+    if (!Object.keys(storesMap).length) {
+      return { ok: false, error: '分片目录没有可恢复的数据', stores: 0, recovered: 0 }
+    }
+    const meta = manifest?.meta || { app: 'youth-fantasy-engine', kind: 'portable-data', fileVersion: 2 }
+    const next = {
+      ...(manifest || {}),
+      version: 3,
+      createdAt: Number(manifest?.createdAt) || Date.now(),
+      savedAt: Number(manifest?.savedAt) || Date.now(),
+      revision: revisionOf(`heal|${Date.now()}|${recovered}`),
+      walCovered: Number(manifest?.walCovered) || 0,
+      walSeq: Number(manifest?.walSeq) || 0,
+      meta,
+      stores: storesMap,
+    }
+    try {
+      writeAtomicSync(manifestFile, JSON.stringify(next, null, 2))
+      invalidateActive()
+      return { ok: true, skipped: false, stores: Object.keys(storesMap).length, recovered }
+    } catch (e) {
+      return { ok: false, error: String(e?.message ?? e) }
+    }
+  }
+
   /** 统计信息（测试 / 诊断用） */
   function info() {
     const m = readManifest()
@@ -570,6 +721,7 @@ function createV3Store({ dir, schema }) {
   return {
     dir, exists, readAll, appendOps, appendOpsSync, checkpoint,
     migrateFromV2, replaceAll, replaceAllSync, writeAllShards, info, close: closeSession,
+    rebuildManifest, registerStores,
     currentRevision, assemble,
     /** 分片判定（渲染层要用同一口径分组，测试也用它对齐） */
     isSharded: (store) => sharded.has(store),
