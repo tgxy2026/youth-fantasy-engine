@@ -618,6 +618,29 @@ app.whenReady().then(async () => {
     const store = v3Of(dataFile())
     if (store.exists()) {
       /**
+       * 🔴 3.8.2 深查：版本回退检测。
+       * 用户降级到旧版（旧版不认识 data-v3，只会写整库 data.json）后再升级回来时，
+       * 旧实现只认 v3 ⇒ 降级期间写的新内容被静默忽略。这里比较「旧文件的 savedAt」
+       * 与「v3 最近一次写入时间」：旧文件明显更新 ⇒ **不加载 v3**，明确让作者导入那份旧文件
+       * （导入会先给 v3 写 safety 副本，不会两头丢）。
+       */
+      {
+        const legacy0 = readDataFileSync()
+        if (!legacy0.error && legacy0.text) {
+          try {
+            const o = JSON.parse(legacy0.text)
+            const v2Saved = Number(o?.savedAt) || 0
+            const hasStores = !!(o?.stores && Object.keys(o.stores).length)
+            if (hasStores && v2Saved > store.latestWriteTime() + 5000) {
+              return {
+                text: null, path: dataFile(), missing: false, v3: true, revision: null, walSeq: 0, legacyNewer: true,
+                error: '检测到旧版程序写入的、比当前分域库更新的数据文件（可能是降级使用后又升级回来）。为免用旧库覆盖新内容，已暂停写入；请用「导入数据文件」导入该文件——导入前会自动备份当前库。',
+              }
+            }
+          } catch { /* 旧文件损坏：交给正常读取流程判断 */ }
+        }
+      }
+      /**
        * 🔴 3.8.2 修复（线上丢稿事故）：空清单不能当「空库」放行。
        *   历史 bug 会在没有项目时切换数据位置，把 `stores:{}` 写进 manifest；
        *   此后所有保存都会被 active() 过滤掉却返回成功，项目只活在内存里。

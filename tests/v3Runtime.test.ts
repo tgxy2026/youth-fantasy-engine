@@ -120,5 +120,31 @@ function makeEndpoint(opts: { failAppend?: boolean; failCheckpoint?: boolean; sy
   ok('⑤ 重置后不再有待写内容', rt.hasPendingOps() === false && rt.hasDirtyShards() === false)
 }
 
+// ---------- ⑥ 冲突后冻结（3.8.2 深查） ----------
+{
+  let calls = 0
+  const endpoint: V3Endpoint = {
+    supportsSync: false,
+    async appendOps() {
+      calls++
+      return { ok: false, conflict: true, error: '数据已在另一处更新', revision: '"yfe-remote"' }
+    },
+    async checkpoint() { return { ok: true, revision: '"yfe-ck"' } },
+  }
+  const tracker = createV3Tracker(deps)
+  const rt = createV3Runtime({ endpoint, tracker })
+  rt.notePut('chapters', 'c1', { id: 'c1', projectId: 'p1', text: '冲突前' })
+  const a = await rt.flush()
+  ok('⑥ 冲突如实返回（ok:false + conflict）', a.ok === false && a.conflict === true)
+  ok('⑥ 冲突后 op 留在队列（不静默丢）', rt.hasPendingOps() === true)
+  const b = await rt.flush()
+  ok('⑥ 冲突后不再反复打服务器（冻结）', b.ok === false && b.conflict === true && calls === 1)
+  ok('⑥ 冻结期间仍保留改动', rt.hasPendingOps() === true)
+  rt.reset()
+  rt.notePut('chapters', 'c2', { id: 'c2', projectId: 'p1', text: '重开后' })
+  await rt.flush()
+  ok('⑥ reset 之后才重新尝试写入', calls === 2)
+}
+
 console.log(`\n———— v3Runtime：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

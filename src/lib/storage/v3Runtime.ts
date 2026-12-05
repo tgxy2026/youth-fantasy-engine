@@ -79,6 +79,13 @@ export function createV3Runtime(opts: V3RuntimeOptions): V3Runtime {
   let checkpointing = false
   let timer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
+  /**
+   * 🔴 3.8.2 深查：遇到 `DATA_CONFLICT` 后**停止自动重试**。
+   *    旧实现把冲突当成普通失败：`rev` 不更新、每次防抖/手动保存都再撞一次，
+   *    界面上只看到「保存出错」，作者继续打字、最后关窗 —— 这批改动随进程消失。
+   *    现在冲突后冻结写入（不覆盖另一端），由界面引导导出/重开；`reset/start` 才解除。
+   */
+  let conflicted = false
 
   const fail = (error: string): V3WriteResult => {
     opts.onError?.(error)
@@ -93,6 +100,9 @@ export function createV3Runtime(opts: V3RuntimeOptions): V3Runtime {
 
   const doFlush = async (): Promise<V3WriteResult> => {
     if (disposed) return { ok: false, error: '存储已关闭' }
+    if (conflicted) {
+      return { ok: false, conflict: true, error: '数据已在另一处更新：本窗口已暂停保存，请先导出留档再重新打开' }
+    }
     const batch = opts.tracker.drainOps()
     if (!batch.ops.length) return { ok: true, skipped: true }
     let r: V3WriteResult
@@ -104,6 +114,7 @@ export function createV3Runtime(opts: V3RuntimeOptions): V3Runtime {
     if (!r.ok) {
       // 🔴 失败必须放回：不放回＝这次编辑从内存到磁盘都没有了
       opts.tracker.restoreOps(batch)
+      if (r.conflict) { conflicted = true; return { ...fail(r.error ?? '写入失败'), conflict: true } }
       return fail(r.error ?? '写入失败')
     }
     return applyResult(r)
@@ -124,6 +135,7 @@ export function createV3Runtime(opts: V3RuntimeOptions): V3Runtime {
 
     flushSync() {
       if (disposed) return { ok: false, error: '存储已关闭' }
+      if (conflicted) return { ok: false, conflict: true, error: '数据已在另一处更新：本窗口已暂停保存，请先导出留档再重新打开' }
       const batch = opts.tracker.drainOps()
       if (!batch.ops.length) return { ok: true, skipped: true }
       if (!opts.endpoint.appendOpsSync) {
@@ -134,6 +146,7 @@ export function createV3Runtime(opts: V3RuntimeOptions): V3Runtime {
       const r = opts.endpoint.appendOpsSync({ ops: batch.ops, expectRevision: rev, savedAt: Date.now() })
       if (!r.ok) {
         opts.tracker.restoreOps(batch)
+        if (r.conflict) { conflicted = true; return { ...fail(r.error ?? '写入失败'), conflict: true } }
         return fail(r.error ?? '写入失败')
       }
       return applyResult(r)
@@ -165,6 +178,7 @@ export function createV3Runtime(opts: V3RuntimeOptions): V3Runtime {
         }).catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }) as V3WriteResult)
         if (!r.ok) {
           opts.tracker.restoreShards(keys)
+          if (r.conflict) { conflicted = true; return { ...fail(r.error ?? 'Checkpoint 失败'), conflict: true } }
           return fail(r.error ?? 'Checkpoint 失败')
         }
         return applyResult(r)
@@ -176,6 +190,7 @@ export function createV3Runtime(opts: V3RuntimeOptions): V3Runtime {
     reset() {
       opts.tracker.reset()
       lastFlushedSeq = 0
+      conflicted = false
     },
 
     dispose() {

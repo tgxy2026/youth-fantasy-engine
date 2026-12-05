@@ -70,6 +70,31 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
     }
   }
   const orphansMB = useMemo(() => orphans.reduce((s, b) => s + b.bytes, 0) / 1024 / 1024, [orphans])
+  /** 3.8.2：孤儿备份（项目已删）恢复成**新项目**，不覆盖任何现有作品 */
+  const restoreOrphan = async (meta: db.BackupRecord) => {
+    if (!await confirmDialog({
+      title: '恢复为副本',
+      message: '将这份「已删除项目」的备份恢复成一个**新项目**（不会覆盖任何现有作品）。\n\n恢复后会立刻打开它。确定继续？',
+      confirmText: '恢复为副本',
+    })) return
+    setBusy(true)
+    try {
+      const bundle = await db.getBackupPayload(meta.id)
+      if (!bundle) {
+        showToast('这份备份的数据载荷已丢失，无法恢复', 'error', 7000)
+        return
+      }
+      const newId = await db.importProject(bundle)
+      showToast('已恢复为副本，正在打开…', 'success')
+      setOrphans(await db.listOrphanBackups())
+      onImported?.(newId)
+    } catch (e) {
+      showToast('恢复失败：' + (e instanceof Error ? e.message : String(e)), 'error', 7000)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const cleanOrphans = async () => {
     if (busy || orphans.length === 0) return
     if (!await confirmDialog({
@@ -627,15 +652,35 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
               <Trash2 size={13} className="text-danger" />
               <span className="text-13 font-semibold text-ink-100">孤儿备份清理</span>
               <HelpPopover title="什么是孤儿备份？" width="21rem" size={12}>
-                删除项目时，其自动备份按约定会保留（防止误删后无法找回）。但项目已删除后，这些备份在软件里看不到、也无法恢复项目，只会持续占用存储。
+                删除项目时，其自动备份按约定会保留（防止误删后无法找回）。项目删除后，这些备份不在普通列表里，但可以在这里**恢复为副本**（新建一个项目，不覆盖现有作品）。确认不需要后再清理。
                 建议定期清理。位置：桌面/便携版位于本地数据目录（backups 索引与 blobs/ 外置载荷）；网页版位于浏览器本地存储或云端账号存储。
               </HelpPopover>
             </div>
             <div className="text-11 text-ink-400 leading-relaxed mb-2.5">
               {orphans.length > 0
-                ? <>检测到 <span className="text-danger font-semibold">{orphans.length} 份</span> 属于已删除项目的备份（约 {orphansMB.toFixed(1)} MB），点击下方按钮一键清理。</>
+                ? <>检测到 <span className="text-danger font-semibold">{orphans.length} 份</span> 属于已删除项目的备份（约 {orphansMB.toFixed(1)} MB）。可先「恢复为副本」找回内容，确认无用后再清理。</>
                 : '没有孤儿备份——当前全部备份都属于现存项目，无需清理。'}
             </div>
+            {orphans.length > 0 && (
+              <div className="mb-2.5 space-y-1.5">
+                {orphans.slice(0, 6).map(o => (
+                  <div key={o.id} className="flex items-center gap-2 text-11">
+                    <span className="text-ink-300 truncate flex-1" title={o.label}>
+                      {o.label} · {new Date(o.createdAt).toLocaleString('zh-CN')} · {(o.bytes / 1048576).toFixed(1)} MB
+                    </span>
+                    <Button variant="bare" size="md" disabled={busy}
+                      onClick={() => void restoreOrphan(o)}
+                      title="把这份备份恢复成一个新项目（不覆盖现有作品）"
+                      className="flex items-center gap-1 text-accent shrink-0">
+                      <RotateCcw size={11} /> 恢复为副本
+                    </Button>
+                  </div>
+                ))}
+                {orphans.length > 6 && (
+                  <p className="text-11 text-ink-500">还有 {orphans.length - 6} 份较早的备份，可先恢复较新的副本。</p>
+                )}
+              </div>
+            )}
             <Button onClick={cleanOrphans}
               disabled={busy || orphans.length === 0}
               

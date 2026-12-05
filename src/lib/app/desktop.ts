@@ -80,6 +80,8 @@ export interface DesktopState {
   writeLocked: boolean
   /** 锁定的原因（给作者看的原话，界面据此常驻提示） */
   writeLockReason: string
+  /** 🔴 数据已被另一处更新：本窗口已暂停保存，需导出留档后重新打开 */
+  saveConflict: boolean
 }
 
 let data: PortableData = { app: 'youth-fantasy-engine', kind: 'portable-data', fileVersion: 1, savedAt: 0, stores: {} }
@@ -108,6 +110,12 @@ let isCustomPath = false
 let writeLocked = false
 /** 锁定的原因（界面常驻提示用） */
 let writeLockReason = ''
+/**
+ * 🔴 3.8.2：写入冲突（另一窗口/另一台设备已更新同一数据目录）。
+ * 冲突后 runtime 会冻结写入，本窗口必须引导「导出留档 → 重新打开」，不能继续假装保存。
+ */
+let saveConflict = false
+const CONFLICT_TEXT = '数据已在另一处更新（可能同时开了另一个窗口，或另一台设备在写同一目录）：为避免覆盖，本窗口已暂停保存。请点右侧「导出数据」留档，再重新打开本页。'
 /**
  * 分域存储胶水（3.8.0 · S2）。`active()` 为真表示本次数据来自 `data-v3`：
  * 日常写盘只追加 WAL，整库 JSON 不再参与写入。未启用 = 老库整文件模式（行为与 3.8.0 一致）。
@@ -139,7 +147,7 @@ export function getDesktopState(): DesktopState {
   return {
     connected: inited, fileName: '本地数据文件', dirty, saving,
     lastSavedAt, lastError, dataPath: dataFilePath, isCustomPath,
-    writeLocked, writeLockReason,
+    writeLocked, writeLockReason, saveConflict,
   }
 }
 
@@ -223,6 +231,7 @@ export async function initDesktopStore(): Promise<void> {
       data = outcome.data
       lastSavedAt = data.savedAt || Date.now()
       loaded = true
+      saveConflict = false
       // 🔴 只有主进程真的把数据摊成了 data-v3 才启用增量写盘；否则保持整库 JSON 老路径
       if (r.v3 === true) v3.start(typeof r.revision === 'string' ? r.revision : null)
     }
@@ -286,9 +295,11 @@ export async function flushDesktop(): Promise<boolean> {
       // 🔴 只写本批 op（几十字节）：整库 stringify 已彻底退出日常写盘路径
       const r = await v3.flush()
       if (!r.ok) {
-        lastError = writeFailureText(r.error)
+        if (r.conflict) { saveConflict = true; lastError = CONFLICT_TEXT }
+        else lastError = writeFailureText(r.error)
         return false
       }
+      saveConflict = false
       savedSeq = seqAtStart
       dirty = writeSeq !== savedSeq
       lastSavedAt = Date.now()
@@ -302,6 +313,7 @@ export async function flushDesktop(): Promise<boolean> {
       lastError = writeFailureText(r.error)
       return false
     }
+    saveConflict = false
     if (v3FullReplace) {
       // 整库替换完成：旧 runtime 的版本与脏分片都属于上一份数据
       v3FullReplace = false
@@ -350,10 +362,12 @@ export function flushDesktopSync(): boolean {
     // 🔴 关窗只同步刷 WAL（毫秒级）：这是「关窗 Flush ≤ 50ms」的实现方式
     const r = v3.flushSync()
     if (!r.ok) {
-      lastError = writeFailureText(r.error)
+      if (r.conflict) { saveConflict = true; lastError = CONFLICT_TEXT }
+      else lastError = writeFailureText(r.error)
       emit()
       return false
     }
+    saveConflict = false
     savedSeq = writeSeq
     dirty = writeSeq !== savedSeq
     return true

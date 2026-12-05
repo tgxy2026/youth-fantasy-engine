@@ -787,6 +787,29 @@ function createV3Store({ dir, schema }) {
     return missing.length ? { ok: false, missing } : { ok: true }
   }
 
+  /**
+   * 分域库最后一次写入的时间（3.8.2 深查：版本回退检测用）。
+   * 取 manifest.savedAt 与 manifest/shard/WAL 文件 mtime 的最大值 ——
+   * 只看 savedAt 会漏掉「WAL 里还有更新 op」的情况。
+   */
+  function latestWriteTime() {
+    let t = Number(readManifest()?.savedAt) || 0
+    const bump = (p) => { try { t = Math.max(t, fs.statSync(p).mtimeMs) } catch { /* 不存在 */ } }
+    bump(manifestFile)
+    const scanDir = (d, depth) => {
+      let entries = []
+      try { entries = fs.readdirSync(d, { withFileTypes: true }) } catch { return }
+      for (const ent of entries) {
+        const abs = path.join(d, ent.name)
+        if (ent.isFile()) bump(abs)
+        else if (ent.isDirectory() && depth > 0) scanDir(abs, depth - 1)
+      }
+    }
+    scanDir(shardRoot, 1)
+    scanDir(walRoot, 0)
+    return t
+  }
+
   /** 统计信息（测试 / 诊断用） */
   function info() {
     const m = readManifest()
@@ -816,7 +839,7 @@ function createV3Store({ dir, schema }) {
   return {
     dir, exists, readAll, appendOps, appendOpsSync, checkpoint,
     migrateFromV2, replaceAll, replaceAllSync, writeAllShards, info, close: closeSession,
-    rebuildManifest, registerStores, integrityCheck, writeSafetySnapshot,
+    rebuildManifest, registerStores, integrityCheck, writeSafetySnapshot, latestWriteTime,
     currentRevision, assemble,
     /** 分片判定（渲染层要用同一口径分组，测试也用它对齐） */
     isSharded: (store) => sharded.has(store),

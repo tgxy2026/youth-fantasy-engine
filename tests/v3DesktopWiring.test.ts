@@ -103,6 +103,21 @@ ok('⑥ 云同步开启时禁止换数据位置（否则搬的是旧快照）',
   (read('src/components/app/Desktop.tsx').match(/isDesktopCloudSyncActive\(\)/g) || []).length >= 2)
 ok('⑥ 关窗拦截给出明确二选一（不静默关不掉）',
   /will-prevent-unload/.test(main) && /仍然关闭/.test(main))
+// 3.8.2 深查 P1/P3：版本回退、冲突引导、删项目预备份、孤儿备份可恢复、网盘识别
+ok('⑥ 旧版数据文件更新时会拦下（不静默用旧 v3 覆盖）',
+  /legacyNewer/.test(main) && /latestWriteTime\(\)/.test(main) && /旧版程序写入的/.test(main))
+ok('⑥ 冲突后界面给出可操作出口（导出/重开，而非只提示重试）',
+  /saveConflict/.test(read('src/lib/app/desktop.ts'))
+  && /数据已被另一处更新/.test(read('src/components/app/Desktop.tsx')))
+ok('⑥ 删除项目前强制做备份，失败则取消删除',
+  /createAutoBackup\(p\.id, 'manual', '删除项目前自动备份'\)/.test(read('src/components/app/ProjectHub.tsx'))
+  && /已取消删除/.test(read('src/components/app/ProjectHub.tsx')))
+ok('⑥ 孤儿备份可恢复为副本（不再只能清理）',
+  /restoreOrphan/.test(read('src/components/app/BackupManager.tsx'))
+  && /db\.importProject\(bundle\)/.test(read('src/components/app/BackupManager.tsx')))
+ok('⑥ 选到网盘目录时给出整库覆盖警示',
+  /detectCloudSyncDir/.test(read('src/components/app/Desktop.tsx'))
+  && /cloudSyncWarning/.test(read('src/components/app/Desktop.tsx')))
 
 console.log(`\n———— v3DesktopWiring：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

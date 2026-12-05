@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { HardDriveUpload, FileInput, FolderSync, FolderOpen, Undo2 } from 'lucide-react'
 import {
   getDesktopState, subscribeDesktop, flushDesktop,
@@ -9,6 +9,7 @@ import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { isDesktopCloudSyncActive } from '@/lib/db'
 import { Button } from '@/components/common/Button'
 import StorageWriteStatus from '@/components/common/StorageWriteStatus'
+import { detectCloudSyncDir, cloudSyncWarning } from '@/lib/app/storagePathGuard'
 
 /**
  * 桌面（安装）版数据管理栏（两行）：
@@ -113,10 +114,12 @@ export function DesktopDataBar() {
     }
     const target = await chooseDesktopDataDir()
     if (!target) return
+    const cloud = detectCloudSyncDir(target)
+    const cloudWarn = cloud ? `\n\n⚠ ${cloudSyncWarning(cloud)}\n` : ''
     if (!await confirmDialog({
       title: '更改数据文件位置',
       message:
-        `数据文件将迁移到：\n${target}\n\n` +
+        `数据文件将迁移到：\n${target}\n` + cloudWarn +
         '· 历史备份文件会跟着一起搬过去，并在切换前逐个校验；\n' +
         '· 若该位置已有数据文件（例如另一台设备同步过来的），将改用那份数据，\n' +
         '  本机已有的历史备份不会混进去；\n' +
@@ -187,6 +190,7 @@ export function DesktopDataBar() {
 
   /** 数据文件所在目录（去掉文件名，展示更清爽） */
   const dataDir = state.dataPath ? state.dataPath.replace(/[\\/][^\\/]*$/, '') : ''
+  const cloudDir = useMemo(() => detectCloudSyncDir(state.dataPath), [state.dataPath])
 
   const iconBtn =
     'flex items-center justify-center w-8 h-8 rounded-full border border-ink-600/60 bg-ink-800/60 text-ink-300 ' +
@@ -203,11 +207,13 @@ export function DesktopDataBar() {
         <StorageWriteStatus facts={state}
           onSave={() => void flushDesktop()}
           title={
-            state.lastError
-              ? '保存出错，点击重试'
-              : state.dataPath
-                ? `数据文件：${state.dataPath}\n最后保存：${time}${state.dirty ? '（有未保存的改动）' : ''}（点击立即保存）`
-                : `最后保存：${time}（点击立即保存到本地数据文件）`
+            state.saveConflict
+              ? '数据已被另一处更新：请点右侧「导出数据」留档后重新打开本页'
+              : state.lastError
+                ? '保存出错，点击重试'
+                : state.dataPath
+                  ? `数据文件：${state.dataPath}\n最后保存：${time}${state.dirty ? '（有未保存的改动）' : ''}（点击立即保存）`
+                  : `最后保存：${time}（点击立即保存到本地数据文件）`
           }
         />
         <Button variant="bare" onClick={doExport} disabled={!!busy} title="导出数据文件：把本机全部数据导出一个 JSON 文件，用于留档或搬到别的电脑" className={iconBtn}>
@@ -217,6 +223,13 @@ export function DesktopDataBar() {
           <FileInput size={14} className={busy === 'import' ? 'animate-pulse' : ''} />
         </Button>
       </div>
+
+      {state.saveConflict && (
+        <p role="alert" className="text-[11px] leading-snug text-red-400">
+          数据已被另一处更新，本窗口已停止保存（继续写只会一直冲突、关窗会丢）。请点上方「导出数据」留档，
+          再重新打开本页合并。
+        </p>
+      )}
 
       {/* 第二行：数据文件位置（点击打开所在文件夹）+ 更改位置 / 恢复默认。
           拆成两行是因为 15rem 宽的数据坞放不下第五个按钮，且路径本身也值得让用户看见。 */}
@@ -242,6 +255,12 @@ export function DesktopDataBar() {
           </Button>
         )}
       </div>
+
+      {cloudDir && (
+        <p className="text-[11px] leading-snug text-amber-400/90">
+          当前数据目录在 {cloudDir} 同步范围内：请勿在多台设备同时编辑（网盘是整库覆盖），换设备前先关闭软件并等同步完成。
+        </p>
+      )}
     </div>
   )
 }

@@ -3,6 +3,7 @@ import * as db from '@/lib/db'
 import type { ProjectBundle } from '@/lib/db'
 import { listBackups, type BackupMeta } from '@/lib/db/backups'
 import type { Project } from '@/lib/types'
+import { isDemoProjectName } from '@/lib/constants'
 import {
   BookPlus, FileDown, X, Loader2, ImageIcon, Pencil, Check, ListChecks, Compass,
   BookOpen, MessagesSquare, Search, ChevronDown, Plus, Sparkles,
@@ -277,9 +278,37 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   }
 
   const removeProject = async (p: Row) => {
-    if (!await confirmDialog({ title: '删除项目', message: `确定删除项目「${p.name}」？\n其全部设定、大纲与正文将一并删除，不可恢复！\n建议先导出备份。`, danger: true })) return
-    await db.deleteProject(p.id)
-    await load()
+    if (!await confirmDialog({
+      title: '删除项目',
+      message: `确定删除项目「${p.name}」？\n其全部设定、大纲与正文将一并删除，界面上不可恢复！\n\n删除前会**自动做一份备份**，之后可在「备份与恢复 → 孤儿备份」里恢复为副本（示范项目不参与备份）。`,
+      danger: true,
+    })) return
+    setBusy(true)
+    try {
+      // 🔴 3.8.2 深查：删除项目是硬删（界面无回收站），先强制预备份；
+      //    备份失败就不删 —— 与「恢复备份 / 用云端覆盖」同一条红线。
+      let meta: Awaited<ReturnType<typeof db.createAutoBackup>> = null
+      try {
+        meta = await db.createAutoBackup(p.id, 'manual', '删除项目前自动备份')
+      } catch (e) {
+        showToast('删除前自动备份失败，已取消删除：' + (e instanceof Error ? e.message : String(e)), 'error', 7000)
+        return
+      }
+      const demo = isDemoProjectName(p.name)
+      if (!meta && !demo) {
+        showToast('删除前自动备份没有建成（未知原因），为免无法找回，已取消删除', 'error', 7000)
+        return
+      }
+      await db.deleteProject(p.id)
+      showToast(meta
+        ? '项目已删除；需要时可到「备份与恢复 → 孤儿备份」恢复为副本'
+        : '示范项目已删除（示范项目不参与备份，可随时重新创建）', 'success', 6000)
+      await load()
+    } catch (e) {
+      showToast('删除失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const exportProject = async (p: Row) => {
