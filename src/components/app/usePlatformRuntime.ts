@@ -75,9 +75,15 @@ export function usePlatformRuntime(): boolean {
 
   useEffect(() => {
     if (DESKTOP) {
-      const onLeave = () => {
-        flushDesktopSync()
+      const onLeave = (e: BeforeUnloadEvent) => {
+        // 🔴 3.8.2 深查：同步写盘失败（磁盘满 / 只读 / 被占用）不能放窗口关掉 ——
+        //    以前只是 emit 一条红条，窗口照样关，最后一批 op 随进程一起消失。
+        const ok = flushDesktopSync()
         void flushEditorDraftNow().finally(() => flushDesktopSync())
+        if (!ok) {
+          e.preventDefault()
+          e.returnValue = ''
+        }
       }
       window.addEventListener('beforeunload', onLeave)
       return () => { window.removeEventListener('beforeunload', onLeave) }

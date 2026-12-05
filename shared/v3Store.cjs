@@ -266,6 +266,12 @@ function createV3Store({ dir, schema }) {
   /** 关掉会话句柄（Windows 上文件被占用时无法删除，回收 WAL 前必须先关） */
   function closeSession() {
     if (!session) return
+    /**
+     * 🔴 3.8.2 深查：关窗路径只靠「write 返回成功」不足以扛掉电 —— write 只进页缓存。
+     *    这里是**进程退出前唯一一次** fsync（≈6–8ms），把本次会话的 WAL 真正刷到盘；
+     *    日常打字仍不 fsync（那会把 S2 的性能收益吃光）。
+     */
+    try { fs.fsyncSync(session.fd) } catch { /* 已关闭 / 不支持同步：尽力而为 */ }
     try { fs.closeSync(session.fd) } catch { /* 已经关了 */ }
     session = null
   }
@@ -542,6 +548,52 @@ function createV3Store({ dir, schema }) {
     }
   }
 
+  /**
+   * 破坏性替换前的自动安全副本（3.8.2 深查新增）。
+   *
+   * `replaceAll(force)` 会先删 shards/wal 再写新数据 —— 若导入的是错文件 / 中途失败，
+   * 旧数据就只剩「作者自己记得导出过没有」这一条退路。这里在动手前把**当前完整数据**
+   * （分片 + WAL 回放后的整库）写成一份普通 PortableData JSON，落在 `data-v3/safety/`。
+   * 它就是一个可直接用「导入数据文件」打开的救援文件。
+   *
+   * 🔴 快照失败 ⇒ 调用方必须放弃替换（没有退路时不做破坏性操作）。
+   * 🔴 只保留最近 2 份：整库可能上百 MB，留太多会吃光磁盘。
+   */
+  const safetyRoot = path.join(dir, 'safety')
+  const SAFETY_KEEP = 2
+  function pruneSafety() {
+    try {
+      const files = fs.readdirSync(safetyRoot).filter(f => f.endsWith('.json')).sort()
+      for (const f of files.slice(0, Math.max(0, files.length - SAFETY_KEEP))) {
+        try { fs.unlinkSync(path.join(safetyRoot, f)) } catch { /* 下次再收 */ }
+      }
+    } catch { /* 目录还没有 */ }
+  }
+  async function writeSafetySnapshot() {
+    const r = readAll()
+    if (r.error || !r.text) return { ok: false, error: r.error || '当前数据无法装配，未做替换' }
+    try {
+      const file = path.join(safetyRoot, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+      await writeAtomic(file, r.text)
+      pruneSafety()
+      return { ok: true, file }
+    } catch (e) {
+      return { ok: false, error: String(e?.message ?? e) }
+    }
+  }
+  function writeSafetySnapshotSync() {
+    const r = readAll()
+    if (r.error || !r.text) return { ok: false, error: r.error || '当前数据无法装配，未做替换' }
+    try {
+      const file = path.join(safetyRoot, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+      writeAtomicSync(file, r.text)
+      pruneSafety()
+      return { ok: true, file }
+    } catch (e) {
+      return { ok: false, error: String(e?.message ?? e) }
+    }
+  }
+
   /** 从整库 JSON 建立 data-v3（首次升级）。已存在则幂等返回。 */
   async function migrateFromV2(input, opts = {}) {
     let data
@@ -553,6 +605,12 @@ function createV3Store({ dir, schema }) {
   async function replaceAll(input, opts = {}) {
     let data
     try { data = typeof input === 'string' ? JSON.parse(input) : input } catch { return { ok: false, error: '数据不是有效 JSON' } }
+    // 空库会在 writeAllShards 里被拒；先走那条路，避免白写一份安全副本
+    const validShape = data && data.kind === 'portable-data' && data.stores && typeof data.stores === 'object'
+    if (validShape && Object.keys(data.stores).length && exists()) {
+      const snap = await writeSafetySnapshot()
+      if (!snap.ok) return { ok: false, error: `替换前安全副本写入失败，已取消替换：${snap.error}` }
+    }
     return writeAllShards(data, { force: true, allowEmpty: opts.allowEmpty === true })
   }
 
@@ -569,6 +627,10 @@ function createV3Store({ dir, schema }) {
     // 与 writeAllShards 同一条红线：空库不得覆盖已有分片（force 会先 rm shards/wal，覆盖即不可逆）
     if (!Object.keys(data.stores).length && !opts.allowEmpty) {
       return { ok: false, rejected: 'empty', error: '拒绝用空库覆盖分域存储（会清空全部项目）' }
+    }
+    if (Object.keys(data.stores).length && exists()) {
+      const snap = writeSafetySnapshotSync()
+      if (!snap.ok) return { ok: false, error: `替换前安全副本写入失败，已取消替换：${snap.error}` }
     }
     const nextStores = {}
     let shardCount = 0
@@ -692,6 +754,39 @@ function createV3Store({ dir, schema }) {
     }
   }
 
+  /**
+   * 完整性核对（3.8.2 深查新增）：**清单说某表有 N 行，分片里却一行都没有**。
+   *
+   * 场景：用户/同步盘/杀软把 `shards/` 清掉、或只拷了 manifest 过来 ——
+   * 旧实现 `assemble()` 对缺失分片一律当空表，启动后界面就是「项目消失」，
+   * 而 manifest 仍登记着 count>0，却没有任何报警，随后新写入还会把空表当成真源 Checkpoint 下去。
+   *
+   * 🔴 只在 `WAL 已全部覆盖（lastWalEnd <= walCovered）` 时判：还有未 Checkpoint 的 op 时，
+   *    count 与当前行数本来就可能不一致（删除 op 还在 WAL 里），那是正常状态。
+   * 🔴 只看 count>0 却实际 0 行：正常删除会经 WAL→Checkpoint 把 count 归零，不会误判。
+   * @returns {{ok:boolean, pending?:boolean, missing?:Array<{store:string, expected:number, actual:number}>}}
+   */
+  function integrityCheck(dataArg) {
+    if (!exists()) return { ok: true }
+    const m = readManifest() || {}
+    const covered = Number(m.walCovered) || 0
+    if (lastWalEnd() > covered) return { ok: true, pending: true }
+    let data = dataArg
+    if (!data) {
+      try { data = assemble().data } catch (e) { return { ok: false, missing: [], error: String(e?.message ?? e) } }
+    }
+    if (!data) return { ok: false, missing: [], error: '无法装配当前数据' }
+    const missing = []
+    for (const [name, entry] of Object.entries(m.stores || {})) {
+      const expected = Number(entry?.count) || 0
+      if (expected <= 0) continue
+      const rows = data.stores?.[name]
+      const actual = Array.isArray(rows) ? rows.length : 0
+      if (actual === 0) missing.push({ store: name, expected, actual })
+    }
+    return missing.length ? { ok: false, missing } : { ok: true }
+  }
+
   /** 统计信息（测试 / 诊断用） */
   function info() {
     const m = readManifest()
@@ -721,7 +816,7 @@ function createV3Store({ dir, schema }) {
   return {
     dir, exists, readAll, appendOps, appendOpsSync, checkpoint,
     migrateFromV2, replaceAll, replaceAllSync, writeAllShards, info, close: closeSession,
-    rebuildManifest, registerStores,
+    rebuildManifest, registerStores, integrityCheck, writeSafetySnapshot,
     currentRevision, assemble,
     /** 分片判定（渲染层要用同一口径分组，测试也用它对齐） */
     isSharded: (store) => sharded.has(store),

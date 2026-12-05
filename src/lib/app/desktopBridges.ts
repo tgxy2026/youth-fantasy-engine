@@ -79,6 +79,8 @@ export interface ElectronStoreAPI {
     savedAt: number
     expectRevision: string | null
   }): Promise<{ ok: boolean; error?: string | null; revision?: string | null; conflict?: boolean }>
+  /** 3.8.2：导入 / 覆盖前写一份当前数据的救援副本 */
+  safetySnapshot?(): Promise<{ ok: boolean; path?: string | null; error?: string }>
 
   // ---- 可重建本地索引（3.8.0 · S4-2）----
   indexStatus?(): Promise<{ available: boolean; ready: boolean; needsRebuild: boolean; lastError?: string | null }>

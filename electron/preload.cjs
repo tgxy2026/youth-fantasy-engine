@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('electronStore', {
   v3OpsSync: (payload) => ipcRenderer.sendSync('store:v3-ops-sync', payload),
   /** 重写脏分片并回收已覆盖的 WAL */
   v3Checkpoint: (payload) => ipcRenderer.invoke('store:v3-checkpoint', payload),
+  /** 3.8.2：破坏性操作前写一份当前数据的救援副本（导入 / 覆盖前调用） */
+  safetySnapshot: () => ipcRenderer.invoke('store:safety-snapshot'),
   // ---- 可重建本地索引（3.8.0 · S4-2）----
   indexStatus: () => ipcRenderer.invoke('index:status'),
   indexRebuild: () => ipcRenderer.invoke('index:rebuild'),

@@ -662,6 +662,15 @@ app.whenReady().then(async () => {
           }
         }
       }
+      const integrity = store.integrityCheck(r.text ? JSON.parse(r.text) : null)
+      if (!integrity.ok) {
+        const detail = (integrity.missing || []).slice(0, 4)
+          .map(x => `${x.store}（清单 ${x.expected} 行 / 实际 ${x.actual} 行）`).join('；')
+        return {
+          text: null, path: dataFile(), missing: false, v3: true, revision: null, walSeq: 0,
+          error: `本地数据分片缺失或损坏${detail ? `：${detail}` : ''}。为免用空表覆盖，已暂停写入；请从自动备份恢复，或把 data-v3 的 shards 目录找回后重试。`,
+        }
+      }
       if (!r.error && !r.missing && r.text) desktopIndex.ensureSynced({ dataFilePath: dataFile(), revision: r.revision ?? null, text: r.text })
       return {
         text: r.text, path: dataFile(), missing: r.missing === true,
@@ -758,6 +767,36 @@ app.whenReady().then(async () => {
       return { ok: true, error: null }
     } catch (err) {
       return { ok: false, error: String(err) }
+    }
+  })
+
+  /**
+   * 3.8.2 深查：破坏性操作前的救援副本。
+   * - v3 已接管：引擎把当前完整数据写成 data-v3/safety/<ts>.json（含 WAL 回放）；
+   * - 老库模式：把 data.json 整文件复制到同目录 safety/ 下。
+   * 渲染层在「导入替换」前调用；失败即中止导入（没有退路时不做破坏性操作）。
+   */
+  ipcMain.handle('store:safety-snapshot', async () => {
+    if (!ownsCurrentData()) return { ok: false, error: '数据目录未取得独占权，已禁止写入。' }
+    try {
+      const store = v3Of(dataFile())
+      if (store.exists()) {
+        const r = await store.writeSafetySnapshot()
+        return r.ok ? { ok: true, path: r.file } : { ok: false, error: r.error }
+      }
+      const file = dataFile()
+      if (!fs.existsSync(file)) return { ok: true, path: null }
+      const dir = path.join(path.dirname(file), 'safety')
+      await fsp.mkdir(dir, { recursive: true })
+      const to = path.join(dir, `before-import-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+      await fsp.copyFile(file, to)
+      const all = (await fsp.readdir(dir)).filter(f => f.endsWith('.json')).sort()
+      for (const f of all.slice(0, Math.max(0, all.length - 2))) {
+        try { await fsp.unlink(path.join(dir, f)) } catch { /* 下次再收 */ }
+      }
+      return { ok: true, path: to }
+    } catch (err) {
+      return { ok: false, error: String(err?.message ?? err) }
     }
   })
 
@@ -1456,6 +1495,12 @@ ipcMain.handle('store:path', () => dataFile())
           }
         }
       } catch {
+        // 🔴 3.8.2 深查：目标位置可能有上次遗留的 blobs/data-v3（数据文件已不在）。
+        //    直接往里拷会把两份分片混在同一个 store 目录，装配时旧记录会「复活」；先挪到旁边（不删）。
+        const parked = blobMove.parkTargetTrees(p)
+        if (!parked.ok) {
+          return { ok: false, path: null, adopted: false, error: `目标位置残留的分域/备份目录无法挪开，已取消迁移（原位置未改动）：${parked.error}` }
+        }
         // 真正"搬家"：先把外置目录与分域目录整棵搬过去并校验，成功才动主 JSON 与配置
         const moved = await copyBlobsAlong(dataFile(), p)
         if (!moved.ok) {
@@ -1522,6 +1567,11 @@ ipcMain.handle('store:path', () => dataFile())
           }
         }
       } catch {
+        // 🔴 同上：回迁也要先挪走默认位置可能残留的旧目录，避免两份分片混在一起
+        const parked = blobMove.parkTargetTrees(p)
+        if (!parked.ok) {
+          return { ok: false, path: null, adopted: false, error: `默认位置残留的分域/备份目录无法挪开，已取消切换（当前位置未改动）：${parked.error}` }
+        }
         // 同上：回迁也要把外置目录与分域目录带回去，否则「换了位置再换回来」备份就断链
         const moved = await copyBlobsAlong(dataFile(), p)
         if (!moved.ok) {
@@ -2133,6 +2183,24 @@ ipcMain.handle('store:path', () => dataFile())
   })
   win.webContents.on('render-process-gone', () => invalidateEnginePage(win.webContents))
   win.on('close', () => invalidateEnginePage(win.webContents))
+  /**
+   * 🔴 3.8.2：渲染层在「关窗前同步写盘失败」时会 `preventDefault` 拦截关闭。
+   *    Electron 默认是对这次拦截**再拦截**（窗口静默关不掉），作者只会以为软件卡死。
+   *    这里显式给二选一：留下处理（默认）/ 仍然关闭（明确知道最后一次修改会丢）。
+   */
+  win.webContents.on('will-prevent-unload', (event) => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      buttons: ['留下处理（推荐）', '仍然关闭'],
+      defaultId: 0,
+      cancelId: 0,
+      title: '最后一次保存没有成功',
+      message: '数据没能写入磁盘，现在关闭会丢失最后一次修改。',
+      detail: '常见原因：磁盘空间不足、文件只读 / 被杀软或网盘客户端占用。\n建议先留下，按页面上的红色提示处理后重试；若你确认要放弃这次修改，可选择「仍然关闭」。',
+      noLink: true,
+    })
+    if (choice === 1) event.preventDefault() // Electron 语义：preventDefault = 忽略页面拦截，允许关闭
+  })
   void startModeService().catch(error => {
     console.warn('[connection-mode] 启动失败：' + (error && error.message ? error.message : String(error)))
   })

@@ -23,10 +23,11 @@ import { createRequire } from 'node:module'
  */
 const nodeRequire = createRequire(import.meta.url)
 const blobMovePath = ['..', 'electron', 'blobMove.cjs'].join(path.sep)
-const { copyBlobsAlong, copyV3Along, copyTreeAlong } = nodeRequire(blobMovePath) as {
+const { copyBlobsAlong, copyV3Along, copyTreeAlong, parkTargetTrees } = nodeRequire(blobMovePath) as {
   copyBlobsAlong: (oldFile: string, newFile: string) => Promise<{ ok: boolean; copied: number; error: string | null }>
   copyV3Along: (oldFile: string, newFile: string) => Promise<{ ok: boolean; copied: number; error: string | null }>
   copyTreeAlong: (oldFile: string, newFile: string, subdir: string) => Promise<{ ok: boolean; copied: number; error: string | null }>
+  parkTargetTrees: (newFile: string) => { ok: boolean; parked: string[]; error: string | null }
 }
 
 let pass = 0, fail = 0
@@ -155,6 +156,22 @@ function mkSet(name: string, files: Record<string, string>): { dir: string; file
     !/await fsp\.copyFile\(from, to\)/.test(mainSrc))
   ok('⑥ 迁移失败时不写位置配置（切配置一定在搬运之后）',
     /if \(!moved\.ok\)[\s\S]{0,400}return/.test(mainSrc))
+}
+
+// ---------- ⑧ 目标位置残留目录必须先挪走（3.8.2 深查） ----------
+{
+  const targetDir = path.join(tmpRoot, 'park-target')
+  fs.mkdirSync(path.join(targetDir, 'blobs', 'backupPayloads'), { recursive: true })
+  fs.writeFileSync(path.join(targetDir, 'blobs', 'backupPayloads', 'stale.json'), '{}', 'utf8')
+  fs.mkdirSync(path.join(targetDir, 'data-v3', 'shards', 'chapters'), { recursive: true })
+  fs.writeFileSync(path.join(targetDir, 'data-v3', 'manifest.json'), '{"version":3,"stores":{}}', 'utf8')
+  fs.writeFileSync(path.join(targetDir, 'data-v3', 'shards', 'chapters', 'p1.json'), '{"rows":[]}', 'utf8')
+  const r = parkTargetTrees(path.join(targetDir, 'youth-fantasy-engine-data.json'))
+  ok('⑧ 残留的 blobs / data-v3 被改名挪走（不删除）',
+    r.ok === true && r.parked.length === 2
+    && !fs.existsSync(path.join(targetDir, 'blobs'))
+    && !fs.existsSync(path.join(targetDir, 'data-v3'))
+    && r.parked.every(p => fs.existsSync(p)))
 }
 
 try { fs.rmSync(tmpRoot, { recursive: true, force: true }) } catch { /* 清理失败不影响结论 */ }

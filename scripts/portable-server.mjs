@@ -725,7 +725,16 @@ const server = createServer(async (req, res) => {
                 }
               }
             }
-            const r = PORTABLE_V3.readAll()
+            const r0 = PORTABLE_V3.readAll()
+            const integrity = PORTABLE_V3.store.integrityCheck(r0.text ? JSON.parse(r0.text) : null)
+            if (!integrity.ok) {
+              const detail = (integrity.missing || []).slice(0, 4).map(x => `${x.store}（清单 ${x.expected} 行 / 实际 ${x.actual} 行）`).join('；')
+              return sendJson(res, 500, {
+                ok: false,
+                error: `本地数据分片缺失或损坏${detail ? `：${detail}` : ''}。为免用空表覆盖，已暂停写入；请从自动备份恢复。`,
+              })
+            }
+            const r = r0
             if (r.error) return sendJson(res, 500, { ok: false, error: `数据读取失败，未改动原文件：${r.error}` })
             const revision = PORTABLE_V3.revision()
             res.setHeader('ETag', revision)

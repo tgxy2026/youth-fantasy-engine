@@ -32,6 +32,7 @@ interface V3Store {
   replaceAll(input: unknown, opts?: { allowEmpty?: boolean }): Promise<{ ok: boolean; error?: string; revision?: string; rejected?: string }>
   writeAllShards(input: unknown, opts?: { allowEmpty?: boolean; force?: boolean }): Promise<{ ok: boolean; shards?: number; error?: string; rejected?: string }>
   rebuildManifest(): { ok: boolean; skipped?: boolean; stores?: number; recovered?: number; error?: string }
+  integrityCheck(): { ok: boolean; pending?: boolean; missing?: Array<{ store: string; expected: number; actual: number }>; error?: string }
   info(): { exists: boolean; walFiles: number; shardFiles: number; stores: number; shardedStores: string[]; persistedStores: string[] }
 }
 
@@ -307,6 +308,50 @@ const legacy: {
   }
 
   fs.rmSync(root, { recursive: true, force: true })
+}
+
+// ---------- ⑨ 分片丢失检测 + 破坏性替换前的安全副本（3.8.2 深查） ----------
+{
+  const root = tmp()
+  const store = createV3Store({ dir: dirOf(root), schema })
+  await store.migrateFromV2(JSON.stringify(legacy))
+  ok('⑨-① 数据完整时完整性核对通过', store.integrityCheck().ok === true)
+  // 模拟「同步盘/杀软把分片目录清掉」：manifest 仍登记 chapters 有 4 行
+  fs.rmSync(path.join(dirOf(root), 'shards', 'chapters'), { recursive: true, force: true })
+  const bad = store.integrityCheck()
+  ok('⑨-② 分片缺失被检出（不再当空表放行）',
+    bad.ok === false && !!bad.missing?.some(m => m.store === 'chapters' && m.expected > 0 && m.actual === 0),
+    JSON.stringify(bad))
+
+  // 有未 Checkpoint 的 WAL 时，count 与行数本就可以不一致 —— 不能误判
+  const root2 = tmp()
+  const s2 = createV3Store({ dir: dirOf(root2), schema })
+  await s2.migrateFromV2(JSON.stringify(legacy))
+  await s2.appendOps([{ t: 'del', s: 'chapters', k: 'c1' }])
+  ok('⑨-③ 有未覆盖 WAL 时不做完整性判定（pending）', s2.integrityCheck().ok === true && s2.integrityCheck().pending === true)
+
+  // 破坏性替换前必须先写安全副本（可回滚），且副本内容就是旧库
+  const root3 = tmp()
+  const s3 = createV3Store({ dir: dirOf(root3), schema })
+  await s3.migrateFromV2(JSON.stringify(legacy))
+  const replaced = await s3.replaceAll(JSON.stringify({
+    ...legacy,
+    stores: { projects: [{ id: 'pX', name: '新库' }] },
+  }))
+  ok('⑨-④ 整库替换成功', replaced.ok === true, String(replaced.error))
+  const safetyDir = path.join(dirOf(root3), 'safety')
+  const files = fs.existsSync(safetyDir) ? fs.readdirSync(safetyDir).filter(f => f.endsWith('.json')) : []
+  const saved = files.length ? JSON.parse(fs.readFileSync(path.join(safetyDir, files[0]), 'utf8')) : null
+  ok('⑨-⑤ 替换前写出了安全副本且是旧库内容',
+    !!saved && saved.stores.projects?.length === 2 && (saved.stores.chapters ?? []).length === 4,
+    files.length ? files[0] : '(没有副本)')
+  const after = JSON.parse(String(s3.readAll().text))
+  ok('⑨-⑥ 替换后是新库（副本没有被错写成新库）',
+    after.stores.projects?.length === 1 && after.stores.projects[0].id === 'pX')
+
+  fs.rmSync(root, { recursive: true, force: true })
+  fs.rmSync(root2, { recursive: true, force: true })
+  fs.rmSync(root3, { recursive: true, force: true })
 }
 
 console.log(`\n———— v3Store：${pass} 通过 / ${fail} 失败 ————`)

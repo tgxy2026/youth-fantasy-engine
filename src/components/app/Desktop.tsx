@@ -104,6 +104,13 @@ export function DesktopDataBar() {
    * 必须如实告知「云盘是文件级同步」这一本质限制 —— 冲突时是整库覆盖，不是丢几条。
    */
   const doRelocate = async () => {
+    // 🔴 3.8.2 深查：云同步开启时 ops 指向云端 cache，本机 data.json 只是"上一次同步的快照"。
+    //    此时搬位置会把这个**可能过期的快照**当全部资料搬到新目录，看起来像"最近几天白写了"。
+    //    与导入同口径：先关同步、再迁移。
+    if (isDesktopCloudSyncActive()) {
+      showToast('云盘文件同步正在开启，无法更改数据位置。\n请先在「云盘文件同步」栏点「关闭」切回本机存储，再执行迁移。', 'error', 6000)
+      return
+    }
     const target = await chooseDesktopDataDir()
     if (!target) return
     if (!await confirmDialog({
@@ -145,6 +152,11 @@ export function DesktopDataBar() {
 
   /** 恢复默认存放位置（系统用户数据目录）。原位置的数据文件保留不动。 */
   const doResetPath = async () => {
+    // 同上：云同步开启时本机文件不是真源，回迁会把旧快照搬回默认位置
+    if (isDesktopCloudSyncActive()) {
+      showToast('云盘文件同步正在开启，无法恢复默认位置。\n请先关闭云盘文件同步，再执行切换。', 'error', 6000)
+      return
+    }
     if (!await confirmDialog({
       title: '恢复默认存放位置',
       message:

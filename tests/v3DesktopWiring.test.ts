@@ -87,6 +87,22 @@ ok('⑥ 便携服务读取空清单先自愈、救不回则 500', /rebuildManife
 ok('⑥ 便携服务拒绝写入空库', /拒绝写入空库/.test(read('scripts/portable-server.mjs')))
 ok('⑥ 换位置返回 v3 标记，渲染层据此启停运行时',
   /v3: v3Of\(p\)\.exists\(\)/.test(main) && /r\.v3 === true && typeof r\.revision === 'string'/.test(desktop))
+// 3.8.2 深查：分片被外部清理时 manifest 仍写 count>0 —— 必须检出并锁写盘
+ok('⑥ 启动会做分片完整性核对', /store\.integrityCheck\(/.test(main))
+ok('⑥ 分片缺失时明确报错（不当空表放行）', /本地数据分片缺失或损坏/.test(main))
+ok('⑥ 便携服务也做完整性核对', /\.integrityCheck\(/.test(read('scripts/portable-server.mjs')))
+// 3.8.2 深查：搬迁前挪走目标残留目录，避免两份分片混在一起让旧记录复活
+ok('⑥ 搬迁前会挪走目标残留的 blobs / data-v3', /parkTargetTrees\(p\)/.test(main))
+// 3.8.2 深查：关窗同步写盘失败必须拦住关闭（否则最后一批 op 随进程消失）
+ok('⑥ 关窗写盘失败会阻止关闭',
+  /flushDesktopSync\(\): boolean/.test(desktop)
+  && /if \(!ok\) \{[\s\S]{0,120}e\.preventDefault\(\)/.test(read('src/components/app/usePlatformRuntime.ts')))
+ok('⑥ 导入前会写救援副本（v3 与老库两条路）',
+  /store:safety-snapshot/.test(main) && /safetySnapshot\?/.test(bridges) && /api\(\)\.safetySnapshot/.test(desktop))
+ok('⑥ 云同步开启时禁止换数据位置（否则搬的是旧快照）',
+  (read('src/components/app/Desktop.tsx').match(/isDesktopCloudSyncActive\(\)/g) || []).length >= 2)
+ok('⑥ 关窗拦截给出明确二选一（不静默关不掉）',
+  /will-prevent-unload/.test(main) && /仍然关闭/.test(main))
 
 console.log(`\n———— v3DesktopWiring：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

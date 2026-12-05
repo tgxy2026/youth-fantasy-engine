@@ -94,4 +94,31 @@ function copyV3Along(oldFile, newFile) {
   return copyTreeAlong(oldFile, newFile, V3_DIR)
 }
 
-module.exports = { copyBlobsAlong, copyTreeAlong, copyV3Along, BLOB_DIR, V3_DIR }
+/**
+ * 搬迁前把目标位置**已存在的** blobs / data-v3 目录挪到旁边（不删除）。
+ *
+ * 🔴 为什么必须挪走：`copyTreeAlong` 是「复制进目标」，目标若有上一次留下的分片，
+ *    会与新库的分片混在同一个 store 目录里；`assemble()` 读的是目录下**所有**分片文件，
+ *    ⇒ 旧库里已删除的记录会以"幽灵行"身份复活（移动位置来回切时最容易发生）。
+ *    挪走（改名）而不是删除：目标里可能是作者另一份资料，改名可随时找回。
+ *
+ * @returns {{ok:boolean, parked:string[], error:string|null}}
+ */
+function parkTargetTrees(newFile) {
+  const base = path.dirname(String(newFile))
+  const parked = []
+  for (const sub of [BLOB_DIR, V3_DIR]) {
+    const abs = path.join(base, sub)
+    if (!fs.existsSync(abs)) continue
+    const to = `${abs}.old-${Date.now()}`
+    try {
+      fs.renameSync(abs, to)
+      parked.push(to)
+    } catch (e) {
+      return { ok: false, parked, error: `目标目录 ${sub} 无法挪开（可能被占用）：${e && e.message ? e.message : e}` }
+    }
+  }
+  return { ok: true, parked, error: null }
+}
+
+module.exports = { copyBlobsAlong, copyTreeAlong, copyV3Along, parkTargetTrees, BLOB_DIR, V3_DIR }

@@ -343,20 +343,20 @@ export function interpretSaveSyncResult(
 }
 
 /** 窗口关闭前同步写盘（beforeunload 中调用，阻塞式保证写入完成） */
-export function flushDesktopSync(): void {
-  if (!DESKTOP || !inited || (!dirty && !saving)) return
-  if (writeLocked) return // 🔴 锁定期绝不落盘
+export function flushDesktopSync(): boolean {
+  if (!DESKTOP || !inited || (!dirty && !saving)) return true
+  if (writeLocked) return true // 🔴 锁定期绝不落盘（锁由作者显式解除，不应把窗口困死）
   if (v3.active()) {
     // 🔴 关窗只同步刷 WAL（毫秒级）：这是「关窗 Flush ≤ 50ms」的实现方式
     const r = v3.flushSync()
     if (!r.ok) {
       lastError = writeFailureText(r.error)
       emit()
-      return
+      return false
     }
     savedSeq = writeSeq
     dirty = writeSeq !== savedSeq
-    return
+    return true
   }
   data.savedAt = Date.now()
   try {
@@ -370,16 +370,18 @@ export function flushDesktopSync(): void {
        */
       lastError = writeFailureText(verdict.error)
       emit() // 🔴 窗口随后就关了，不广播的话这次失败谁都看不到
-      return
+      return false
     }
     savedSeq = writeSeq
     dirty = writeSeq !== savedSeq
+    return true
   } catch (e) {
     // 🔴 同样保留 dirty；但必须落一条痕 —— 关窗路径上的失败若完全静默，
     //    作者只会得到「我最后那几段到底存没存」的永久疑问。
     lastError = '关窗前写盘失败：' + (e instanceof Error ? e.message : String(e))
     recordError('window', e) // kind 只有 render / window / unhandled；关窗路径归 window
     emit()
+    return false
   }
 }
 
@@ -500,6 +502,18 @@ export async function importDesktopData(): Promise<{ ok: boolean; cancelled?: bo
   //    且在旧逻辑里还会留下空索引，让之后所有保存被静默丢弃。这里直接拒绝。
   if (!Object.keys(imported.stores || {}).length) {
     return { ok: false, error: '所选数据文件是空库（没有任何项目与设定），已取消导入，本机数据未改动。' }
+  }
+  // 🔴 3.8.2 深查：老库模式（v3 未接管）没有 replaceAll 的自动快照，必须在替换前单独留一份；
+  //    v3 模式由引擎在 replaceAll 里写 safety 副本，失败会中止替换。
+  if (!v3.active()) {
+    try {
+      const snap = await api().safetySnapshot?.()
+      if (snap && !snap.ok) {
+        return { ok: false, error: `导入前安全副本创建失败，已取消导入：${snap.error ?? '未知错误'}` }
+      }
+    } catch (e) {
+      return { ok: false, error: `导入前安全副本创建失败，已取消导入：${e instanceof Error ? e.message : String(e)}` }
+    }
   }
   data = { ...imported, stores: stripLocalTaskStores(imported.stores) }
   invalidateStorageContext()
