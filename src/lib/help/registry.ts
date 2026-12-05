@@ -41,7 +41,8 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 40（2026-11-28 · 3.8.0）：新增 whats-new-380 接入 version-index，并同步快速开始与版本检查问答口径。
 // 41（2026-11-30 · 3.8.1）：新增 whats-new-381（作品信息与大纲三页签补齐设定草稿箱），接入 version-index。
 // 42（2026-12-02 · 3.8.2）：新增 whats-new-382（示范项目第 1–30 章正文重校与全站数据对齐），接入 version-index。
-export const CONTENT_VERSION = 42
+// 43（2026-12-05 · 3.8.3）：新增 whats-new-383（分域存储可靠性加固、写入防线、时钟回拨护栏与备份恢复工具），接入 version-index。
+export const CONTENT_VERSION = 43
 
 /** 这套内容核对时对应的软件版本 */
 export const SUPPORTED_APP_VERSION = '3.8.3'
