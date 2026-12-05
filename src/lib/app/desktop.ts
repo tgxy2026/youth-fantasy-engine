@@ -488,6 +488,8 @@ export async function exportPdfDocument(
 /** 从便携版数据文件导入：校验并替换本机全部数据。成功后应刷新页面重新加载 */
 export async function importDesktopData(): Promise<{ ok: boolean; cancelled?: boolean; error?: string }> {
   if (!DESKTOP || !inited) return { ok: false, error: '桌面存储未就绪' }
+  // 🔴 3.8.2：冲突态下内存这份可能基于旧版本，拿它去替换/迁移会把旧内容写进新地方
+  if (saveConflict) return { ok: false, error: '当前存在写入冲突：请先导出留档并重新打开本页，再执行导入' }
   let text: string | null = null
   try {
     text = await api().importFile()
@@ -590,6 +592,7 @@ export async function relocateDesktopDataFile(
   target: string,
 ): Promise<{ ok: boolean; path: string; adopted: boolean; copied: number; error?: string }> {
   if (!DESKTOP || !inited) return { ok: false, path: '', adopted: false, copied: 0, error: '桌面存储未就绪' }
+  if (saveConflict) return { ok: false, path: '', adopted: false, copied: 0, error: '当前存在写入冲突：请先导出留档并重新打开本页，再更改数据位置' }
   // 🔴 锁定期换位置＝把「空库/残缺数据」写成新位置的一份有效文件（原文件虽保留，
   //    但用户会以为数据搬过去了）。要换就先按顶部红条显式解除锁定。
   if (writeLocked) {
@@ -618,6 +621,7 @@ export async function relocateDesktopDataFile(
 /** 恢复默认存放位置（userData 目录）。原位置的数据文件不会被删除。 */
 export async function resetDesktopDataPath(): Promise<{ ok: boolean; path: string; adopted: boolean; copied: number; error?: string }> {
   if (!DESKTOP || !inited) return { ok: false, path: '', adopted: false, copied: 0, error: '桌面存储未就绪' }
+  if (saveConflict) return { ok: false, path: '', adopted: false, copied: 0, error: '当前存在写入冲突：请先导出留档并重新打开本页，再恢复默认位置' }
   // 同 relocateDesktopDataFile：锁定期不落盘
   if (writeLocked) {
     return { ok: false, path: '', adopted: false, copied: 0, error: '数据文件读取失败期间不能恢复默认位置：请先按顶部红条处理原文件，或解除锁定后再试' }

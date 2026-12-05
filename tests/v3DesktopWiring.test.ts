@@ -109,6 +109,8 @@ ok('⑥ 旧版数据文件更新时会拦下（不静默用旧 v3 覆盖）',
 ok('⑥ 冲突后界面给出可操作出口（导出/重开，而非只提示重试）',
   /saveConflict/.test(read('src/lib/app/desktop.ts'))
   && /数据已被另一处更新/.test(read('src/components/app/Desktop.tsx')))
+ok('⑥ 冲突态下禁止导入/换位置（防止把旧内存写进新地方）',
+  /当前存在写入冲突/.test(read('src/lib/app/desktop.ts')))
 ok('⑥ 删除项目前强制做备份，失败则取消删除',
   /createAutoBackup\(p\.id, 'manual', '删除项目前自动备份'\)/.test(read('src/components/app/ProjectHub.tsx'))
   && /已取消删除/.test(read('src/components/app/ProjectHub.tsx')))
