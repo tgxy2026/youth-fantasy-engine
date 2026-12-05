@@ -823,6 +823,24 @@ app.whenReady().then(async () => {
     }
   })
 
+  /**
+   * 3.8.2：打开「安全副本」目录（导入/整库替换前自动生成的救援文件）。
+   * v3 模式的副本在 `<数据目录>/data-v3/safety/`，老库模式在 `<数据目录>/safety/`。
+   * 两个目录都建出来，避免用户点开发现不存在而以为功能坏了。
+   */
+  ipcMain.handle('store:open-safety', async () => {
+    try {
+      const base = path.dirname(dataFile())
+      const dirs = [path.join(base, 'data-v3', 'safety'), path.join(base, 'safety')]
+      for (const d of dirs) { try { await fsp.mkdir(d, { recursive: true }) } catch { /* 建不出来就跳过 */ } }
+      const target = dirs.find(d => { try { return fs.readdirSync(d).some(f => f.endsWith('.json')) } catch { return false } }) ?? dirs[0]
+      const err = await shell.openPath(target)
+      return err ? { ok: false, error: err } : { ok: true, path: target }
+    } catch (err) {
+      return { ok: false, error: String(err?.message ?? err) }
+    }
+  })
+
   // ---- 外置大块数据（sidecar）----
   //
   // 【为什么要有它】备份载荷每份是一个项目的整包正文，**写完就再也不变**，却躺在整库 JSON 里

@@ -399,6 +399,18 @@ export function flushDesktopSync(): boolean {
   }
 }
 
+/** 打开安全副本目录（3.8.2：导入/整库替换前自动生成的救援文件所在处） */
+export async function openSafetyDir(): Promise<{ ok: boolean; error?: string }> {
+  if (!DESKTOP) return { ok: false, error: '仅桌面版支持打开安全副本目录' }
+  try {
+    const r = await api().openSafetyDir?.()
+    if (!r) return { ok: false, error: '当前版本不支持该操作' }
+    return r.ok ? { ok: true } : { ok: false, error: r.error ?? '打开失败' }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
 /**
  * 导出全部数据为便携版数据文件（保存到 U 盘等任意位置，便携版可直接打开使用）。
  *

@@ -120,6 +120,16 @@ ok('⑥ 孤儿备份可恢复为副本（不再只能清理）',
 ok('⑥ 选到网盘目录时给出整库覆盖警示',
   /detectCloudSyncDir/.test(read('src/components/app/Desktop.tsx'))
   && /cloudSyncWarning/.test(read('src/components/app/Desktop.tsx')))
+// 3.8.2 P2 收尾：WAL 耐久/上限、安全副本入口、便携整库替换副本
+ok('⑥ WAL 定期 fsync + 超限保护',
+  /WAL_FSYNC_MS/.test(read('shared/v3Store.cjs'))
+  && /WAL_MAX_BYTES/.test(read('shared/v3Store.cjs'))
+  && /fsyncSync\(s\.fd\)/.test(read('shared/v3Store.cjs')))
+ok('⑥ 安全副本目录可从界面打开',
+  /store:open-safety/.test(main) && /openSafetyDir/.test(desktop))
+ok('⑥ 便携老库整库替换前留副本（仅替换请求触发）',
+  /snapshotBeforeReplace/.test(read('scripts/portable-server.mjs'))
+  && /X-YFE-Replace/.test(read('src/lib/storage/fileBackend.ts')))
 
 console.log(`\n———— v3DesktopWiring：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

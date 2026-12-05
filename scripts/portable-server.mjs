@@ -35,7 +35,7 @@
 'use strict'
 
 import { createServer } from 'node:http'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSync, createReadStream, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, statSync, createReadStream, realpathSync, copyFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
@@ -405,8 +405,28 @@ function renameWithRetry(from, to) {
 }
 
 /** 原子写：先写 .tmp 再 rename（与桌面版同口径，防断电/同步中断留半个文件） */
-function atomicWrite(text) {
-  // 🔴 写 tmp 也要包进来：tmp 目录被占、磁盘满、路径只读，都是「写不进去」，
+/**
+ * 3.8.2：整库替换（导入）前的救援副本 —— 老库模式（无 data-v3）没有引擎的 safety 快照。
+ * 只由客户端显式带 `X-YFE-Replace: 1` 触发（日常整库保存不复制，避免每 2 秒拷一份大文件）。
+ */
+function snapshotBeforeReplace() {
+  try {
+    if (!existsSync(DATA_FILE)) return { ok: true, path: null }
+    const dir = path.join(DATA_DIR, 'safety')
+    mkdirSync(dir, { recursive: true })
+    const to = path.join(dir, `before-replace-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+    copyFileSync(DATA_FILE, to)
+    const files = readdirSync(dir).filter(f => f.endsWith('.json')).sort()
+    for (const f of files.slice(0, Math.max(0, files.length - 2))) {
+      try { unlinkSync(path.join(dir, f)) } catch { /* 下次再收 */ }
+    }
+    return { ok: true, path: to }
+  } catch (e) {
+    return { ok: false, error: String(e?.message ?? e) }
+  }
+}
+
+function atomicWrite(text) {  // 🔴 写 tmp 也要包进来：tmp 目录被占、磁盘满、路径只读，都是「写不进去」，
   //    不能只在 rename 一层兜 —— 否则作者看到的是裸 `EISDIR/EACCES`（实测被测试逮到）。
   try {
     writeFileSync(TMP_FILE, text, 'utf8')
@@ -833,6 +853,15 @@ const server = createServer(async (req, res) => {
               })
             }
             try {
+              if (req.headers['x-yfe-replace'] === '1') {
+                const snap = snapshotBeforeReplace()
+                if (!snap.ok) {
+                  return sendJson(res, 500, {
+                    ok: false, code: 'WRITE_FAILED',
+                    error: `替换前安全副本创建失败，已取消替换：${snap.error ?? '未知错误'}`,
+                  })
+                }
+              }
               atomicWrite(text)
             } catch (e) {
               /**

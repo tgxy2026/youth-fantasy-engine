@@ -378,7 +378,12 @@ export async function flushPortable(): Promise<boolean> {
     attemptedText = JSON.stringify(data)
     const res = await fetch(apiBase() + '/api/data', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...(PORTABLE && cloudRevision ? { 'If-Match': cloudRevision } : {}) },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(PORTABLE && cloudRevision ? { 'If-Match': cloudRevision } : {}),
+        // 3.8.2：整库替换（导入）时请服务端先留一份救援副本（老库模式没有 v3 的 safety）
+        ...(PORTABLE && v3FullReplace ? { 'X-YFE-Replace': '1' } : {}),
+      },
       body: attemptedText,
     })
     if (!res.ok) {

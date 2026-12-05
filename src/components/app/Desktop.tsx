@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { HardDriveUpload, FileInput, FolderSync, FolderOpen, Undo2 } from 'lucide-react'
+import { HardDriveUpload, FileInput, FolderSync, FolderOpen, Undo2, ShieldCheck } from 'lucide-react'
 import {
   getDesktopState, subscribeDesktop, flushDesktop,
   exportDesktopData, importDesktopData, revealDesktopDataFile,
-  chooseDesktopDataDir, relocateDesktopDataFile, resetDesktopDataPath,
+  chooseDesktopDataDir, relocateDesktopDataFile, resetDesktopDataPath, openSafetyDir,
 } from '@/lib/app/desktop'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { isDesktopCloudSyncActive } from '@/lib/db'
@@ -221,6 +221,13 @@ export function DesktopDataBar() {
         </Button>
         <Button variant="bare" onClick={doImport} disabled={!!busy} title="导入数据文件：选择之前导出的数据文件，替换本机全部数据" className={iconBtn}>
           <FileInput size={14} className={busy === 'import' ? 'animate-pulse' : ''} />
+        </Button>
+        <Button variant="bare"
+          onClick={() => { void openSafetyDir().then(r => { if (!r.ok) showToast('打开安全副本失败：' + (r.error ?? '未知错误'), 'error') }) }}
+          disabled={!!busy}
+          title="打开安全副本目录：每次导入 / 整库替换前会自动生成一份当前数据的救援文件，可从里面找回上一版"
+          className={iconBtn}>
+          <ShieldCheck size={14} />
         </Button>
       </div>
 

@@ -252,6 +252,17 @@ function createV3Store({ dir, schema }) {
    * 首行写 `{"h":1,"start":N}`：重启后据此与行数还原末尾序号，不必再扫清单。
    */
   let session = null
+  /**
+   * 🔴 3.8.2 深查：WAL 耐久与上限。
+   * · 每 5 秒（或累计 4 MB）fsync 一次：把「断电最多丢 5 秒」从整场会话缩到一个短窗口，
+   *   代价约 6–8ms / 5 秒，打字无感；关窗仍会 fsync（见 closeSession）。
+   * · 单会话文件超过 64 MB 视为 Checkpoint 持续失败（磁盘满/只读）：明确报错阻止无限增长，
+   *   而不是等磁盘被写满后才暴露。
+   */
+  const WAL_FSYNC_MS = 5000
+  const WAL_FSYNC_BYTES = 4 * 1024 * 1024
+  const WAL_MAX_BYTES = 64 * 1024 * 1024
+  let lastWalFsyncAt = 0
   function ensureSession(startSeq) {
     if (session) return session
     fs.mkdirSync(walRoot, { recursive: true })
@@ -259,7 +270,10 @@ function createV3Store({ dir, schema }) {
     const empty = (() => { try { return fs.statSync(file).size === 0 } catch { return true } })()
     const fd = fs.openSync(file, 'a')
     if (empty) fs.writeSync(fd, JSON.stringify({ h: 1, start: startSeq }) + '\n')
-    session = { file, start: startSeq, end: startSeq - 1, fd }
+    let total = 0
+    try { total = fs.statSync(file).size } catch { /* 刚建 */ }
+    session = { file, start: startSeq, end: startSeq - 1, fd, total, sinceFsync: 0 }
+    lastWalFsyncAt = Date.now()
     return session
   }
 
@@ -318,8 +332,23 @@ function createV3Store({ dir, schema }) {
     try {
       const s = ensureSession(lastWalEnd() + 1)
       const text = list.map(o => JSON.stringify(o)).join('\n') + '\n'
+      const bytes = Buffer.byteLength(text, 'utf8')
+      if (s.total > WAL_MAX_BYTES) {
+        return {
+          ok: false,
+          error: '本地写入缓冲已超过 64 MB，说明后台整理（Checkpoint）一直没能完成（常见：磁盘满 / 只读 / 被占用）。为免写满磁盘，已暂停继续追加；请检查磁盘空间后重试。',
+        }
+      }
       fs.writeSync(s.fd, text)
       s.end += list.length
+      s.total += bytes
+      s.sinceFsync += bytes
+      const now = Date.now()
+      if (s.sinceFsync >= WAL_FSYNC_BYTES || now - lastWalFsyncAt >= WAL_FSYNC_MS) {
+        try { fs.fsyncSync(s.fd) } catch { /* 尽力而为；失败不阻断写入 */ }
+        lastWalFsyncAt = now
+        s.sinceFsync = 0
+      }
       walEndCache = s.end
       return { ok: true, error: null, revision: currentRevision(), endSeq: s.end }
     } catch (e) {

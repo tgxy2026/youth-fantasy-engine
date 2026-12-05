@@ -62,6 +62,8 @@ contextBridge.exposeInMainWorld('electronStore', {
   v3Checkpoint: (payload) => ipcRenderer.invoke('store:v3-checkpoint', payload),
   /** 3.8.2：破坏性操作前写一份当前数据的救援副本（导入 / 覆盖前调用） */
   safetySnapshot: () => ipcRenderer.invoke('store:safety-snapshot'),
+  /** 3.8.2：打开安全副本目录（导入 / 整库替换前自动生成） */
+  openSafetyDir: () => ipcRenderer.invoke('store:open-safety'),
   // ---- 可重建本地索引（3.8.0 · S4-2）----
   indexStatus: () => ipcRenderer.invoke('index:status'),
   indexRebuild: () => ipcRenderer.invoke('index:rebuild'),
