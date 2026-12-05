@@ -127,6 +127,14 @@ export function WebDataBar() {
     try {
       const t = await pickLocalFile()
       if (t === null) { setBusy(null); return }
+      // 🔴 3.8.2：浏览器不能写「安全副本目录」—— 导入前先导出一份当前数据（下载），
+      //    失败就取消导入（没有退路时不做破坏性操作）。
+      const backup = await exportPortableData()
+      if (!backup.ok) {
+        showToast('导入前自动备份失败，已取消导入：' + (backup.error ?? '未知错误'), 'error', 7000)
+        return
+      }
+      showToast(`已先备份当前数据：${backup.fileName ?? ''}`, 'success', 5000)
       const r = await importPortableData(t)
       if (r.ok) {
         showToast('导入成功，即将重新加载应用')

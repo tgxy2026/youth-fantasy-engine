@@ -106,6 +106,8 @@ ok('⑥ 关窗拦截给出明确二选一（不静默关不掉）',
 // 3.8.2 深查 P1/P3：版本回退、冲突引导、删项目预备份、孤儿备份可恢复、网盘识别
 ok('⑥ 旧版数据文件更新时会拦下（不静默用旧 v3 覆盖）',
   /legacyNewer/.test(main) && /latestWriteTime\(\)/.test(main) && /旧版程序写入的/.test(main))
+ok('⑥ 时钟跳变（savedAt 在未来）不做回退判定',
+  /clockSane/.test(main))
 ok('⑥ 冲突后界面给出可操作出口（导出/重开，而非只提示重试）',
   /saveConflict/.test(read('src/lib/app/desktop.ts'))
   && /数据已被另一处更新/.test(read('src/components/app/Desktop.tsx')))
@@ -130,6 +132,8 @@ ok('⑥ 安全副本目录可从界面打开',
 ok('⑥ 便携老库整库替换前留副本（仅替换请求触发）',
   /snapshotBeforeReplace/.test(read('scripts/portable-server.mjs'))
   && /X-YFE-Replace/.test(read('src/lib/storage/fileBackend.ts')))
+ok('⑥ 网页导入前先自动导出当前数据（浏览器无目录可写）',
+  /导入前自动备份/.test(read('src/components/app/Web.tsx')))
 
 console.log(`\n———— v3DesktopWiring：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

@@ -631,7 +631,11 @@ app.whenReady().then(async () => {
             const o = JSON.parse(legacy0.text)
             const v2Saved = Number(o?.savedAt) || 0
             const hasStores = !!(o?.stores && Object.keys(o.stores).length)
-            if (hasStores && v2Saved > store.latestWriteTime() + 5000) {
+            // 🔴 3.8.2：savedAt 明显在未来（>5 分钟）说明系统时钟被改过 —— 不做回退判定，
+            //    否则一次时钟跳变就会把正常 v3 锁死（只锁不覆盖，但用户会被挡在门外）。
+            const now = Date.now()
+            const clockSane = v2Saved <= now + 5 * 60 * 1000
+            if (hasStores && clockSane && v2Saved > store.latestWriteTime() + 5000) {
               return {
                 text: null, path: dataFile(), missing: false, v3: true, revision: null, walSeq: 0, legacyNewer: true,
                 error: '检测到旧版程序写入的、比当前分域库更新的数据文件（可能是降级使用后又升级回来）。为免用旧库覆盖新内容，已暂停写入；请用「导入数据文件」导入该文件——导入前会自动备份当前库。',
