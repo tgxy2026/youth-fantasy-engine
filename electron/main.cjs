@@ -27,6 +27,7 @@ const { webdavRequest, s3Request } = require('./remoteSync.cjs')
 const appIcon = require('./appIcon.cjs')
 // 3.2.2 · 审计 C2：换数据位置时把外置目录（blobs）一起搬走的内核（可被单测直接验）
 const blobMove = require('./blobMove.cjs')
+const { classifyLegacy } = require('./legacyClockGuard.cjs')
 // 3.8.0 · S2：分域存储引擎（manifest + shards + wal）。放在 shared/ 是因为
 // 便携服务的 Node 进程要用同一份实现（两端分片口径必须完全一致）。
 const v3 = require('../shared/v3Store.cjs')
@@ -631,11 +632,15 @@ app.whenReady().then(async () => {
             const o = JSON.parse(legacy0.text)
             const v2Saved = Number(o?.savedAt) || 0
             const hasStores = !!(o?.stores && Object.keys(o.stores).length)
-            // 🔴 3.8.2：savedAt 明显在未来（>5 分钟）说明系统时钟被改过 —— 不做回退判定，
-            //    否则一次时钟跳变就会把正常 v3 锁死（只锁不覆盖，但用户会被挡在门外）。
-            const now = Date.now()
-            const clockSane = v2Saved <= now + 5 * 60 * 1000
-            if (hasStores && clockSane && v2Saved > store.latestWriteTime() + 5000) {
+            // 🔴 3.8.2：时钟判定抽成纯函数（electron/legacyClockGuard.cjs），极端值可单测。
+            const verdict = classifyLegacy({ legacySavedAt: v2Saved, v3Latest: store.latestWriteTime(), now: Date.now(), hasStores })
+            if (verdict === 'clock-uncertain') {
+              return {
+                text: null, path: dataFile(), missing: false, v3: true, revision: null, walSeq: 0, legacyNewer: true,
+                error: '检测到旧版数据文件的时间在未来（系统时钟可能被回拨或修改过），无法可靠判断哪份更新。为免用错版本覆盖，已暂停写入：请先把系统时间校正，再重新打开；本机分域库没有被改动。',
+              }
+            }
+            if (verdict === 'prefer-legacy') {
               return {
                 text: null, path: dataFile(), missing: false, v3: true, revision: null, walSeq: 0, legacyNewer: true,
                 error: '检测到旧版程序写入的、比当前分域库更新的数据文件（可能是降级使用后又升级回来）。为免用旧库覆盖新内容，已暂停写入；请用「导入数据文件」导入该文件——导入前会自动备份当前库。',

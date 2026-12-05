@@ -106,8 +106,8 @@ ok('⑥ 关窗拦截给出明确二选一（不静默关不掉）',
 // 3.8.2 深查 P1/P3：版本回退、冲突引导、删项目预备份、孤儿备份可恢复、网盘识别
 ok('⑥ 旧版数据文件更新时会拦下（不静默用旧 v3 覆盖）',
   /legacyNewer/.test(main) && /latestWriteTime\(\)/.test(main) && /旧版程序写入的/.test(main))
-ok('⑥ 时钟跳变（savedAt 在未来）不做回退判定',
-  /clockSane/.test(main))
+ok('⑥ 时钟回拨/未来时间会被判为可疑并锁写盘（不静默选边）',
+  /classifyLegacy/.test(main) && /clock-uncertain/.test(main) && /系统时钟可能被回拨/.test(main))
 ok('⑥ 冲突后界面给出可操作出口（导出/重开，而非只提示重试）',
   /saveConflict/.test(read('src/lib/app/desktop.ts'))
   && /数据已被另一处更新/.test(read('src/components/app/Desktop.tsx')))
