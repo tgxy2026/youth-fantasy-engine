@@ -7,7 +7,7 @@
  *   node scripts/repair/recover-backups.mjs "D:/某处/数据目录" --out "D:/救援" # 每个项目导出最新一份
  *   node scripts/repair/recover-backups.mjs "D:/某处/数据目录" --out "D:/救援" --all  # 39 份全导出
  *
- * 只读源目录；导出的是可直接用「导入数据文件」（桌面整库）或「导入迁移包」（单本）打开的项目包。
+ * 只读源目录；导出的是可直接用「项目中心 → 导入项目」打开的项目包。
  */
 import { scanBackups } from './recoverBackupsCore.mjs'
 
@@ -34,7 +34,7 @@ if (args.help || !args.dataDir) {
 说明：
   · 不加 --out 只扫描并列出可恢复的备份，不写任何文件；
   · 默认每个项目只导出「最新一份」，--all 导出全部（含同一本书的旧版本）；
-  · 只读源目录；导出文件可直接用软件里的「导入数据文件 / 导入迁移包」打开。`)
+  · 只读源目录；导出文件可直接用「项目中心 → 导入项目」打开（单本书导入）。`)
   process.exit(args.help ? 0 : 2)
 }
 
