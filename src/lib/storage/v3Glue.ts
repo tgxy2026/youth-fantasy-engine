@@ -33,6 +33,7 @@ export interface V3Glue {
   flush(): Promise<V3WriteResult>
   flushSync(): V3WriteResult
   scheduleCheckpoint(): void
+  checkpointNow(): Promise<V3WriteResult>
   reset(): void
   dispose(): void
 }
@@ -57,6 +58,7 @@ export function createV3Glue(deps: V3GlueDeps): V3Glue {
     flush() { return runtime ? runtime.flush() : Promise.resolve({ ok: true, skipped: true }) },
     flushSync() { return runtime ? runtime.flushSync() : { ok: true, skipped: true } },
     scheduleCheckpoint() { runtime?.scheduleCheckpoint() },
+    checkpointNow() { return runtime ? runtime.checkpointNow() : Promise.resolve({ ok: true, skipped: true }) },
     reset() { runtime?.reset() },
     dispose() { runtime?.dispose(); runtime = null },
   }

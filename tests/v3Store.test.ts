@@ -34,6 +34,7 @@ interface V3Store {
   rebuildManifest(): { ok: boolean; skipped?: boolean; stores?: number; recovered?: number; error?: string }
   integrityCheck(): { ok: boolean; pending?: boolean; missing?: Array<{ store: string; expected: number; actual: number }>; error?: string }
   info(): { exists: boolean; walFiles: number; shardFiles: number; stores: number; shardedStores: string[]; persistedStores: string[] }
+  close(): void
 }
 
 const schema = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'shared/storeSchema.json'), 'utf8'))
@@ -352,6 +353,70 @@ const legacy: {
   fs.rmSync(root, { recursive: true, force: true })
   fs.rmSync(root2, { recursive: true, force: true })
   fs.rmSync(root3, { recursive: true, force: true })
+}
+
+// ---------- ⑩ 3.8.3 → 3.8.4 升级：snapshots 外置化后的老分片装配、完整性校验与迁出退役 ----------
+{
+  const root = tmp()
+  // 模拟 3.8.3 口径的 schema：snapshots 为按项目分片、未外置
+  const schema383 = {
+    ...schema,
+    stores: schema.stores.map((s: { name: string; external: { desktop: boolean; portable: boolean } }) =>
+      s.name === 'snapshots' ? { ...s, external: { desktop: false, portable: false } } : s),
+  }
+  const s383 = createV3Store({ dir: dirOf(root), schema: schema383 })
+  await s383.migrateFromV2(JSON.stringify({
+    ...legacy,
+    stores: {
+      ...legacy.stores,
+      snapshots: [
+        { id: 'sn1', projectId: 'p1', chapterId: 'c1', text: 's1' },
+        { id: 'sn2', projectId: 'p1', chapterId: 'c1', text: 's2' },
+        { id: 'sn3', projectId: 'p2', chapterId: 'c2', text: 's3' },
+      ],
+    },
+  }))
+  s383.close()
+
+  // 用 3.8.4 schema（snapshots 已外置）重新挂载同一个 data-v3 目录
+  const s384 = createV3Store({ dir: dirOf(root), schema })
+  const check = s384.integrityCheck()
+  const loaded = JSON.parse(String(s384.readAll().text))
+  ok('⑩-① 3.8.3 分片目录升级到 3.8.4 时完整性核对不误锁',
+    check.ok === true, JSON.stringify(check))
+  ok('⑩-② 能按 manifest.sharded 完整读回 shards/snapshots/<projectId>.json',
+    (loaded.stores.snapshots ?? []).length === 3, String(loaded.stores.snapshots?.length))
+
+  // 若清单意外为空，rebuildManifest 同样能找回尚未迁出的 snapshots 分片
+  const manPath = path.join(dirOf(root), 'manifest.json')
+  const manRaw = JSON.parse(fs.readFileSync(manPath, 'utf8'))
+  fs.writeFileSync(manPath, JSON.stringify({ ...manRaw, stores: {} }))
+  const sEmpty = createV3Store({ dir: dirOf(root), schema })
+  const healed = sEmpty.rebuildManifest()
+  const afterHeal = JSON.parse(String(sEmpty.readAll().text))
+  ok('⑩-③ 空清单重建能恢复尚未外置的 snapshots 分片',
+    healed.ok === true && (afterHeal.stores.snapshots ?? []).length === 3, JSON.stringify(healed))
+
+  // 业务侧迁出至 CAS 后发 del + checkpoint（count=0）⇒ 从 data-v3 清单与分片目录 cleanly 退役
+  const delRes = await sEmpty.appendOps([
+    { t: 'del', s: 'snapshots', k: 'sn1' },
+    { t: 'del', s: 'snapshots', k: 'sn2' },
+    { t: 'del', s: 'snapshots', k: 'sn3' },
+  ])
+  const ck = await sEmpty.checkpoint({
+    groups: [
+      { store: 'snapshots', shard: 'p1', rows: [] },
+      { store: 'snapshots', shard: 'p2', rows: [] },
+    ],
+    counts: { snapshots: 0 },
+    coverSeq: delRes.endSeq,
+  })
+  const finalMan = JSON.parse(fs.readFileSync(manPath, 'utf8'))
+  ok('⑩-④ 外置迁出并 checkpoint 后 snapshots 从 manifest 与 shards/ 退役',
+    ck.ok === true && !finalMan.stores?.snapshots && !fs.existsSync(path.join(dirOf(root), 'shards', 'snapshots'))
+    && sEmpty.integrityCheck().ok === true,
+    JSON.stringify({ ck, hasEntry: !!finalMan.stores?.snapshots }))
+  fs.rmSync(root, { recursive: true, force: true })
 }
 
 console.log(`\n———— v3Store：${pass} 通过 / ${fail} 失败 ————`)

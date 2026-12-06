@@ -233,6 +233,14 @@ export async function migratePortableSidecar(): Promise<void> {
     spec: PORTABLE_SIDECAR,
     setFileVersion: () => { data.fileVersion = PORTABLE_FILE_VERSION },
     flush: flushPortable,
+    onStoreMigrated: (store, rows) => {
+      if (!v3.active()) return
+      for (const row of rows) {
+        const k = keyOfRecord(store, row)
+        if (k) v3.noteDel(store, k, row)
+      }
+    },
+    checkpointAfterMigrate: async () => { if (v3.active()) await v3.checkpointNow() },
     setLastError: (msg) => { lastError = msg },
   })
 }

@@ -14,6 +14,8 @@ interface PortableMigrationDeps {
   /** 迁出成功后把主数据文件版本升到当前格式 */
   setFileVersion(): void
   flush(): Promise<boolean>
+  onStoreMigrated?: (store: string, rows: unknown[]) => void
+  checkpointAfterMigrate?: () => Promise<void>
   setLastError(msg: string): void
 }
 
@@ -26,12 +28,19 @@ interface PortableMigrationDeps {
 export async function migratePortableSidecarWith(deps: PortableMigrationDeps): Promise<void> {
   if (deps.isWriteLocked()) return
   try {
-    const r = await migrateSidecar(deps.getData(), deps.store, deps.spec, async () => {
-      deps.setFileVersion()
-      return deps.flush()
-    })
+    const r = await migrateSidecar(
+      deps.getData(),
+      deps.store,
+      deps.spec,
+      async () => {
+        deps.setFileVersion()
+        return deps.flush()
+      },
+      deps.onStoreMigrated,
+    )
     const total = Object.values(r.moved).reduce((a, b) => a + b, 0)
     if (total > 0) {
+      if (r.ok) await deps.checkpointAfterMigrate?.()
       console.log(`[portable] 已把 ${total} 条大块数据迁出为独立文件：`, r.moved)
     }
     if (r.failed.length) deps.setLastError(`部分大块数据迁移失败（下次启动会重试）：${r.failed.join('；')}`)

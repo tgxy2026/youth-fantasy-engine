@@ -96,11 +96,17 @@ function assembleData({ manifest, byName, sharded, shardRoot, walRoot, listWalFi
     savedAt: Number(manifest.savedAt) || 0,
     stores: {},
   }
+  const isShardedRead = (name, entry) => {
+    if (entry && typeof entry.sharded === 'boolean') return entry.sharded
+    if (sharded.has(name)) return true
+    const def = byName.get(name)
+    return Array.isArray(def?.indexes) && def.indexes.includes('projectId')
+  }
   for (const name of Object.keys(manifest.stores || {})) {
     if (!byName.has(name)) continue
     const entry = manifest.stores[name] || {}
     const rows = []
-    if (sharded.has(name)) {
+    if (isShardedRead(name, entry)) {
       const d = path.join(shardRoot, name)
       let files = []
       try { files = fs.readdirSync(d).filter(f => f.endsWith('.json')) } catch { files = [] }
@@ -159,16 +165,22 @@ function assembleData({ manifest, byName, sharded, shardRoot, walRoot, listWalFi
  * 把整库数据摊成待写分片计划（升级 / 整库替换共用）。
  * @returns {{nextStores: Record<string,{sharded:boolean,count:number,updatedAt:number}>, files:Array<{file:string,text:string}>, shardCount:number}}
  */
-function planShardWrites({ data, shardRoot, persisted, sharded, shardField, shardNone }) {
+function planShardWrites({ data, shardRoot, byName, persisted, sharded, shardField, shardNone }) {
   const nextStores = {}
   const files = []
   let shardCount = 0
+  const isShardedWrite = (name) => {
+    if (sharded.has(name)) return true
+    const def = byName?.get(name)
+    return Array.isArray(def?.indexes) && def.indexes.includes(shardField)
+  }
   for (const [name, rowsRaw] of Object.entries(data.stores)) {
     const rows = Array.isArray(rowsRaw) ? rowsRaw : Object.values(rowsRaw || {})
-    // 🔴 外置表（backupPayloads 等）只要老库里还有数据，就要登记进来（见 v3Store active() 注释）
+    // 🔴 外置表（backupPayloads / snapshots / revisionPayloads）只要老库里还有未迁出数据，就要登记进来并按原分片形态写入
     if (!persisted.has(name) && !rows.length) continue
-    nextStores[name] = { sharded: sharded.has(name), count: rows.length, updatedAt: Date.now() }
-    if (sharded.has(name)) {
+    const useSharded = isShardedWrite(name)
+    nextStores[name] = { sharded: useSharded, count: rows.length, updatedAt: Date.now() }
+    if (useSharded) {
       const buckets = new Map()
       for (const r of rows) {
         const shard = shardOf(shardField, r?.[shardField], shardNone)
@@ -223,16 +235,19 @@ function rebuildManifestData({ manifest, shardRoot, byName, persisted, sharded }
     if (st.isFile()) {
       if (!entry.endsWith('.json')) continue
       const name = entry.slice(0, -5)
-      if (!byName.has(name) || !persisted.has(name)) continue
+      if (!byName.has(name)) continue
       try {
         const parsed = JSON.parse(fs.readFileSync(abs, 'utf-8'))
         if (!Array.isArray(parsed?.rows)) continue
+        if (!persisted.has(name) && parsed.rows.length === 0) continue
         storesMap[name] = { sharded: false, count: parsed.rows.length, updatedAt: Date.now() }
         recovered += parsed.rows.length
       } catch { /* 单个分片损坏：跳过，其余照救 */ }
     } else if (st.isDirectory()) {
       const name = entry
-      if (!byName.has(name) || !persisted.has(name) || !sharded.has(name)) continue
+      const def = byName.get(name)
+      const isSchemaSharded = sharded.has(name) || (Array.isArray(def?.indexes) && def.indexes.includes('projectId'))
+      if (!def || !isSchemaSharded) continue
       let files = []
       try { files = fs.readdirSync(abs).filter(f => f.endsWith('.json')) } catch { continue }
       let count = 0
@@ -244,6 +259,7 @@ function rebuildManifestData({ manifest, shardRoot, byName, persisted, sharded }
           if (Array.isArray(parsed?.rows)) count += parsed.rows.length
         } catch { /* 同上 */ }
       }
+      if (!persisted.has(name) && count === 0) continue
       storesMap[name] = { sharded: true, count, updatedAt: Date.now() }
       recovered += count
     }
@@ -348,7 +364,7 @@ function countShardFiles(shardRoot) {
  * 空库默认拒绝；force 时先清空 shards/wal。
  */
 async function writeAllShardsAsync({
-  data, opts = {}, shardRoot, walRoot, manifestFile, persisted, sharded,
+  data, opts = {}, shardRoot, walRoot, manifestFile, byName, persisted, sharded,
   shardField, shardNone, exists, closeSession, resetWalEnd, invalidateActive, currentRevision,
 }) {
   if (!data || data.kind !== 'portable-data' || !data.stores || typeof data.stores !== 'object') {
@@ -369,7 +385,7 @@ async function writeAllShardsAsync({
       invalidateActive()
     }
     const { nextStores, files, shardCount } = planShardWrites({
-      data, shardRoot, persisted, sharded, shardField, shardNone,
+      data, shardRoot, byName, persisted, sharded, shardField, shardNone,
     })
     for (const f of files) await writeAtomic(f.file, f.text)
     const manifest = buildManifest(data, nextStores, shardCount)
@@ -384,7 +400,7 @@ async function writeAllShardsAsync({
 
 /** 同步整库替换（关窗路径兜底）。调用方负责安全副本；这里只做破坏性写入。 */
 function replaceAllSyncImpl({
-  input, opts = {}, shardRoot, walRoot, manifestFile, persisted, sharded,
+  input, opts = {}, shardRoot, walRoot, manifestFile, byName, persisted, sharded,
   shardField, shardNone, exists, closeSession, resetWalEnd, invalidateActive, currentRevision,
 }) {
   let data
@@ -406,7 +422,7 @@ function replaceAllSyncImpl({
     try { fs.rmSync(shardRoot, { recursive: true, force: true }) } catch { /* 不存在 */ }
     try { fs.rmSync(walRoot, { recursive: true, force: true }) } catch { /* 不存在 */ }
     const { nextStores, files, shardCount } = planShardWrites({
-      data, shardRoot, persisted, sharded, shardField, shardNone,
+      data, shardRoot, byName, persisted, sharded, shardField, shardNone,
     })
     for (const f of files) writeAtomicSync(f.file, f.text)
     const manifest = buildManifest(data, nextStores, shardCount)

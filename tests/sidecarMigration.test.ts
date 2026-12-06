@@ -269,6 +269,27 @@ async function main() {
       sha(Object.keys(extractSidecarRows(freshMain().stores, SPEC))) === sha(['backupPayloads', 'vecRows']))
   }
 
+  // ---------- ⑪ onStoreMigrated 回调守卫（仅写入成功删表后才触发，失败时不触发） ----------
+  {
+    const { api, ops } = freshOps()
+    api.failWriteIds.add('backupPayloads/pl-2')
+    const mainFail = freshMain()
+    const notifiedFail: string[] = []
+    await migrateSidecar(mainFail, ops, SPEC, async () => true, (store) => { notifiedFail.push(store) })
+    ok('⑪-① 写入失败的 store 不触发 onStoreMigrated',
+      !notifiedFail.includes('backupPayloads') && notifiedFail.includes('vecRows'),
+      JSON.stringify(notifiedFail))
+
+    const { ops: opsOk } = freshOps()
+    const notifiedOk: Array<{ store: string; count: number }> = []
+    await migrateSidecar(freshMain(), opsOk, SPEC, async () => true, (store, rows) => {
+      notifiedOk.push({ store, count: rows.length })
+    })
+    ok('⑪-② 写入成功时携带迁移条数触发 onStoreMigrated',
+      notifiedOk.length === 2 && notifiedOk.some(x => x.store === 'backupPayloads' && x.count === 2),
+      JSON.stringify(notifiedOk))
+  }
+
   console.log(`\n———— sidecarMigration：${pass} 通过 / ${fail} 失败 ————`)
   if (fail > 0) process.exit(1)
 }

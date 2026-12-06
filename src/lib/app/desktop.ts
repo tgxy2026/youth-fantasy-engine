@@ -261,12 +261,28 @@ export async function initDesktopStore(): Promise<void> {
 export async function migrateDesktopSidecar(): Promise<void> {
   if (writeLocked) return
   try {
-    const r = await migrateSidecar(data, desktopStore, DESKTOP_SIDECAR, async () => {
-      data.fileVersion = PORTABLE_FILE_VERSION
-      return flushDesktop()
-    })
+    const r = await migrateSidecar(
+      data,
+      desktopStore,
+      DESKTOP_SIDECAR,
+      async () => {
+        data.fileVersion = PORTABLE_FILE_VERSION
+        return flushDesktop()
+      },
+      (store, list) => {
+        if (!v3.active()) return
+        const kp = KEY_PATHS[store] ?? 'id'
+        for (const row of list) {
+          const k = String((row as Record<string, unknown> | null | undefined)?.[kp] ?? '')
+          if (k) v3.noteDel(store, k, row)
+        }
+      },
+    )
     const total = Object.values(r.moved).reduce((a, b) => a + b, 0)
-    if (total > 0) console.log(`[desktop] 已把 ${total} 条大块数据迁出为独立文件：`, r.moved)
+    if (total > 0) {
+      if (r.ok && v3.active()) await v3.checkpointNow()
+      console.log(`[desktop] 已把 ${total} 条大块数据迁出为独立文件：`, r.moved)
+    }
     if (r.failed.length) lastError = `部分大块数据迁移失败（下次启动会重试）：${r.failed.join('；')}`
   } catch (e) {
     lastError = '大块数据迁移失败：' + (e instanceof Error ? e.message : String(e))

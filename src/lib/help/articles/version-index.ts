@@ -16,12 +16,13 @@ import { VERSION_381_ARTICLES } from '@/lib/help/articles/version-381'
 import { VERSION_382_ARTICLES } from '@/lib/help/articles/version-382'
 import { VERSION_383_ARTICLES } from '@/lib/help/articles/version-383'
 import { VERSION_384_ARTICLES } from '@/lib/help/articles/version-384'
+import { VERSION_385_ARTICLES } from '@/lib/help/articles/version-385'
 
 /**
  * 全部版本变化篇（按版本号升序）。
  *
  * `VERSION_ARTICLES` 内部已含 `VERSION_373_ARTICLES`（version.ts 末尾拼接），
- * 这里不再重复列 3.7.3，在其后追加 3.7.4、3.7.5、3.7.6、3.8.0、3.8.1、3.8.2、3.8.3、3.8.4。
+ * 这里不再重复列 3.7.3，在其后追加 3.7.4、3.7.5、3.7.6、3.8.0、3.8.1、3.8.2、3.8.3、3.8.4、3.8.5。
  */
 export const ALL_VERSION_NOTES: HelpArticle[] = [
   ...VERSION_ARTICLES,
@@ -33,4 +34,5 @@ export const ALL_VERSION_NOTES: HelpArticle[] = [
   ...VERSION_382_ARTICLES,
   ...VERSION_383_ARTICLES,
   ...VERSION_384_ARTICLES,
+  ...VERSION_385_ARTICLES,
 ]

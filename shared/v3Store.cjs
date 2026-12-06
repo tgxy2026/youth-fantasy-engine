@@ -352,7 +352,10 @@ function createV3Store({ dir, schema }) {
         const store = String(g?.store ?? '')
         if (!active().has(store)) continue
         const rows = Array.isArray(g.rows) ? g.rows : []
-        if (sharded.has(store)) {
+        const def = byName.get(store)
+        const isStoreSharded = sharded.has(store) || Boolean(nextStores[store]?.sharded)
+          || (Array.isArray(def?.indexes) && def.indexes.includes(SHARD_FIELD))
+        if (isStoreSharded) {
           const shard = SHARD_RE.test(String(g.shard ?? '')) ? String(g.shard) : SHARD_NONE
           const file = path.join(shardRoot, store, `${shard}.json`)
           if (rows.length) {
@@ -372,7 +375,14 @@ function createV3Store({ dir, schema }) {
       if (payload.counts && typeof payload.counts === 'object') {
         for (const [name, n] of Object.entries(payload.counts)) {
           if (!active().has(name)) continue
-          nextStores[name] = { ...(nextStores[name] || {}), count: Number(n) || 0 }
+          const count = Number(n) || 0
+          // 外置表（cold-cas 等）迁出清空后直接从 data-v3 清单与分片目录退役，避免残留空表头
+          if (!persisted.has(name) && count === 0) {
+            delete nextStores[name]
+            try { await fsp.rm(path.join(shardRoot, name), { recursive: true, force: true }) } catch { /* 不存在 */ }
+            continue
+          }
+          nextStores[name] = { ...(nextStores[name] || {}), count }
         }
       }
       const next = {
@@ -408,7 +418,7 @@ function createV3Store({ dir, schema }) {
    */
   function writeAllShards(data, opts = {}) {
     return writeAllShardsAsync({
-      data, opts, shardRoot, walRoot, manifestFile, persisted, sharded,
+      data, opts, shardRoot, walRoot, manifestFile, byName, persisted, sharded,
       shardField: SHARD_FIELD, shardNone: SHARD_NONE,
       exists, closeSession, resetWalEnd: () => { walEndCache = 0 }, invalidateActive, currentRevision,
     })
@@ -456,7 +466,7 @@ function createV3Store({ dir, schema }) {
    */
   function replaceAllSync(input, opts = {}) {
     return replaceAllSyncImpl({
-      input, opts, shardRoot, walRoot, manifestFile, persisted, sharded,
+      input, opts, shardRoot, walRoot, manifestFile, byName, persisted, sharded,
       shardField: SHARD_FIELD, shardNone: SHARD_NONE,
       exists, closeSession, resetWalEnd: () => { walEndCache = 0 }, invalidateActive, currentRevision,
       writeSafetySnapshotSync,

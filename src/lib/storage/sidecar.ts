@@ -709,6 +709,7 @@ export async function migrateSidecar(
   ops: StoreOps,
   spec: SidecarSpec,
   persist: () => Promise<boolean>,
+  onStoreMigrated?: (store: string, rows: unknown[]) => void,
 ): Promise<{ moved: Record<string, number>; failed: string[]; ok: boolean }> {
   const rows = extractSidecarRows(data.stores, spec)
   const moved: Record<string, number> = {}
@@ -727,6 +728,7 @@ export async function migrateSidecar(
       }
       moved[store] = list.length
       delete data.stores[store]
+      onStoreMigrated?.(store, list)
       touched = true
     } catch (e) {
       failed.push(`${store}: ${e instanceof Error ? e.message : String(e)}`)
