@@ -225,6 +225,7 @@ async function main() {
       await ta().fill(TEXT_B)
       const editedAt = Date.now()
       await until(async () => (await diskChapter(CA))?.content === TEXT_B, 60000, 'latest text persisted')
+      await until(() => puts.slice(before).some(entry => containsChapter(entry, CA, TEXT_A) && entry.doneAt > editedAt), 15000, 'first save settled')
       const inFlight = puts.slice(before).filter(entry => containsChapter(entry, CA, TEXT_A) && entry.at <= editedAt && entry.doneAt > editedAt)
       check('inflight-edit.in-flight-during-edit', inFlight.length > 0,
         `在途请求 ${inFlight.length} 笔，最晚一笔在改字后 ${inFlight.length ? Math.round((inFlight[inFlight.length - 1].doneAt - editedAt) / 100) / 10 : 0}s 才结束`)
@@ -253,6 +254,7 @@ async function main() {
       await openProject(page, TB)
       // 离页屏障允许干净页同步切换；请求此时可能仍在途中，先等真实落盘再核完成时间。
       await until(async () => (await diskChapter(CA))?.content === TEXT_C, 45000, 'first project write landed')
+      await until(() => puts.slice(before).some(entry => containsChapter(entry, CA, TEXT_C) && entry.doneAt), 15000, 'switch PUT settled')
       const inFlight = puts.slice(before).filter(entry => containsChapter(entry, CA, TEXT_C) && entry.at <= switchedAt && entry.doneAt > switchedAt)
       check('project-switch.in-flight-during-switch', inFlight.length > 0, `在途请求 ${inFlight.length} 笔`)
       const other = await diskChapter(CB)

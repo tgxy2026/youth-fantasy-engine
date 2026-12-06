@@ -281,6 +281,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       await ta().fill(TEXT_B)
       const editedAt = Date.now()
       await until(async () => (await diskChapter(CA))?.content === TEXT_B, 60000, 'latest text persisted')
+      await until(async () => (await calls()).some(call => isChapterSaveCall(call, TEXT_A) && call.doneAt > editedAt), 15000, 'first save settled')
       const inFlight = (await calls()).filter(call => isChapterSaveCall(call, TEXT_A) && call.doneAt && call.doneAt > editedAt)
       check('inflight-edit.in-flight-during-edit', inFlight.length > 0,
         `在途保存 ${inFlight.length} 笔，最晚一笔在改字后 ${inFlight.length ? Math.round((inFlight[inFlight.length - 1].doneAt - editedAt) / 100) / 10 : 0}s 才完成`)
@@ -305,7 +306,8 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       await backToHub()
       await openProject(TB)
       await until(async () => (await diskChapter(CA))?.content === TEXT_C, 45000, 'first project write landed')
-      // 切换后允许请求尚未结束；磁盘读回后再核对这一笔的起止时间。
+      await until(async () => (await calls()).some(call => isChapterSaveCall(call, TEXT_C) && call.doneAt), 15000, 'switch IPC settled')
+      // 切换后允许请求尚未结束；磁盘读回并待 IPC 记完 doneAt 后再核对这一笔的起止时间。
       const inFlight = (await calls()).filter(call => isChapterSaveCall(call, TEXT_C) && call.at <= switchedAt && call.doneAt > switchedAt)
       check('project-switch.in-flight-during-switch', inFlight.length > 0, `切走时仍在途 ${inFlight.length} 笔`)
       const other = await diskChapter(CB)
