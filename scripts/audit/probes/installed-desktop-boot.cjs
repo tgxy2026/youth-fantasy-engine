@@ -17,6 +17,8 @@ const { pathToFileURL } = require('node:url')
 const { _electron } = require('playwright')
 
 const ROOT = path.resolve(__dirname, '../../..')
+const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
+const STORE_SCHEMA = require(path.join(ROOT, 'shared/storeSchema.json'))
 const arg = name => {
   const at = process.argv.indexOf(name)
   if (at < 0) return ''
@@ -40,6 +42,12 @@ async function main() {
   const profile = path.join(runRoot, 'user-data')
   await fs.mkdir(profile, { recursive: true })
   const dataFile = path.join(profile, 'youth-fantasy-engine-data.json')
+  const v3Dir = path.join(profile, 'data-v3')
+  const readDiskText = async () => {
+    const v3 = createV3Store({ dir: v3Dir, schema: STORE_SCHEMA })
+    if (v3.exists()) return v3.readAll().text || ''
+    try { return await fs.readFile(dataFile, 'utf8') } catch { return '' }
+  }
   const asar = path.join(path.dirname(exe), 'resources', 'app.asar')
   if (!existsSync(exe)) throw new Error('找不到已安装的主程序：' + exe)
   if (!existsSync(asar)) throw new Error('找不到 resources/app.asar：' + asar)
@@ -92,6 +100,8 @@ async function clickVisible(page, name, tries = 6) {
     // 关到「正文编辑」真的可点为止（引导可能分步弹，或提醒层在导航可见后又盖上来）
     const enterDeadline = Date.now() + 60_000
     while (Date.now() < enterDeadline) {
+      const showAll = page.getByRole('button', { name: '全部目录', exact: true }).first()
+      if (await showAll.isVisible().catch(() => false)) await showAll.click().catch(() => {})
       if (await page.getByRole('button', { name: '正文编辑', exact: true }).first().isVisible().catch(() => false)) return
       for (const label of ['关闭本页指引', '跳过本页', '稍后再说', '知道了', '继续上次', '打开项目']) {
         const button = page.getByRole('button', { name: label, exact: true }).first()
@@ -115,7 +125,7 @@ async function clickVisible(page, name, tries = 6) {
     }))
     check('initial-flags', flags.hasStore && !flags.web && !flags.portable && !flags.guest, JSON.stringify(flags))
 
-    // ② backend-selection：正文落盘到 <userData>/youth-fantasy-engine-data.json（IPC→文件，不是 IDB）
+    // ② backend-selection：正文落盘到 <userData>/data-v3 或 <userData>/youth-fantasy-engine-data.json（IPC→文件，不是 IDB）
     await clickVisible(page, '正文编辑')
     const editor = page.locator('textarea.novel-textarea').first()
     await editor.waitFor()
@@ -124,23 +134,25 @@ async function clickVisible(page, name, tries = 6) {
     await page.keyboard.press('Control+s')
     let onDisk = ''
     for (let i = 0; i < 60; i++) {
-      try { onDisk = await fs.readFile(dataFile, 'utf8') } catch { onDisk = '' }
+      try { onDisk = await readDiskText() } catch { onDisk = '' }
       if (onDisk.includes(DRAFT)) break
       await sleep(300)
     }
-    check('backend-selection', onDisk.includes(DRAFT), dataFile + ' 命中=' + onDisk.includes(DRAFT))
+    check('backend-selection', onDisk.includes(DRAFT), (existsSync(path.join(v3Dir, 'manifest.json')) ? v3Dir : dataFile) + ' 命中=' + onDisk.includes(DRAFT))
 
     // ③ restart-readback：关掉重开同一 user-data-dir，正文与磁盘内容都还在
     await app.close()
     await sleep(1500)
     await launch()
+    const showAll2 = page.getByRole('button', { name: '全部目录', exact: true }).first()
+    if (await showAll2.isVisible().catch(() => false)) await showAll2.click().catch(() => {})
     await page.getByRole('button', { name: '正文编辑', exact: true }).first().waitFor({ timeout: 90_000 })
     await clickVisible(page, '正文编辑')
     const editor2 = page.locator('textarea.novel-textarea').first()
     await editor2.waitFor()
     await sleep(1500)
     const after = await editor2.inputValue()
-    const diskAfter = await fs.readFile(dataFile, 'utf8')
+    const diskAfter = await readDiskText()
     check('restart-readback', after.includes(DRAFT) && diskAfter.includes(DRAFT), 'ui=' + after.includes(DRAFT) + ' disk=' + diskAfter.includes(DRAFT))
 
     await page.screenshot({ path: path.join(runRoot, 'installed-readback.png'), animations: 'disabled' })

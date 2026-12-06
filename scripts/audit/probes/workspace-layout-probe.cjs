@@ -57,7 +57,7 @@ async function main() {
     await page.getByRole('button', { name: /先看看示例/ }).click()
     await page.getByRole('button', { name: '下一步', exact: true }).click()
     await page.getByRole('button', { name: /跳过，直接开始|开始写作/ }).click()
-    await page.locator('nav').waitFor()
+    await page.locator('nav:not([aria-label="工坊功能图标轨"])').waitFor()
     // 🔴 首次进入会自动弹新手引导：它的遮罩（`[data-guide-mask]`）压住备份提醒的按钮，
     //    直接点「稍后再说」会 12s 超时。先关引导，点不动就重试。
     const closeGuide = async () => {
@@ -78,7 +78,7 @@ async function main() {
     if (await later.first().isVisible().catch(() => false)) {
       await later.first().click({ timeout: 6000 }).catch(() => {})
     }
-    await page.getByRole('navigation').waitFor()
+    await page.locator('nav:not([aria-label="工坊功能图标轨"])').waitFor()
     await page.evaluate(async value => {
       const { DENSITIES, DENSITY_PREF, applyDensity } = await import('/src/lib/settings/density.ts')
       const { writeEnumPref } = await import('/src/lib/settings/uiPrefs.ts')

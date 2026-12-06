@@ -34,11 +34,14 @@ const path = require('node:path')
 const crypto = require('node:crypto')
 const { spawn } = require('node:child_process')
 const { chromium } = require('playwright')
+const { openEditorNavigation } = require('./workspace-entry.cjs')
 
 // shell 注入的代理会拖死 127.0.0.1 请求（历史踩过）
 for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy']) delete process.env[k]
 
 const ROOT = path.resolve(__dirname, '..', '..', '..')
+const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
+const STORE_SCHEMA = require(path.join(ROOT, 'shared/storeSchema.json'))
 const argOf = (flag, dflt) => { const i = process.argv.indexOf(flag); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt }
 const runId = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14)
 const PORT = Number(argOf('--port', '8790'))
@@ -146,7 +149,10 @@ const readEditor = (page, tag) => page.evaluate((t) => {
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
   const putLog = []
-  page.on('request', (r) => { if (r.url().includes('/api/data') && r.method() === 'PUT') putLog.push(r.url()) })
+  page.on('request', (r) => {
+    const u = r.url()
+    if ((u.includes('/api/data') && r.method() === 'PUT') || (u.includes('/api/v2/') && r.method() === 'POST')) putLog.push(u)
+  })
 
   // ---------- 1. 向导 + 示范项目 ----------
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded', timeout: 60000 })
@@ -163,21 +169,24 @@ const readEditor = (page, tag) => page.evaluate((t) => {
   await shot(page, '02-project')
 
   // ---------- 2. 进正文编辑 ----------
-  const entered = await page.evaluate(() => {
-    const b = [...document.querySelectorAll('button')].find((x) => (x.textContent || '').trim() === '正文编辑')
-    if (b) { b.click(); return true }
-    return false
-  })
+  let entered = false
+  try { await openEditorNavigation(page); entered = true } catch { entered = false }
   check('找到「正文编辑」入口', entered)
-  await sleep(4000)
+  await sleep(2000)
   await dismissModal(page)
   await shot(page, '03-editor')
 
-  // ---------- 3. 掐掉 PUT，制造写盘失败 ----------
+  // ---------- 3. 掐掉 PUT 与 v2/ops，制造写盘失败 ----------
   const ta = page.locator('textarea.novel-textarea').first()
   const before = await ta.inputValue().catch(() => '')
   step('editor-value', { note: `原长 ${before.length}` })
-  await page.route('**/api/data', (r) => r.abort())
+  const abortSave = (r) => {
+    const m = r.request().method()
+    if (m === 'PUT' || m === 'POST') return r.abort()
+    return r.continue()
+  }
+  await page.route('**/api/data', abortSave)
+  await page.route('**/api/v2/*', abortSave)
   await clickEditor(page, ta)
   await page.keyboard.press('Control+End')
   await page.keyboard.type(MARKER, { delay: 30 })
@@ -187,7 +196,8 @@ const readEditor = (page, tag) => page.evaluate((t) => {
   console.log('\n失败态：', JSON.stringify(failed))
 
   // ---------- 4. 恢复 + Ctrl+S 重试 ----------
-  await page.unroute('**/api/data')
+  await page.unroute('**/api/data', abortSave)
+  await page.unroute('**/api/v2/*', abortSave)
   await clickEditor(page, ta)
   await page.keyboard.press('Control+s')
   await sleep(4000)
@@ -202,10 +212,12 @@ const readEditor = (page, tag) => page.evaluate((t) => {
   check('failure-preserves-draft：失败后正文输入未丢失',
     failed.hasMarker && failed.len >= before.length, `len=${failed.len}（原 ${before.length}）`)
   const dataFile = path.join(appRoot, 'data', 'youth-fantasy-engine-data.json')
-  const raw = fs.existsSync(dataFile) ? fs.readFileSync(dataFile, 'utf8') : ''
+  const v3Dir = path.join(appRoot, 'data', 'data-v3')
+  const v3 = createV3Store({ dir: v3Dir, schema: STORE_SCHEMA })
+  const raw = v3.exists() ? (v3.readAll().text || '') : (fs.existsSync(dataFile) ? fs.readFileSync(dataFile, 'utf8') : '')
   check('retry-readback：恢复后重试保存成功且磁盘可读回',
     raw.includes(MARKER) && retried.leaf.some((t) => /已保存/.test(t)),
-    `磁盘命中=${raw.includes(MARKER)} 数据文件=${(raw.length / 1024).toFixed(1)} kB`)
+    `磁盘命中=${raw.includes(MARKER)} 数据=${(raw.length / 1024).toFixed(1)} kB`)
 
   await browser.close()
   if (!process.argv.includes('--keep')) server.kill()

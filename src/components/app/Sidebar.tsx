@@ -62,6 +62,8 @@ interface Props {
   /** 桌面端：由图标轨底部设置键从左向右弹出的「界面与数据」浮层 */
   toolsOpen?: boolean
   onCloseTools?: () => void
+  /** 存储写入异常期间允许在编辑器内选字/复制而不自动收起浮层 */
+  keepToolsOnOutsideClick?: boolean
   /** 桌面双层工坊导航联动：当前图标轨选中的分组与展示模式 */
   focusGroup?: string | null
   navMode?: 'focus' | 'all'
@@ -79,7 +81,7 @@ interface Props {
   onPageGuide?: () => void
 }
 
-export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = 'all', onToggleNavMode, collapsed, projectName, onExitProject, onExport, ctx, overlay = false, focusTools = false, toolsOpen = false, onCloseTools, returnSource, onPageGuide }: Props) {
+export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = 'all', onToggleNavMode, collapsed, projectName, onExitProject, onExport, ctx, overlay = false, focusTools = false, toolsOpen = false, onCloseTools, keepToolsOnOutsideClick = false, returnSource, onPageGuide }: Props) {
   // 折叠状态**跨会话记忆**（见 lib/uiPrefs）：
   //   · 分组存的是「已折叠的分组」而不是「已展开的分组」→ 以后新增分组时，
   //     老用户的记录里没有它，落回默认值（展开）；反之新分组一上来就是收起的，很别扭。
@@ -105,6 +107,7 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
   useEffect(() => {
     if (overlay || !toolsOpen || !onCloseTools) return
     const onDown = (e: MouseEvent) => {
+      if (keepToolsOnOutsideClick) return
       const el = e.target as Element | null
       if (el?.closest('[data-settings-trigger], [role="dialog"], [role="menu"]')) return
       if (flyoutRef.current && !flyoutRef.current.contains(e.target as Node)) onCloseTools()
@@ -118,7 +121,7 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [overlay, toolsOpen, onCloseTools])
+  }, [overlay, toolsOpen, onCloseTools, keepToolsOnOutsideClick])
   // 主题与界面缩放（与 <html data-theme> / zoom 同步）
   const [theme, setTheme] = useState(getStoredTheme())
   const [zoom, setZoom] = useState(getStoredZoom())

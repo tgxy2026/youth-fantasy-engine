@@ -83,4 +83,15 @@ async function openEditorNavigation(page, timeout = 45000) {
   throw lastError ?? new Error('Workspace navigation did not become actionable')
 }
 
-module.exports = { openEditorNavigation }
+/** 3.7.2+ 桌面宽度下「导出/导入/保存状态」收纳在左下角「界面与数据设置」浮层里；正常态点击导出/导入前先打开面板。 */
+async function ensureDataToolsOpen(page) {
+  const trigger = page.locator('[data-settings-trigger="1"]').first()
+  if (!(await trigger.isVisible().catch(() => false))) return
+  const expanded = await trigger.getAttribute('aria-expanded').catch(() => null)
+  if (expanded !== 'true') {
+    await trigger.click({ timeout: 5000 }).catch(() => {})
+    await page.getByRole('region', { name: '界面与数据设置面板' }).waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+  }
+}
+
+module.exports = { openEditorNavigation, ensureDataToolsOpen }

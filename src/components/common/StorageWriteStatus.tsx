@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { Save } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { storageWriteStatus, type StorageWriteFacts } from '@/lib/app/storageWriteStatus'
@@ -8,6 +9,22 @@ export default function StorageWriteStatus({ facts, onSave, title }: {
   facts: StorageWriteFacts; onSave: () => void; title?: string
 }) {
   const status = storageWriteStatus(facts)
+  const isIssue = status.kind === 'error' || status.kind === 'locked' || status.kind === 'conflict'
+  const prevIssue = useRef(false)
+  useEffect(() => {
+    // Emit status transitions so the collapsed sidebar settings flyout surfaces write errors immediately.
+    window.dispatchEvent(new CustomEvent('yfe:storage-issue', {
+      detail: { issue: isIssue, entered: isIssue && !prevIssue.current, kind: status.kind },
+    }))
+    prevIssue.current = isIssue
+  }, [isIssue, status.kind])
+  useEffect(() => () => {
+    if (prevIssue.current) {
+      window.dispatchEvent(new CustomEvent('yfe:storage-issue', {
+        detail: { issue: false, entered: false, kind: 'saved' },
+      }))
+    }
+  }, [])
   return <Button variant="bare" onClick={onSave} disabled={!status.canSave}
     data-storage-write-status={status.kind}
     title={status.kind === 'error' || !status.canSave ? status.description : title ?? status.description}

@@ -24,11 +24,13 @@ const { _electron } = require('playwright')
 const { openEditorNavigation } = require('./workspace-entry.cjs')
 
 const ROOT = path.resolve(__dirname, '../../..')
+const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
+const STORE_SCHEMA = require(path.join(ROOT, 'shared/storeSchema.json'))
 const PA = 'inflight-dpa', VA = 'inflight-dva', CA = 'inflight-dca', TA = '桌面在途验收甲书'
 const PB = 'inflight-dpb', VB = 'inflight-dvb', CB = 'inflight-dcb', TB = '桌面在途验收乙书'
 const ORIG_A = '甲书原始手稿：在途写入后必须被最新一笔替换。'
 const ORIG_B = '乙书原始手稿：切项目时一个字节都不许动。'
-const EDITOR = '落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）'
+const EDITOR = '开始写作…（自动保存 · Ctrl+S 立即保存）'
 const BACK = '返回项目列表'
 
 const TEXT_A = '[inflight] 第一笔：保存在主进程里还没写完，用户已经继续打字。'
@@ -65,6 +67,7 @@ async function main() {
   const profile = path.join(runRoot, 'profile'), appData = path.join(runRoot, 'appdata')
   await fs.mkdir(profile); await fs.mkdir(appData)
   const activeFile = path.join(profile, 'youth-fantasy-engine-data.json'), keptFile = activeFile + '.test-kept'
+  const v3Dir = path.join(profile, 'data-v3')
   const { snapshot } = await import(pathToFileURL(path.join(ROOT, 'scripts/audit/platform/source.mjs')).href)
   const { hashPaths } = await import(pathToFileURL(path.join(ROOT, 'scripts/verify/evidence.mjs')).href)
   const sourceFingerprint = snapshot(ROOT).fingerprint
@@ -92,40 +95,87 @@ async function main() {
 const {app,ipcMain,dialog}=require('electron');
 app.setPath('appData',${JSON.stringify(appData)});app.setPath('userData',${JSON.stringify(profile)});
 const disk=require('node:fs/promises');
-global.__desktopProbe={calls:[],filesystem:[],saveDelay:0,barrier:require(${JSON.stringify(path.join(ROOT, 'scripts/audit/probes/save-barrier.cjs'))}).createSaveBarrier()};
+const rawFs=require('node:fs');
+const {createV3Store}=require(${JSON.stringify(path.join(ROOT, 'shared/v3Store.cjs'))});
+const probeSchema=require(${JSON.stringify(path.join(ROOT, 'shared/storeSchema.json'))});
+global.__desktopProbe={calls:[],filesystem:[],unloadPrompts:[],saveDelay:0,writeBlocked:false,barrier:require(${JSON.stringify(path.join(ROOT, 'scripts/audit/probes/save-barrier.cjs'))}).createSaveBarrier()};
 globalThis.fetch=async()=>{throw new Error('Network disabled in isolated desktop storage probe');};
 const target=${JSON.stringify(activeFile)};
-for(const name of ['rename','unlink','rmdir']){
+const v3Target=${JSON.stringify(v3Dir)};
+const isProtectedWritePath=(p)=>typeof p==='string'&&(p.startsWith(target)||p.startsWith(v3Target));
+const mkAccessErr=(syscall,p)=>Object.assign(new Error('EACCES: permission denied, '+syscall+' '+String(p||'')),{code:'EACCES',errno:-4092,syscall});
+const v3Fds=new Set();
+const origOpenSync=rawFs.openSync.bind(rawFs),origWriteSync=rawFs.writeSync.bind(rawFs),origCloseSync=rawFs.closeSync.bind(rawFs),origRenameSync=rawFs.renameSync.bind(rawFs);
+rawFs.openSync=(p,flags,...rest)=>{
+ const isWrite=typeof flags==='string'?/[wa+]/.test(flags):Boolean(typeof flags==='number'&&(flags&(rawFs.constants.O_WRONLY|rawFs.constants.O_RDWR|rawFs.constants.O_APPEND|rawFs.constants.O_CREAT)));
+ if(global.__desktopProbe.writeBlocked&&isWrite&&isProtectedWritePath(p))throw mkAccessErr('open',p);
+ const fd=origOpenSync(p,flags,...rest);
+ if(isWrite&&isProtectedWritePath(p))v3Fds.add(fd);
+ return fd;
+};
+rawFs.writeSync=(fd,...rest)=>{
+ if(global.__desktopProbe.writeBlocked&&v3Fds.has(fd))throw mkAccessErr('write',v3Target);
+ return origWriteSync(fd,...rest);
+};
+rawFs.closeSync=(fd)=>{v3Fds.delete(fd);return origCloseSync(fd);};
+rawFs.renameSync=(from,to)=>{
+ if(global.__desktopProbe.writeBlocked&&(isProtectedWritePath(from)||isProtectedWritePath(to)))throw mkAccessErr('rename',to);
+ return origRenameSync(from,to);
+};
+for(const name of ['rename','unlink','rmdir','writeFile']){
  const original=disk[name].bind(disk);
  disk[name]=async(...args)=>{
-  const observed=args.some(value=>typeof value==='string'&&value.startsWith(target));
+  const observed=args.some(value=>isProtectedWritePath(value));
   const event=observed?{name,args,at:Date.now()}:null;
   if(event)global.__desktopProbe.filesystem.push(event);
+  if(global.__desktopProbe.writeBlocked&&observed&&(name==='rename'||name==='writeFile')){const err=mkAccessErr(name,args[1]||args[0]);if(event){event.error=String(err);event.doneAt=Date.now();}throw err;}
   try{const result=await original(...args);if(event)event.ok=true;return result;}
   catch(error){if(event)event.error=String(error);throw error;}
   finally{if(event)event.doneAt=Date.now();}
  };
 }
+const extractBody=(channel,args)=>{
+ if(channel==='store:save'){try{return JSON.parse(args[1]).stores.chapters[${JSON.stringify(CA)}]?.content;}catch{return undefined;}}
+ if(channel==='store:v3-ops'){
+  const ops=Array.isArray(args[1]?.ops)?args[1].ops:[];
+  for(let i=ops.length-1;i>=0;i--){if(ops[i]?.s==='chapters'&&ops[i]?.k===${JSON.stringify(CA)})return ops[i]?.t==='put'?ops[i]?.v?.content:'';}
+ }
+ return undefined;
+};
 const handle=ipcMain.handle.bind(ipcMain);
 ipcMain.handle=(channel,fn)=>handle(channel,async(...args)=>{
  const entry={channel,at:Date.now()};global.__desktopProbe.calls.push(entry);
- if(channel==='store:save')entry.body=JSON.parse(args[1]).stores.chapters[${JSON.stringify(CA)}]?.content;
+ const body=extractBody(channel,args);
+ if(body!==undefined)entry.body=body;
  const invoke=async()=>{
-  if(channel==='store:save'&&global.__desktopProbe.saveDelay)await new Promise(r=>setTimeout(r,global.__desktopProbe.saveDelay));
+  if((channel==='store:save'||(channel==='store:v3-ops'&&entry.body!==undefined))&&global.__desktopProbe.saveDelay)await new Promise(r=>setTimeout(r,global.__desktopProbe.saveDelay));
   const result=await fn(...args);entry.result=result;entry.doneAt=Date.now();
-  if(channel==='store:save'){
-   try{const bytes=await disk.readFile(target,'utf8');entry.diskAtReturn={body:JSON.parse(bytes).stores.chapters[${JSON.stringify(CA)}]?.content,bytes:Buffer.byteLength(bytes)};}
-   catch(error){entry.diskAtReturn={error:String(error)};}
+  if((channel==='store:save'||channel==='store:v3-ops')&&entry.body!==undefined){
+   try{
+    const store=createV3Store({dir:v3Target,schema:probeSchema});
+    const bytes=store.exists()?(store.readAll().text||''):await disk.readFile(target,'utf8');
+    const ch=JSON.parse(bytes).stores.chapters;
+    const row=Array.isArray(ch)?ch.find(r=>r&&r.id===${JSON.stringify(CA)}):ch[${JSON.stringify(CA)}];
+    entry.diskAtReturn={body:row?.content,bytes:Buffer.byteLength(bytes)};
+   }catch(error){entry.diskAtReturn={error:String(error)};}
   }
   return result;
  };
- return channel==='store:save'?global.__desktopProbe.barrier.run(invoke):invoke();
+ return (channel==='store:save'||channel==='store:v3-ops'||channel==='store:v3-checkpoint')?global.__desktopProbe.barrier.run(invoke):invoke();
 });
 dialog.showSaveDialog=async()=>({canceled:false,filePath:global.__desktopProbe.savePath||${JSON.stringify(path.join(runRoot, 'export.json'))}});
 dialog.showOpenDialog=async(opts)=>{
  const properties=(opts&&opts.properties)||[];
  if(properties.includes('openFile'))return {canceled:false,filePaths:[global.__desktopProbe.savePath||${JSON.stringify(path.join(runRoot, 'export.json'))}]};
  return {canceled:true,filePaths:[]};
+};
+const origMsgSync=dialog.showMessageBoxSync.bind(dialog);
+dialog.showMessageBoxSync=(...args)=>{
+ const opts=args.find(a=>a&&typeof a==='object'&&Array.isArray(a.buttons))||{};
+ global.__desktopProbe.unloadPrompts.push({title:opts.title||'',message:opts.message||'',at:Date.now()});
+ const idx=Array.isArray(opts.buttons)?opts.buttons.indexOf('仍然关闭'):-1;
+ if(idx>=0)return idx;
+ return origMsgSync(...args);
 };
 require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
 `)
@@ -160,7 +210,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
         await page.waitForTimeout(700)
       }
     }
-    await page.getByRole('heading', { name: TA, exact: true }).first().waitFor({ timeout: 45000 })
+    await page.locator('[data-project-hub]').waitFor({ timeout: 45000 })
     await dismiss()
   }
   /**
@@ -170,17 +220,18 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
    * 🔴 不认第二种就会在重启后干等项目中心标题 45 秒（本轮实测）。
    */
   const openProject = async title => {
-    const card = page.getByRole('heading', { name: title, exact: true }).first()
+    const row = page.locator(`button[title^="${title}（双击"]`).first()
     await Promise.race([
-      card.waitFor({ timeout: 45000 }).catch(() => {}),
+      row.waitFor({ timeout: 45000 }).catch(() => {}),
       page.locator('nav').first().waitFor({ state: 'attached', timeout: 45000 }).catch(() => {}),
     ])
-    if (await card.isVisible()) {
+    if (await row.isVisible()) {
       for (const name of ['关闭本页指引', '跳过本页', '稍后再说', '知道了', '跳过，直接开始', '跳过，直接进入项目管理']) {
         const button = page.getByRole('button', { name, exact: true })
         if (await button.isVisible().catch(() => false)) await button.click()
       }
-      await page.locator('div.card-hover').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
+      await row.click()
+      await page.locator('[data-project-card]').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
         .getByRole('button', { name: '打开项目', exact: true }).click()
     }
     await openEditorNavigation(page)
@@ -188,9 +239,14 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
   }
   const calls = () => app.evaluate(() => global.__desktopProbe.calls)
   const setDelay = ms => app.evaluate((_electron, value) => { global.__desktopProbe.saveDelay = value }, ms)
-  const diskText = async () => { try { return await fs.readFile(activeFile, 'utf8') } catch { return '' } }
+  const diskText = async () => {
+    const v3 = createV3Store({ dir: v3Dir, schema: STORE_SCHEMA })
+    if (v3.exists()) return v3.readAll().text || ''
+    try { return await fs.readFile(activeFile, 'utf8') } catch { return '' }
+  }
   const diskChapter = async id => { const text = await diskText(); try { return chapterOf(text, id) } catch { return null } }
   const ta = () => page.getByPlaceholder(EDITOR)
+  const isChapterSaveCall = (call, body) => (call.channel === 'store:save' || call.channel === 'store:v3-ops') && call.body === body
 
   async function withPausedSaves(phase, mutate) {
     await app.evaluate(() => global.__desktopProbe.barrier.pause())
@@ -203,9 +259,11 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
   /** 恢复被「占位成目录」的数据文件（用保存屏障串行化，别和数据保存抢） */
   async function removeBlocker() {
     await withPausedSaves('remove-blocker', async () => {
+      await app.evaluate(() => { global.__desktopProbe.writeBlocked = false }).catch(() => {})
       let isDir = false
       try { isDir = (await fs.stat(activeFile)).isDirectory() } catch (e) { if (e.code !== 'ENOENT') throw e }
       if (isDir) await fs.rmdir(activeFile)
+      try { await fs.access(keptFile); await fs.rename(keptFile, activeFile) } catch { /* noop */ }
       blocked = false
     })
   }
@@ -219,11 +277,11 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       await setDelay(4000)
       await ta().fill(TEXT_A)
       await page.keyboard.press('Control+s')
-      await until(async () => (await calls()).some(call => call.channel === 'store:save' && call.body === TEXT_A && !call.doneAt), 30000, 'save in flight')
+      await until(async () => (await calls()).some(call => isChapterSaveCall(call, TEXT_A) && !call.doneAt), 30000, 'save in flight')
       await ta().fill(TEXT_B)
       const editedAt = Date.now()
       await until(async () => (await diskChapter(CA))?.content === TEXT_B, 60000, 'latest text persisted')
-      const inFlight = (await calls()).filter(call => call.channel === 'store:save' && call.body === TEXT_A && call.doneAt && call.doneAt > editedAt)
+      const inFlight = (await calls()).filter(call => isChapterSaveCall(call, TEXT_A) && call.doneAt && call.doneAt > editedAt)
       check('inflight-edit.in-flight-during-edit', inFlight.length > 0,
         `在途保存 ${inFlight.length} 笔，最晚一笔在改字后 ${inFlight.length ? Math.round((inFlight[inFlight.length - 1].doneAt - editedAt) / 100) / 10 : 0}s 才完成`)
       let valid = false
@@ -242,13 +300,13 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       await ta().fill(TEXT_C)
       await sleep(300)
       await page.keyboard.press('Control+s')
-      await until(async () => (await calls()).some(call => call.channel === 'store:save' && call.body === TEXT_C && !call.doneAt), 30000, 'switch text save in flight')
+      await until(async () => (await calls()).some(call => isChapterSaveCall(call, TEXT_C) && !call.doneAt), 30000, 'switch text save in flight')
       const switchedAt = Date.now()
       await backToHub()
       await openProject(TB)
       await until(async () => (await diskChapter(CA))?.content === TEXT_C, 45000, 'first project write landed')
       // 切换后允许请求尚未结束；磁盘读回后再核对这一笔的起止时间。
-      const inFlight = (await calls()).filter(call => call.channel === 'store:save' && call.body === TEXT_C && call.at <= switchedAt && call.doneAt > switchedAt)
+      const inFlight = (await calls()).filter(call => isChapterSaveCall(call, TEXT_C) && call.at <= switchedAt && call.doneAt > switchedAt)
       check('project-switch.in-flight-during-switch', inFlight.length > 0, `切走时仍在途 ${inFlight.length} 笔`)
       const other = await diskChapter(CB)
       check('project-switch.write-landed', (await diskChapter(CA))?.content === TEXT_C)
@@ -264,7 +322,9 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
     {
       const beforeText = await diskText()
       await withPausedSaves('install-blocker', async () => {
-        await fs.rename(activeFile, keptFile); await fs.mkdir(activeFile); blocked = true
+        await fs.rename(activeFile, keptFile); await fs.mkdir(activeFile)
+        await app.evaluate(() => { global.__desktopProbe.writeBlocked = true })
+        blocked = true
       })
       await ta().fill(TEXT_D)
       await page.keyboard.press('Control+s')
@@ -277,15 +337,14 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
         '关窗兜底竟把数据写进了被占位的路径')
       // 应用已经真关了 ⇒ 没有并发写者，直接撤挡板（屏障要 app 还活着才能用）
       await fs.rmdir(activeFile); blocked = false
-      const keptText = await fs.readFile(keptFile, 'utf8')
+      await fs.rename(keptFile, activeFile)
+      const keptText = await diskText()
       let valid = false
       try { JSON.parse(keptText); valid = true } catch { valid = false }
       check('close-write-failure.file-valid', valid, `${(keptText.length / 1024).toFixed(1)} kB`)
       const keptContent = chapterOf(keptText, CA)?.content
       check('close-write-failure.old-or-new', keptContent === TEXT_C || keptContent === TEXT_D,
         `关窗前=${String(chapterOf(beforeText, CA)?.content ?? '').slice(0, 8)}… 关窗后=${String(keptContent ?? '').slice(0, 8)}…`)
-      // 撤挡板只是拿走那个占位目录，数据文件本身要放回去 —— 否则重开就是「首次使用」
-      await fs.rename(keptFile, activeFile)
 
       await launch()
       check('close-write-failure.reopen-readback', (await ta().inputValue()) === keptContent, String(await ta().inputValue()).slice(0, 20))
@@ -302,7 +361,10 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
     if (blocked) await removeBlocker().catch(value => { error = [error, 'Blocker cleanup failed: ' + value].filter(Boolean).join('\n') })
     if (app) {
       await fs.writeFile(path.join(runRoot, 'ipc-final.json'), JSON.stringify(await calls().catch(() => []), null, 2)).catch(() => {})
-      await app.close().catch(() => {})
+      await Promise.race([
+        app.close().catch(() => {}),
+        sleep(10000).then(() => { try { app.process().kill() } catch {} }),
+      ])
     }
     await fs.writeFile(path.join(runRoot, 'electron.log'), runtimeLog)
     const artifacts = []

@@ -8,9 +8,10 @@ const http = require('node:http')
 const { spawn } = require('node:child_process')
 const { chromium, _electron } = require('playwright')
 const { sourceFingerprint } = require('../context.cjs')
+const { ensureDataToolsOpen } = require('./workspace-entry.cjs')
 const ROOT = path.resolve(__dirname, '../../..')
 const BUILD = path.join(ROOT, '.workbuddy/tmp/pre-release-3.2.2/build')
-const EDITOR = '落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）'
+const EDITOR = '开始写作…（自动保存 · Ctrl+S 立即保存）'
 const SEED = '例：一个靠吞噬他人修为续命的少年，在正道与魔道之间越走越深。'
 const checks = []
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -58,14 +59,16 @@ async function dismiss(page) {
   }
 }
 async function open(page, id) {
-  await page.getByRole('heading', { name: `发布验收作品${id}`, exact: true }).waitFor({ timeout: 45000 })
+  const row = page.locator(`button[title^="发布验收作品${id}（双击"]`).first()
+  await row.waitFor({ timeout: 45000 })
   await dismiss(page)
-  await page.locator('div.card-hover').filter({ has: page.getByRole('heading', { name: `发布验收作品${id}`, exact: true }) }).getByRole('button', { name: '打开项目', exact: true }).click()
+  await row.click()
+  await page.locator('[data-project-card]').filter({ has: page.getByRole('heading', { name: `发布验收作品${id}`, exact: true }) }).getByRole('button', { name: '打开项目', exact: true }).click()
   await page.getByRole('button', { name: '稍后再说', exact: true }).click({ timeout: 1500 }).catch(() => {})
   await dismiss(page)
 }
 async function creative(page) {
-  const nav = page.getByRole('navigation')
+  const nav = page.getByRole('navigation').and(page.locator(':not([aria-label="工坊功能图标轨"])'))
   if (!await nav.getByRole('button', { name: '创意写作', exact: true }).isVisible()) await nav.getByRole('button', { name: '灵感工具', exact: true }).click()
   await nav.getByRole('button', { name: '创意写作', exact: true }).click()
   await page.getByPlaceholder(SEED).waitFor()
@@ -91,7 +94,7 @@ async function main() {
     page.setDefaultTimeout(15000)
     await page.goto('http://127.0.0.1:8879')
     await open(page, 'A')
-    await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
+    await page.locator('nav:not([aria-label="工坊功能图标轨"])').getByRole('button', { name: '正文编辑', exact: true }).click()
     const editor = page.getByPlaceholder(EDITOR)
     await editor.fill('生产构建保存成功。')
     await page.keyboard.press('Control+s')
@@ -110,10 +113,11 @@ async function main() {
     await page.reload()
     // 导航状态可能已恢复，也可能回项目首页。
     if (await page.getByRole('heading', { name: '发布验收作品A', exact: true }).isVisible()) await open(page, 'A')
-    await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
+    await page.locator('nav:not([aria-label="工坊功能图标轨"])').getByRole('button', { name: '正文编辑', exact: true }).click()
     await until(async () => (await page.getByPlaceholder(EDITOR).inputValue()) === '写失败后必须能恢复的手稿。')
     check('恢复后重试写盘并刷新仍能读到手稿', true)
     const downloadEvent = page.waitForEvent('download')
+    await ensureDataToolsOpen(page)
     await page.getByTitle('导出数据文件：把全部数据导出为一个 JSON 文件（浏览器下载），用于留档或搬到别的电脑', { exact: true }).click()
     const download = await downloadEvent
     const exportFile = path.join(runRoot, 'portable-export.json')
@@ -122,6 +126,7 @@ async function main() {
     await page.getByPlaceholder(EDITOR).fill('导出后另改的一版。')
     await page.keyboard.press('Control+s')
     await until(async () => record(await load(), 'chapters', 'C')?.content === '导出后另改的一版。')
+    await ensureDataToolsOpen(page)
     await page.getByTitle('导入数据文件：选择之前导出的数据文件，替换本机全部数据', { exact: true }).click()
     const chooser = page.waitForEvent('filechooser')
     await page.getByRole('button', { name: '继续导入', exact: true }).click()

@@ -22,12 +22,13 @@ import { createHash } from 'node:crypto'
 const ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright')
+const { ensureDataToolsOpen, openEditorNavigation } = require('../audit/probes/workspace-entry.cjs')
 
 const PID = 'guest-rt-project', VID = 'guest-rt-volume', CH = 'guest-rt-chapter'
 const TITLE = '游客往返临时作品'
 const ORIGINAL = '隔离游客模式的原始手稿。\n这一段在导出后会被改动，导入后必须原样回来。'
 const MARKER = '游客往返注入的改动，导入后应当消失。'
-const EDITOR = '落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）'
+const EDITOR = '开始写作…（自动保存 · Ctrl+S 立即保存）'
 /** 密钥剥离场景用的假密钥（只为证明它不会出现在导出文件里） */
 const SECRET = 'sk-probe-guest-secret-do-not-export'
 /** 矩阵要的运行时证据落点 */
@@ -125,7 +126,7 @@ async function main() {
     }
     await nav.waitFor({ timeout: 10000 })
     await dismiss(page)
-    await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
+    await openEditorNavigation(page, 45000)
     await page.getByPlaceholder(EDITOR).waitFor({ timeout: 45000 })
   }
 
@@ -215,6 +216,7 @@ async function main() {
     step('editor-open', `正文 ${original.length} 字`)
 
     // ---------- ① 导出：游客走浏览器真实下载 ----------
+    await ensureDataToolsOpen(page)
     const exportButton = page.getByTitle(EXPORT_TITLE, { exact: true })
     await exportButton.waitFor()
     const [download] = await Promise.all([page.waitForEvent('download', { timeout: 40000 }), exportButton.click()])
@@ -280,6 +282,7 @@ async function main() {
     step('changed-in-idb')
     // ---------- ③ 导入：确认框 → 真实 filechooser → 应用 reload ----------
     await dismiss(page)
+    await ensureDataToolsOpen(page)
     await page.getByTitle(IMPORT_TITLE, { exact: true }).click()
     const chooser = page.waitForEvent('filechooser', { timeout: 30000 })
     const reloaded = page.waitForEvent('load', { timeout: 60000 })
@@ -341,6 +344,7 @@ async function main() {
     }
     async function importExpectRefusal(file, pattern, label) {
       await dismiss(page)
+      await ensureDataToolsOpen(page)
       await page.getByTitle(IMPORT_TITLE, { exact: true }).click()
       const ch = page.waitForEvent('filechooser', { timeout: 30000 })
       await page.getByRole('button', { name: '继续导入', exact: true }).click()

@@ -24,6 +24,7 @@ const crypto = require('node:crypto')
 const { spawn } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const { chromium } = require('playwright')
+const { openEditorNavigation, ensureDataToolsOpen } = require('./workspace-entry.cjs')
 
 const ROOT = path.resolve(__dirname, '../../..')
 const checks = []
@@ -69,7 +70,7 @@ const AFTER = '导入之前先改成这样，看导入能不能把它换回导�
 const SECRET = 'sk-probe-cloud-secret-do-not-export'
 /** 侧车场景的向量行（云端与便携一样把 vecRows 外置到 /api/blob） */
 const VEC_ID = 'vec-probe-1'
-const EDITOR = '落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）'
+const EDITOR = '开始写作…（自动保存 · Ctrl+S 立即保存）'
 const EXPORT_TITLE = '导出全部数据：下载一个 JSON 文件（与桌面版格式一致，可直接导入桌面版）'
 const IMPORT_TITLE = '导入数据文件：选择之前导出的 JSON，替换云端账号的全部数据'
 
@@ -104,45 +105,17 @@ const chapterContent = text => chapterOf(text)?.content
 
 /** 打开这本临时作品并切到「正文编辑」——与桌面探针同一套真实交互 */
 async function openProjectEditor(page) {
-  await page.getByRole('heading', { name: PROJECT_TITLE, exact: true }).waitFor({ timeout: 45000 })
+  const row = page.locator(`button[title^="${PROJECT_TITLE}（双击"]`).first()
+  await row.waitFor({ timeout: 45000 })
   for (const name of ['稍后再说', '知道了', '跳过，直接开始']) {
     const button = page.getByRole('button', { name, exact: true })
     if (await button.isVisible().catch(() => false)) await button.click()
   }
-  await page.locator('div.card-hover').filter({ has: page.getByRole('heading', { name: PROJECT_TITLE, exact: true }) })
+  await row.click()
+  await page.locator('[data-project-card]').filter({ has: page.getByRole('heading', { name: PROJECT_TITLE, exact: true }) })
     .getByRole('button', { name: '打开项目', exact: true }).click()
-  // 🔴 备份提醒是「打开项目之后」才挂的，而它把背景置为 inert/aria-hidden ⇒ 背景里的 `<nav>`
-  //    **从可访问性树消失**，`getByRole('navigation')` 连 `state:'attached'` 都等不到
-  //    （2026-10-26 实测 storage.web-guest-save / web-cloud-save：等满超时，而截图里导航画着）。
-  //    先按 CSS 等它进 DOM，再循环「关提醒 → 看角色定位是否可见」，最后仍要求 role=导航真的可见。
-  const navEl = page.locator('nav')
-  await navEl.waitFor({ state: 'attached', timeout: 45000 })
-  const nav = page.getByRole('navigation')
-  const navDeadline = Date.now() + 45000
-  while (Date.now() < navDeadline && !(await nav.isVisible().catch(() => false))) {
-    for (const name of ['稍后再说', '知道了']) {
-      await page.getByRole('button', { name, exact: true }).click({ timeout: 2000 }).catch(() => {})
-    }
-    await page.waitForTimeout(200)
-  }
-  await nav.waitFor({ timeout: 5000 })
-  // 🔴 提醒层可能在导航可见之后又盖上来（异步挂载）：改成「点一下 → 关提醒 → 再点」，
-  //    直到真的进了正文编辑；进不去仍然报错，不放宽进入编辑器这一前置条件。
-  const enterDeadline = Date.now() + 45000
-  let entered = false
-  while (!entered && Date.now() < enterDeadline) {
-    try {
-      await nav.getByRole('button', { name: '正文编辑', exact: true }).click({ timeout: 4000 })
-      await page.getByPlaceholder(EDITOR).waitFor({ timeout: 8000 })
-      entered = true
-    } catch {
-      for (const name of ['稍后再说', '知道了', '跳过，直接开始', '跳过本页']) {
-        await page.getByRole('button', { name, exact: true }).click({ timeout: 1500 }).catch(() => {})
-      }
-      await page.waitForTimeout(200)
-    }
-  }
-  if (!entered) throw new Error('无法进入正文编辑：导航不可用或仍有提醒遮挡')
+  await openEditorNavigation(page, 45000)
+  await page.getByPlaceholder(EDITOR).waitFor({ timeout: 15000 })
   const guide = page.locator('[data-guide-card]').first()
   if (await guide.waitFor({ timeout: 2500 }).then(() => true).catch(() => false)) {
     await page.getByRole('button', { name: '跳过本页' }).click({ timeout: 1500 }).catch(() => {})
@@ -601,6 +574,7 @@ process.on('message',async message=>{
       check('secret-stripping.secret-present-before', (await fs.readFile(activeDataFile, 'utf8')).includes(SECRET), '服务端数据文件里应能看到播种的密钥')
 
       const downloadPromise = A.page.waitForEvent('download', { timeout: 30000 })
+      await ensureDataToolsOpen(A.page)
       await A.page.getByTitle(EXPORT_TITLE, { exact: true }).click()
       await (await downloadPromise).saveAs(roundtripFile)
       const exported = chapterContent(await fs.readFile(roundtripFile, 'utf8'))
@@ -624,6 +598,7 @@ process.on('message',async message=>{
       check('roundtrip-changed', true, 'server library now differs from the export')
 
       // 先注册 chooser/load 的等待再点确认：确认之后才会弹文件选择，导入成功才会 reload
+      await ensureDataToolsOpen(A.page)
       await A.page.getByTitle(IMPORT_TITLE, { exact: true }).click()
       const chooser = A.page.waitForEvent('filechooser', { timeout: 30000 })
       await A.page.getByRole('button', { name: '继续导入', exact: true }).click()
@@ -655,6 +630,7 @@ process.on('message',async message=>{
       // ---------- 两个必须被拒的导入（版本闸 / 损坏文件）----------
       const beforeReject = await fs.readFile(activeDataFile, 'utf8')
       const importExpectRefusal = async (file, pattern, label) => {
+        await ensureDataToolsOpen(A.page)
         await A.page.getByTitle(IMPORT_TITLE, { exact: true }).click()
         const chooserInner = A.page.waitForEvent('filechooser', { timeout: 30000 })
         await A.page.getByRole('button', { name: '继续导入', exact: true }).click()
@@ -708,6 +684,7 @@ process.on('message',async message=>{
       check('conflict-keeps-draft', (await stale.getByPlaceholder(EDITOR).inputValue()) === loser)
       check('conflict-preserves-server', chapterContent(await fs.readFile(activeDataFile, 'utf8')) === winner)
       const downloaded = stale.waitForEvent('download')
+      await ensureDataToolsOpen(stale)
       await stale.getByTitle(EXPORT_TITLE, { exact: true }).click()
       const target = path.join(runRoot, 'conflict-export.json')
       await (await downloaded).saveAs(target)

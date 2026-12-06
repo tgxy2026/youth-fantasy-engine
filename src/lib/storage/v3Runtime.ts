@@ -76,6 +76,7 @@ export function createV3Runtime(opts: V3RuntimeOptions): V3Runtime {
   let rev: string | null = opts.revision ?? null
   let lastFlushedSeq = 0
   let flushing: Promise<V3WriteResult> | null = null
+  let ckptPromise: Promise<V3WriteResult> | null = null
   let checkpointing = false
   let timer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
@@ -127,10 +128,30 @@ export function createV3Runtime(opts: V3RuntimeOptions): V3Runtime {
     hasDirtyShards() { return opts.tracker.dirtyShardCount() > 0 },
 
     async flush() {
-      // 并发调用合并到同一次（防抖与手动保存可能同时进来）
-      if (flushing) return flushing
-      flushing = doFlush().finally(() => { flushing = null })
-      return flushing
+      // Serialize with any in-flight flush or checkpoint RPC so callers never observe completion
+      // before newly-queued ops hit WAL and ops/checkpoint never race on expectRevision.
+      let last: V3WriteResult = { ok: true, skipped: true }
+      while (!disposed && !conflicted) {
+        if (ckptPromise) {
+          last = await ckptPromise
+          if (!last.ok) return last
+          continue
+        }
+        if (flushing) {
+          last = await flushing
+          if (!last.ok) return last
+          continue
+        }
+        if (opts.tracker.pendingOps() === 0) return last
+        const current = doFlush().finally(() => {
+          if (flushing === current) flushing = null
+        })
+        flushing = current
+        last = await current
+        if (!last.ok) return last
+      }
+      if (disposed) return { ok: false, error: '存储已关闭' }
+      return { ok: false, conflict: true, error: '数据已在另一处更新：本窗口已暂停保存，请先导出留档再重新打开' }
     },
 
     flushSync() {
@@ -173,9 +194,16 @@ export function createV3Runtime(opts: V3RuntimeOptions): V3Runtime {
         if (!keys.length) return { ok: true, skipped: true }
         const { groups, counts } = opts.tracker.buildGroups(keys)
         // 全部是空分片也要发（那是「这条记录被删了」的唯一表达）
-        const r = await opts.endpoint.checkpoint({
+        const rpc = opts.endpoint.checkpoint({
           groups, coverSeq: lastFlushedSeq, counts, savedAt: Date.now(), expectRevision: rev,
         }).catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }) as V3WriteResult)
+        ckptPromise = rpc
+        let r: V3WriteResult
+        try {
+          r = await rpc
+        } finally {
+          if (ckptPromise === rpc) ckptPromise = null
+        }
         if (!r.ok) {
           opts.tracker.restoreShards(keys)
           if (r.conflict) { conflicted = true; return { ...fail(r.error ?? 'Checkpoint 失败'), conflict: true } }

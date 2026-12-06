@@ -41,10 +41,13 @@ export async function validateDesktopEvidence(root, file, { expectedBuildHash, e
   if (!Array.isArray(barriers) || barriers.length !== 2 || barriers[0].phase !== 'install-blocker' || barriers[1].phase !== 'remove-blocker' || barriers.some(item => item.paused !== true || item.active !== 0 || !Number.isFinite(item.at) || !Number.isFinite(item.mutatedAt) || item.mutatedAt < item.at)) throw new Error('Desktop blocker changed while save was active')
   const chapter = JSON.parse(await fs.readFile(path.join(runRoot, 'chapter-readback.json'), 'utf8'))
   const calls = JSON.parse(await fs.readFile(path.join(runRoot, 'ipc-before-restart.json'), 'utf8'))
-  const successfulSaves = Array.isArray(calls) ? calls.filter(item => item.channel === 'store:save' && item.result?.ok === true) : []
+  const successfulSaves = Array.isArray(calls)
+    ? calls.filter(item => (item.channel === 'store:save' || (item.channel === 'store:v3-ops' && typeof item.body === 'string')) && item.result?.ok === true)
+    : []
   if (typeof chapter.content !== 'string' || !successfulSaves.some(item => item.body === chapter.content) || successfulSaves.some(item => typeof item.body !== 'string' || item.diskAtReturn?.body !== item.body)) throw new Error('Desktop successful IPC lacks matching disk readback')
   const filesystem = JSON.parse(await fs.readFile(path.join(runRoot, 'filesystem-before-restart.json'), 'utf8'))
-  if (!Array.isArray(filesystem) || !filesystem.some(item => item.name === 'rename' && item.ok === true) || !filesystem.some(item => item.name === 'rename' && typeof item.error === 'string')) throw new Error('Desktop real rename failure/recovery trace missing')
+  const isStorageWrite = item => ['rename', 'write', 'open'].includes(item?.name)
+  if (!Array.isArray(filesystem) || !filesystem.some(item => isStorageWrite(item) && item.ok === true) || !filesystem.some(item => isStorageWrite(item) && typeof item.error === 'string')) throw new Error('Desktop real write failure/recovery trace missing')
   return { assertions: result.checks.length, result }
 }
 

@@ -19,7 +19,7 @@ import type { StoreOps, PortableData } from '@/lib/storage/storeOps'
 import { invalidateStorageContext } from '@/lib/storage/contextEpoch'
 import { normalizePortableData, isPortableDataFile, describeFileVersionProblem } from '@/lib/storage/storeOps'
 // keyOfRecord / PORTABLE_KEY_FIELDS 的真源已上移到 storeOps（3.2.2 · D2），本文件下方 re-export
-import { keyOfRecord } from '@/lib/storage/storeOps'
+import { keyOfRecord, PORTABLE_KEY_FIELDS } from '@/lib/storage/storeOps'
 import type { SidecarExportIssue, SidecarStoreOps } from '@/lib/storage/sidecar'
 import { withSidecar, registerSidecarApi } from '@/lib/storage/sidecar'
 import { PORTABLE_FILE_VERSION } from '@/lib/storage/storeOps'
@@ -103,6 +103,26 @@ const v3 = createV3Glue({
   onError: (msg) => { lastError = msg; emit() },
 })
 let uncertainText: string | null = null
+let lastConfirmedText: string | null = null
+function samePortableSnapshot(a: string, b: string): boolean {
+  try {
+    const da = JSON.parse(a) as PortableData, db = JSON.parse(b) as PortableData
+    if (da.savedAt !== db.savedAt || da.kind !== db.kind) return false
+    const sa = da.stores ?? {}, sb = db.stores ?? {}
+    const ka = Object.keys(sa).sort(), kb = Object.keys(sb).sort()
+    if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) return false
+    for (const k of ka) {
+      const kp = PORTABLE_KEY_FIELDS[k] ?? 'id'
+      const norm = (val: unknown) => {
+        const list = Array.isArray(val) ? val : Object.values((val ?? {}) as Record<string, unknown>)
+        return list.map((r) => [String((r as Record<string, unknown>)?.[kp] ?? ''), r] as const)
+          .sort((x, y) => x[0].localeCompare(y[0]))
+      }
+      if (JSON.stringify(norm(sa[k])) !== JSON.stringify(norm(sb[k]))) return false
+    }
+    return true
+  } catch { return false }
+}
 function blockCloudSave(message = `${conflictWhere()}已在另一个窗口更新，已停止本窗口保存。草稿仍在本窗口，请先导出全部数据，再重新打开并合并；请勿直接刷新。`) {
   saveConflict = true
   dirty = true
@@ -175,6 +195,7 @@ export async function initPortableStore(): Promise<void> {
         } else {
           data = normalizePortableData(parsed)
           lastSavedAt = data.savedAt || Date.now()
+          lastConfirmedText = r.text
           loaded = true
         }
       } catch {
@@ -272,7 +293,9 @@ export async function flushPortable(): Promise<boolean> {
         if (current.needReauth) { lastError = '登录已过期，请先导出当前数据再重新登录'; return false }
         if (current.incompatible) { blockCloudSave(current.error ?? undefined); return false }
         if (current.error) { lastError = current.error; return false }
-        if (!current.revision || (current.revision !== cloudRevision && current.text !== uncertainText)) { blockCloudSave(); return false }
+        const migratedSame = current.v3 === true && !v3.active() && lastConfirmedText !== null && typeof current.text === 'string' && samePortableSnapshot(lastConfirmedText, current.text)
+        if (!current.revision || (current.revision !== cloudRevision && current.text !== uncertainText && !migratedSame)) { blockCloudSave(); return false }
+        if (migratedSame) v3FullReplace = true
         cloudRevision = current.revision
         uncertainText = null
       }
@@ -310,6 +333,7 @@ export async function flushPortable(): Promise<boolean> {
       const revision = res.headers.get('ETag')
       if (!validRevision(revision)) { blockCloudSave(`${conflictWhere()}未返回保存版本，暂不确认已保存；请先导出当前数据并重新打开页面`); return false }
       cloudRevision = revision
+      lastConfirmedText = attemptedText
     }
     if (v3FullReplace) {
       // 整库替换完成：旧 runtime 的版本/脏分片属于上一份数据

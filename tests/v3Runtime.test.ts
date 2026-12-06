@@ -146,5 +146,84 @@ function makeEndpoint(opts: { failAppend?: boolean; failCheckpoint?: boolean; sy
   ok('⑥ reset 之后才重新尝试写入', calls === 2)
 }
 
+// ---------- ⑦ 并发：flush 在途期间新入队的 op，Checkpoint 必须先刷进 WAL ----------
+{
+  let releaseFirst!: () => void
+  const firstPending = new Promise<void>(r => { releaseFirst = r })
+  const events: string[] = []
+  let seq = 0
+  const endpoint: V3Endpoint = {
+    supportsSync: false,
+    async appendOps(p) {
+      const firstRow = p.ops[0] as { v?: { text?: string } }
+      const tag = firstRow?.v?.text ?? ''
+      events.push('ops:' + tag)
+      if (tag === 'A') await firstPending
+      seq += p.ops.length
+      return { ok: true, revision: '"yfe-' + seq + '"', endSeq: seq }
+    },
+    async checkpoint(p) {
+      events.push('ckpt:cover=' + p.coverSeq)
+      return { ok: true, revision: '"yfe-ck"' }
+    },
+  }
+  const rows = [{ id: 'c1', projectId: 'p1', text: 'A' }]
+  const tracker = createV3Tracker({ isSharded: (s) => s === 'chapters', rowsOf: () => rows })
+  const rt = createV3Runtime({ endpoint, tracker })
+  rt.notePut('chapters', 'c1', rows[0])
+  const firstFlush = rt.flush()
+  rows[0] = { id: 'c1', projectId: 'p1', text: 'B' }
+  rt.notePut('chapters', 'c1', rows[0])
+  const ckpt = rt.checkpointNow()
+  await new Promise(r => setTimeout(r, 10))
+  ok('⑦ 第一笔仍在途时 Checkpoint 尚未越界写入分片', events.length === 1 && events[0] === 'ops:A')
+  releaseFirst()
+  const [r1, r2] = await Promise.all([firstFlush, ckpt])
+  ok('⑦ 并发 flush 与 Checkpoint 均成功且 B 先进 WAL 再切分片',
+    r1.ok && r2.ok && events.join(',') === 'ops:A,ops:B,ckpt:cover=2',
+    events.join(','))
+}
+
+// ---------- ⑧ Checkpoint 在途时新 flush 必须等其完成再发 WAL，避免 revision 自冲突 ----------
+{
+  let releaseCkpt!: () => void
+  const ckptPending = new Promise<void>(r => { releaseCkpt = r })
+  let storeRev = '"yfe-0"'
+  let conflicts = 0
+  const endpoint: V3Endpoint = {
+    supportsSync: false,
+    async appendOps(p) {
+      if (p.expectRevision && p.expectRevision !== storeRev) {
+        conflicts++
+        return { ok: false, conflict: true, error: '数据已在另一处更新', revision: storeRev }
+      }
+      storeRev = '"yfe-op"'
+      return { ok: true, revision: storeRev, endSeq: 1 }
+    },
+    async checkpoint(p) {
+      if (p.expectRevision && p.expectRevision !== storeRev) {
+        conflicts++
+        return { ok: false, conflict: true, error: '数据已在另一处更新', revision: storeRev }
+      }
+      await ckptPending
+      storeRev = '"yfe-ckpt"'
+      return { ok: true, revision: storeRev }
+    },
+  }
+  const rows = [{ id: 'c1', projectId: 'p1', text: 'A' }]
+  const tracker = createV3Tracker({ isSharded: (s) => s === 'chapters', rowsOf: () => rows })
+  const rt = createV3Runtime({ endpoint, tracker, revision: storeRev })
+  rt.notePut('chapters', 'c1', rows[0])
+  const ckpt = rt.checkpointNow()
+  await new Promise(r => setTimeout(r, 10))
+  rows[0] = { id: 'c1', projectId: 'p1', text: 'B' }
+  rt.notePut('chapters', 'c1', rows[0])
+  const flushDuringCkpt = rt.flush()
+  await new Promise(r => setTimeout(r, 10))
+  releaseCkpt()
+  const [rc, rf] = await Promise.all([ckpt, flushDuringCkpt])
+  ok('⑧ Checkpoint 与在途新 flush 严格串行，零自冲突', rc.ok && rf.ok && conflicts === 0, `conflicts=${conflicts}`)
+}
+
 console.log(`\n———— v3Runtime：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

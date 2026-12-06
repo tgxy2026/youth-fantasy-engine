@@ -21,6 +21,7 @@ const require = createRequire(import.meta.url)
 const { chromium } = require('playwright')
 const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
 const SCHEMA = require(path.join(ROOT, 'shared/storeSchema.json'))
+const { ensureDataToolsOpen, openEditorNavigation } = require('../audit/probes/workspace-entry.cjs')
 const PORT = Number(process.env.YFE_PROBE_PORT || 8781)
 /**
  * 🔴 必须用**本次源码构建**的前端，不能用仓库根的旧 dist：
@@ -146,27 +147,31 @@ async function main() {
    */
   async function openDataToolsIfNeeded(locator) {
     if (await locator.isVisible().catch(() => false)) return
-    const gear = page.getByRole('button', { name: '界面与数据设置' }).first()
+    const ownerPage = locator.page()
+    const gear = ownerPage.getByRole('button', { name: '界面与数据设置' }).first()
     if (await gear.isVisible().catch(() => false)) {
-      await gear.click().catch(() => {})
-      await sleep(200)
+      const expanded = await gear.getAttribute('aria-expanded').catch(() => null)
+      if (expanded !== 'true') {
+        await gear.click({ timeout: 5000 }).catch(() => {})
+        await sleep(250)
+      }
     }
   }
-  async function clickSafely(locator, tries = 3) {
+  async function clickSafely(locator, tries = 4) {
+    const ownerPage = locator.page()
     for (let i = 0; i < tries; i++) {
+      await dismiss(ownerPage)
       await openDataToolsIfNeeded(locator)
-      try { await locator.click({ timeout: 8000 }); return } catch (error) {
+      try { await locator.click({ timeout: 5000 }); return } catch (error) {
         if (!/intercepts pointer events|Timeout/i.test(String(error))) throw error
-        await dismiss(page)
-        await page.keyboard.press('Escape').catch(() => {})
+        await dismiss(ownerPage)
+        await ownerPage.keyboard.press('Escape').catch(() => {})
         await sleep(600)
       }
     }
+    await dismiss(ownerPage)
     await openDataToolsIfNeeded(locator)
-    // 最后一招：**直接派发点击**。空项目态下 `<main>` 的空态文案会盖住页头图标键
-    // （实测「没有卷就先建卷…」压住导入按钮），但按钮本身可用 —— 这里要的只是它打开文件选择器，
-    // 不会误点到别的元素（locator 已精确到 title）。
-    await locator.click({ timeout: 15000, force: true })
+    await locator.click({ timeout: 8000, force: true })
   }
   /**
    * 进正文编辑器（与云端探针同一路径）：示范项目可能停在项目中心，也可能已经进项目。
@@ -199,12 +204,7 @@ async function main() {
     }
     await nav.waitFor({ timeout: 10000 })
     await dismiss(page)
-    const editorBtn = page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true })
-    if (!(await editorBtn.isVisible().catch(() => false))) {
-      const writeGroup = page.getByRole('button', { name: '正文写作', exact: true }).first()
-      if (await writeGroup.isVisible().catch(() => false)) await writeGroup.click().catch(() => {})
-    }
-    await editorBtn.click()
+    await openEditorNavigation(page, 45000)
     await page.getByPlaceholder(EDITOR).waitFor({ timeout: 45000 })
   }
 
@@ -282,6 +282,7 @@ async function main() {
     await editorBox.waitFor()
     const original = await editorBox.inputValue()
     if (!original.trim()) throw new Error('示范项目正文为空，无法验证往返')
+    await ensureDataToolsOpen(page)
     await clickSafely(page.getByTitle(/点击立即保存|保存出错，点击重试/))
     for (let i = 0; i < 80 && !await diskText(); i++) await sleep(250)
     if (!await diskText()) throw new Error('示范项目未保存到便携数据文件')
@@ -333,9 +334,13 @@ async function main() {
     await openEditor(page)
 
     // ---------- ② 导出：浏览器真实下载 ----------
-    const downloadPromise = page.waitForEvent('download', { timeout: 40000 })
-    await clickSafely(page.getByTitle(EXPORT_TITLE, { exact: true }))
-    await (await downloadPromise).saveAs(exported)
+    await dismiss(page)
+    await ensureDataToolsOpen(page)
+    const [dl] = await Promise.all([
+      page.waitForEvent('download', { timeout: 40000 }),
+      clickSafely(page.getByTitle(EXPORT_TITLE, { exact: true })),
+    ])
+    await dl.saveAs(exported)
     const exportedText = await fs.readFile(exported, 'utf8')
     // 🔴 两个坑：① 不能按"第一条章节"取（当前编辑的可能是第 N 章）；
     //           ② 不能拿原始 JSON 文本做 includes —— 正文里的换行在 JSON 里是 `\n` 两个字符，永远比不中。
@@ -395,11 +400,15 @@ async function main() {
     // ---------- ③ 导入：确认框 → 真实 filechooser → 应用 reload ----------
     // 🔴 走 clickSafely：空项目态下 `<main>` 的空态文案会盖住页头图标键（实测「没有卷就先建卷…」），
     //    单次 click 直接 25s 超时判红；这里要的只是打开文件选择器，最后兜底用直接派发。
+    await dismiss(page)
+    await ensureDataToolsOpen(page)
     await clickSafely(page.getByTitle(IMPORT_TITLE, { exact: true }))
-    const chooser = page.waitForEvent('filechooser', { timeout: 30000 })
-    const reloaded = page.waitForEvent('load', { timeout: 60000 })
-    await page.getByRole('button', { name: '继续导入', exact: true }).click()
-    await (await chooser).setFiles(exported)
+    const [chosenFile] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: 30000 }),
+      page.getByRole('button', { name: '继续导入', exact: true }).click({ timeout: 15000 }),
+    ])
+    const reloaded = page.waitForEvent('load', { timeout: 60000 }).catch(() => null)
+    await chosenFile.setFiles(exported)
     await sleep(1500)
     // 现场留证：导入点了没反应时，先看画面上到底弹了什么
     await page.screenshot({ path: path.join(runRoot, 'after-import-click.png') })
@@ -467,10 +476,15 @@ async function main() {
       await dismiss(page)
       await page.keyboard.press('Escape').catch(() => {})
       await sleep(400)
+      await ensureDataToolsOpen(page)
       await clickSafely(page.getByTitle(IMPORT_TITLE, { exact: true }))
-      const ch = page.waitForEvent('filechooser', { timeout: 30000 })
-      await clickSafely(page.getByRole('button', { name: '继续导入', exact: true }))
-      await (await ch).setFiles(file)
+      const confirmBtn = page.getByRole('button', { name: '继续导入', exact: true })
+      await confirmBtn.waitFor({ state: 'visible', timeout: 15000 })
+      const [ch] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 30000 }),
+        confirmBtn.click({ timeout: 15000 }),
+      ])
+      await ch.setFiles(file)
       const toast = page.getByText(pattern).first()
       await toast.waitFor({ timeout: 25000 })
       const text = (await toast.textContent()) || ''
@@ -508,6 +522,7 @@ async function main() {
     await browser.close()
     browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--no-proxy-server'] })
     const page2 = await browser.newPage({ viewport: { width: 1440, height: 940 } })
+    page = page2
     page2.setDefaultTimeout(25000)
     page2.on('pageerror', (e) => pageErrors.push(String(e.message)))
     await page2.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 60000 })
@@ -522,6 +537,7 @@ async function main() {
 
     await page2.screenshot({ path: path.join(runRoot, 'portable-roundtrip.png') })
   } catch (e) {
+    if (page && !page.isClosed()) await page.screenshot({ path: path.join(runRoot, 'failure.png') }).catch(() => {})
     check('run', false, e instanceof Error ? e.message : String(e))
   } finally {
     if (browser) await browser.close().catch(() => {})

@@ -32,7 +32,7 @@ const PA = 'inflight-gpa', VA = 'inflight-gva', CA = 'inflight-gca', TA = '游�
 const PB = 'inflight-gpb', VB = 'inflight-gvb', CB = 'inflight-gcb', TB = '游客在途验收乙书'
 const ORIG_A = '甲书原始手稿：在途写入后必须被最新一笔替换。'
 const ORIG_B = '乙书原始手稿：切项目时一个字节都不许动。'
-const EDITOR = '落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）'
+const EDITOR = '开始写作…（自动保存 · Ctrl+S 立即保存）'
 const BACK = '返回项目列表'
 
 const TEXT_A = '[inflight] 第一笔：写入还没落库时用户已经继续打字。'
@@ -116,9 +116,11 @@ async function main() {
     }
   }), { databaseName, id })
   const openProject = async (target, title) => {
-    await target.getByRole('heading', { name: title, exact: true }).first().waitFor({ timeout: 45000 })
+    const row = target.locator(`button[title^="${title}（双击"]`).first()
+    await row.waitFor({ timeout: 45000 })
     await dismiss(target)
-    await target.locator('div.card-hover').filter({ has: target.getByRole('heading', { name: title, exact: true }) })
+    await row.click()
+    await target.locator('[data-project-card]').filter({ has: target.getByRole('heading', { name: title, exact: true }) })
       .getByRole('button', { name: '打开项目', exact: true }).click()
     await openEditorNavigation(target)
     await target.getByPlaceholder(EDITOR).waitFor({ timeout: 45000 })
@@ -133,7 +135,7 @@ async function main() {
         await page.waitForTimeout(700)
       }
     }
-    await page.getByRole('heading', { name: TA, exact: true }).first().waitFor({ timeout: 45000 })
+    await page.locator('[data-project-hub]').waitFor({ timeout: 45000 })
     await dismiss(page)
   }
   const launch = async () => {

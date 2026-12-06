@@ -49,7 +49,7 @@ async function main() {
       check(label + ' 表单输入和保存实际写入临时库', true)
 
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('yfe:navigate', { detail: 'editor' })))
-      const editor = page.getByPlaceholder('落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）')
+      const editor = page.getByPlaceholder('开始写作…（自动保存 · Ctrl+S 立即保存）')
       await editor.waitFor()
       const chapters = page.getByTitle('打开章节目录', { exact: true })
       if (await chapters.isVisible()) {

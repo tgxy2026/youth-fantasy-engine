@@ -33,11 +33,13 @@ const { openEditorNavigation } = require('./workspace-entry.cjs')
 for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy', 'NODE_OPTIONS']) delete process.env[key]
 
 const ROOT = path.resolve(__dirname, '../../..')
+const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
+const STORE_SCHEMA = require(path.join(ROOT, 'shared/storeSchema.json'))
 const PA = 'inflight-pa', VA = 'inflight-va', CA = 'inflight-ca', TA = '在途验收甲书'
 const PB = 'inflight-pb', VB = 'inflight-vb', CB = 'inflight-cb', TB = '在途验收乙书'
 const ORIG_A = '甲书原始手稿：这一句必须能被在途写入后的最新一笔替换。'
 const ORIG_B = '乙书原始手稿：切项目过程中一个字节都不许动。'
-const EDITOR = '落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）'
+const EDITOR = '开始写作…（自动保存 · Ctrl+S 立即保存）'
 const BACK = '返回项目列表'
 
 const TEXT_A = '[inflight] 第一笔：保存请求还在途中时用户已经继续打字。'
@@ -93,6 +95,7 @@ async function main() {
   const runRoot = await fs.mkdtemp(path.join(ROOT, '.workbuddy/tmp/inflight-portable-'))
   const appRoot = path.join(runRoot, 'app')
   const dataFile = path.join(appRoot, 'data', 'youth-fantasy-engine-data.json')
+  const v3Dir = path.join(appRoot, 'data', 'data-v3')
   const { snapshot } = await import(pathToFileURL(path.join(ROOT, 'scripts/audit/platform/source.mjs')).href)
   const { hashPaths } = await import(pathToFileURL(path.join(ROOT, 'scripts/verify/evidence.mjs')).href)
   const sourceFingerprint = snapshot(ROOT).fingerprint
@@ -116,17 +119,27 @@ async function main() {
   const port = await freePort()
   const base = 'http://127.0.0.1:' + port
   let server = null, browser = null, context = null, page = null, serverLog = '', error = null
-  /** /api/data 的 PUT 轨迹：在途证据靠它，不靠「等一会儿看看」 */
+  /** /api/data PUT 或 /api/v2/ops POST 的轨迹：在途证据靠它，不靠「等一会儿看看」 */
   const puts = []
   let putDelay = 0, putFail = false
   const containsChapter = (entry, id, content) => {
     try {
-      const rows = JSON.parse(entry.body)?.stores?.chapters
+      const doc = JSON.parse(entry.body)
+      if (Array.isArray(doc?.ops)) {
+        return doc.ops.some(o => o?.s === 'chapters' && o?.k === id && o?.t === 'put' && o?.v?.content === content)
+      }
+      const rows = doc?.stores?.chapters
       return (Array.isArray(rows) ? rows : Object.values(rows ?? {})).some(row => row?.id === id && row.content === content)
     } catch { return false }
   }
 
-  const diskText = async () => { try { return await fs.readFile(dataFile, 'utf8') } catch { return '' } }
+  const diskText = async () => {
+    try {
+      const v3 = createV3Store({ dir: v3Dir, schema: STORE_SCHEMA })
+      if (v3.exists()) return v3.readAll().text || ''
+    } catch {}
+    try { return await fs.readFile(dataFile, 'utf8') } catch { return '' }
+  }
   const chapterOf = text => {
     try {
       const rows = JSON.parse(text)?.stores?.chapters
@@ -136,15 +149,17 @@ async function main() {
   }
   const diskChapter = async id => {
     try {
-      const rows = JSON.parse(await fs.readFile(dataFile, 'utf8'))?.stores?.chapters
+      const rows = JSON.parse(await diskText())?.stores?.chapters
       const list = Array.isArray(rows) ? rows : Object.values(rows ?? {})
       return list.find(row => row && row.id === id) ?? null
     } catch { return null }
   }
   const openProject = async (target, title) => {
-    await target.getByRole('heading', { name: title, exact: true }).first().waitFor({ timeout: 45000 })
+    const row = target.locator(`button[title^="${title}（双击"]`).first()
+    await row.waitFor({ timeout: 45000 })
     await dismiss(target)
-    await target.locator('div.card-hover').filter({ has: target.getByRole('heading', { name: title, exact: true }) })
+    await row.click()
+    await target.locator('[data-project-card]').filter({ has: target.getByRole('heading', { name: title, exact: true }) })
       .getByRole('button', { name: '打开项目', exact: true }).click()
     await openEditorNavigation(target)
     await target.getByPlaceholder(EDITOR).waitFor({ timeout: 45000 })
@@ -159,7 +174,7 @@ async function main() {
         await page.waitForTimeout(700)
       }
     }
-    await page.getByRole('heading', { name: TA, exact: true }).first().waitFor({ timeout: 45000 })
+    await page.locator('[data-project-hub]').waitFor({ timeout: 45000 })
     await dismiss(page)
   }
 
@@ -172,17 +187,25 @@ async function main() {
 
     browser = await chromium.launch({ channel: 'msedge', headless: true })
     context = await browser.newContext({ viewport: { width: 1500, height: 950 } })
-    // 只延/断 PUT：GET（整库载入）必须正常，否则「打不开」和「写不进去」会混在一起
-    await context.route('**/api/data', async route => {
+    // 只延/断写盘请求（/api/data PUT 或 /api/v2/* POST）：GET（整库载入）必须正常，否则「打不开」和「写不进去」会混在一起
+    const handleSaveRoute = async route => {
       const request = route.request()
-      if (request.method() !== 'PUT') return route.continue()
-      const entry = { at: Date.now(), body: request.postData() || '', doneAt: null, aborted: null }
-      puts.push(entry)
-      if (putDelay) await sleep(putDelay)
+      const url = request.url()
+      const isV2Write = url.includes('/api/v2/') && request.method() === 'POST'
+      const isDataWrite = url.includes('/api/data') && request.method() === 'PUT'
+      if (!isV2Write && !isDataWrite) return route.continue()
+      const entry = { at: Date.now(), url, body: request.postData() || '', doneAt: null, aborted: null }
+      const isChapterOp = isDataWrite || (() => {
+        try { return Array.isArray(JSON.parse(entry.body)?.ops) && JSON.parse(entry.body).ops.some(o => o?.s === 'chapters') } catch { return false }
+      })()
+      if (isDataWrite || url.includes('/api/v2/ops')) puts.push(entry)
+      if (putDelay && (isDataWrite || (url.includes('/api/v2/ops') && isChapterOp))) await sleep(putDelay)
       if (putFail) { entry.aborted = 'probe-injected'; await route.abort('failed').catch(() => {}); entry.doneAt = Date.now(); return }
       try { await route.continue() } catch (value) { entry.aborted = String(value) }
       entry.doneAt = Date.now()
-    })
+    }
+    await context.route('**/api/data', handleSaveRoute)
+    await context.route('**/api/v2/*', handleSaveRoute)
     page = await context.newPage()
     page.setDefaultTimeout(20000)
     page.on('pageerror', value => pageErrors.push(String(value)))

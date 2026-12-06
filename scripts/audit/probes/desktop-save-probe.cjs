@@ -6,14 +6,17 @@ const path = require('node:path')
 const crypto = require('node:crypto')
 const { pathToFileURL } = require('node:url')
 const { _electron } = require('playwright')
+const { openEditorNavigation, ensureDataToolsOpen } = require('./workspace-entry.cjs')
 const ROOT = path.resolve(__dirname, '../../..')
+const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
+const STORE_SCHEMA = require(path.join(ROOT, 'shared/storeSchema.json'))
 const PID = 'desktop-save-project', VID = 'desktop-save-volume', CH = 'desktop-save-chapter'
 const TITLE = '桌面保存故障临时作品', ORIGINAL = '隔离桌面模式的原始手稿。'
 const DRAFT = '桌面写盘失败时仍保留这份草稿，恢复后无需重新输入。'
 /** 密钥剥离场景用的假密钥（只为证明它不会出现在导出文件里） */
 const SECRET = 'sk-probe-desktop-secret-do-not-export'
 const AFTER = '导入之前先改成这样，看导入能不能把它换回导出那一刻。'
-const EDITOR = '落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）'
+const EDITOR = '开始写作…（自动保存 · Ctrl+S 立即保存）'
 const EXPORT_TITLE = '导出数据文件：把本机全部数据导出一个 JSON 文件，用于留档或搬到别的电脑'
 const IMPORT_TITLE = '导入数据文件：选择之前导出的数据文件，替换本机全部数据'
 /**
@@ -73,37 +76,13 @@ async function clickSafely(page, locator, tries = 6) {
   await locator.click({ timeout: 4000 })
 }
 async function openEditor(page) {
-  await page.getByRole('heading', { name: TITLE, exact: true }).waitFor({ timeout: BOOT_TIMEOUT })
+  const row = page.locator(`button[title^="${TITLE}（双击"]`).first()
+  await row.waitFor({ timeout: BOOT_TIMEOUT })
   await dismiss(page)
-  await page.locator('div.card-hover').filter({ has: page.getByRole('heading', { name: TITLE, exact: true }) }).getByRole('button', { name: '打开项目', exact: true }).click()
-  // 🔴 备份提醒会把背景置为 inert/aria-hidden ⇒ 背景里的 `<nav>` 从可访问性树消失，
-  //    `getByRole('navigation')` 连 attached 都等不到（2026-10-26 实测同款问题）。
-  //    先按 CSS 等进 DOM，再循环关提醒，最后仍要求 role=导航可见。
-  const navEl = page.locator('nav')
-  await navEl.waitFor({ state: 'attached', timeout: BOOT_TIMEOUT })
-  const nav = page.getByRole('navigation')
-  const navDeadline = Date.now() + BOOT_TIMEOUT
-  while (Date.now() < navDeadline && !(await nav.isVisible().catch(() => false))) {
-    await dismiss(page)
-    await page.waitForTimeout(200)
-  }
-  await nav.waitFor({ timeout: 5000 })
-  // 🔴 仅仅「导航可见」还不够：提醒层的挂载/关闭是异步的，可能在导航可见之后又盖上来
-  //    （2026-10-26 实测 storage.desktop-save：点「正文编辑」被遮挡，等满 15s 超时）。
-  //    这里改成「点一下 → 关提醒 → 再点」，直到真的进了正文编辑；进不去仍然报错。
-  const enterDeadline = Date.now() + BOOT_TIMEOUT
-  let entered = false
-  while (!entered && Date.now() < enterDeadline) {
-    try {
-      await nav.getByRole('button', { name: '正文编辑', exact: true }).click({ timeout: 4000 })
-      await page.getByPlaceholder(EDITOR).waitFor({ timeout: 8000 })
-      entered = true
-    } catch {
-      await dismiss(page)
-      await page.waitForTimeout(200)
-    }
-  }
-  if (!entered) throw new Error('无法进入正文编辑：导航不可用或仍有提醒遮挡')
+  await row.click()
+  await page.locator('[data-project-card]').filter({ has: page.getByRole('heading', { name: TITLE, exact: true }) }).getByRole('button', { name: '打开项目', exact: true }).click()
+  await openEditorNavigation(page, BOOT_TIMEOUT)
+  await page.getByPlaceholder(EDITOR).waitFor({ timeout: 15000 })
 }
 async function main() {
   const buildArg = arg('--build-dir')
@@ -116,7 +95,28 @@ async function main() {
   const profile = path.join(runRoot, 'profile'), appData = path.join(runRoot, 'appdata')
   await fs.mkdir(profile); await fs.mkdir(appData)
   const activeFile = path.join(profile, 'youth-fantasy-engine-data.json'), keptFile = activeFile + '.test-kept'
+  const v3Dir = path.join(profile, 'data-v3')
   const exportFile = path.join(runRoot, 'failure-export.json')
+  const readDiskText = async () => {
+    const v3 = createV3Store({ dir: v3Dir, schema: STORE_SCHEMA })
+    if (v3.exists()) return v3.readAll().text || ''
+    try { return await fs.readFile(activeFile, 'utf8') } catch { return '' }
+  }
+  const v3TreeHash = async () => {
+    const h = crypto.createHash('sha256')
+    const walk = async (dir, rel = '') => {
+      let entries = []
+      try { entries = (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name)) } catch { return }
+      for (const e of entries) {
+        const nextRel = rel ? `${rel}/${e.name}` : e.name
+        const full = path.join(dir, e.name)
+        if (e.isDirectory()) { h.update('D:' + nextRel + '\n'); await walk(full, nextRel) }
+        else { h.update('F:' + nextRel + ':'); h.update(await fs.readFile(full)); h.update('\n') }
+      }
+    }
+    await walk(v3Dir)
+    return h.digest('hex')
+  }
   const { snapshot } = await import(pathToFileURL(path.join(ROOT, 'scripts/audit/platform/source.mjs')).href)
   const { hashPaths } = await import(pathToFileURL(path.join(ROOT, 'scripts/verify/evidence.mjs')).href)
   const sourceFingerprint = snapshot(ROOT).fingerprint, buildManifest = await hashPaths(build, ['.'])
@@ -133,34 +133,87 @@ async function main() {
 const {app,ipcMain,dialog}=require('electron');
 app.setPath('appData',${JSON.stringify(appData)});app.setPath('userData',${JSON.stringify(profile)});
 const disk=require('node:fs/promises');
-global.__desktopProbe={calls:[],filesystem:[],barrier:require(${JSON.stringify(path.join(ROOT, 'scripts/audit/probes/save-barrier.cjs'))}).createSaveBarrier()};
+const rawFs=require('node:fs');
+const pathMod=require('node:path');
+const {createV3Store}=require(${JSON.stringify(path.join(ROOT, 'shared/v3Store.cjs'))});
+const probeSchema=require(${JSON.stringify(path.join(ROOT, 'shared/storeSchema.json'))});
+global.__desktopProbe={calls:[],filesystem:[],writeBlocked:false,barrier:require(${JSON.stringify(path.join(ROOT, 'scripts/audit/probes/save-barrier.cjs'))}).createSaveBarrier()};
 // Node's main-process fetch is outside Electron session.webRequest. Disable it before startup too.
 globalThis.fetch=async()=>{throw new Error('Network disabled in isolated desktop storage probe');};
 const target=${JSON.stringify(activeFile)};
-for(const name of ['rename','unlink','rmdir']){
+const v3Target=${JSON.stringify(v3Dir)};
+const isProtectedWritePath=(p)=>typeof p==='string'&&(p.startsWith(target)||p.startsWith(v3Target));
+const mkAccessErr=(syscall,p)=>Object.assign(new Error('EACCES: permission denied, '+syscall+' '+String(p||'')),{code:'EACCES',errno:-4092,syscall});
+const v3Fds=new Set();
+const origOpenSync=rawFs.openSync.bind(rawFs);
+const origWriteSync=rawFs.writeSync.bind(rawFs);
+const origCloseSync=rawFs.closeSync.bind(rawFs);
+const origRenameSync=rawFs.renameSync.bind(rawFs);
+rawFs.openSync=(p,flags,...rest)=>{
+ const isWrite=typeof flags==='string'?/[wa+]/.test(flags):Boolean(typeof flags==='number'&&(flags&(rawFs.constants.O_WRONLY|rawFs.constants.O_RDWR|rawFs.constants.O_APPEND|rawFs.constants.O_CREAT)));
+ const protectedWrite=isWrite&&isProtectedWritePath(p);
+ const event=protectedWrite?{name:'open',args:[p],at:Date.now()}:null;
+ if(event)global.__desktopProbe.filesystem.push(event);
+ if(global.__desktopProbe.writeBlocked&&protectedWrite){const err=mkAccessErr('open',p);event.error=String(err);event.doneAt=Date.now();throw err;}
+ try{const fd=origOpenSync(p,flags,...rest);if(protectedWrite)v3Fds.add(fd);if(event){event.ok=true;event.doneAt=Date.now();}return fd;}
+ catch(error){if(event){event.error=String(error);event.doneAt=Date.now();}throw error;}
+};
+rawFs.writeSync=(fd,...rest)=>{
+ const protectedFd=v3Fds.has(fd);
+ const event=protectedFd?{name:'write',args:[v3Target],at:Date.now()}:null;
+ if(event)global.__desktopProbe.filesystem.push(event);
+ if(global.__desktopProbe.writeBlocked&&protectedFd){const err=mkAccessErr('write',v3Target);event.error=String(err);event.doneAt=Date.now();throw err;}
+ try{const result=origWriteSync(fd,...rest);if(event){event.ok=true;event.doneAt=Date.now();}return result;}
+ catch(error){if(event){event.error=String(error);event.doneAt=Date.now();}throw error;}
+};
+rawFs.closeSync=(fd)=>{v3Fds.delete(fd);return origCloseSync(fd);};
+rawFs.renameSync=(from,to)=>{
+ const observed=isProtectedWritePath(from)||isProtectedWritePath(to);
+ const event=observed?{name:'rename',args:[from,to],at:Date.now()}:null;
+ if(event)global.__desktopProbe.filesystem.push(event);
+ if(global.__desktopProbe.writeBlocked&&observed){const err=mkAccessErr('rename',to);event.error=String(err);event.doneAt=Date.now();throw err;}
+ try{const result=origRenameSync(from,to);if(event){event.ok=true;event.doneAt=Date.now();}return result;}
+ catch(error){if(event){event.error=String(error);event.doneAt=Date.now();}throw error;}
+};
+for(const name of ['rename','unlink','rmdir','writeFile']){
  const original=disk[name].bind(disk);
  disk[name]=async(...args)=>{
-  const observed=args.some(value=>typeof value==='string'&&value.startsWith(target));
+  const observed=args.some(value=>isProtectedWritePath(value));
   const event=observed?{name,args,at:Date.now()}:null;
   if(event)global.__desktopProbe.filesystem.push(event);
+  if(global.__desktopProbe.writeBlocked&&observed&&(name==='rename'||name==='writeFile')){const err=mkAccessErr(name,args[1]||args[0]);if(event){event.error=String(err);event.doneAt=Date.now();}throw err;}
   try{const result=await original(...args);if(event)event.ok=true;return result;}
   catch(error){if(event)event.error=String(error);throw error;}
   finally{if(event)event.doneAt=Date.now();}
  };
 }
+const extractBody=(channel,args)=>{
+ if(channel==='store:save'){try{return JSON.parse(args[1]).stores.chapters[${JSON.stringify(CH)}]?.content;}catch{return undefined;}}
+ if(channel==='store:v3-ops'){
+  const ops=Array.isArray(args[1]?.ops)?args[1].ops:[];
+  for(let i=ops.length-1;i>=0;i--){if(ops[i]?.s==='chapters'&&ops[i]?.k===${JSON.stringify(CH)})return ops[i]?.t==='put'?ops[i]?.v?.content:'';}
+ }
+ return undefined;
+};
 const handle=ipcMain.handle.bind(ipcMain);
 ipcMain.handle=(channel,fn)=>handle(channel,async(...args)=>{
  const entry={channel,at:Date.now()};global.__desktopProbe.calls.push(entry);
- if(channel==='store:save')entry.body=JSON.parse(args[1]).stores.chapters[${JSON.stringify(CH)}]?.content;
+ const body=extractBody(channel,args);
+ if(body!==undefined)entry.body=body;
  const invoke=async()=>{
   const result=await fn(...args);entry.result=result;entry.doneAt=Date.now();
-  if(channel==='store:save'){
-   try{const bytes=await disk.readFile(target,'utf8');entry.diskAtReturn={body:JSON.parse(bytes).stores.chapters[${JSON.stringify(CH)}]?.content,bytes:Buffer.byteLength(bytes)};}
-   catch(error){entry.diskAtReturn={error:String(error)};}
+  if((channel==='store:save'||channel==='store:v3-ops')&&entry.body!==undefined){
+   try{
+    const store=createV3Store({dir:v3Target,schema:probeSchema});
+    const text=store.exists()?(store.readAll().text||''):await disk.readFile(target,'utf8');
+    const ch=JSON.parse(text).stores.chapters;
+    const row=Array.isArray(ch)?ch.find(r=>r&&r.id===${JSON.stringify(CH)}):ch[${JSON.stringify(CH)}];
+    entry.diskAtReturn={body:row?.content,bytes:Buffer.byteLength(text)};
+   }catch(error){entry.diskAtReturn={error:String(error)};}
   }
   return result;
  };
- return channel==='store:save'?global.__desktopProbe.barrier.run(invoke):invoke();
+ return (channel==='store:save'||channel==='store:v3-ops'||channel==='store:v3-checkpoint')?global.__desktopProbe.barrier.run(invoke):invoke();
 });
 dialog.showSaveDialog=async()=>({canceled:false,filePath:global.__desktopProbe.savePath||${JSON.stringify(exportFile)}});
 // 导入用的文件选择器：只对 openFile 生效（openDirectory 用于云同步选目录，保持取消，别误触发）
@@ -204,9 +257,11 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
    */
   async function restoreFromBlocker() {
     await withPausedSaves('remove-blocker', async () => {
+      await app.evaluate(() => { global.__desktopProbe.writeBlocked = false })
       let isDir = false
       try { isDir = (await fs.stat(activeFile)).isDirectory() } catch (e) { if (e.code !== 'ENOENT') throw e }
       if (isDir) await fs.rmdir(activeFile)
+      try { await fs.access(keptFile); await fs.rename(keptFile, activeFile) } catch { /* noop */ }
       blocked = false
     })
   }
@@ -215,40 +270,44 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
     check('initial-flags', await page.evaluate(() => !!window.electronStore && !window.__YFE_PORTABLE__ && !window.__YFE_WEB__ && !window.__YFE_GUEST__))
     const locations = await app.evaluate(({ app }) => ({ userData: app.getPath('userData'), appData: app.getPath('appData') }))
     check('isolated-paths', locations.userData === profile && locations.appData === appData && (await page.evaluate(() => window.electronStore.dataPath())) === activeFile, locations)
-    check('fixture-readback', (await page.getByPlaceholder(EDITOR).inputValue()) === ORIGINAL && JSON.parse(await fs.readFile(activeFile, 'utf8')).stores.chapters[CH].content === ORIGINAL)
+    check('fixture-readback', (await page.getByPlaceholder(EDITOR).inputValue()) === ORIGINAL && chapterOf(await readDiskText())?.content === ORIGINAL)
+    const beforeInstallV3Hash = await v3TreeHash()
     await withPausedSaves('install-blocker', async () => {
-      await fs.rename(activeFile, keptFile); await fs.mkdir(activeFile); blocked = true
+      await fs.rename(activeFile, keptFile); await fs.mkdir(activeFile)
+      await app.evaluate(() => { global.__desktopProbe.writeBlocked = true })
+      blocked = true
     })
     const originalBytes = await fs.readFile(keptFile)
     await page.getByPlaceholder(EDITOR).fill(DRAFT); await page.keyboard.press('Control+s')
-    await until(async () => (await calls()).some(call => call.channel === 'store:save' && call.body === DRAFT && call.result?.ok === false))
+    const isSaveFail = call => (call.channel === 'store:save' || call.channel === 'store:v3-ops') && call.body === DRAFT && call.result?.ok === false
+    await until(async () => (await calls()).some(isSaveFail))
     const errorStatus = page.locator('[data-storage-write-status="error"]')
     await errorStatus.waitFor()
     await page.getByText(/^数据保存未确认：/).waitFor()
-    const failures = (await calls()).filter(call => call.channel === 'store:save' && call.body === DRAFT && call.result?.ok === false)
+    const failures = (await calls()).filter(isSaveFail)
     check('failure-visible', failures.length > 0 && failures.every(call => /rename|EISDIR|EPERM|EACCES/i.test(call.result.error)), failures)
     check('failure-preserves-draft', (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT)
-    check('accepted-vs-persisted', (await fs.stat(activeFile)).isDirectory() && hash(await fs.readFile(keptFile)) === hash(originalBytes) && JSON.parse(originalBytes).stores.chapters[CH].content === ORIGINAL)
+    check('accepted-vs-persisted', (await fs.stat(activeFile)).isDirectory() && hash(await fs.readFile(keptFile)) === hash(originalBytes) && (await v3TreeHash()) === beforeInstallV3Hash && chapterOf(await readDiskText())?.content === ORIGINAL)
     // A second real failed IPC write, with no new typing, proves dirty was retained for automatic retry.
-    await until(async () => (await calls()).filter(call => call.channel === 'store:save' && call.body === DRAFT && call.result?.ok === false).length > failures.length)
+    await until(async () => (await calls()).filter(isSaveFail).length > failures.length)
     check('dirty-retry', true)
     check('failure-notice-bounded', await page.getByText(/^数据保存未确认：/).count() <= 1 && !(await page.locator('body').innerText()).includes('operation not permitted'))
     await page.screenshot({ path: path.join(runRoot, 'write-failure.png') })
     await clickSafely(page, page.getByTitle('导出数据文件：把本机全部数据导出一个 JSON 文件，用于留档或搬到别的电脑', { exact: true }))
     await until(async () => { try { return JSON.parse(await fs.readFile(exportFile, 'utf8')).stores.chapters[CH].content === DRAFT } catch { return false } })
     check('failure-export', true)
-    check('export-preserves-failure', (await fs.stat(activeFile)).isDirectory() && hash(await fs.readFile(keptFile)) === hash(originalBytes) && (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT)
+    check('export-preserves-failure', (await fs.stat(activeFile)).isDirectory() && hash(await fs.readFile(keptFile)) === hash(originalBytes) && (await v3TreeHash()) === beforeInstallV3Hash && (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT)
     await page.screenshot({ path: path.join(runRoot, 'failure-export.png') })
     await restoreFromBlocker()
     check('recovery-barrier', barriers.length === 2 && barriers.every(item => item.paused && item.active === 0 && item.mutatedAt >= item.at))
     // 撤掉挡板后按一次 Ctrl+S —— 作者在「请恢复写权限后重试」之后真正会做的动作。
     // 「没有新输入也会自己重试」已由上面的 dirty-retry 单独证明；这里要证的是「故障排除后能存进去」。
     await page.keyboard.press('Control+s')
-    await until(async () => { try { return chapterOf(await fs.readFile(activeFile, 'utf8'))?.content === DRAFT } catch { return false } }, 45000)
+    await until(async () => { try { return chapterOf(await readDiskText())?.content === DRAFT } catch { return false } }, 45000)
     check('retry-readback', true)
     await page.locator('[data-storage-write-status="saved"]').waitFor()
     check('recovery-visible', !(await errorStatus.count()))
-    const actualCalls = await calls(), successfulSaves = actualCalls.filter(call => call.channel === 'store:save' && call.result?.ok === true)
+    const actualCalls = await calls(), successfulSaves = actualCalls.filter(call => (call.channel === 'store:save' || call.channel === 'store:v3-ops') && call.result?.ok === true && call.body !== undefined)
     check('backend-selection', actualCalls.some(call => call.channel === 'store:load' && call.result?.path === activeFile)
       && successfulSaves.some(call => call.body === DRAFT)
       && successfulSaves.every(call => call.diskAtReturn?.body === call.body), successfulSaves)
@@ -256,9 +315,9 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
     await fs.writeFile(path.join(runRoot, 'filesystem-before-restart.json'), JSON.stringify(await app.evaluate(() => global.__desktopProbe.filesystem), null, 2))
     await app.close(); app = null
     await launch()
-    check('restart-readback', (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT && JSON.parse(await fs.readFile(activeFile, 'utf8')).stores.chapters[CH].content === DRAFT)
+    check('restart-readback', (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT && chapterOf(await readDiskText())?.content === DRAFT)
     await page.screenshot({ path: path.join(runRoot, 'restart-readback.png') })
-    await fs.writeFile(path.join(runRoot, 'chapter-readback.json'), JSON.stringify(JSON.parse(await fs.readFile(activeFile, 'utf8')).stores.chapters[CH], null, 2))
+    await fs.writeFile(path.join(runRoot, 'chapter-readback.json'), JSON.stringify(chapterOf(await readDiskText()), null, 2))
     // ---------- 端到端往返：真实导出 → 改库落盘 → 真实导入 → 重启核对 ----------
     // 方案要的是「各配置**端到端**导出→导入（实际落文件再导回）」，不是格式层拼装。
     // 全程真实 UI + 真实文件；只把文件选择器的目的地指到本次临时目录（原生弹窗无法自动化）。
@@ -280,17 +339,26 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       // 所以：关掉应用 → 直接往数据文件塞一行 → 重新启动（应用读到的就是这枚密钥）。
       await app.close(); app = null
       {
-        const raw = JSON.parse(await fs.readFile(activeFile, 'utf8'))
-        raw.stores = raw.stores || {}
-        raw.stores.meta = raw.stores.meta || {}
-        raw.stores.meta.aiProviders = { key: 'aiProviders', value: { activeId: 'probe', providers: [{ id: 'probe', apiKey: SECRET }] } }
-        await fs.writeFile(activeFile, JSON.stringify(raw))
+        const v3 = createV3Store({ dir: v3Dir, schema: STORE_SCHEMA })
+        const aiRow = { key: 'aiProviders', value: { activeId: 'probe', providers: [{ id: 'probe', apiKey: SECRET }] } }
+        if (v3.exists()) {
+          const r = await v3.appendOps([{ t: 'put', s: 'meta', k: 'aiProviders', v: aiRow }])
+          v3.close()
+          if (!r.ok) throw new Error('Seed secret to v3 failed: ' + r.error)
+        } else {
+          const raw = JSON.parse(await fs.readFile(activeFile, 'utf8'))
+          raw.stores = raw.stores || {}
+          raw.stores.meta = raw.stores.meta || {}
+          raw.stores.meta.aiProviders = aiRow
+          await fs.writeFile(activeFile, JSON.stringify(raw))
+        }
       }
       await launch()
-      const seededFile = await fs.readFile(activeFile, 'utf8')
+      const seededFile = await readDiskText()
       check('secret-stripping.secret-present-before', seededFile.includes(SECRET), '数据文件里应能看到播种的密钥')
 
       await app.evaluate((_electron, target) => { global.__desktopProbe.savePath = target }, roundtripFile)
+      await ensureDataToolsOpen(page)
       await clickSafely(page, page.getByTitle(EXPORT_TITLE, { exact: true }))
       await until(async () => {
         try { return chapterOf(await fs.readFile(roundtripFile, 'utf8'))?.content === DRAFT } catch { return false }
@@ -311,21 +379,22 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       // 先把库改成别的样子 —— 不改的话，「导入回到导出那一刻」什么都证明不了
       await page.getByPlaceholder(EDITOR).fill(AFTER)
       await page.keyboard.press('Control+s')
-      await until(async () => chapterOf(await fs.readFile(activeFile, 'utf8'))?.content === AFTER, 25000)
+      await until(async () => chapterOf(await readDiskText())?.content === AFTER, 25000)
       check('roundtrip-changed', true, 'library now differs from the export')
 
       // 导入：确认框 →「继续导入」→ 应用会 location.reload()
       // 🔴 必须真的等这次 reload：点了「继续导入」后页面还停在编辑器里，此时若按"textarea 在不在"判断，
       //    会立刻判成"已经回到编辑器"，然后 reload 一来又被打回项目中心（第一轮就这么超时的）。
+      await ensureDataToolsOpen(page)
       await clickSafely(page, page.getByTitle(IMPORT_TITLE, { exact: true }))
       const reloaded = page.waitForEvent('load', { timeout: BOOT_TIMEOUT })
       await clickSafely(page, page.getByRole('button', { name: '继续导入', exact: true }))
       await reloaded
       await openEditor(page)
-      await until(async () => chapterOf(await fs.readFile(activeFile, 'utf8'))?.content === DRAFT, 25000)
+      await until(async () => chapterOf(await readDiskText())?.content === DRAFT, 25000)
       check('roundtrip-import-readback',
         (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT
-        && chapterOf(await fs.readFile(activeFile, 'utf8'))?.content === DRAFT,
+        && chapterOf(await readDiskText())?.content === DRAFT,
         await page.getByPlaceholder(EDITOR).inputValue())
       await page.screenshot({ path: path.join(runRoot, 'roundtrip-import.png') })
 
@@ -342,9 +411,10 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       check('sidecars.restored-after-import', payloadRestored, '导入后外置载荷应回到文件里且内容一致')
 
       // ---------- 子场景 ③④：两个必须被拒的导入（版本闸 / 损坏文件）----------
-      const beforeReject = await fs.readFile(activeFile, 'utf8')
+      const beforeReject = await readDiskText()
       const importExpectRefusal = async (file, pattern, label) => {
         await app.evaluate((_electron, target) => { global.__desktopProbe.savePath = target }, file)
+        await ensureDataToolsOpen(page)
         await clickSafely(page, page.getByTitle(IMPORT_TITLE, { exact: true }))
         await clickSafely(page, page.getByRole('button', { name: '继续导入', exact: true }))
         const toast = page.getByText(pattern).first()
@@ -354,13 +424,13 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       const newerVersionFile = path.join(runRoot, 'newer-version.json')
       await fs.writeFile(newerVersionFile, JSON.stringify({ ...exportedJson, fileVersion: 999 }))
       await importExpectRefusal(newerVersionFile, /更新版本的软件导出/, 'schema-version.reject-newer')
-      const afterVersionReject = await fs.readFile(activeFile, 'utf8')
+      const afterVersionReject = await readDiskText()
       check('schema-version.data-unchanged', stableData(beforeReject) === stableData(afterVersionReject), '被拒的导入居然改动了数据文件（已排除 savedAt）')
 
       const corruptFile = path.join(runRoot, 'corrupt.json')
       await fs.writeFile(corruptFile, '{"kind":"portable-data","stores":{')
       await importExpectRefusal(corruptFile, /已损坏/, 'restore-failure.corrupt-rejected')
-      const afterCorruptReject = await fs.readFile(activeFile, 'utf8')
+      const afterCorruptReject = await readDiskText()
       check('restore-failure.data-unchanged', stableData(afterVersionReject) === stableData(afterCorruptReject), '损坏文件被拒后数据文件却变了（已排除 savedAt）')
       await page.screenshot({ path: path.join(runRoot, 'rejected-imports.png') })
 
@@ -368,7 +438,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       await launch()
       check('roundtrip-restart-readback',
         (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT
-        && chapterOf(await fs.readFile(activeFile, 'utf8'))?.content === DRAFT)
+        && chapterOf(await readDiskText())?.content === DRAFT)
     }
 
     check('no-pageerror', pageErrors.length === 0, pageErrors)

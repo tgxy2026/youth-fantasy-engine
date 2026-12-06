@@ -40,8 +40,19 @@ export default function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) 
   const [showAllGroups, setShowAllGroups] = usePersistedBool('ws-nav-show-all', false)
   const [selectedGroup, setSelectedGroup] = useState(() => resolveTabGroup(props.activeTab))
   const [toolsOpen, setToolsOpen] = useState(false)
+  const [writeIssue, setWriteIssue] = useState(false)
 
   const compact = width < 900
+  useEffect(() => {
+    const onIssue = (e: Event) => {
+      const detail = (e as CustomEvent<{ issue?: boolean; entered?: boolean }>).detail
+      if (!detail) return
+      setWriteIssue(Boolean(detail.issue))
+      if (detail.entered && !compact) setToolsOpen(true)
+    }
+    window.addEventListener('yfe:storage-issue', onIssue)
+    return () => window.removeEventListener('yfe:storage-issue', onIssue)
+  }, [compact])
   useEffect(() => {
     const measure = () => setWidth(window.innerWidth / currentUiZoom())
     measure()
@@ -83,9 +94,10 @@ export default function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) 
             <Menu size={18} />
           </Button>
           {props.returnSource && <BackToSource {...props.returnSource} compact />}
-          <Button variant="ghost" iconOnly size="sm" onClick={() => { setSettings(true); setOpen(true) }} className="mt-auto"
-            aria-label="界面与数据设置" title="界面缩放、主题、保存与同步设置">
+          <Button variant="ghost" iconOnly size="sm" onClick={() => { setSettings(true); setOpen(true) }} className={`relative mt-auto ${writeIssue ? '!text-danger' : ''}`}
+            aria-label="界面与数据设置" title={writeIssue ? '数据保存异常：点此查看状态或导出备份' : '界面缩放、主题、保存与同步设置'}>
             <Settings2 size={18} />
+            {writeIssue && <span aria-hidden="true" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-danger" />}
           </Button>
         </div>
         {/* 收起时仍订阅后台任务与保存状态；隐藏容器不参与布局或键盘导航。 */}
@@ -105,6 +117,7 @@ export default function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) 
       overlay={false}
       toolsOpen={toolsOpen}
       onCloseTools={() => setToolsOpen(false)}
+      keepToolsOnOutsideClick={writeIssue}
       focusGroup={selectedGroup}
       navMode={showAllGroups ? 'all' : 'focus'}
       onToggleNavMode={() => setShowAllGroups(!showAllGroups)}
@@ -192,12 +205,13 @@ export default function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) 
           size="sm"
           data-settings-trigger="1"
           onClick={() => setToolsOpen(o => !o)}
-          title="界面缩放、主题、保存与同步设置"
+          title={writeIssue ? '数据保存异常：点此查看状态或导出备份' : '界面缩放、主题、保存与同步设置'}
           aria-label="界面与数据设置"
           aria-expanded={toolsOpen}
-          className={toolsOpen ? '!bg-amber/15 !text-amber border border-amber/30' : ''}
+          className={`relative ${toolsOpen ? '!bg-amber/15 !text-amber border border-amber/30' : ''} ${writeIssue ? '!text-danger' : ''}`}
         >
           <Settings2 size={16} />
+          {writeIssue && <span aria-hidden="true" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-danger" />}
         </Button>
       </nav>
       {desktopSidebar}

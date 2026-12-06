@@ -10,6 +10,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const crypto = require('node:crypto')
 const { _electron, chromium } = require('playwright')
+const { ensureDataToolsOpen } = require('./workspace-entry.cjs')
 const ROOT = path.resolve(__dirname, '../../..')
 const PID = 'reliability-project'
 const CH = 'reliability-chapter'
@@ -91,7 +92,7 @@ async function main() {
     await page.getByRole('button', { name: '稍后再说', exact: true }).click({ timeout: 5000 }).catch(() => {})
     await dismiss()
     await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
-    await page.getByPlaceholder('落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）').waitFor()
+    await page.getByPlaceholder('开始写作…（自动保存 · Ctrl+S 立即保存）').waitFor()
     await dismiss()
     const actualAppData = await app.evaluate(({ app }) => app.getPath('appData'))
     evidence.initialURL = page.url()
@@ -103,7 +104,7 @@ async function main() {
       return recordRewriteCandidate({ projectId: PID, chapterId: CH, beforeText: BEFORE, text: AFTER, summary: '过期拒绝验收' })
     }, { PID, CH, BEFORE, AFTER })
     check('候选通过生产登记入口保存', intake.ok, intake)
-    await page.getByPlaceholder('落笔即入江湖……（自动保存已开启 · Ctrl+S 立即保存）').fill(MANUAL)
+    await page.getByPlaceholder('开始写作…（自动保存 · Ctrl+S 立即保存）').fill(MANUAL)
     await page.keyboard.press('Control+s')
     await page.waitForFunction(async ({ CH, MANUAL }) => {
       const data = JSON.parse((await window.electronStore.load()).text)
@@ -250,6 +251,7 @@ async function main() {
     await app.evaluate(({ dialog }, exportPath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: exportPath }) }, exportPath)
     await fs.writeFile(path.join(movedDir, 'blobs/backupPayloads', backups[1].id + '.json'), '{bad-json')
     await dismiss()
+    await ensureDataToolsOpen(page)
     await page.getByTitle(/导出数据文件/).filter({ has: page.locator('svg') }).first().click()
     await page.getByText(/这不是完整备份/).waitFor()
     const exported = JSON.parse(await fs.readFile(exportPath, 'utf8'))
