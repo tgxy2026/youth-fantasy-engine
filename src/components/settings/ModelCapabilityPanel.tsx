@@ -9,14 +9,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { FlaskConical, Loader2, ShieldQuestion, X } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
-import type { AIProvider } from '@/lib/aiCore/core'
+import { protocolOf, type AIProvider } from '@/lib/aiCore/core'
 import { capabilitiesOf } from '@/lib/ai/modelCapabilities'
 import {
   capabilityConfigFingerprint, describeCapability, getCachedCapability, hydrateCapabilityTests,
   loadCapabilityTests, persistCapabilityTest, type CapabilityTestRecord,
 } from '@/lib/ai/capabilityProfile'
 import { CAPABILITY_TEST_TIMEOUT_MS, testModelCapability } from '@/lib/ai/capabilityTest'
-import { resolveModelFacts } from '@/lib/ai/modelCapabilityCatalog'
+import { lookupCatalog, resolveModelFacts } from '@/lib/ai/modelCapabilityCatalog'
 import { saveProviders } from '@/lib/aiCore/session'
 
 export default function ModelCapabilityPanel({
@@ -58,7 +58,7 @@ export default function ModelCapabilityPanel({
   useEffect(() => {
     if (!provider) { setTest(null); return }
     setTest(getCachedCapability({
-      endpoint: provider.baseUrl, modelId: provider.model, protocol: provider.type,
+      endpoint: provider.baseUrl, modelId: provider.model, protocol: protocolOf(provider),
       configFingerprint: capabilityConfigFingerprint(provider),
     }))
     setOutcome('')
@@ -76,15 +76,23 @@ export default function ModelCapabilityPanel({
     tested: test,
   }) : null), [provider, test])
 
+  const catalogHit = useMemo(() => (provider ? lookupCatalog(provider.model) : null), [provider])
+  const catalogPatch = useMemo(() => {
+    if (!provider || !catalogHit) return {} as Partial<AIProvider>
+    const cf = catalogHit.facts
+    const patch: Partial<AIProvider> = {}
+    if (cf.contextWindow && cf.contextWindow !== provider.contextWindow) patch.contextWindow = cf.contextWindow
+    if (cf.structuredOutput && cf.structuredOutput !== provider.structuredOutput) patch.structuredOutput = cf.structuredOutput
+    if (cf.disableSampling && provider.disableSampling !== true) patch.disableSampling = true
+    if (cf.reasoningWithStructure === true && provider.reasoningWithStructure !== true) patch.reasoningWithStructure = true
+    return patch
+  }, [provider, catalogHit])
+  const hasCatalogDiff = Object.keys(catalogPatch).length > 0
+
   /** 把词典建议写进模型配置（作者点确认才算数；不覆盖已有的手动值） */
   const applyCatalogFacts = async () => {
-    if (!provider || !facts) return
-    const patch: Partial<AIProvider> = {}
-    if (facts.contextWindow && facts.contextWindow !== provider.contextWindow) patch.contextWindow = facts.contextWindow
-    if (facts.structuredOutput && facts.structuredOutput !== provider.structuredOutput) patch.structuredOutput = facts.structuredOutput
-    if (facts.disableSampling && provider.disableSampling !== true) patch.disableSampling = true
-    if (facts.reasoningWithStructure === true && provider.reasoningWithStructure !== true) patch.reasoningWithStructure = true
-    if (!Object.keys(patch).length) { showToast('当前配置已覆盖词典建议，无需填写', 'info'); return }
+    if (!provider || !hasCatalogDiff) { showToast('当前配置已覆盖词典建议，无需填写', 'info'); return }
+    const patch = catalogPatch
     const ok = await confirmDialog({
       title: '按内置词典填写这个模型的能力',
       message: `将写入「${provider.model || provider.id}」：\n`
@@ -172,7 +180,7 @@ export default function ModelCapabilityPanel({
           <span>窗口：{facts.contextWindow} tokens</span>
           {facts.structuredOutput && <span>结构：{facts.structuredOutput}</span>}
           {facts.disableSampling && <span className="text-amber/90">固定采样</span>}
-          {facts.source === 'catalog' && (
+          {hasCatalogDiff && (
             <Button variant="secondary" size="xs" onClick={() => void applyCatalogFacts()}>
               按词典填写
             </Button>

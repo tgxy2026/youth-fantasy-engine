@@ -90,6 +90,7 @@ export default function AIUsagePanel() {
           <div className="space-y-1.5 text-11 leading-relaxed">
             <p>这里只统计<b>本机</b>发生的调用：调用次数、累计耗时、被内容策略拒绝的次数，按模型与用途分开列。表里的数字来自运行账本，<b>不联网、也不上报</b>。</p>
             <p>「被内容拒绝」是厂商侧拒绝（例如触发安全策略），不是额度用尽；它单列出来，是为了让你分得清"没生成"和"生成失败"。</p>
+            <p>「失败调用 / 错误率」＝本次调用没拿到结果（网络超时、4xx/5xx、被拒等）的次数；有失败时才会显示，并附最近 20 次的近期错误率。你主动取消不算失败。</p>
             <p>「切到备用模型」是主模型遇到网络超时 / 429 / 5xx 后按用途路由的备用链自动切换的次数；每条会标出实际使用的模型与切换原因。</p>
             <p>换模型或换设备后，历史数字不会跟过来 —— 两份账不在一个地方，不能相加。</p>
           </div>
@@ -121,7 +122,15 @@ export default function AIUsagePanel() {
             <Stat label="累计耗时" value={fmtMs(sum.totalMs)} />
             <Stat label="被内容拒绝" value={sum.refusalCalls.toLocaleString()} danger={sum.refusalCalls > 0} />
             <Stat label="切到备用模型" value={sum.fallbackCalls.toLocaleString()} danger={sum.fallbackCalls > 0} />
+            {sum.failedCalls > 0 && (
+              <Stat label="失败调用 · 错误率" value={`${sum.failedCalls.toLocaleString()} 次 · ${pct(sum.errorRate)}`} danger />
+            )}
           </div>
+          {sum.failedCalls > 0 && sum.recentErrorRate !== null && (
+            <p className="mb-3 text-11 text-danger/90">
+              近期（最近 20 次）错误率 {pct(sum.recentErrorRate)} —— 模型端点频繁报错时，先检查网络 / 额度 / 端点配置。
+            </p>
+          )}
 
           {sum.byModel.length > 0 && (
             <div className="mb-3">
@@ -135,6 +144,7 @@ export default function AIUsagePanel() {
                       {m.ttftMs !== undefined && <span className="text-ink-500"> · 首字 {(m.ttftMs / 1000).toFixed(1)}s</span>}
                       {m.tokensPerSec !== undefined && <span className="text-ink-500"> · {m.tokensPerSec} tok/s</span>}
                       {(m.fallbackCalls ?? 0) > 0 && <span className="text-amber/90"> · 备用 {m.fallbackCalls}</span>}
+                      {(m.failedCalls ?? 0) > 0 && <span className="text-danger/90"> · 失败 {m.failedCalls}（{pct(m.errorRate ?? 0)}）</span>}
                     </span>
                   </li>
                 ))}

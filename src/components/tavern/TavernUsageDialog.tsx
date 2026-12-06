@@ -35,7 +35,8 @@ export default function TavernUsageDialog({ open, onClose, mode, session, chars 
   const [summary, setSummary] = useState<UsageSummary | null>(null)
   const [tone, setTone] = useState('')
   // 🔴 注入额度按**当前模型窗口**算（2026-10-05）—— 与引擎侧同源，不再用写死的 2400。
-  const quota = useTavernQuota(undefined, undefined)
+  const sessionProviderId = session && 'model' in session ? session.model?.providerId : undefined
+  const quota = useTavernQuota(sessionProviderId, undefined)
 
   const measure = useCallback(async () => {
     if (!session) return

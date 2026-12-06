@@ -300,7 +300,6 @@ async function chatOnce(
       if (lifecycle.firstByteAt === undefined) {
         lifecycle = transitionLifecycle(lifecycle, 'first-byte', { firstByteAt: Date.now() })
       }
-      lifecycle = transitionLifecycle(lifecycle, 'streaming', { text: delta, tokens: 1 })
       opts.onToken!(delta)
     }
     : undefined
@@ -383,6 +382,8 @@ async function chatOnce(
       // 🔴 失败调用也带同一份 request：同一次逻辑调用的「失败」与「成功」用同一个 taskId
       //    串得起来 —— 只记成功那一次，会让「试了三次才通」看起来像一次就通。
       request,
+      // 🔴 统计页的失败次数 / 错误率据此计数；用户主动取消不算失败（不写 failed）。
+      ...(e instanceof AICancelled ? {} : { failed: true }),
       ...(e instanceof AIRefusalError ? { finishReason: 'content_filter' } : {}),
       ...(fallback ? { fallback } : {}),
     })

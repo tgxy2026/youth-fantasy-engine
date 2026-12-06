@@ -42,8 +42,8 @@ import { spawn } from 'node:child_process'
 import { randomBytes, createHash } from 'node:crypto'
 // 3.4.3 · 连接模式服务 + Agent 可写工具宿主：与桌面主进程**共用同一份实现**
 // （模式真源 / 独占所有权 / 配置 / 幂等账本 / 本地端点）。页面通过本服务的 /api/agent/* 轮询任务。
-import { createPageQueue, sameOriginPage as isSameOriginAgentPage } from './agent-host/core.mjs'
-import { createModeService, recoverConnectionFiles } from './agent-host/mode-service.mjs'
+import { createPageQueue } from './agent-host/core.mjs'
+import { createModeService } from './agent-host/mode-service.mjs'
 import { createPortableVault } from './storage/portableVault.mjs'
 import { createVaultRoutes } from './storage/portableVaultRoutes.mjs'
 // 3.8.0 · S2：分域存储（manifest + shards + wal）—— 与桌面主进程共用 shared/v3Store.cjs
@@ -53,6 +53,12 @@ import { createCasRoutes } from './storage/casRoutes.mjs'
 import { createVecRoutes } from './storage/vecRoutes.mjs'
 import { createBlobFs } from './storage/blobFs.mjs'
 import { createCasStore } from '../shared/casStore.cjs'
+// 3.8.4 · F1/F5：静态托管 / 大块数据 / 知识库事务 / Agent 页面端点拆为同目录子模块
+import { createPortableStaticHandler } from './portable-static.mjs'
+import { createPortableKbTxn } from './portable-kb-txn.mjs'
+import { createPortableBlobRoutes } from './portable-blob-routes.mjs'
+import { createPortableAgentRoutes } from './portable-agent-routes.mjs'
+import { createPortableDataRoutes } from './portable-data-routes.mjs'
 // 3.8.0 · S1-1：表定义真源（与桌面主进程 / 渲染层共用同一份 JSON）
 const STORE_SCHEMA = JSON.parse(readFileSync(new URL('../shared/storeSchema.json', import.meta.url), 'utf8'))
 
@@ -111,15 +117,18 @@ PORTABLE_INDEX = createPortableIndex({
     },
   }),
 })
-/** 3.8.0 · S1-2：宿主主密钥在便携凭证仓，配置文件里只写会话 token */
-function portableAgentToken() {
+/** 3.8.0 · S1-2；3.8.4 去掉 process.pid 混入以保持重启令牌稳定，支持显式轮换 */
+function portableAgentToken(rotate = false) {
   const ref = 'vault:agent:host-token'
   let master = ''
-  try { master = PORTABLE_VAULT.get(ref) } catch {
+  if (!rotate) {
+    try { master = PORTABLE_VAULT.get(ref) } catch { master = '' }
+  }
+  if (!master) {
     master = randomBytes(32).toString('hex')
     if (!PORTABLE_VAULT.set(ref, master).ok) return ''
   }
-  return createHash('sha256').update(`agent:${master}:${process.pid}`).digest('hex')
+  return createHash('sha256').update(`agent:${master}`).digest('hex')
 }
 const PORT_LOCK = path.join(DATA_DIR, '.port')
 // 与运行实例标记分开保存，退出后保留，用于尽量让已有浏览器页面在重启后重新连接。
@@ -154,8 +163,11 @@ const BLOB_STORES = new Set(
 // 3.8.0 · S3：内容寻址仓（与桌面主进程共用 shared/casStore.cjs）
 const CAS_ROOT = path.join(DATA_DIR, 'blobs')
 const CAS = createCasStore({ root: CAS_ROOT })
-/** 走 CAS 的外置表：目前只有「按条读写」的备份载荷（整表遍历型 store 不适合逐条文件） */
-const BLOB_CAS_STORES = new Set(['backupPayloads'])
+/**
+ * 走 CAS 的外置表：三类 cold-cas 按条载荷（备份 / 快照 / 修订产物）。
+ * 整表遍历型 store（向量 / 知识库）不适合逐条文件，仍走整表布局。
+ */
+const BLOB_CAS_STORES = new Set(['backupPayloads', 'snapshots', 'revisionPayloads'])
 /**
  * ⚠️ 依赖一律用**惰性包装**：`blobRevision` / `withBlobLock` / `BLOB_ID_RE` 都定义在下方，
  *    直接传值会撞上 const 的 TDZ（实测 `Cannot access 'blobRevision' before initialization`）。
@@ -262,14 +274,7 @@ function previousPort() {
   } catch { return 0 }
 }
 
-// ---------- 静态托管 ----------
-const MIME = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
-  '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff': 'font/woff',
-  '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.map': 'application/json; charset=utf-8',
-}
+// ---------- 静态托管（实现在 portable-static.mjs）----------
 
 /**
  * 🔴 校验请求来自本机（防 DNS rebinding）。
@@ -287,33 +292,18 @@ function isLocalHost(req) {
   return name === '127.0.0.1' || name === 'localhost' || name === '[::1]' || name === '::1'
 }
 
-/**
- * 把 URL 路径解析成 dist 内的真实文件路径；越界返回 null。
- * 🔴 路径穿越防护：`path.normalize` 之后必须仍以 DIST_DIR 开头（`..%2f` 之类也要挡住）。
- * 🔴 `decodeURIComponent` 对**畸形百分号编码**（如 `/%`、`/%E0%A4%A`）会抛 `URIError` ——
- *    实测确认。它不是"构造不出来的输入"：浏览器/爬虫/手工输错都会产生。原先没兜住 ⇒
- *    一个异常直接把整个服务进程打挂（作者正在写的稿子因此丢窗口）。改为解码失败即拒绝。
- */
-function resolveStatic(urlPath) {
-  let p
-  try {
-    p = decodeURIComponent(urlPath.split('?')[0])
-  } catch {
-    return null
-  }
-  if (p === '/' || p === '') p = '/index.html'
-  const abs = path.normalize(path.join(DIST_DIR, p))
-  const rel = path.relative(DIST_DIR, abs)
-  if (rel.startsWith('..') || path.isAbsolute(rel)) return null
-  return abs
-}
-
 /** 往 index.html 注入便携标记（供前端 `PORTABLE` 判定，见 fileBackend.ts） */
 function injectPortableFlag(html, port) {
   const flag = `<script>window.__YFE_PORTABLE__={apiBase:''};window.__YFE_PORTABLE_PORT__=${port};</script>`
   if (html.includes('</head>')) return html.replace('</head>', `${flag}</head>`)
   return flag + html
 }
+
+const PORTABLE_STATIC = createPortableStaticHandler({
+  distDir: DIST_DIR,
+  getPort: () => PORT,
+  injectHtml: injectPortableFlag,
+})
 
 // ---------- HTTP 服务 ----------
 function sendJson(res, code, obj) {
@@ -348,6 +338,18 @@ function ensureModeService() {
   })
   return modeServiceStarting
 }
+
+const AGENT_ROUTES = createPortableAgentRoutes({
+  getModeService: () => modeService,
+  ensureModeService,
+  switchControllers: modeSwitchControllers,
+  agentQueue,
+  leaseOwner: PORTABLE_LEASE_OWNER,
+  rotateAgentToken: (rotate) => portableAgentToken(rotate),
+  dataDir: DATA_DIR,
+  readBody,
+  sendJson,
+})
 
 /**
  * 读请求体。超限时不 `req.destroy()` —— 那样 socket 立刻关闭、413 根本发不出去，
@@ -464,102 +466,50 @@ function withWriteLock(action) {
   return pending
 }
 
-// ============ 知识库跨文件事务（kbDocs + kbBodies）============
-//
-// 【为什么需要】知识库删除/导入要同时改两个整表文件。两次独立条件写之间崩溃或写失败，
-// 会留下「元数据没了正文还在」或反过来的孤儿。这里用前滚日志（journal）收口：
-//   ① 同一把锁下核对两个文件的版本（任一不符 ⇒ 409，一个字都不写）；
-//   ② 先把目标状态写进 `.kb-txn.json`（原子写），再逐个替换数据文件，最后删日志；
-//   ③ 中断后（进程被杀 / 写失败）由启动或下一次知识库操作恢复：
-//      文件已是目标态 ⇒ 跳过；仍是事务前态 ⇒ 补写目标态；
-//      既不是前态也不是目标态 ⇒ 有人在恢复前改过 ⇒ **拒绝覆盖**，保留日志并阻断知识库写入。
-// 🔴 这不是跨设备锁：只协调本服务进程内的请求；外部直接改文件的并发以「拒绝覆盖」收场。
-const KB_TXN_STORES = ['kbBodies', 'kbDocs'] // 锁顺序与客户端 transactWhole 的排序一致
-const KB_TXN_SET = new Set(KB_TXN_STORES)
-const KB_JOURNAL = path.join(DATA_DIR, '.kb-txn.json')
+// ============ 知识库跨文件事务（实现在 portable-kb-txn.mjs）============
+const KB_TXN = createPortableKbTxn({
+  journalFile: path.join(DATA_DIR, '.kb-txn.json'),
+  resolveBlobPath,
+  blobRevision,
+  atomicWriteBlob,
+  withBlobLock,
+  renameWithRetry,
+  readBody,
+  sendJson,
+  maxBody: MAX_BODY,
+})
+const { withKbLocks, recoverKbJournalLocked, kbRecoveryRejection, KB_TXN_SET } = KB_TXN
 
-/** 知识库整表写必须同时持有两把文件锁（顺序固定），与单表条件写互斥 */
-function withKbLocks(action) {
-  return withBlobLock('kbBodies\0__all__', () => withBlobLock('kbDocs\0__all__', action))
-}
+const BLOB_ROUTES = createPortableBlobRoutes({
+  resolveBlobPath,
+  blobDir: BLOB_DIR,
+  blobStores: BLOB_STORES,
+  blobIdRe: BLOB_ID_RE,
+  blobRevision,
+  withBlobLock,
+  atomicWriteBlob,
+  casRoutes: CAS_ROUTES,
+  vecRoutes: VEC_ROUTES,
+  blobWholeStores: BLOB_WHOLE_STORES,
+  kb: KB_TXN,
+  readBody,
+  sendJson,
+  maxBody: MAX_BODY,
+})
 
-function kbWholePath(store) { return resolveBlobPath(store, '__all__') }
-
-/** 读知识库整表当前文本与版本；读失败抛出（调用方回 500，不能当缺失） */
-function readKbCurrent(store) {
-  const abs = kbWholePath(store)
-  const text = existsSync(abs) ? readFileSync(abs, 'utf8') : null
-  return { text, revision: blobRevision(store, '__all__', text) }
-}
-
-function writeKbJournal(text) {
-  const tmp = `${KB_JOURNAL}.${process.pid}.tmp`
-  try {
-    writeFileSync(tmp, text, 'utf8')
-    renameWithRetry(tmp, KB_JOURNAL)
-  } catch (e) {
-    try { unlinkSync(tmp) } catch { /* 名字固定但只有持锁者会写，残留会被下次覆盖 */ }
-    throw new Error(`写入知识库事务日志失败：${e.message}`)
-  }
-}
-
-const KB_REVISION_RE = /^"yfe-[a-f0-9]{64}"$/
-
-/**
- * 恢复中断的知识库事务。**必须在 withKbLocks 内调用**。
- * 返回 { ok } / { ok:false, blocked:true }（发现并发修改或日志损坏，拒绝覆盖）/
- * { ok:false }（暂时性读写失败，日志保留，下次重试）。
- */
-function recoverKbJournalLocked() {
-  if (!existsSync(KB_JOURNAL)) return { ok: true }
-  let journal
-  try {
-    journal = JSON.parse(readFileSync(KB_JOURNAL, 'utf8'))
-  } catch {
-    return { ok: false, blocked: true, error: '知识库事务日志损坏，无法自动恢复；请人工核对 data/.kb-txn.json 后处理' }
-  }
-  const files = journal?.files
-  if (journal?.version !== 1 || !Array.isArray(files) || files.length < 1 || files.length > 2) {
-    return { ok: false, blocked: true, error: '知识库事务日志格式未知，无法自动恢复；请人工核对 data/.kb-txn.json 后处理' }
-  }
-  const seenStores = new Set()
-  for (const f of files) {
-    if (!KB_TXN_SET.has(f?.store) || seenStores.has(f.store) || typeof f.afterText !== 'string'
-      || typeof f.beforeRevision !== 'string' || !KB_REVISION_RE.test(f.beforeRevision)
-      || f.afterRevision !== blobRevision(f.store, '__all__', f.afterText)) {
-      return { ok: false, blocked: true, error: '知识库事务日志未通过完整性校验，拒绝按它改写数据；请人工核对 data/.kb-txn.json' }
-    }
-    seenStores.add(f.store)
-  }
-  const pending = []
-  for (const f of files) {
-    let current
-    try { current = readKbCurrent(f.store) } catch {
-      return { ok: false, error: '知识库文件读取失败，事务恢复暂缓（日志已保留）' }
-    }
-    if (current.revision === f.afterRevision) continue
-    if (current.revision !== f.beforeRevision) {
-      return { ok: false, blocked: true, error: `知识库文件「${f.store}」在事务中断后被其他操作修改，自动恢复会覆盖它；已保留日志并暂停知识库写入，请人工核对` }
-    }
-    pending.push(f)
-  }
-  try {
-    for (const f of pending) atomicWriteBlob(kbWholePath(f.store), f.afterText)
-  } catch (e) {
-    return { ok: false, error: `知识库事务恢复写入失败（日志保留，下次重试）：${e.message}` }
-  }
-  try { unlinkSync(KB_JOURNAL) } catch { /* 下次恢复看到全部目标态会再删 */ }
-  return { ok: true, recovered: files.length }
-}
-
-/** 恢复失败时给知识库写入的统一拒绝响应（失败关闭，不改数据） */
-function kbRecoveryRejection(res, rec) {
-  return sendJson(res, rec.blocked ? 409 : 503, {
-    ok: false,
-    code: rec.blocked ? 'KB_RECOVERY_BLOCKED' : 'KB_RECOVERY_PENDING',
-    error: rec.error ?? '知识库事务恢复未完成',
-  })
-}
+const DATA_ROUTES = createPortableDataRoutes({
+  dataFile: DATA_FILE,
+  portableV3: PORTABLE_V3,
+  portableIndex: PORTABLE_INDEX,
+  sendJson,
+  readBody,
+  maxBody: MAX_BODY,
+  dataRevision,
+  currentRevision,
+  withWriteLock,
+  atomicWrite,
+  snapshotBeforeReplace,
+})
 
 const server = createServer(async (req, res) => {
   const url = req.url || '/'
@@ -574,395 +524,23 @@ const server = createServer(async (req, res) => {
     try {
       if (url === '/api/ping') return sendJson(res, 200, { ok: true, app: 'youth-fantasy-engine', instanceIdentity })
 
-      // ---- 连接模式（3.4.3）----
+      // ---- 连接模式（3.4.3）与 Agent 页面端点（实现在 portable-agent-routes.mjs）----
       // 🔴 页面端点只接受同源页面请求；模式真源在服务进程，页面 state 不能替代。
-      if (url.startsWith('/api/mode/')) {
-        const route = url.split('?')[0]
-        if (!isSameOriginAgentPage(req)) {
-          return sendJson(res, 403, { ok: false, error: 'forbidden: 连接模式端点只接受本页同源请求' })
-        }
-        const service = modeService
-        try {
-          if (route === '/api/mode/status' && req.method === 'GET') {
-            let current = service
-            if (!current) {
-              try { current = await ensureModeService() } catch { current = null }
-            }
-            if (!current) return sendJson(res, 200, { ok: true, phase: 'blocked', mode: null, reason: '连接模式服务尚未就绪', busy: false, active: { api: 0, agent: 0 }, canRecover: true })
-            return sendJson(res, 200, { ok: true, ...await current.status() })
-          }
-          if (!service) {
-            // 服务创建失败（遗留锁 / 配置不可读）：恢复入口仍需可用，先做文件级恢复再重建。
-            if (route === '/api/mode/recover' && req.method === 'POST') {
-              const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-              await recoverConnectionFiles({ dataDir: DATA_DIR, confirm: body.confirm === true, confirmPid: Number.isInteger(body.confirmPid) ? body.confirmPid : null })
-              const recreated = await ensureModeService()
-              return sendJson(res, 200, { ok: true, status: await recreated.status() })
-            }
-            return sendJson(res, 503, { ok: false, error: '连接模式服务尚未就绪，请稍后重试。' })
-          }
-          if (route === '/api/mode/lease' && req.method === 'POST') {
-            const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-            if (body.mode !== 'api') return sendJson(res, 400, { ok: false, error: '页面仅可申请 API 模式租约。' })
-            const leaseId = service.acquire('api', PORTABLE_LEASE_OWNER)
-            return sendJson(res, 200, { ok: true, leaseId })
-          }
-          if (route === '/api/mode/release' && req.method === 'POST') {
-            const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-            const id = typeof body.leaseId === 'string' ? body.leaseId : ''
-            return sendJson(res, 200, { ok: service.release(id, PORTABLE_LEASE_OWNER) })
-          }
-          if (route === '/api/mode/switch' && req.method === 'POST') {
-            const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-            const transitionId = typeof body.transitionId === 'string' ? body.transitionId : ''
-            if (!transitionId) return sendJson(res, 400, { ok: false, error: '缺少切换标识' })
-            if (modeSwitchControllers.has(transitionId)) return sendJson(res, 200, { ok: false, error: '该切换标识正在使用' })
-            const controller = new AbortController()
-            modeSwitchControllers.set(transitionId, controller)
-            try {
-              return sendJson(res, 200, { ok: true, status: await service.switchTo(body.to, transitionId, controller.signal) })
-            } finally {
-              if (modeSwitchControllers.get(transitionId) === controller) modeSwitchControllers.delete(transitionId)
-            }
-          }
-          if (route === '/api/mode/cancel' && req.method === 'POST') {
-            const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-            const controller = modeSwitchControllers.get(body.transitionId)
-            const accepted = !!controller && service.canCancelSwitch(body.transitionId)
-            if (accepted) controller.abort()
-            return sendJson(res, 200, { ok: accepted })
-          }
-          if (route === '/api/mode/recover' && req.method === 'POST') {
-            const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-            const status = await service.recover({
-              confirm: body.confirm === true,
-              confirmPid: Number.isInteger(body.confirmPid) ? body.confirmPid : null,
-            })
-            return sendJson(res, 200, { ok: true, status })
-          }
-        } catch (error) {
-          return sendJson(res, 200, { ok: false, error: error?.message ?? String(error) })
-        }
-        return sendJson(res, 404, { ok: false, error: 'unknown mode api' })
-      }
+      if (await AGENT_ROUTES.handle(req, res, url)) return
 
       // ---- 凭证仓（3.8.0 · S1-2）：只在本机回环上提供 status/has/preview/set/delete ----
       if (await handleVaultRequest(req, res, url)) return
-
-      // ---- Agent 可写工具（3.4.3）----
-      // 页面端点（status / config / next / result）只接受同源页面请求；
-      // Agent 桥走的是 core 自己的随机端口，带 host 文件里的 Bearer token。
-      if (url.startsWith('/api/agent/')) {
-        const route = url.split('?')[0]
-        if (!modeService) return sendJson(res, 503, { ok: false, error: 'Agent 宿主尚未就绪，请稍后重试。' })
-        if (!isSameOriginAgentPage(req)) {
-          return sendJson(res, 403, { ok: false, error: 'forbidden: Agent 页面端点只接受本页同源请求' })
-        }
-        if (route === '/api/agent/status' && req.method === 'GET') {
-          const status = modeService ? await modeService.status() : null
-          const agent = status?.agent ?? null
-          return sendJson(res, 200, {
-            ok: true,
-            running: !!agent?.running,
-            enabled: !!agent?.enabled,
-            port: agent?.port ?? null,
-            bridgeFile: agent?.bridgeFile ?? null,
-            scope: agent?.scope ?? { projects: [] },
-            clients: agentQueue.clients.size,
-            lastError: agent?.lastError ?? (status?.phase === 'blocked' ? status.reason : ''),
-            tokenConfigured: !!agent?.tokenConfigured,
-            mcp: agent?.mcp ?? null,
-            connectionMode: status ? { phase: status.phase, mode: status.mode, busy: status.busy, reason: status.reason } : null,
-          })
-        }
-        if (route === '/api/agent/config' && req.method === 'POST') {
-          const buf = await readBody(req)
-          let body
-          try { body = JSON.parse(buf.toString('utf8')) } catch { return sendJson(res, 400, { ok: false, error: '请求体不是有效 JSON' }) }
-          return sendJson(res, 200, { ok: true, status: modeService.setAgentConfig(body) })
-        }
-        if (route === '/api/agent/next' && req.method === 'GET') {
-          const u = new URL(url, 'http://127.0.0.1')
-          const item = agentQueue.next(u.searchParams.get('clientId') || '')
-          return sendJson(res, 200, { ok: true, request: item })
-        }
-        if (route === '/api/agent/result' && req.method === 'POST') {
-          const buf = await readBody(req)
-          let body
-          try { body = JSON.parse(buf.toString('utf8')) } catch { return sendJson(res, 400, { ok: false, error: '请求体不是有效 JSON' }) }
-          if (!body || typeof body.id !== 'string') return sendJson(res, 400, { ok: false, error: '缺少任务 id' })
-          return sendJson(res, 200, { ok: agentQueue.settle(body.id, body.clientId, body.result) })
-        }
-        return sendJson(res, 404, { ok: false, error: 'unknown agent api' })
-      }
 
       // ---- 分域存储增量接口（3.8.0 · S2）与本地索引路由（S4）----
       if (await PORTABLE_V3.handle(req, res, url)) return
       if (await PORTABLE_INDEX.handle(req, res, url)) return
 
-      if (url.startsWith('/api/data')) {
-        if (req.method === 'GET') {
-          // 读失败必须明确 500：把异常直接抛出去会让整个服务进程退出，
-          // 作者只会看到「页面连不上」，无从知道是数据文件读不出来。
-          // 3.8.0 · S2：v3 已接管就直接装配（分片 + WAL 回放）；否则读整库文件并在首次顺手升级
-          try {
-            if (!PORTABLE_V3.exists() && existsSync(DATA_FILE)) {
-              const legacy = readFileSync(DATA_FILE, 'utf8')
-              if (legacy.trim()) await PORTABLE_V3.store.migrateFromV2(legacy)
-            }
-          } catch { /* 升级失败不影响读取：下面照旧读老文件 */ }
-          if (PORTABLE_V3.exists()) {
-            /**
-             * 🔴 3.8.2 修复：空清单不能当「空库」读（历史 bug 会让所有写入被静默丢弃）。
-             *   ① 分片还在 → 从分片重建清单；② 分片没有但老 JSON 有内容 → 用老库重建；
-             *   ③ 两者都没有（真空库）→ 按空库返回，首次写入由引擎自动登记表；
-             *   ④ 老库有内容却读不出来 → 明确 500，让前端锁写盘，绝不用空库覆盖。
-             */
-            if (PORTABLE_V3.store.info().stores === 0) {
-              const heal = PORTABLE_V3.store.rebuildManifest()
-              // 同上：分片文件存在但读不出来时不许 force（会先删分片）
-              if (!heal.ok && PORTABLE_V3.store.info().shardFiles === 0 && existsSync(DATA_FILE)) {
-                try {
-                  const legacy = readFileSync(DATA_FILE, 'utf8')
-                  const o = JSON.parse(legacy)
-                  if (o?.stores && Object.keys(o.stores).length) await PORTABLE_V3.store.migrateFromV2(legacy, { force: true })
-                } catch { /* 下面统一判定 */ }
-              }
-              if (PORTABLE_V3.store.info().stores === 0) {
-                let legacyHasData = false
-                let legacyBad = false
-                if (existsSync(DATA_FILE)) {
-                  try {
-                    const o = JSON.parse(readFileSync(DATA_FILE, 'utf8'))
-                    legacyHasData = !!(o?.stores && Object.keys(o.stores).length)
-                  } catch { legacyBad = true }
-                }
-                if (legacyBad || legacyHasData) {
-                  return sendJson(res, 500, {
-                    ok: false,
-                    error: '本地数据索引为空（manifest 没有登记任何表），且分片与老库都无法恢复。为免覆盖原文件，已暂停写入。',
-                  })
-                }
-              }
-            }
-            const r0 = PORTABLE_V3.readAll()
-            const integrity = PORTABLE_V3.store.integrityCheck(r0.text ? JSON.parse(r0.text) : null)
-            if (!integrity.ok) {
-              const detail = (integrity.missing || []).slice(0, 4).map(x => `${x.store}（清单 ${x.expected} 行 / 实际 ${x.actual} 行）`).join('；')
-              return sendJson(res, 500, {
-                ok: false,
-                error: `本地数据分片缺失或损坏${detail ? `：${detail}` : ''}。为免用空表覆盖，已暂停写入；请从自动备份恢复。`,
-              })
-            }
-            const r = r0
-            if (r.error) return sendJson(res, 500, { ok: false, error: `数据读取失败，未改动原文件：${r.error}` })
-            const revision = PORTABLE_V3.revision()
-            res.setHeader('ETag', revision)
-            if (r.missing || r.text === null) {
-              return sendJson(res, 404, { missing: true, path: DATA_FILE, revision, v3: true })
-            }
-            PORTABLE_INDEX.ensureSynced({ revision, fallbackText: r.text })
-            return sendJson(res, 200, { text: r.text, path: DATA_FILE, revision, v3: true })
-          }
-          let text = null
-          try {
-            if (existsSync(DATA_FILE)) text = readFileSync(DATA_FILE, 'utf8')
-          } catch {
-            return sendJson(res, 500, { ok: false, error: '数据文件读取失败，未改动原文件' })
-          }
-          const revision = dataRevision(text)
-          res.setHeader('ETag', revision)
-          if (text === null) {
-            // 404 = 首次使用（文件还不存在），前端据此按空库启动，**不是错误**；版本照给，后续写入才能带前置条件
-            return sendJson(res, 404, { missing: true, path: DATA_FILE, revision, v3: false })
-          }
-          PORTABLE_INDEX.ensureSynced({ revision, fallbackText: text })
-          return sendJson(res, 200, { text, path: DATA_FILE, revision, v3: false })
-        }
-        if (req.method === 'PUT' || req.method === 'POST') {
-          const buf = await readBody(req).catch(e => {
-            if (e && e.code === 'BODY_TOO_LARGE') return null
-            throw e
-          })
-          if (buf === null) {
-            // 413 用完整句子：作者看到的是「库太大了」而不是「软件坏了」
-            return sendJson(res, 413, {
-              ok: false,
-              error: `数据超过 ${MAX_BODY >> 20} MiB 上限，未能保存。请用「导出数据文件」留档，再清理旧的自动备份后重试。`,
-            })
-          }
-          const text = buf.toString('utf8')
-          // 最小校验：必须是本软件的 PortableData（kind 必查），挡住误写；
-          // 🔴 3.8.2：空库一律拒绝 —— 它会覆盖已有数据/分片，且旧逻辑会留下空索引导致后续保存被吞。
-          try {
-            const o = JSON.parse(text)
-            if (!o || o.kind !== 'portable-data') {
-              return sendJson(res, 400, { ok: false, error: '不是有效的便携数据（缺少 kind="portable-data"）' })
-            }
-            if (!o.stores || typeof o.stores !== 'object' || !Object.keys(o.stores).length) {
-              return sendJson(res, 400, { ok: false, error: '拒绝写入空库（没有任何项目与设定）：这会清空已有数据。' })
-            }
-          } catch {
-            return sendJson(res, 400, { ok: false, error: '请求体不是有效 JSON' })
-          }
-          // ---- 条件写：缺前置条件 428、版本不符 409（都不动磁盘）----
-          const expected = req.headers['if-match']
-          // 3.8.0 · S2：v3 已接管 ⇒ 整库 PUT 也写进分片（不能只更新老 JSON，否则两套数据分叉）
-          if (PORTABLE_V3.exists()) {
-            return withWriteLock(async () => {
-              const current = PORTABLE_V3.revision()
-              if (!expected) {
-                return sendJson(res, 428, {
-                  ok: false, code: 'REVISION_REQUIRED', revision: current,
-                  error: '请刷新页面后再保存（数据文件现在要求带版本提交，重开本页即可）',
-                })
-              }
-              if (expected !== current) {
-                return sendJson(res, 409, {
-                  ok: false, code: 'DATA_CONFLICT', revision: current,
-                  error: '数据文件已在另一个窗口更新；请先导出本窗口草稿，再重新打开并合并',
-                })
-              }
-              const r = await PORTABLE_V3.replaceAll(text)
-              if (!r.ok) {
-                return sendJson(res, 500, { ok: false, code: 'WRITE_FAILED', error: r.error ?? '写入失败' })
-              }
-              const revision = PORTABLE_V3.revision()
-              PORTABLE_INDEX.rebuildFromText(text, revision)
-              res.setHeader('ETag', revision)
-              return sendJson(res, 200, { ok: true, path: DATA_FILE, revision })
-            })
-          }
-          return withWriteLock(() => {
-            let current
-            try { current = currentRevision() } catch {
-              return sendJson(res, 500, { ok: false, error: '数据文件读取失败，未改动原文件' })
-            }
-            if (!expected) {
-              return sendJson(res, 428, {
-                ok: false, code: 'REVISION_REQUIRED',
-                error: '请刷新页面后再保存（数据文件现在要求带版本提交，重开本页即可）',
-                revision: current,
-              })
-            }
-            if (expected !== current) {
-              return sendJson(res, 409, {
-                ok: false, code: 'DATA_CONFLICT',
-                error: '数据文件已在另一个窗口更新；请先导出本窗口草稿，再重新打开并合并',
-                revision: current,
-              })
-            }
-            try {
-              if (req.headers['x-yfe-replace'] === '1') {
-                const snap = snapshotBeforeReplace()
-                if (!snap.ok) {
-                  return sendJson(res, 500, {
-                    ok: false, code: 'WRITE_FAILED',
-                    error: `替换前安全副本创建失败，已取消替换：${snap.error ?? '未知错误'}`,
-                  })
-                }
-              }
-              atomicWrite(text)
-            } catch (e) {
-              /**
-               * 🔴 这里必须自己接住：抛出去会变成「未处理的 Promise 拒绝」，HTTP 响应永远不发，
-               *    前端就一直停在「正在保存」（实测 large 连续保存第 3 次，探针干等 180 秒）。
-               *    回 500 + 明确文案，前端才能如实报「保存失败、数据未改动」。
-               */
-              return sendJson(res, 500, { ok: false, code: 'WRITE_FAILED', error: String(e?.message ?? e) })
-            }
-            const revision = dataRevision(text)
-            PORTABLE_INDEX.rebuildFromText(text, revision)
-            res.setHeader('ETag', revision)
-            return sendJson(res, 200, { ok: true, path: DATA_FILE, revision })
-          })
-        }
-        return sendJson(res, 405, { ok: false, error: 'method not allowed' })
-      }
+      if (await DATA_ROUTES.handle(req, res, url)) return
 
-      // ---- 知识库跨文件事务 ----
+      // ---- 知识库跨文件事务（实现在 portable-kb-txn.mjs）----
       //   POST /api/kb-txn  { expect: {kbDocs,kbBodies}, next: {kbDocs,kbBodies} }
       //   GET  /api/kb-txn  诊断 + 尝试恢复（返回日志状态）
-      if (url.split('?')[0] === '/api/kb-txn') {
-        if (req.method === 'GET') {
-          return withKbLocks(() => {
-            const rec = recoverKbJournalLocked()
-            return sendJson(res, 200, { ...rec, journalPresent: existsSync(KB_JOURNAL) })
-          })
-        }
-        if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
-        const buf = await readBody(req).catch(e => {
-          if (e && e.code === 'BODY_TOO_LARGE') return null
-          throw e
-        })
-        if (buf === null) return sendJson(res, 413, { ok: false, error: `知识库事务超过 ${MAX_BODY >> 20} MiB 上限，未能提交。` })
-        let body
-        try { body = JSON.parse(buf.toString('utf8')) } catch {
-          return sendJson(res, 400, { ok: false, error: '请求体不是有效 JSON' })
-        }
-        for (const store of KB_TXN_STORES) {
-          if (typeof body?.expect?.[store] !== 'string' || !KB_REVISION_RE.test(body.expect[store])
-            || !Array.isArray(body?.next?.[store])) {
-            return sendJson(res, 400, { ok: false, error: '知识库事务必须同时给出 kbDocs 与 kbBodies 的前置版本和新表' })
-          }
-        }
-        return withKbLocks(() => {
-          const rec = recoverKbJournalLocked()
-          if (!rec.ok) return kbRecoveryRejection(res, rec)
-          const current = {}
-          try {
-            for (const store of KB_TXN_STORES) current[store] = readKbCurrent(store)
-          } catch {
-            return sendJson(res, 500, { ok: false, error: '知识库文件读取失败，未改动原文件' })
-          }
-          for (const store of KB_TXN_STORES) {
-            if (body.expect[store] !== current[store].revision) {
-              return sendJson(res, 409, {
-                ok: false, code: 'DATA_CONFLICT',
-                error: '知识库已在另一个窗口更新；请重新读取并合并本次修改（未改动原文件）',
-                revisions: { kbDocs: current.kbDocs.revision, kbBodies: current.kbBodies.revision },
-              })
-            }
-          }
-          const changed = KB_TXN_STORES
-            .map(store => ({ store, text: JSON.stringify(body.next[store]) }))
-            .filter(f => f.text !== current[f.store].text)
-          if (!changed.length) {
-            return sendJson(res, 200, { ok: true, revisions: { kbDocs: current.kbDocs.revision, kbBodies: current.kbBodies.revision } })
-          }
-          const journal = {
-            version: 1,
-            createdAt: Date.now(),
-            files: changed.map(f => ({
-              store: f.store,
-              beforeRevision: current[f.store].revision,
-              afterRevision: blobRevision(f.store, '__all__', f.text),
-              afterText: f.text,
-            })),
-          }
-          try { writeKbJournal(JSON.stringify(journal)) } catch (e) {
-            // 日志写不进去 ⇒ 一个数据文件都不动（没有日志就没有可恢复性）
-            return sendJson(res, 500, { ok: false, code: 'WRITE_FAILED', error: String(e?.message ?? e) })
-          }
-          try {
-            for (const f of changed) atomicWriteBlob(kbWholePath(f.store), f.text)
-          } catch (e) {
-            // 部分文件可能已替换：日志保留，启动 / 下次知识库操作按前态→目标态收口
-            return sendJson(res, 500, {
-              ok: false, code: 'KB_TXN_PENDING',
-              error: `知识库跨文件提交中断，已保留恢复日志；下次操作或重启会自动完成或提示核对：${e?.message ?? e}`,
-            })
-          }
-          try { unlinkSync(KB_JOURNAL) } catch { /* 残留日志会在下次恢复时确认目标态后删除 */ }
-          return sendJson(res, 200, {
-            ok: true,
-            revisions: {
-              kbDocs: blobRevision('kbDocs', '__all__', JSON.stringify(body.next.kbDocs)),
-              kbBodies: blobRevision('kbBodies', '__all__', JSON.stringify(body.next.kbBodies)),
-            },
-          })
-        })
-      }
+      if (await KB_TXN.handle(req, res, url)) return
 
       // ---- 外置大块数据（sidecar）----
       // 备份载荷 / 向量 / 知识库各存独立文件，主 JSON 只留元数据。路由与 /api/data 同构：
@@ -975,181 +553,7 @@ const server = createServer(async (req, res) => {
       if (await CAS_ROUTES.handleCas(req, res, url)) return
       if (await VEC_ROUTES.handle(req, res, url)) return
 
-      if (url.startsWith('/api/blob')) {
-        const u = new URL(url, 'http://127.0.0.1')
-        const store = u.searchParams.get('store')
-        const id = u.searchParams.get('id')
-
-        if (url.startsWith('/api/blob/list')) {
-          if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
-          if (typeof store !== 'string' || !BLOB_STORES.has(store)) {
-            return sendJson(res, 400, { ok: false, error: '未知的外置 store' })
-          }
-          if (CAS_ROUTES.handleBlobList(res, store)) return
-          const dir = path.join(BLOB_DIR, store)
-          const ids = existsSync(dir)
-            ? readdirSync(dir).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).filter(x => BLOB_ID_RE.test(x))
-            : []
-          if (store === 'vecRows' && ids.length === 0 && await VEC_ROUTES.hasAny()) ids.push('__all__')
-          return sendJson(res, 200, { ids })
-        }
-
-        const abs = resolveBlobPath(store, id)
-        if (!abs) return sendJson(res, 400, { ok: false, error: '外置记录的 store / id 不合法' })
-        // CAS 表（backupPayloads）：语义与文件实现逐条对齐
-        if (await CAS_ROUTES.handleBlob(req, res, store, id)) return
-
-
-        if (req.method === 'GET') {
-          let text
-          if (existsSync(abs)) {
-            try {
-              text = readFileSync(abs, 'utf8')
-            } catch {
-              // 🔴 读失败 ≠ 不存在：回 500 让调用方知道这一条读不出来，不能伪装成可覆盖的空记录
-              return sendJson(res, 500, { ok: false, error: '外置记录读取失败，未改动原文件' })
-            }
-          } else {
-            text = store === 'vecRows' && id === '__all__' ? await VEC_ROUTES.synthesizedLegacyText() : null
-            if (text === null) {
-              // 404 也带版本：客户端首次写整表时才能带前置条件（与 /api/data 的 missing 版同口径）
-              const revision = blobRevision(store, id, null)
-              res.setHeader('ETag', revision)
-              return sendJson(res, 404, { missing: true, revision })
-            }
-          }
-          const revision = blobRevision(store, id, text)
-          res.setHeader('ETag', revision)
-          try {
-            return sendJson(res, 200, { value: JSON.parse(text), revision })
-          } catch {
-            // 🔴 单条损坏只该丢这一条：回 500 让调用方跳过它，不要让整块功能静默瘫痪
-            return sendJson(res, 500, { ok: false, error: '外置记录已损坏（JSON 解析失败）' })
-          }
-        }
-        if (req.method === 'PUT' || req.method === 'POST') {
-          const buf = await readBody(req).catch(e => {
-            if (e && e.code === 'BODY_TOO_LARGE') return null
-            throw e
-          })
-          if (buf === null) {
-            return sendJson(res, 413, {
-              ok: false,
-              error: `这条外置记录超过 ${MAX_BODY >> 20} MiB 上限，未能保存。`,
-            })
-          }
-          const text = buf.toString('utf8')
-          try { JSON.parse(text) } catch {
-            return sendJson(res, 400, { ok: false, error: '请求体不是有效 JSON' })
-          }
-          const expected = req.headers['if-match']
-          /**
-           * 整表 store **强制**条件写；per-id store 只有客户端主动带 If-Match 时才校验。
-           * 这样旧版页面/旧备份脚本写 backupPayloads 的行为不变，
-           * 而向量 / 知识库这两类「读整表再写回」不会被并发标签静默覆盖。
-           */
-          if (!BLOB_WHOLE_STORES.has(store) && !expected) {
-            try { atomicWriteBlob(abs, text) } catch (e) {
-              return sendJson(res, 500, { ok: false, code: 'WRITE_FAILED', error: String(e?.message ?? e) })
-            }
-            return sendJson(res, 200, { ok: true, revision: blobRevision(store, id, text) })
-          }
-          const putLocked = async () => {
-            let currentText
-            try {
-              currentText = existsSync(abs)
-                ? readFileSync(abs, 'utf8')
-                : (store === 'vecRows' && id === '__all__' ? await VEC_ROUTES.synthesizedLegacyText() : null)
-            } catch {
-              return sendJson(res, 500, { ok: false, error: '外置记录读取失败，未改动原文件' })
-            }
-            const current = blobRevision(store, id, currentText)
-            if (!expected) {
-              return sendJson(res, 428, {
-                ok: false, code: 'REVISION_REQUIRED',
-                error: '该外置整表要求带版本提交；请刷新页面后重试（未改动原文件）',
-                revision: current,
-              })
-            }
-            if (expected !== current) {
-              return sendJson(res, 409, {
-                ok: false, code: 'DATA_CONFLICT',
-                error: '该外置数据已在另一个窗口更新；请重新读取并合并本次修改（未改动原文件）',
-                revision: current,
-              })
-            }
-            try { atomicWriteBlob(abs, text) } catch (e) {
-              return sendJson(res, 500, { ok: false, code: 'WRITE_FAILED', error: String(e?.message ?? e) })
-            }
-            if (store === 'vecRows' && id === '__all__') await VEC_ROUTES.clearShards()
-            const revision = blobRevision(store, id, text)
-            res.setHeader('ETag', revision)
-            return sendJson(res, 200, { ok: true, revision })
-          }
-          // 知识库单表写也要先收口未决事务，并与跨表事务持同一组锁，防止绕过日志改半个知识库
-          if (KB_TXN_SET.has(store)) {
-            return withKbLocks(() => {
-              const rec = recoverKbJournalLocked()
-              if (!rec.ok) return kbRecoveryRejection(res, rec)
-              return putLocked()
-            })
-          }
-          return withBlobLock(store + '\0' + id, putLocked)
-        }
-        if (req.method === 'DELETE') {
-          const expected = req.headers['if-match']
-          if (!expected) {
-            // 整表删除同样必须带版本：否则「先 GET 整表、再删一条、写回」的客户端
-            // 可绕过条件写直接删整表（产品目前不用 DELETE 删 whole，但协议不能留后门）。
-            if (BLOB_WHOLE_STORES.has(store)) {
-              let text
-              try { text = existsSync(abs) ? readFileSync(abs, 'utf8') : null } catch {
-                return sendJson(res, 500, { ok: false, error: '外置记录读取失败，未删除原文件' })
-              }
-              return sendJson(res, 428, {
-                ok: false, code: 'REVISION_REQUIRED',
-                error: '该外置整表要求带版本删除；请刷新页面后重试（未删除原文件）',
-                revision: blobRevision(store, id, text),
-              })
-            }
-            try { unlinkSync(abs) } catch { /* 已不存在视为成功（删除是幂等的） */ }
-            return sendJson(res, 200, { ok: true, revision: blobRevision(store, id, null) })
-          }
-          const delLocked = async () => {
-            let currentText
-            try {
-              currentText = existsSync(abs)
-                ? readFileSync(abs, 'utf8')
-                : (store === 'vecRows' && id === '__all__' ? await VEC_ROUTES.synthesizedLegacyText() : null)
-            } catch {
-              return sendJson(res, 500, { ok: false, error: '外置记录读取失败，未删除原文件' })
-            }
-            if (currentText === null) {
-              return sendJson(res, 200, { ok: true, missing: true, revision: blobRevision(store, id, null) })
-            }
-            const current = blobRevision(store, id, currentText)
-            if (expected !== current) {
-              return sendJson(res, 409, {
-                ok: false, code: 'DATA_CONFLICT',
-                error: '该外置数据已在另一个窗口更新；本次删除未执行',
-                revision: current,
-              })
-            }
-            try { unlinkSync(abs) } catch { /* 已不存在视为成功 */ }
-            if (store === 'vecRows' && id === '__all__') await VEC_ROUTES.clearShards()
-            return sendJson(res, 200, { ok: true, revision: blobRevision(store, id, null) })
-          }
-          if (KB_TXN_SET.has(store)) {
-            return withKbLocks(() => {
-              const rec = recoverKbJournalLocked()
-              if (!rec.ok) return kbRecoveryRejection(res, rec)
-              return delLocked()
-            })
-          }
-          return withBlobLock(store + '\0' + id, delLocked)
-        }
-        return sendJson(res, 405, { ok: false, error: 'method not allowed' })
-      }
+      if (await BLOB_ROUTES.handle(req, res, url)) return
 
       return sendJson(res, 404, { ok: false, error: 'unknown api' })
     } catch (e) {
@@ -1157,39 +561,8 @@ const server = createServer(async (req, res) => {
     }
   }
 
-  // ---- 静态 ----
-  // 🔴 整段兜底：`statSync` / `readFileSync` 都可能因路径异常、文件被占用、权限问题抛错，
-  //    与上面畸形 URL 编码同理 —— 这里任何一个异常都会掀翻整个服务进程。兜住后只影响这一次请求。
-  try {
-    const abs = resolveStatic(url)
-    if (!abs || !existsSync(abs) || !statSync(abs).isFile()) {
-      // SPA 兜底：未知路径（含被 resolveStatic 拒绝的畸形 URL）回 index.html
-      const idx = path.join(DIST_DIR, 'index.html')
-      if (existsSync(idx)) {
-        const html = injectPortableFlag(readFileSync(idx, 'utf8'), PORT)
-        res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store' })
-        return res.end(html)
-      }
-      res.writeHead(404); return res.end('Not Found')
-    }
-    const ext = path.extname(abs).toLowerCase()
-    if (ext === '.html') {
-      const html = injectPortableFlag(readFileSync(abs, 'utf8'), PORT)
-      res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store' })
-      return res.end(html)
-    }
-    res.writeHead(200, {
-      'Content-Type': MIME[ext] || 'application/octet-stream',
-      // 静态资源（带 hash 文件名）可长缓存；index.html 已单独 no-store
-      'Cache-Control': ext === '.map' ? 'no-store' : 'public, max-age=31536000',
-    })
-    createReadStream(abs).pipe(res)
-  } catch (e) {
-    try {
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' })
-      res.end('静态资源读取失败：' + (e instanceof Error ? e.message : String(e)))
-    } catch { /* 连接已断，无从回复 */ }
-  }
+  // ---- 静态（实现在 portable-static.mjs）----
+  return PORTABLE_STATIC(req, res, url)
 })
 
 // ---------- 打开浏览器 ----------

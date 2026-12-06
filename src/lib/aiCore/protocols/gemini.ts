@@ -43,6 +43,7 @@ async function listGeminiModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKe
   try {
     res = await fetchWithTimeout(`${base}/models`, {
       headers: mergeHeaders({ 'x-goog-api-key': config.apiKey }, config.headers),
+      vault: vaultRequest(config.secretRef, 'x-goog-api-key'),
     }, 10_000)
   } catch (e) {
     if (isAbortError(e)) throw new Error('获取 Gemini 模型列表超时（10 秒）：请检查接口地址与网络。')
@@ -199,7 +200,7 @@ async function geminiChat(config: AIProvider, messages: ChatMessage[], o: Driver
   if (!res.ok) {
     const txt = lastErrorText || await res.text().catch(() => '')
     if (res.status === 401 || res.status === 403) {
-      throw new Error(`Gemini 鉴权失败（HTTP ${res.status}）：请检查 x-goog-api-key 是否有效、该模型是否已开通。`)
+      throw new AIHttpError(res.status, `Gemini 鉴权失败（HTTP ${res.status}）：请检查 x-goog-api-key 是否有效、该模型是否已开通。`)
     }
     throw new AIHttpError(res.status, describeApiError(res.status, txt))
   }

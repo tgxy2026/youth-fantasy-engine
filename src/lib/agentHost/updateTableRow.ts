@@ -8,10 +8,16 @@ import { validateImport } from '@/lib/storage/tableIO'
 import { touchProject } from '@/lib/db'
 import type { TableRow } from '@/lib/types'
 import { validateTableFields } from '@/lib/agentHost/validateTableFields'
+import { rememberAgentUndo } from '@/lib/agentHost/agentUndo'
 
 export const AGENT_MUTABLE_TABLES = new Set(['relations', 'nations', 'faction-rels', 'geography', 'races', 'items', 'history', 'terms', 'foreshadow', 'timeline', 'hookpoints', 'subplots', 'secrets', 'ideas', 'feedback'])
 
-export async function updateTableRow(args: Record<string, unknown>, scope: AgentScope, deps: AgentExecutorDeps): Promise<AgentToolResult> {
+export async function updateTableRow(
+  args: Record<string, unknown>,
+  scope: AgentScope,
+  deps: AgentExecutorDeps,
+  requestId = '',
+): Promise<AgentToolResult> {
   const projectId = typeof args.projectId === 'string' ? args.projectId : ''
   const tabId = typeof args.tabId === 'string' ? args.tabId : ''
   const rowId = typeof args.rowId === 'string' ? args.rowId : ''
@@ -64,6 +70,14 @@ export async function updateTableRow(args: Record<string, unknown>, scope: Agent
     if (check.missing.length || check.dupExisting || check.codeConflict) return fail('BAD_REQUEST', '修改会造成主字段为空、重复或编号冲突。')
     if (deps.unsavedDraft()) return fail('DRAFT_DIRTY', '读取期间出现未保存的编辑草稿，请先保存。')
     if (isTabMigrationActive(projectId, tabId)) return fail('STORAGE_BLOCKED', '表格正在迁移模板，请重新读取。')
+    const undoPaths = new Set(entries.map(([key]) => key))
+    if (next.data['结束时间'] !== old.data['结束时间']) undoPaths.add('结束时间')
+    const oldFields: Record<string, string> = {}
+    const newFields: Record<string, string> = {}
+    for (const path of undoPaths) {
+      oldFields[path] = old.data[path] ?? ''
+      newFields[path] = next.data[path] ?? ''
+    }
     await owner.store.put('tableRows', next)
     void touchProject(projectId, owner.store)
     let flushed = false
@@ -73,8 +87,15 @@ export async function updateTableRow(args: Record<string, unknown>, scope: Agent
     const saved = await owner.store.get<TableRow>('tableRows', rowId)
     if (!saved || saved.projectId !== projectId || saved.tabId !== tabId || entries.some(([key, value]) => saved.data[key] !== value)
       || saved.data['结束时间'] !== next.data['结束时间']) return fail('OUTCOME_UNKNOWN', '修改后未能确认内容，请先核对。')
+    if (requestId) {
+      rememberAgentUndo(requestId, {
+        kind: 'table-row', projectId, tabId, rowId,
+        oldFields, newFields, at: deps.now(),
+      })
+    }
     deps.notify({ projectId, kind: 'table', tabId })
     return { ok: true, value: { projectId, tabId, rowId, updatedAt: saved.updatedAt,
-      fields: entries.map(([key]) => key), ...(next.data['结束时间'] !== old.data['结束时间'] ? { endTime: next.data['结束时间'] } : {}), saved: true } }
+      fields: entries.map(([key]) => key), ...(next.data['结束时间'] !== old.data['结束时间'] ? { endTime: next.data['结束时间'] } : {}), saved: true,
+      ...(requestId ? { undoKey: requestId } : {}) } }
   } finally { release() }
 }

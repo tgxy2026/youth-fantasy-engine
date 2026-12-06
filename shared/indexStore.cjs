@@ -148,6 +148,32 @@ function createIndexStore({ dbFile, schema }) {
   let currentRevision = ''
   let needsRebuild = false
   let lastError = null
+  // 冷重建治理（3.8.4 · 第 16 批）：分批让出事件循环 + 并发防重入 + 失败退避
+  const REBUILD_BATCH_ROWS = 250
+  const REBUILD_BACKOFF_BASE_MS = 1000
+  const REBUILD_BACKOFF_MAX_MS = 60000
+  let rebuilding = false
+  let rebuildPromise = null
+  let failureCount = 0
+  let nextRetryAt = 0
+
+  const yieldToLoop = () => new Promise((resolve) => setImmediate(resolve))
+  function backoffOf(count) {
+    return Math.min(REBUILD_BACKOFF_MAX_MS, REBUILD_BACKOFF_BASE_MS * (2 ** Math.max(0, count - 1)))
+  }
+  function retryAfterMs() {
+    return Math.max(0, nextRetryAt - Date.now())
+  }
+  function noteFailure(message) {
+    lastError = message
+    needsRebuild = true
+    failureCount++
+    nextRetryAt = Date.now() + backoffOf(failureCount)
+    return { ok: false, error: lastError, retryAfterMs: retryAfterMs() }
+  }
+  function shouldSkipForBackoff() {
+    return Date.now() < nextRetryAt
+  }
 
   function available() {
     return !!loadSqlite()
@@ -247,6 +273,7 @@ function createIndexStore({ dbFile, schema }) {
    * 仅从外部提供的 `stores`（由 v3 分片/WAL 或快照读取）写入 `index.sqlite`。
    */
   function rebuild({ sourceKey = '', revision = '', stores = {} } = {}) {
+    if (rebuildPromise) return { ok: false, rebuilding: true }
     const sqlite = loadSqlite()
     if (!sqlite) return { ok: false, unsupported: true, error: '当前运行环境不支持 node:sqlite' }
     try {
@@ -297,13 +324,126 @@ function createIndexStore({ dbFile, schema }) {
       currentRevision = String(revision || '')
       needsRebuild = false
       lastError = null
+      failureCount = 0
+      nextRetryAt = 0
       return { ok: true, rebuilt: true, rows: totalRows }
     } catch (e) {
-      lastError = e instanceof Error ? e.message : String(e)
-      needsRebuild = true
+      const message = e instanceof Error ? e.message : String(e)
       removeDbFiles()
-      return { ok: false, error: lastError }
+      return noteFailure(message)
     }
+  }
+
+  /**
+   * 分批全量重建（桌面主进程 / 便携服共用）。
+   * 🔴 派生红线不变：失败只记录状态并退避，绝不抛给主库读写；重建期间查询方按未就绪回退。
+   * 并发调用共享同一个 Promise（防重入），失败后按指数退避，避免每来一个请求就重试一次大重建。
+   */
+  function rebuildBatched({ sourceKey = '', revision = '', stores = {}, batchRows = REBUILD_BATCH_ROWS } = {}) {
+    if (rebuildPromise) return rebuildPromise
+    const sqlite = loadSqlite()
+    if (!sqlite) return Promise.resolve({ ok: false, unsupported: true, error: '当前运行环境不支持 node:sqlite' })
+    if (shouldSkipForBackoff()) {
+      return Promise.resolve({ ok: false, backoff: true, retryAfterMs: retryAfterMs(), error: lastError || '索引重建失败后退避中' })
+    }
+    rebuilding = true
+    const task = (async () => {
+      let conn = null
+      try {
+        removeDbFiles()
+        fs.mkdirSync(path.dirname(dbFile), { recursive: true })
+        conn = new sqlite.DatabaseSync(dbFile)
+        initTables(conn)
+        const delFtsAll = conn.prepare('DELETE FROM fts_docs')
+        const insFts = conn.prepare('INSERT INTO fts_docs (store, pk, projectId, tabId, title, body) VALUES (?, ?, ?, ?, ?, ?)')
+        const insMeta = conn.prepare('INSERT OR REPLACE INTO _meta (k, v) VALUES (?, ?)')
+        let totalRows = 0
+        let batch = 0
+        conn.exec('BEGIN')
+        try {
+          delFtsAll.run()
+          for (const spec of indexedSpecs.values()) {
+            const ins = upsertRecordStmt(conn, spec)
+            const rows = rowsOfStoreInput(stores[spec.name])
+            for (const rec of rows) {
+              if (!rec || typeof rec !== 'object') continue
+              const pk = rec[spec.keyPath]
+              if (pk == null || pk === '') continue
+              const pkStr = String(pk)
+              ins.run(pkStr, ...spec.indexes.map(i => toSqlIndexValue(rec[i])), JSON.stringify(rec))
+              totalRows++
+              if (FTS_STORES.has(spec.name)) {
+                const fts = ftsFieldsFor(spec.name, rec)
+                if (fts) insFts.run(spec.name, pkStr, fts.projectId, fts.tabId, fts.title, fts.body)
+              }
+              if (++batch >= Math.max(1, Number(batchRows) || REBUILD_BATCH_ROWS)) {
+                batch = 0
+                // 事务保持打开，但把主线程/事件循环让出去，大工程首次建库不再卡死请求
+                await yieldToLoop()
+              }
+            }
+          }
+          insMeta.run('schemaVersion', String(INDEX_SCHEMA_VERSION))
+          insMeta.run('schemaDigest', digest)
+          insMeta.run('sourceKey', String(sourceKey || ''))
+          insMeta.run('sourceRevision', String(revision || ''))
+          insMeta.run('builtAt', String(Date.now()))
+          conn.exec('COMMIT')
+        } catch (inner) {
+          try { conn.exec('ROLLBACK') } catch { /* ignore */ }
+          throw inner
+        }
+        db = conn
+        conn = null
+        currentSourceKey = String(sourceKey || '')
+        currentRevision = String(revision || '')
+        needsRebuild = false
+        lastError = null
+        failureCount = 0
+        nextRetryAt = 0
+        return { ok: true, rebuilt: true, rows: totalRows }
+      } catch (e) {
+        try { if (conn) conn.close() } catch { /* ignore */ }
+        removeDbFiles()
+        return noteFailure(e instanceof Error ? e.message : String(e))
+      } finally {
+        rebuilding = false
+      }
+    })()
+    // 🔴 必须在赋值之后挂 finally：失败路径没有 await，内层 finally 会先于赋值执行，
+    //    在内层清空会让 rebuildPromise 永远停在「进行中」，后续请求全被误判为可复用。
+    rebuildPromise = task
+    void task.finally(() => { if (rebuildPromise === task) rebuildPromise = null })
+    return task
+  }
+
+  /** 异步就绪检查：需要重建时走分批版本；退避期内直接返回可重试时间，不阻塞调用方。 */
+  async function ensureReadyAsync({ sourceKey = '', revision = '', loadStores } = {}) {
+    if (!available()) return { ok: false, unsupported: true, error: '当前运行环境不支持 node:sqlite' }
+    if (rebuildPromise) return rebuildPromise
+    const wantSource = String(sourceKey || '')
+    const wantRev = String(revision || '')
+    const conn = openExistingIfHealthy()
+    const revMatches = !wantRev ? (currentRevision === '') : (currentRevision === wantRev)
+    if (conn && !needsRebuild && currentSourceKey === wantSource && revMatches) {
+      return { ok: true, rebuilt: false }
+    }
+    if (typeof loadStores !== 'function') {
+      return { ok: false, error: '缺少数据源装载回调，无法重建索引' }
+    }
+    if (shouldSkipForBackoff()) {
+      return { ok: false, backoff: true, rebuilding, retryAfterMs: retryAfterMs(), error: lastError || '索引重建失败后退避中' }
+    }
+    let stores
+    try {
+      stores = loadStores()
+    } catch (e) {
+      return noteFailure(e instanceof Error ? e.message : String(e))
+    }
+    if (!stores || typeof stores !== 'object') {
+      return noteFailure('数据源为空，无法重建索引')
+    }
+    return rebuildBatched({ sourceKey: wantSource, revision: wantRev, stores })
   }
 
   /**
@@ -312,6 +452,8 @@ function createIndexStore({ dbFile, schema }) {
    */
   function ensureReady({ sourceKey = '', revision = '', loadStores } = {}) {
     if (!available()) return { ok: false, unsupported: true, error: '当前运行环境不支持 node:sqlite' }
+    // 异步重建进行中：不启动第二个同步重建（防重入），查询方按未就绪回退
+    if (rebuildPromise) return { ok: false, rebuilding: true }
     const wantSource = String(sourceKey || '')
     const wantRev = String(revision || '')
     const conn = openExistingIfHealthy()
@@ -354,6 +496,7 @@ function createIndexStore({ dbFile, schema }) {
   function noteRevision({ sourceKey = '', revision = '' } = {}) {
     try {
       if (!available() || !revision) return { ok: true, skipped: true }
+      if (rebuilding) return { ok: false, stale: true, rebuilding: true }
       const conn = openExistingIfHealthy()
       if (!conn || needsRebuild || (sourceKey && currentSourceKey !== String(sourceKey))) {
         return { ok: false, stale: true }
@@ -374,6 +517,8 @@ function createIndexStore({ dbFile, schema }) {
   function applyOps(ops, { sourceKey = '', revision = '' } = {}) {
     try {
       if (!available() || !Array.isArray(ops) || ops.length === 0) return { ok: true, skipped: true }
+      // 冷重建进行中：本批 op 不写半成品库；重建完成后由来源版本校验触发全量对齐
+      if (rebuilding) return { ok: false, stale: true, rebuilding: true }
       const conn = openExistingIfHealthy()
       if (!conn || needsRebuild || (sourceKey && currentSourceKey !== String(sourceKey))) {
         markStale()
@@ -578,6 +723,10 @@ function createIndexStore({ dbFile, schema }) {
       sourceKey: currentSourceKey,
       sourceRevision: currentRevision,
       needsRebuild,
+      rebuilding,
+      failureCount,
+      retryAfterMs: retryAfterMs(),
+      nextRetryAt,
       sizeBytes,
       lastError,
     }
@@ -587,7 +736,9 @@ function createIndexStore({ dbFile, schema }) {
     dbFile,
     available,
     ensureReady,
+    ensureReadyAsync,
     rebuild,
+    rebuildBatched,
     applyOps,
     noteRevision,
     markStale,

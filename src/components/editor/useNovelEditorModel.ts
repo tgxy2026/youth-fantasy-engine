@@ -160,6 +160,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   const scrollRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const mirrorRef = useRef<HTMLDivElement>(null)
+  const typewriterRafRef = useRef<number | null>(null)
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const metaTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -204,7 +205,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   // ---- 引用名内联高亮（D4-2 拆出，同名解构接回；下游代码一个字没改）----
   const {
     showRefs, setShowRefs, highlightOn, setHighlightOn, highlightRef, setDeferredContent,
-    highlightHTML, referenced, syncHighlightScroll, scheduleHighlightSync,
+    highlightHTML, highlightDegraded, referenced, syncHighlightScroll, scheduleHighlightSync,
   } = useNovelEditorHighlight({
     draftContent, activeId, fontSize, pageWide, focusMode, showSearch, taRef, ghostRef, scrollRef,
   })
@@ -294,6 +295,10 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     if (prevId && prevId !== activeId) {
       // 取消离开章挂起的防抖保存，改由下方立即冲刷，避免旧的 setTimeout 后用新章内容错写
       clearTimeout(autosaveTimer.current)
+      if (typewriterRafRef.current !== null) {
+        cancelAnimationFrame(typewriterRafRef.current)
+        typewriterRafRef.current = null
+      }
       const leaving = chaptersRef.current.find(c => c.id === prevId)
       // 🔴 刚删除的章不许冲刷（2026-10-17 全量审计 P2）：`removeChapter` 里 setActiveId(null) 会
       //    触发本 effect，而此时 chapters 状态可能还留着这一章（load 未刷新）⇒ 冲刷把它写回正文库，
@@ -362,6 +367,10 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     clearTimeout(autosaveTimer.current)
     clearTimeout(flashTimer.current)
     clearTimeout(metaTimer.current)
+    if (typewriterRafRef.current !== null) {
+      cancelAnimationFrame(typewriterRafRef.current)
+      typewriterRafRef.current = null
+    }
     // 冲刷未落库的标题/摘要修改
     metaFlush.current?.()
     // P0-2：卸载前冲刷尚未落库的正文（2 秒防抖窗口内输入），防止切走 / 关项目丢稿
@@ -428,17 +437,25 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     }
   }
 
-  // 打字机模式：用镜像层测量光标纵向位置，让输入行始终保持在可视区中部
+  // 打字机模式：用镜像层在 rAF 内测量光标纵向位置，合批高频击键的强制回流
   const syncTypewriter = useCallback((text: string) => {
+    if (typewriterRafRef.current !== null) {
+      cancelAnimationFrame(typewriterRafRef.current)
+      typewriterRafRef.current = null
+    }
     if (!typewriter || !taRef.current || !mirrorRef.current) return
-    const ta = taRef.current
-    const mirror = mirrorRef.current
-    const pos = ta.selectionStart ?? 0
-    mirror.textContent = text.slice(0, pos)
-    const marker = document.createElement('span')
-    marker.textContent = '\u200b'
-    mirror.appendChild(marker)
-    ta.scrollTop = Math.max(0, marker.offsetTop - ta.clientHeight / 2)
+    typewriterRafRef.current = requestAnimationFrame(() => {
+      typewriterRafRef.current = null
+      const ta = taRef.current
+      const mirror = mirrorRef.current
+      if (!ta || !mirror) return
+      const pos = ta.selectionStart ?? 0
+      mirror.textContent = text.slice(0, pos)
+      const marker = document.createElement('span')
+      marker.textContent = '\u200b'
+      mirror.appendChild(marker)
+      ta.scrollTop = Math.max(0, marker.offsetTop - ta.clientHeight / 2)
+    })
   }, [typewriter])
 
   // 内容变化：更新草稿 + 2 秒无输入自动保存（自动保存，防丢稿）
@@ -749,7 +766,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     // 挂载捕获的存储归属：全文替换等编辑器内手动落库共用，迟到回执不得写进切换后的账号/存储
     storageOwner,
     // 引用名高亮叠层（只走 scanRefHighlight，盒模型与 textarea 对齐）
-    highlightHTML, referenced, highlightRef, scheduleHighlightSync,
+    highlightHTML, highlightDegraded, referenced, highlightRef, scheduleHighlightSync,
     // 编辑区 refs 与光标同步
     scrollRef, taRef, mirrorRef, ghostRef, selRef, syncSel, getSelText, syncTypewriter,
     // AI 伴写（ghost 叠层 / 钢笔设置 / 采纳）

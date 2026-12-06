@@ -1,52 +1,61 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
-import { UNSAVED_CHANGES_HINT } from '@/lib/constants'
-import { Z } from '@/lib/app/zLayer'
 import type { TabDef, CardRecord } from '@/lib/types'
 import { getCardRecordsFor, saveCardRecord, deleteCardRecord, getCurrentProjectId } from '@/lib/db'
 import { uid } from '@/lib/app/id'
 import { captureCandidateOwner } from '@/lib/ai/candidateContext'
-import {
-  Plus, Trash2, Info, Save, Check, Copy, ChevronUp, ChevronDown, BookOpen, FileText, Layers, Sparkles, Wand2, Globe2,
-} from 'lucide-react'
-import HelpPopover from '@/components/common/HelpPopover'
-import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
-import AutoTextarea from '@/components/common/AutoTextarea'
-import SettingDraftBox from '@/components/common/SettingDraftBox'
-import { FREE_DRAFT_KEY, isInternalFieldKey } from '@/lib/world/worldSets'
-import PromptModal from '@/components/dialogs/PromptModal'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
-import TemplateLibrary from '@/components/library/TemplateLibrary'
-import { MasterDetail, MasterList, useMasterFilter } from '@/components/common/MasterDetail'
+import { useMasterFilter } from '@/components/common/MasterDetail'
 import { useMasterRecordNavigation } from '@/components/common/useMasterRecordNavigation'
 import { useListWorkspaceView } from '@/components/common/useListWorkspaceView'
 import { usePaneWorkspaceScroll } from '@/components/common/usePaneWorkspaceScroll'
 import { Button } from '@/components/common/Button'
-import WcpExportModal from '@/components/wcp/WcpExportModal'
-import WcpImportModal from '@/components/wcp/WcpImportModal'
 import { SaveFab } from '@/components/common/SaveFab'
 import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
-import FieldAliasButton, { moduleAliasTargets } from '@/components/sheets/FieldAliasButton'
-import ModuleFieldManagerButton from '@/components/sheets/ModuleFieldManager'
+import { moduleAliasTargets } from '@/components/sheets/FieldAliasButton'
 import { supportsModuleCustomFields, useModuleCustomFields } from '@/lib/forms/customFields'
-import AtlasCellInput from '@/components/atlas/AtlasCellInput'
 import { useFieldDisplayLabels } from '@/lib/templates/useFieldRenames'
 import { LoadingState } from '@/components/common/LoadingState'
 import { registerLeaveGuard } from '@/lib/editor/leaveBarrier'
 import { createRecordDraftFlusher } from '@/lib/editor/recordDraftFlush'
-import AITemplateFill from '@/components/ai/AITemplateFill'
 import type { TemplateField, FillContext } from '@/lib/ai'
+import { chapterNoFromName, nextChapterNo } from '@/lib/outline/chapterNo'
+import OutlineHeader from '@/components/outline/OutlineHeader'
+import OutlineWorkspace from '@/components/outline/OutlineWorkspace'
+import OutlineModals from '@/components/outline/OutlineModals'
+import { useWcpInboxOpenRequest } from '@/components/wcp/useWcpInboxWatch'
 import { useWritingReady } from '@/lib/agentHost/useWritingReady'
 import { aiCapabilityOf } from '@/lib/ai/aiScope'
 // R4a · 2.6.0：结构模板节拍对照条（只读）。模板选择的单一来源在 creativeSession，
 // 与创意写作 / 检查工具「全书结构配比」共用同一份（hydrate 幂等，本页可能从未打开过创意写作）。
 import { hydrateCreativeSession, useCreativeSession } from '@/lib/creative/creativeSession'
-import { getStoryTemplate } from '@/lib/outline/storyStructures'
+import OutlineStructureBar from '@/components/outline/OutlineStructureBar'
 
 interface Props {
   tab: TabDef
   focusRowId?: string | null
   focusRequestId?: number
   onFocusConsumed?: () => void
+}
+
+/** 浅层比对 CardRecord 与源记录，避免每次按键对大字段与立绘做 JSON.stringify */
+function isCardRecordModified(draft: CardRecord | null, source: CardRecord | undefined): boolean {
+  if (!draft) return false
+  if (!source) return true
+  if (
+    draft.name !== source.name
+    || draft.order !== source.order
+    || draft.tabId !== source.tabId
+    || draft.projectId !== source.projectId
+    || draft.portrait !== source.portrait
+    || draft.portrait2 !== source.portrait2
+    || draft.createdAt !== source.createdAt
+  ) return true
+  const a = draft.data
+  const b = source.data
+  if (a === b) return false
+  for (const k of Object.keys(a)) if (a[k] !== b[k]) return true
+  for (const k of Object.keys(b)) if (b[k] !== a[k]) return true
+  return false
 }
 
 /**
@@ -120,6 +129,7 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
   /** 3.7.3 · WCP 大纲/细纲推演：导出完整包 / 粘回细纲文本（只复制，不自动覆盖已有细纲） */
   const [wcpOpen, setWcpOpen] = useState(false)
   const [wcpImportOpen, setWcpImportOpen] = useState(false)
+  useWcpInboxOpenRequest(setWcpImportOpen)
 
   /** 字段显示名（2.7.3）：只改界面上这行字，取值仍走「模块名::字段名」存储键 */
   const aliasTargets = useMemo(() => moduleAliasTargets(tab.modules), [tab])
@@ -135,36 +145,6 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
   // ---- R4a · 2.6.0 结构模板节拍对照（章节细纲页只读展示） ----
   useEffect(() => { hydrateCreativeSession() }, [])
   const structureId = useCreativeSession().inputs.structureId
-  const structureTpl = !isVolume ? getStoryTemplate(structureId) : null
-  /** 从卡片名解析章号（与 nextChapterNo 同一口径；解析不到的卡不参与折算） */
-  const chapterNos = useMemo(
-    () => records.map(r => Number(r.name.match(/第(\d+)章/)?.[1] ?? 0)),
-    [records]
-  )
-  const beatRanges = useMemo(() => {
-    if (!structureTpl || records.length === 0) return null
-    // 全书尺度：细纲卡数与最大手填章号取大（作者可能跳着排章号）
-    const maxNo = chapterNos.reduce((s, n) => Math.max(s, n), 0)
-    const m = Math.max(records.length, maxNo, 1)
-    // 与归属公式互逆的反推：章 N 的位置 = ((N−0.5)/M)×100 ∈ [from,to)
-    //  ⟺ N ≥ from·M/100 + 0.5 且 N < to·M/100 + 0.5
-    const ranges = structureTpl.beats.map(b => ({
-      name: b.name,
-      brief: b.brief,
-      from: Math.max(1, Math.ceil((b.from * m) / 100 + 0.5)),
-      to: Math.min(m, Math.ceil((b.to * m) / 100 + 0.5) - 1),
-    }))
-    return { m, ranges }
-  }, [structureTpl, records.length, chapterNos])
-  // 当前编辑章落在哪一拍（高亮用；名字里没有章号就不高亮）
-  const activeBeatIdx = useMemo(() => {
-    if (!beatRanges || !draft) return -1
-    const no = Number(draft.name.match(/第(\d+)章/)?.[1] ?? 0)
-    if (!no) return -1
-    const pos = ((no - 0.5) / beatRanges.m) * 100
-    const tplBeats = structureTpl?.beats ?? []
-    return tplBeats.findIndex(b => pos >= b.from && pos < b.to)
-  }, [beatRanges, draft, structureTpl])
 
   // 左栏按名称筛选（A+C 的 C 项）
   const { filtered: shownRecords, isFiltering } = useMasterFilter(records, listQuery, r => r.name)
@@ -228,16 +208,6 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
   const addRecord = () => {
     const defaultName = isVolume ? `第${records.length + 1}卷` : `第${nextChapterNo(records)}章`
     setNamePrompt({ kind: 'add', def: defaultName })
-  }
-
-  /** 推算下一个章节号（从已有记录名里找最大的"第N章"） */
-  function nextChapterNo(recs: CardRecord[]): string {
-    let max = 0
-    for (const r of recs) {
-      const m = r.name.match(/第(\d+)章/)
-      if (m) max = Math.max(max, Number(m[1]))
-    }
-    return String(max + 1)
   }
 
   const submitNamePrompt = async (v: string) => {
@@ -304,7 +274,12 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
     if (!rec) return
     // C-8 · 2.6.0：弹窗用页签实名（章节细纲 / 分卷大纲）——原来拼「${noun}大纲」会在细纲页写出「章节大纲」
     if (!await confirmDialog({ title: `删除${tab.name}`, message: `确定删除「${rec.name}」的这份${tab.name}？`, danger: true })) return
-    await deleteCardRecord(id)
+    try {
+      await deleteCardRecord(id)
+    } catch (e) {
+      showToast(`删除失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+      return
+    }
     const next = records.filter(r => r.id !== id)
     setRecords(next)
     if (activeId === id) setActiveId(next[0]?.id ?? null)
@@ -389,10 +364,18 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
     setShowFillExisting(false)
   }
 
-  // memo 化：避免每次渲染都对 draft 与源记录做两次完整 JSON 序列化
+  const handleOrganize = (values: Record<string, string>) => {
+    if (!draft) return
+    const next: CardRecord = { ...draft, data: { ...draft.data } }
+    for (const [k, v] of Object.entries(values)) if (v && v.trim()) next.data[k] = v
+    setDraft(next)
+    setShowOrganize(false)
+  }
+
+  // 浅层比对字段，避免每次按键对整条记录（含立绘）做两次 JSON 序列化
   const dirty = useMemo(
-    () => !!draft && JSON.stringify(draft) !== JSON.stringify(records.find(r => r.id === draft.id)),
-    [draft, records]
+    () => isCardRecordModified(draft, draft ? records.find(r => r.id === draft.id) : undefined),
+    [draft, records],
   )
 
   // 🔴 与上面那个切换守卫配对：声明顺序在它之后，所以守卫里读到的是「上一轮」的脏标记（切换前状态）
@@ -494,98 +477,34 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
   const filledCount = draft ? activeFieldKeys.filter(k => (draft.data[k] ?? "").trim().length > 0).length : 0
   const totalFields = activeFieldKeys.length
   /** 细纲卡名形如「第12章 听雪」；推演包只需要章号，取不到按 0 处理 */
-  const outlineChapterNo = draft ? (Number((draft.name.match(/\d+/) ?? [''])[0]) || 0) : 0
+  const outlineChapterNo = draft ? chapterNoFromName(draft.name) : 0
 
   return (
     <div data-outline-workspace className="w-full page-enter h-full min-h-0 flex flex-col">
       {/* 头部 */}
-      <header className={`${PAGE_HEADER_STICKY_CLASS} mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2`} style={{ zIndex: Z.pageBase }}>
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className={PAGE_TITLE_CLASS}>{tab.name}</h1>
-              <HelpPopover title={`${tab.name} · 怎么填`} width="22rem" size={14}>{`${tab.description}
-
-这是「${tab.name}」大纲，按${noun}拆分规划：
-
-· 左侧目录用「新建${noun}」新增；悬停或键盘聚焦可上移 / 下移排序、删除，详情中可以复制。
-· 键盘聚焦目录条目后按 ↑ / ↓ 可切换；输入框方向键保持编辑用途。切换前会保存当前草稿，失败时留在原处。
-· 编辑「卷名 / 章节号·标题」时会自动同步左侧目录名。
-· 右侧按模块（定位 / 核心 / 钩子……）双栏铺开，长文自动撑高。
-· 顶部进度条显示当前${noun}已填字段比例；修改后点「保存」或 Ctrl+S。${tab.tips?.length ? '\n\n填写提示：\n' + tab.tips.map(tip => '· ' + tip).join('\n') : ''}`}</HelpPopover>
-            </div>
-            <p className={PAGE_DESCRIPTION_CLASS} title={tab.description}>
-              <span className="hidden @min-[64rem]/workspace:inline">{pageSummary(tab.description, `「${tab.name}」：左侧新建与排序，右侧按模块填写后保存。`)}</span>
-              <span className="@min-[64rem]/workspace:hidden">按{noun}规划故事，选择目录后填写，修改后保存。</span>
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0 pt-1">
-            <span className="text-11 text-ink-500">{records.length} 个{noun}</span>
-            {/* Narrow toolbars already show the save button state; don't reserve another invisible status slot. */}
-            <span className={`hidden @min-[64rem]/workspace:inline text-11 transition-opacity ${saved ? 'opacity-100 text-success' : 'opacity-0'}`}>
-              <Check size={11} className="inline -mt-0.5 mr-0.5" />已提交
-            </span>
-            <FieldAliasButton
-              tabId={tab.id}
-              tabName={tab.name}
-              intro={`给这一页的字段起你自己看得懂的名字（每张${noun}用的是同一套字段）。`}
-              targets={aliasTargets}
-            />
-            {canCustomFields && (
-              <ModuleFieldManagerButton
-                tab={tab}
-                config={customState.config}
-                readOnly={customState.newerFormat}
-                onSave={customState.saveConfig}
-              />
-            )}
-            <Button variant="toggle" selected={dirty}
-              onClick={save}
-              disabled={!dirty || saving}
-              className="font-medium hover:bg-amber/25"
-              title={dirty ? '保存（Ctrl+S）' : '本页无待提交修改；实际存储状态见存储区'}
-            >
-              <Save size={13} /> {saving ? '提交中…' : (dirty ? '保存' : '无待提交修改')}
-            </Button>
-            <Button variant="secondary" onClick={() => setTplOpen(true)} className="flex items-center gap-1.5 font-medium transition-colors" title="套用经典结构模板快速搭建大纲">
-              <Layers size={14} /> 模板库
-            </Button>
-            {draft && (
-              <Button variant="secondary" size="md" onClick={() => setWcpOpen(true)} className="flex items-center gap-1.5 font-medium transition-colors"
-                title="导出大纲 / 细纲推演资料包，交给网页模型推演">
-                <Globe2 size={14} /> WCP 推演包
-              </Button>
-            )}
-            <Button onClick={addRecord} variant="primary" size="md" className="flex items-center">
-              <Plus size={14} /> 新建{noun}
-            </Button>
-            {aiCap !== 'none' && (
-              <>
-                {/* 🔴 2026-10-03 老大定案：与角色管理组同一组语义 ——
-                    「AI 新增」= 凭空建一条新大纲（不影响已有条目）；
-                    「AI 补全」= 在**当前这一条**上补空白（与表单页 / 表格行同一口径，已填的保留）。 */}
-                <Button variant="secondary" onClick={() => setShowFillNew(true)} disabled={!writingReady} className="flex items-center gap-1.5 font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-ink-800" title={!writingReady ? blockedHint : `提供粗略想法，让 AI 新建一份${tab.name}（不影响已有${noun}）`}>
-                  <Sparkles size={14} /> AI 新增
-                </Button>
-                <Button variant="secondary" onClick={() => setShowFillExisting(true)} disabled={!writingReady || !draft} className="flex items-center gap-1.5 font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-ink-800" title={!writingReady ? blockedHint : !draft ? `先选一条${noun}，再让 AI 补全它的空白字段` : `让 AI 补全「${draft.name}」未填写的字段（已填的会保留）`}>
-                  <Wand2 size={14} /> AI 补全
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
-        {draft && (
-          <div className="mt-3 flex items-center gap-3">
-            <div className="flex-1 h-1 bg-ink-700/60 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-amber/70 rounded-full transition-all duration-500"
-                style={{ width: `${totalFields ? (filledCount / totalFields) * 100 : 0}%` }}
-              />
-            </div>
-            <span className="text-10 text-ink-400 shrink-0 max-w-[65%] truncate" title={`${draft.name} · ${filledCount} / ${totalFields} 项已填`}>{draft.name} · {filledCount} / {totalFields} 项已填</span>
-          </div>
-        )}
-      </header>
+      <OutlineHeader
+        tab={tab}
+        noun={noun}
+        recordCount={records.length}
+        saved={saved}
+        dirty={dirty}
+        saving={saving}
+        draft={draft}
+        filledCount={filledCount}
+        totalFields={totalFields}
+        aliasTargets={aliasTargets}
+        canCustomFields={canCustomFields}
+        customState={customState}
+        aiCap={aiCap}
+        writingReady={writingReady}
+        blockedHint={blockedHint}
+        onSave={save}
+        onOpenTemplates={() => setTplOpen(true)}
+        onOpenWcp={() => setWcpOpen(true)}
+        onAdd={addRecord}
+        onFillNew={() => setShowFillNew(true)}
+        onFillExisting={() => setShowFillExisting(true)}
+      />
 
       {dirty && saveErrorId === draft?.id && <section data-outline-save-failure role="alert"
         className="mb-3 shrink-0 rounded-lg border border-danger/40 bg-surface-panel px-3 py-2 text-12 text-ink-100">
@@ -594,325 +513,73 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
         <Button variant="secondary" className="mt-2" disabled={saving} onClick={() => void save()}>重试保存当前大纲</Button>
       </section>}
 
-      {/* R4a · 2.6.0 结构模板节拍对照条（章节细纲页 · 只读）：按细纲卡数折算各拍章号范围，
-          当前编辑章所在拍高亮。模板选择跟随创意写作 / 全书结构配比（单一来源），此处不提供切换。 */}
-      {!isVolume && beatRanges && (
-        <div data-outline-structure className="mb-3 shrink-0 flex flex-wrap items-center gap-1.5 rounded-lg border border-ink-700/75 yfe-surface-2 px-3 py-2 ws-surface">
-          <span className="text-10 text-ink-500 shrink-0">结构对照 · {structureTpl!.name}</span>
-          {/* 🔴 问号紧跟功能名（红线）：必须排在标签之后、chips 之前，否则被 flex-wrap 的 chips 挤到行尾 */}
-          <HelpPopover title="结构对照 · 怎么用" width="22rem">
-            {'只读参考条：把所选结构模板的节拍按全书章数折算成章号范围，'
-              + '写细纲时可以对着看「这一章落在故事的哪一拍」——当前编辑章所在的拍会高亮。\n\n'
-              + '· 模板在「创意写作」面板或检查工具「全书结构配比」里选择，这里跟随同一份选择、不单独存；\n'
-              + '· 折算依据是细纲卡数（以及手填章节号里的最大值），选「不使用结构模板」时本条不显示；\n'
-              + '· 分卷大纲页不显示——模板是全书章数口径，对卷数折算没有参考意义。'}
-          </HelpPopover>
-          {beatRanges.ranges.map((r, i) => (
-            <span
-              key={r.name}
-              className={`px-2 py-0.5 rounded-md border text-11 ${
-                i === activeBeatIdx
-                  ? 'bg-amber/15 border-amber/40 text-amber'
-                  : 'bg-ink-800 border-ink-700 text-ink-300'
-              }`}
-              title={`${r.name}：${r.brief}`}
-            >
-              {r.name} {r.to >= r.from ? (r.to > r.from ? `${r.from}-${r.to}` : `${r.from}`) : '—'} 章
-            </span>
-          ))}
-        </div>
-      )}
+      <OutlineStructureBar
+        isVolume={isVolume}
+        structureId={structureId}
+        records={records}
+        draft={draft}
+      />
 
-      {/* The definite-height flex shell budgets the actual wrapped header and optional structure bar. */}
-      <MasterDetail>
-        {/* 目录列表（含搜索 + 独立滚动） */}
-        <MasterList
-          scrollRef={listScrollRef}
-          widthClass="w-52 lg:w-56"
-          query={listQuery}
-          queryMaxLength={200}
-          onQueryChange={setListQuery}
-          placeholder={`搜${noun}名…`}
-          searchHint={isFiltering
-            ? <span className="text-10 text-ink-500">筛出 {shownRecords.length} / 共 {records.length}</span>
-            : undefined}
-          emptyHint={records.length === 0 ? `还没有${noun}大纲` : '没有匹配的条目'}
-          isEmpty={shownRecords.length === 0}
-        >
-          {shownRecords.map((rec, i) => {
-            const isActive = activeId === rec.id
-            const isDirty = isActive && dirty
-            return (
-              <div
-                key={rec.id}
-                data-outline-record={rec.id}
-                data-workspace-record={rec.id}
-                onClick={() => void switchTo(rec.id)}
-                title={rec.name}
-                className={`group cursor-pointer rounded-lg border px-2.5 py-2.5 transition-all duration-150
-                  ${isActive
-                    ? 'bg-amber/15 border-amber/30 text-amber'
-                    : 'bg-ink-850 border-ink-700 text-ink-300 hover:border-ink-500'}`}
-              >
-                <button type="button" data-master-choice={rec.id} onKeyDown={event => onDirectoryKey(event, rec.id)} aria-label={`选择${noun}大纲：${rec.name}`} aria-pressed={isActive}
-                  onClick={event => { event.stopPropagation(); void switchTo(rec.id) }}
-                  className="flex w-full items-center gap-1.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber">
-                  {isVolume ? <BookOpen size={13} className="shrink-0" /> : <FileText size={13} className="shrink-0" />}
-                  <span className="text-13 font-medium truncate flex-1">{rec.name}</span>
-                  {isDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber shrink-0" title={UNSAVED_CHANGES_HINT} />}
-                </button>
-                <div className="text-10 text-ink-500 mt-0.5 truncate">
-                  {Object.entries(rec.data)
-                    // 🔴 内部字段（设定草稿箱）不参与摘要 —— 否则列表里会显示那段没整理的草稿，
-                    //    作者会以为那是这一条正式填的内容（AI 与导出同样挡掉，见 isInternalFieldKey）。
-                    .filter(([k, v]) => v && v.trim() && k !== nameKey && !isInternalFieldKey(k))
-                    .map(([, v]) => v)[0] || '未填写'}
-                </div>
-                {/* 悬停操作：排序 / 删除 */}
-                <div data-outline-actions className="flex items-center gap-1 mt-1.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
-                  <Button variant="bare" iconOnly size="xs"
-                    disabled={i === 0}
-                    onClick={e => { e.stopPropagation(); moveRecord(rec.id, -1) }}
-                    className="text-ink-500 hover:text-amber disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="上移"
-                  >
-                    <ChevronUp size={12} />
-                  </Button>
-                  <Button variant="bare" iconOnly size="xs"
-                    disabled={i === records.length - 1}
-                    onClick={e => { e.stopPropagation(); moveRecord(rec.id, 1) }}
-                    className="text-ink-500 hover:text-amber disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="下移"
-                  >
-                    <ChevronDown size={12} />
-                  </Button>
-                  <span className="flex-1" />
-                  {/* 🔴 2026-09-22 六维审计 P2：与 `AIConfigPanel` 同一个病 —— `icon-danger` 没传 size
-                      ⇒ 走 ICON_SIZE.sm = h-8(32px)，而同一操作条左端的「上移 / 下移」是 `iconOnly size="xs"`(24px)，
-                      被 `<span className="flex-1" />` 撑到两端后**差 8px**。补 `iconOnly size="xs"` 对齐。 */}
-                  <Button variant="icon-danger" iconOnly size="xs" onClick={e => { e.stopPropagation(); removeRecord(rec.id) }} title={`删除该${noun}`}>
-                    <Trash2 size={12} />
-                  </Button>
-                </div>
-              </div>
-            )
-          })}
-        </MasterList>
-
-        {/* 编辑区：全宽双栏（独立滚动） */}
-        <div ref={detailScrollRef} data-outline-detail className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain pr-1">
-          {draft ? (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3 flex-wrap">
-                <h2 className="min-w-0 text-lg font-bold text-amber">
-                  <button type="button" onClick={renameRecord} title="点击改名（保存后生效）"
-                    data-touch-target="1"
-                    className="max-w-full [overflow-wrap:anywhere] text-left hover:text-amber-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber">
-                    {draft.name}
-                  </button>
-                </h2>
-                <span className="text-10 text-ink-500">点击名称可改名 · 修改后点「保存」</span>
-                <span className="flex-1" />
-                <Button onClick={duplicateRecord}
-                  
-                  title={`复制当前${noun}大纲为新${noun}`} variant="secondary" size="md" className="flex items-center">
-                  <Copy size={11} /> 复制
-                </Button>
-              </div>
-              <div className="columns-1 xl:columns-2 gap-4 space-y-4">
-                {tab.modules!.map(mod => {
-                  const modCustoms = customState.activeFields.filter(cf => cf.groupId === mod.name)
-                  return (
-                  <section key={mod.name} className="break-inside-avoid bg-ink-850 yfe-surface-2 rounded-xl border border-ink-700 overflow-hidden">
-                    <div className="px-4 py-2.5 bg-ink-800 border-b border-ink-700 flex items-center gap-2">
-                      <span className="w-1 h-3 rounded-full bg-amber/70" />
-                      <h3 className="text-12 font-semibold text-ink-100">{mod.name}</h3>
-                      <span className="text-10 text-ink-500 ml-auto">{mod.fields.length + modCustoms.length} 项</span>
-                    </div>
-                    <div className="divide-y divide-ink-700/60">
-                      {mod.fields.map(field => {
-                        const key = `${mod.name}::${field.name}`
-                        const val = draft.data[key] ?? ''
-                        return (
-                          <div key={key} data-workspace-field={key} className="px-4 py-3 grid grid-cols-[140px_1fr] gap-3 hover:bg-ink-800/40 transition-colors">
-                            <div>
-                              <div
-                                className="text-12 font-medium text-ink-100"
-                                title={aliasLabels[key] === field.name ? undefined : `${field.name}（存储键不变，AI 按当前名称理解）`}
-                              >{aliasLabels[key]}</div>
-                              {field.desc && <div className="field-desc mt-0.5">{field.desc}</div>}
-                            </div>
-                            <div>
-                              <AutoTextarea
-                                value={val}
-                                onChange={v => updateField(key, v)}
-                                placeholder="点击填写…"
-                                className="text-12"
-                                minHeight={32}
-                              />
-                              {!val && field.example && (
-                                <div className="field-example flex items-start gap-1 mt-0.5">
-                                  <Info size={10} className="mt-0.5 shrink-0" />
-                                  <span>示例：{field.example}</span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )
-                      })}
-                    {modCustoms.map(cf => (
-                        <div key={cf.key} data-workspace-field={cf.key} className="px-4 py-3 grid grid-cols-[140px_1fr] gap-3 hover:bg-ink-800/40 transition-colors">
-                          <div>
-                            <div className="text-12 font-medium text-ink-100" title={cf.description || `自定义字段（${cf.key}）`}>{cf.label}</div>
-                            {cf.description && <div className="field-desc mt-0.5">{cf.description}</div>}
-                          </div>
-                          <div><AtlasCellInput field={cf} value={draft.data[cf.key] ?? ""} onChange={v => updateField(cf.key, v)} /></div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                  )
-                })}
-                {(() => {
-                  const modNames = new Set((tab.modules ?? []).map(m => m.name))
-                  const extraCustoms = customState.activeFields.filter(cf => !modNames.has(cf.groupId))
-                  if (extraCustoms.length === 0) return null
-                  return (
-                    <section className="break-inside-avoid bg-ink-850 yfe-surface-2 rounded-xl border border-ink-700 overflow-hidden">
-                      <div className="px-4 py-2.5 bg-ink-800 border-b border-ink-700 flex items-center gap-2">
-                        <span className="w-1 h-3 rounded-full bg-amber/70" />
-                        <h3 className="text-12 font-semibold text-ink-100">自定义字段</h3>
-                        <span className="text-10 text-ink-500 ml-auto">{extraCustoms.length} 项</span>
-                      </div>
-                      <div className="divide-y divide-ink-700/60">
-                        {extraCustoms.map(cf => (
-                          <div key={cf.key} data-workspace-field={cf.key} className="px-4 py-3 grid grid-cols-[140px_1fr] gap-3 hover:bg-ink-800/40 transition-colors">
-                            <div>
-                              <div className="text-12 font-medium text-ink-100" title={cf.description || `自定义字段（${cf.key}）`}>{cf.label}</div>
-                              {cf.description && <div className="field-desc mt-0.5">{cf.description}</div>}
-                            </div>
-                            <div><AtlasCellInput field={cf} value={draft.data[cf.key] ?? ""} onChange={v => updateField(cf.key, v)} /></div>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )
-                })()}
-              </div>
-
-              {/* ---------- 设定草稿箱（3.8.1 · 每张卡一份，与世界设定页签同一块 UI） ----------
-                  🔴 存在本卡 `data.__freeDraft__` 里，所以切条目 / 复制卡片 / 自动落库都天然跟着走；
-                     内部字段在 AI 上下文、语义索引、设定集导出、左侧摘要与「已填 N 项」里统一挡掉。 */}
-              <SettingDraftBox
-                value={draft.data[FREE_DRAFT_KEY] ?? ''}
-                onChange={v => updateField(FREE_DRAFT_KEY, v)}
-                placeholder={isVolume
-                  ? '这一卷还没想清楚的部分先丢这儿：卷内几个想写的事件、和前后卷的衔接、暂时没法的伏笔……之后再整理成上面那些字段。'
-                  : '这一章还没想清楚的部分先丢这儿：几个想用的场景、对话灵感、章末想留下的钩子……之后再整理成上面那些字段。'}
-                help={`还没想好上面那些字段怎么填时，先把想法堆在这儿 —— 一句话、一大段、杂乱无章都行，不做任何格式要求，框子会跟着文字一路长高。\n\n`
-                  + `· 这块内容「不发给 AI」：它只是你自己的落档处，不会进模型上下文、也不会进设定集导出。\n`
-                  + `· 想让它变成真正的设定 → 点「AI 整理到上方字段」：AI 读这段草稿，把内容整理进上面还没填的字段（已填的不动），你可以逐条改完再采用。\n`
-                  + `· 每张${noun}各有一份草稿箱，切换条目时各自独立保存；复制卡片时草稿也会一起复制。\n`
-                  + `· 整理进字段之后，那份内容才会被 AI 读到 —— 所以「填了草稿箱但 AI 不知道」是正常的。\n`}
-                onOrganize={() => setShowOrganize(true)}
-                organizeDisabled={!writingReady || (draft.data[FREE_DRAFT_KEY] ?? '').trim().length === 0}
-                organizeTitle={writingReady
-                  ? ((draft.data[FREE_DRAFT_KEY] ?? '').trim().length === 0 ? '先在草稿箱里写点什么，再让 AI 整理' : '让 AI 读这段草稿，整理进上方未填的字段')
-                  : blockedHint}
-              />
-            </div>
-          ) : (
-            <div className="h-full flex items-center justify-center text-ink-500 text-sm border border-dashed border-ink-700 rounded-xl">
-              选择左侧{noun}或新建一个
-            </div>
-          )}
-        </div>
-      </MasterDetail>
+      <OutlineWorkspace
+        tab={tab}
+        isVolume={isVolume}
+        noun={noun}
+        nameKey={nameKey}
+        listScrollRef={listScrollRef}
+        detailScrollRef={detailScrollRef}
+        listQuery={listQuery}
+        setListQuery={setListQuery}
+        isFiltering={isFiltering}
+        shownRecords={shownRecords}
+        recordCount={records.length}
+        activeId={activeId}
+        dirty={dirty}
+        onSelect={id => void switchTo(id)}
+        onDirectoryKey={onDirectoryKey}
+        onMove={(id, dir) => void moveRecord(id, dir)}
+        onRemove={id => void removeRecord(id)}
+        draft={draft}
+        aliasLabels={aliasLabels}
+        customState={customState}
+        updateField={updateField}
+        onRename={renameRecord}
+        onDuplicate={() => void duplicateRecord()}
+        writingReady={writingReady}
+        blockedHint={blockedHint}
+        onOrganize={() => setShowOrganize(true)}
+      />
 
       {/* 浮动保存按钮 */}
       {dirty && <SaveFab onClick={save} label={`保存「${draft?.name}」修改`} />}
 
-      {tplOpen && (
-        <TemplateLibrary
-          tabId={tab.id}
-          isVolume={isVolume}
-          onApplied={() => setReloadKey(k => k + 1)}
-          onClose={() => setTplOpen(false)}
-        />
-      )}
-
-      {showFillNew && (
-        <AITemplateFill
-          fields={cardFields}
-          tabId={tab.id}
-          context={fillContext}
-          draftScope={`card::${tab.id}::new`}
-          title={`AI 新增 · ${tab.name}`}
-          sketchPlaceholder={isVolume
-            ? '例如：这一卷讲主角初入宗门、卷入内门争斗，卷末以「师父被害」收尾，逼他下山……'
-            : '例如：这一章主角第一次动用吞天魔功，在擂台上反杀挑衅的师兄，结尾被长老盯上……'}
-          onSubmit={handleFillNew}
-          onClose={() => setShowFillNew(false)}
-        />
-      )}
-
-      {showFillExisting && draft && (
-        <AITemplateFill
-          fields={cardFields}
-          tabId={tab.id}
-          context={fillContext}
-          existing={draft.data}
-          draftScope={`card::${tab.id}::${draft.id}`}
-          title={`AI 补全 · ${draft.name}`}
-          sketchPlaceholder={`补充「${draft.name}」已填内容的背景 / 细节，让 AI 补全其余空白字段（已填的不会动）…`}
-          onSubmit={handleFillExisting}
-          onClose={() => setShowFillExisting(false)}
-        />
-      )}
-
-      {/* 3.8.1：AI 整理 —— 读这张卡的设定草稿箱，整理进未填字段（已填的不动）。
-          🔴 传了 initialSketch 就**不传 draftScope**（两处同质文本会让人不知道改哪一处）。 */}
-      {showOrganize && draft && (
-        <AITemplateFill
-          fields={cardFields}
-          tabId={tab.id}
-          context={fillContext}
-          existing={draft.data}
-          initialSketch={draft.data[FREE_DRAFT_KEY] ?? ''}
-          sketchLabel="待整理的草稿（来自草稿箱，可随手改）"
-          title={`AI 整理 · ${draft.name}`}
-          onSubmit={values => {
-            if (!draft) return
-            const next: CardRecord = { ...draft, data: { ...draft.data } }
-            for (const [k, v] of Object.entries(values)) if (v && v.trim()) next.data[k] = v
-            setDraft(next)
-            setShowOrganize(false)
-          }}
-          onClose={() => setShowOrganize(false)}
-        />
-      )}
-      <WcpExportModal
-        open={wcpOpen}
-        onClose={() => setWcpOpen(false)}
-        scene="outline-expand"
-        chapterNo={outlineChapterNo}
-        onOpenImport={() => setWcpImportOpen(true)}
-      />
-      <WcpImportModal
-        open={wcpImportOpen}
-        onClose={() => setWcpImportOpen(false)}
-        scene="outline-expand"
-        chapterNo={outlineChapterNo}
-      />
-      {/* v1.6：应用内输入弹窗（替代浏览器 prompt，桌面端可用） */}
-      <PromptModal
-        open={!!namePrompt}
-        title={namePrompt?.kind === 'rename' ? `修改${noun}名称` : `新建${noun}`}
-        label={namePrompt?.kind === 'rename' ? '修改后点「保存」生效' : undefined}
-        defaultValue={namePrompt?.def ?? ''}
-        placeholder={`请输入${noun}名称`}
-        onSubmit={submitNamePrompt}
-        onCancel={() => setNamePrompt(null)}
+      <OutlineModals
+        tab={tab}
+        isVolume={isVolume}
+        noun={noun}
+        cardFields={cardFields}
+        fillContext={fillContext}
+        draft={draft}
+        templateOpen={tplOpen}
+        onTemplateApplied={() => setReloadKey(k => k + 1)}
+        onCloseTemplates={() => setTplOpen(false)}
+        showFillNew={showFillNew}
+        showFillExisting={showFillExisting}
+        showOrganize={showOrganize}
+        onFillNew={handleFillNew}
+        onFillExisting={handleFillExisting}
+        onOrganize={handleOrganize}
+        onCloseFillNew={() => setShowFillNew(false)}
+        onCloseFillExisting={() => setShowFillExisting(false)}
+        onCloseOrganize={() => setShowOrganize(false)}
+        wcpOpen={wcpOpen}
+        onCloseWcp={() => setWcpOpen(false)}
+        onOpenWcpImport={() => setWcpImportOpen(true)}
+        wcpImportOpen={wcpImportOpen}
+        onCloseWcpImport={() => setWcpImportOpen(false)}
+        outlineChapterNo={outlineChapterNo}
+        namePrompt={namePrompt}
+        onSubmitName={submitNamePrompt}
+        onCancelName={() => setNamePrompt(null)}
       />
     </div>
   )

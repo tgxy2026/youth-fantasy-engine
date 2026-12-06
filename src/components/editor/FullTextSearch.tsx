@@ -8,8 +8,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Search, FileText, Users, BookMarked, CornerDownLeft, Hash, X } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import {
-  SearchEngine, searchChaptersFtsQuick, SEARCH_TYPE_LABEL,
-  type SearchDocType, type SearchResult,
+  acquireSharedSearchEngine, searchChaptersFtsQuick, searchNativeFts, nativeFtsSearchAvailable,
+  SEARCH_TYPE_LABEL, type SearchDocType, type SearchEngine, type SearchResult,
 } from '@/lib/search/search'
 import HelpPopover from '@/components/common/HelpPopover'
 import { type VisCtx } from '@/lib/schema'
@@ -39,8 +39,9 @@ const TYPE_ICON: Record<SearchDocType, typeof FileText> = {
 }
 
 export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, ctx }: Props) {
-  const [engine] = useState(() => new SearchEngine())
+  const [engine, setEngine] = useState<SearchEngine | null>(null)
   const [ready, setReady] = useState(false)
+  const [native, setNative] = useState(false)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchResult[]>([])
   const [sel, setSel] = useState(0)
@@ -48,18 +49,59 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
   const listRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    let alive = true
-    engine.buildInWorker(ctx).then(() => { if (alive) setReady(true) })
     setTimeout(() => inputRef.current?.focus(), 0)
+    // 桌面/便携有 SQLite FTS5：直接查全表，不建全库倒排（省掉几秒索引与一份 Worker 内存）
+    const canNative = nativeFtsSearchAvailable()
+    setNative(canNative)
+    if (canNative) {
+      setEngine(null)
+      setReady(true)
+      return
+    }
+    let alive = true
+    const lease = acquireSharedSearchEngine(ctx)
+    setEngine(lease.engine)
+    setReady(lease.engine.built)
+    lease.engine.buildInWorker(ctx).then(() => { if (alive) setReady(true) }).catch(() => undefined)
     return () => {
       alive = false
-      engine.dispose()
+      lease.release()
     }
-  }, [engine, ctx])
+  }, [ctx])
 
   useEffect(() => {
     let cancelled = false
-    if (!ready) {
+    if (native) {
+      void searchNativeFts(ctx, query).then(res => {
+        if (cancelled) return
+        if (res !== null) {
+          setResults(res)
+          setSel(0)
+          return
+        }
+        // 声称有原生索引但查询暂不可用（索引未就绪 / 旧主进程）：退回共享 Worker，三端结果仍齐全；
+        // 连 Worker 都起不来时才只快查章节，绝不空口说「没结果」。
+        const lease = acquireSharedSearchEngine(ctx)
+        return (async () => {
+          try {
+            if (!lease.engine.built) await lease.engine.buildInWorker(ctx)
+            const fallback = await lease.engine.searchAsync(query)
+            if (cancelled) return
+            setResults(fallback)
+            setSel(0)
+          } catch {
+            const quick = await searchChaptersFtsQuick(query)
+            if (cancelled) return
+            setResults(quick)
+            setSel(0)
+          } finally {
+            lease.release()
+          }
+        })()
+      }).catch(() => undefined)
+      return () => { cancelled = true }
+    }
+    if (!ready || !engine) {
       if (!query.trim()) { setResults([]); setSel(0); return () => { cancelled = true } }
       void searchChaptersFtsQuick(query).then(res => {
         if (cancelled) return
@@ -74,7 +116,7 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
       setSel(0)
     })
     return () => { cancelled = true }
-  }, [query, engine, ready])
+  }, [query, engine, ready, native, ctx])
 
   const groups = useMemo(() => {
     const g: Record<SearchDocType, SearchResult[]> = { chapter: [], character: [], setting: [] }

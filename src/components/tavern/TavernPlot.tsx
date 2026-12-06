@@ -42,6 +42,8 @@ import { plotDocModel } from '@/lib/tavern/exportDoc'
 import { messagesLen } from '@/lib/tavern/budget'
 import { uid } from '@/lib/app/id'
 import { hasCastSetting } from '@/lib/tavern/types'
+import { useTavernReady } from '@/components/tavern/useTavernReady'
+import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { getTavernSettings, DEFAULT_TAVERN_SETTINGS, type TavernSettings } from '@/lib/tavern/settings'
 import type { TavernSession, TavernSessionIndexItem, TavernMessage, TavernDirectorNote } from '@/lib/tavern/types'
 import type { PostApplied } from '@/lib/tavern/postRules'
@@ -201,6 +203,10 @@ export default function TavernPlot() {
   const send = async (preset?: string) => {
     const text = (preset ?? input).trim()
     if (!session || !text || streaming) return
+    if (!readyNow) {
+      showToast('请先在「模型设置」配置 API 模型，或连接桌面 ACP', 'info')
+      return
+    }
     if (!preset) setInput('')
     setStreaming(true)
     setStreamText('')
@@ -213,6 +219,10 @@ export default function TavernPlot() {
         onToken: d => setStreamText(t => t + d),
         onPhase: setPhase,
       })
+      if (res.cancelled && !res.reply.trim()) {
+        if (abortRef.current === ac && !preset) setInput(cur => (cur.trim() ? cur : text))
+        return
+      }
       /**
        * 🔴 审计 2026-09-18（P1-2）：生成期间切了会话 / 按了停止 → 这一轮**照常落库**
        *    （它确实发生在那个会话上，数据不该丢），但**不回灌界面**：否则
@@ -235,12 +245,15 @@ export default function TavernPlot() {
       //    改由作者点「整理本场记忆」触发 —— 那条路径与这里同一套逻辑，只是 rel 由人决定。
     } catch (e) {
       if (abortRef.current !== ac) return   // 已切走：这不是「失败」，别弹错误提示
+      if (!preset) setInput(cur => (cur.trim() ? cur : text))
       showToast(`生成失败：${e instanceof Error ? e.message : String(e)}`, 'error')
     } finally {
-      setStreaming(false)
-      setPhase('')
-      setStreamText('')
-      abortRef.current = null
+      if (abortRef.current === ac) {
+        setStreaming(false)
+        setPhase('')
+        setStreamText('')
+        abortRef.current = null
+      }
     }
   }
 
@@ -254,6 +267,9 @@ export default function TavernPlot() {
    */
   const [st, setSt] = useState<TavernSettings>(DEFAULT_TAVERN_SETTINGS)
   useEffect(() => { void getTavernSettings().then(setSt) }, [])
+  const tavernReady = useTavernReady(undefined, st.common.defaultProviderId)
+  const acp = useAcpWriting()
+  const readyNow = tavernReady.ready || acp?.ready === true
 
   /** 消息改动统一走这里：立刻落库（含索引同步）+ 刷新左栏 */
   const commit = async (next: TavernSession) => {
@@ -354,18 +370,22 @@ export default function TavernPlot() {
       const withVariant = st.multiVariant && res.reply.trim()
         ? store.appendVariant(res.session, targetId, res.reply)
         : res.session
-      setSession(withVariant)
-      setStreamText('')
       await store.saveSession(withVariant)
       await refreshList()
-      if (!res.reply) showToast('这次没生成出内容，原来那条已保留', 'info')
+      if (abortRef.current !== ac) return
+      setSession(withVariant)
+      setStreamText('')
+      if (!res.reply && !res.cancelled) showToast('这次没生成出内容，原来那条已保留', 'info')
     } catch (e) {
+      if (abortRef.current !== ac) return
       showToast(`重说失败：${e instanceof Error ? e.message : String(e)}`, 'error')
     } finally {
-      setStreaming(false)
-      setPhase('')
-      setStreamText('')
-      abortRef.current = null
+      if (abortRef.current === ac) {
+        setStreaming(false)
+        setPhase('')
+        setStreamText('')
+        abortRef.current = null
+      }
     }
   }
 
@@ -549,6 +569,7 @@ export default function TavernPlot() {
             send={send}
             stop={stop}
             setUsageOpen={setUsageOpen}
+            readyNow={readyNow}
           />
           </>
         )}

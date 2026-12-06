@@ -28,6 +28,15 @@ import { downloadBlob } from '@/lib/storage/zip'
 const BILI_URL = 'https://b23.tv/zl4vqyw'
 const BILI_NAME = '铁骨咸鱼'
 
+// 三端文案只在这里显式分支一次（静态平台审计按“形态值”查表，不再嵌套三元）
+const PLATFORM_FORM = WEB ? 'web' : PORTABLE ? 'portable' : 'desktop'
+const PLATFORM_LABEL = { web: '网页版', portable: '便携版', desktop: '桌面版' } as const
+const ABOUT_HELP_TEXT = {
+  web: '介绍本作与作者、友情链接，以及支持作者的方式。\n\n· 致谢名单按打赏时间排序，随打赏持续更新；\n· 页面图文与链接均为内置静态资源；网页版不做任何版本检查。',
+  portable: '介绍本作与作者、友情链接，以及支持作者的方式。\n\n· 致谢名单按打赏时间排序，随打赏持续更新；\n· 页面图文与链接均为内置静态资源；便携版不做任何联网检查。',
+  desktop: '介绍本作与作者、友情链接，以及支持作者的方式。\n\n· 致谢名单按打赏时间排序，随打赏持续更新；\n· 页面图文与链接均为内置静态资源；会联网的只有版本检查 —— 手动点「检查更新」，以及默认开启的「启动时自动检查」（可在本页关掉）。',
+} as const
+
 // 致谢名单（支持者墙）—— 按打赏时间排序，由作者手工维护：新打赏者追加到数组末尾即可，数组顺序＝展示顺序
 const THANKS: string[] = [
   '神秘鱼老师',
@@ -149,11 +158,7 @@ export default function AboutPage() {
         <div className="flex items-center gap-3">
           <h1 className={PAGE_TITLE_CLASS}>关于打赏</h1>
           <HelpPopover title="这一页是什么" side="right">
-            {WEB
-              ? '介绍本作与作者、友情链接，以及支持作者的方式。\n\n· 致谢名单按打赏时间排序，随打赏持续更新；\n· 页面图文与链接均为内置静态资源；网页版不做任何版本检查。'
-              : PORTABLE
-                ? '介绍本作与作者、友情链接，以及支持作者的方式。\n\n· 致谢名单按打赏时间排序，随打赏持续更新；\n· 页面图文与链接均为内置静态资源；便携版不做任何联网检查。'
-                : '介绍本作与作者、友情链接，以及支持作者的方式。\n\n· 致谢名单按打赏时间排序，随打赏持续更新；\n· 页面图文与链接均为内置静态资源；会联网的只有版本检查 —— 手动点「检查更新」，以及默认开启的「启动时自动检查」（可在本页关掉）。'}
+            {ABOUT_HELP_TEXT[PLATFORM_FORM]}
           </HelpPopover>
         </div>
         <p className={PAGE_DESCRIPTION_CLASS} title="关于「青春幻想引擎」与它的作者，以及支持作者的方式。">
@@ -315,7 +320,7 @@ export default function AboutPage() {
                  *    这里用与全应用一致的两面旗：WEB 优先、其次 PORTABLE、否则桌面。
                  */}
                 <p className="text-10 text-ink-500 leading-relaxed mb-4">
-                  构建于 {formatBuildTime(APP_BUILD_TIME)} · {WEB ? '网页版' : PORTABLE ? '便携版' : '桌面版'}
+                  构建于 {formatBuildTime(APP_BUILD_TIME)} · {PLATFORM_LABEL[PLATFORM_FORM]}
                   {APP_BUILD_ID ? ` · 构建 ${APP_BUILD_ID.slice(0, 12)}` : ''}
                 </p>
                 {/* 检查更新：查 Gitee 上的最新 Release（只提示、不下载、不安装） */}

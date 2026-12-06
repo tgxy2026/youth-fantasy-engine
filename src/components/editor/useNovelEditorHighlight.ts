@@ -17,7 +17,7 @@ import * as db from '@/lib/db'
 import { TABS } from '@/lib/schema'
 import { readAliases } from '@/lib/settings/aliases'
 import { resolveRowTitle } from '@/lib/settings/rowTitle'
-import { scanRefHighlight, type RefName } from '@/components/editor/novelEditorHelpers'
+import { isRefHighlightTooLong, scanRefHighlight, type RefName } from '@/components/editor/novelEditorHelpers'
 import { usePersistedBool } from '@/lib/settings/uiPrefs'
 import { onDbChange } from '@/lib/db/changeBus'
 
@@ -47,12 +47,14 @@ export function useNovelEditorHighlight({
   const [refNames, setRefNames] = useState<RefName[]>([])
   const highlightRef = useRef<HTMLDivElement>(null)
 
-  // 高亮叠层/引用命中等重计算与正文输入解耦：用 120ms 防抖的镜像值，避免每次按键全量重算长文卡顿
+  const scanActive = highlightOn || showRefs
+  // 高亮叠层/引用命中等重计算与正文输入解耦：用 120ms 防抖的镜像值；未开启高亮且未打开引用侧栏时不运行扫描
   const [deferredContent, setDeferredContent] = useState<string>('')
   useEffect(() => {
+    if (!scanActive) return
     const t = setTimeout(() => setDeferredContent(draftContent), 120)
     return () => clearTimeout(t)
-  }, [draftContent])
+  }, [draftContent, scanActive])
 
   /**
    * 3.7.0 · W8·F2：引用名清单**可重载**（原先挂载时加载一次，写作途中新增的设定/别称
@@ -117,10 +119,12 @@ export function useNovelEditorHighlight({
    * （旧实现这里先 filter/include 全扫一遍、再拼 HTML 又扫一遍，长章节卡顿的根因）
    */
   const refScan = useMemo(
-    () => scanRefHighlight(deferredContent, refNames.map(r => r.name)),
-    [deferredContent, refNames]
+    () => (scanActive ? scanRefHighlight(deferredContent, refNames.map(r => r.name)) : { html: '', hits: new Set<string>() }),
+    [scanActive, deferredContent, refNames]
   )
   const highlightHTML = refScan.html
+  /** 开着高亮/引用侧栏但正文超过扫描上限：界面需要说明「不是坏了」（见 novelEditorHelpers 阈值） */
+  const highlightDegraded = scanActive && isRefHighlightTooLong(deferredContent)
   /** 当前章节正文里命中的引用名（用于侧栏）——直接取扫描结果，不再做第二次全文 includes */
   const referenced = useMemo(
     () => refNames.filter(r => refScan.hits.has(r.name)),
@@ -183,6 +187,6 @@ export function useNovelEditorHighlight({
 
   return {
     showRefs, setShowRefs, highlightOn, setHighlightOn, highlightRef, setDeferredContent,
-    highlightHTML, referenced, syncHighlightScroll, scheduleHighlightSync,
+    highlightHTML, highlightDegraded, referenced, syncHighlightScroll, scheduleHighlightSync,
   }
 }

@@ -15,6 +15,7 @@ import {
   CHUNK_TARGET, CHUNK_OVERLAP,
 } from '../src/lib/semantic/chunk'
 import { cosine, recallRelevant, checkIndexFreshness, type RecallHit } from '../src/lib/semantic/recall'
+import { createComputeDispatcher, type ComputeTaskName, type ComputeTaskPayloads } from '../src/lib/workers/computeKernel'
 import {
   embedPath, embedBaseOf, embedConfigError, buildEmbedRequest, parseEmbedResponse,
   embedTexts, EMBED_BATCH,
@@ -35,6 +36,7 @@ import {
   collectIndexDocs, rebuildIndex, indexStatus, indexOneDoc, autoIndexChapter,
   chapterIndexText, chapterFingerprint, type IndexDoc, type AutoIndexDeps,
 } from '../src/lib/semantic/indexer'
+import { indexOneDoc as indexOneDocDirect } from '../src/lib/semantic/indexDoc'
 import { focusQueryOf, renderRecallHits, buildSemanticRecallBlock } from '../src/lib/semantic/inject'
 import {
   normalizeEmbeddingSettings, resolveEmbedConfig, embeddingStatus, DEFAULT_EMBEDDING,
@@ -55,6 +57,9 @@ const f32 = (nums: number[]): Float32Array => Float32Array.from(nums)
 const buf = (nums: number[]): ArrayBuffer => toVectorBuffer(Float32Array.from(nums))
 
 const CFG: EmbedConfig = { type: 'ollama', baseUrl: 'http://localhost:11434', model: 'nomic-embed-text' }
+
+// indexer 只是门面：单来源编排必须与 indexDoc 模块是同一份实现
+ok('indexOneDoc 与 indexDoc 模块同源（知识库复用同一实现）', indexOneDocDirect === indexOneDoc)
 
 // ============ ① cosine 边界 ============
 {
@@ -1236,6 +1241,57 @@ function row(input: {
   })
   ok('T3-B3 轻量定义读取失败 ⇒ unavailable（不静默放行）',
     failRead.kind === 'unavailable' && failRead.reason.includes('定义库坏了'))
+}
+
+// ============ ⑥ 跨 Worker 向量缓存：首次转移独立副本、二次只发行号 ============
+{
+  const be = memBackend()
+  setVecBackend(be)
+  const seed: VecRow[] = []
+  for (let i = 0; i < 130; i++) {
+    seed.push(row({ projectId: 'pw', refId: `w${i}`, vec: [1, 0], text: `风雪山路 ${i}`, title: `第${i}段` }))
+  }
+  await putVectors(seed)
+  const loaded = await loadVectors('pw')
+  const cachedBuffer = loaded[0].vec
+  const beforeLen = cachedBuffer.byteLength
+  const backendBuffer = be.rows.find(r => r.projectId === 'pw')!.vec
+
+  const posts: { transferLen: number; hasRows: boolean }[] = []
+  const dispatch = createComputeDispatcher()
+  class FakeWorker extends EventTarget {
+    postMessage(msg: { id: number; task: string; payload: unknown }, transfer: Transferable[] = []) {
+      posts.push({ transferLen: transfer.length, hasRows: Array.isArray((msg.payload as { rows?: unknown[] }).rows) })
+      // 与真实 Worker 一致：transfer 的副本在这里被移出主线程
+      const cloned = structuredClone(msg, { transfer })
+      queueMicrotask(() => {
+        try {
+          const task = cloned.task as Extract<ComputeTaskName, 'semantic:scoreVectorsCached'>
+          const result = dispatch(task, cloned.payload as ComputeTaskPayloads[typeof task])
+          this.dispatchEvent(new MessageEvent('message', { data: { id: cloned.id, ok: true, result } }))
+        } catch (error) {
+          this.dispatchEvent(new MessageEvent('message', { data: { id: cloned.id, ok: false, error: String(error) } }))
+        }
+      })
+    }
+    terminate() { /* no-op */ }
+  }
+  const prevWorker = (globalThis as unknown as { Worker?: unknown }).Worker
+  ;(globalThis as unknown as { Worker: unknown }).Worker = FakeWorker
+  try {
+    const opts = { projectId: 'pw', cfg: CFG, embedFn: async () => [1, 0], minScore: 0, topK: 3 }
+    const first = await recallRelevant('风雪山路', opts)
+    const second = await recallRelevant('风雪山路', opts)
+    ok('Worker 召回两次结果一致', first.length > 0 && second.length > 0
+      && JSON.stringify(first) === JSON.stringify(second))
+    ok('🔴 首次把向量表以 Transferable 副本送出', posts[0]?.transferLen > 0 && posts[0]?.hasRows === true)
+    ok('🔴 第二次命中 Worker 缓存，不再转移向量', posts[1]?.transferLen === 0 && posts[1]?.hasRows === false)
+    ok('🔴 主线程缓存 ArrayBuffer 未被 detach（第二次仍可读）',
+      cachedBuffer.byteLength === beforeLen && beforeLen > 0 && backendBuffer.byteLength === beforeLen)
+    ok('第二次结果仍来自同一批原始行', second.every(h => h.kind === 'chapter' && h.refId.startsWith('w')))
+  } finally {
+    ;(globalThis as unknown as { Worker?: unknown }).Worker = prevWorker
+  }
 }
 
 // ============ 源码断言：分层与红线 ============

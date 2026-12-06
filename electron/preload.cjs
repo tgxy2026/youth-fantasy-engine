@@ -77,6 +77,9 @@ contextBridge.exposeInMainWorld('electronStore', {
 contextBridge.exposeInMainWorld('electronAgentHost', {
   status: () => ipcRenderer.invoke('agent-host:status'),
   setConfig: patch => ipcRenderer.invoke('agent-host:set-config', patch),
+  getToken: () => ipcRenderer.invoke('agent-host:get-token'),
+  rotateToken: () => ipcRenderer.invoke('agent-host:rotate-token'),
+  probeMcp: () => ipcRenderer.invoke('agent-host:probe-mcp'),
   writeBridgeScriptPath: () => ipcRenderer.invoke('agent-host:write-bridge-script-path'),
   // 连接模式（3.4.3）：真源在主进程同一服务；渲染层只申请租约 / 请求切换，不能自行判定模式。
   modeStatus: () => ipcRenderer.invoke('agent-host:mode-status'),

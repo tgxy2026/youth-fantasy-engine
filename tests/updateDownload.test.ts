@@ -44,7 +44,7 @@ async function main() {
   }
 
   const core = read('electron/updateDownload.cjs')   // 下载内核
-  const main = read('electron/main.cjs')             // IPC 注册
+  const main = (['main','agentIpc','authIpc','fileIpc'].map(f => read('electron/'+f+'.cjs')).join('\n'))             // IPC 注册
   const preload = read('electron/preload.cjs')       // 桥暴露
   // 更新下载封装已下沉到 desktopUpdate.ts（desktop.ts 保留 re-export）
   const desktop = read('src/lib/app/desktop.ts') + read('src/lib/app/desktopUpdate.ts') + read('src/lib/app/desktopBridges.ts')         // 渲染层封装

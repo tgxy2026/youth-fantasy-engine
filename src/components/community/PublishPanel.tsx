@@ -61,6 +61,22 @@ export default function PublishPanel({ accountKey, defaultDisplay, editTarget, o
   defaultDisplayRef.current = defaultDisplay
 
   /**
+   * 🔴 卸载也要作废在途回执（3.8.4 · 第 7 批 C6）。
+   *    序号只在「账号 / 编辑对象变化」的 effect 里自增；面板被父组件整个卸掉（切页签、
+   *    关浮层）时那条 effect 不会再跑，于是迟到的响应仍会通过 `seq === seqRef.current` 判定，
+   *    继续清草稿、`saveDraft`、调用 `onSubmitted` —— 把一个已经不在的页面的结果写回当前界面。
+   *    卸载时自增序号 + 记下「已卸载」，两条一起把这条路径封死。
+   */
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      seqRef.current += 1
+    }
+  }, [])
+
+  /**
    * 账号 / 编辑目标变化：**显式重建**输入区。
    * 🔴 原实现只在「新账号有草稿」时赋值，没有草稿就保留上一个账号的输入 —— 这在共享电脑上
    *    等于把 A 的未提交正文显示给 B。这里无条件覆盖（无草稿就清空）。
@@ -69,6 +85,8 @@ export default function PublishPanel({ accountKey, defaultDisplay, editTarget, o
     accountRef.current = accountKey
     seqRef.current += 1
     tokenRef.current = ''
+    setBusy(false)
+    setTargetCol('')
     setError('')
     if (editTarget) {
       setTitle(editTarget.title); setBody(editTarget.body); setTags(editTarget.tags); setDisplay(editTarget.display)
@@ -121,12 +139,14 @@ export default function PublishPanel({ accountKey, defaultDisplay, editTarget, o
     const snapshot = { accountKey, title: title.trim(), body, tags, display }
     const seq = ++seqRef.current
     setBusy(true); setError('')
+    // 🔴 判定口径统一成一处：卸载 / 序号被后来的上下文顶掉 / 账号已换 ⇒ 本次回执一律作废
+    const stale = () => !mountedRef.current || seq !== seqRef.current || accountRef.current !== snapshot.accountKey
     try {
       if (editTarget) {
         const r = await updatePost(editTarget.id, {
           title: snapshot.title, body: snapshot.body, tags: snapshot.tags, display: snapshot.display,
         })
-        if (seq !== seqRef.current || accountRef.current !== snapshot.accountKey) return
+        if (stale()) return
         onCancelEdit()
         onSubmitted(r.post.hasPublishedVersion
           ? '修改已提交审核；通过前旧版本继续展示。'
@@ -140,8 +160,8 @@ export default function PublishPanel({ accountKey, defaultDisplay, editTarget, o
         // 归集失败会被服务端**忽略**而不是报错（合集可能刚被删），所以这里不必单独处理
         ...(targetCol ? { collectionId: targetCol } : {}),
       })
-      // 🔴 回执可能晚于账号切换 / 新一次提交：此时不得改动界面与草稿
-      if (seq !== seqRef.current) return
+      // 🔴 回执可能晚于账号切换 / 新一次提交 / 面板卸载：此时不得改动界面与草稿
+      if (stale()) return
       const outcome = decideAfterSubmit(snapshot, { accountKey, title, body })
       if (outcome === 'ignore') return
       tokenRef.current = ''
@@ -161,10 +181,11 @@ export default function PublishPanel({ accountKey, defaultDisplay, editTarget, o
             : '投稿已提交审核；你在等待期间继续写的内容仍保留在本页与本地草稿中。',
       )
     } catch (e) {
-      if (seq !== seqRef.current || accountRef.current !== snapshot.accountKey) return
+      if (stale()) return
       setError(`${errorText(e)}（内容仍保留在本页，可修改后重试）`)
     } finally {
-      if (seq === seqRef.current) setBusy(false)
+      // 🔴 只在「仍是当前这一次」时解锁：后发起的提交还占着 busy，不能被旧回执提前放掉
+      if (mountedRef.current && seq === seqRef.current) setBusy(false)
     }
   }
 

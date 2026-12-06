@@ -150,7 +150,7 @@ function mkSet(name: string, files: Record<string, string>): { dir: string; file
 
 // ---------- ⑦ 源码闸：main.cjs 必须复用该内核，不许再内联一份 ----------
 {
-  const mainSrc = fs.readFileSync('electron/main.cjs', 'utf8')
+  const mainSrc = fs.readFileSync('electron/main.cjs', 'utf8') + fs.readFileSync('electron/dataPathIpc.cjs', 'utf8')
   ok('⑥ main.cjs 引入了 blobMove.cjs', /require\('\.\/blobMove\.cjs'\)/.test(mainSrc))
   ok('⑥ 🔴 main.cjs 不再内联 walk 复制实现（规则只许一处）',
     !/await fsp\.copyFile\(from, to\)/.test(mainSrc))

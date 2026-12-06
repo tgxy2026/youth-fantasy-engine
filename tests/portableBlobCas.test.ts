@@ -93,6 +93,14 @@ const delBlob = async (store: string, id: string, ifMatch?: string | null) => {
   return { status: r.status, body: await r.json().catch(() => ({})) }
 }
 const rows = (ids: string[]) => ids.map((id) => ({ id, projectId: 'p1', vecB64: 'AA==' }))
+const casGet = async (p: string) => {
+  const r = await fetch(origin + p)
+  return { status: r.status, body: await r.json().catch(() => ({})) as Record<string, unknown> }
+}
+const casPost = async (p: string, value: unknown) => {
+  const r = await fetch(origin + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) })
+  return { status: r.status, body: await r.json().catch(() => ({})) as Record<string, unknown> }
+}
 
 try {
   await start()
@@ -339,6 +347,54 @@ try {
     try { await ops.put('vecRows', { id: 'same', text: 'old draft' }) } catch { rejected = true }
     const rows = ((await getBlob('vecRows', SIDECAR_WHOLE_KEY)).body as { value: { id: string; text?: string }[] }).value
     ok('真实服务同一记录并发更新拒绝覆盖', rejected && errs.length > 0 && rows.find(r => r.id === 'same')?.text === 'newer', JSON.stringify({ rows, errs }))
+  }
+  // ---------- ⑪ snapshots / revisionPayloads：真实 HTTP 下的 CAS 校验、坏清单降级与两阶段回收 ----------
+  {
+    const snap = { id: 's1', projectId: 'p1', chapterId: 'c1', content: '快照-' + 'S'.repeat(150_000) }
+    const rev = { id: 'r1', projectId: 'p1', kind: 'checkpoint', payload: '检查点-' + 'R'.repeat(150_000) }
+    ok('⑪ 快照走 CAS 写入', (await putBlob('snapshots', 's1', snap)).status === 200)
+    ok('⑪ 版本载荷走 CAS 写入', (await putBlob('revisionPayloads', 'r1', rev)).status === 200)
+    const gs = await getBlob('snapshots', 's1'), gr = await getBlob('revisionPayloads', 'r1')
+    ok('⑪ 两类载荷读回内容一致',
+      (gs.body as { value?: { id?: string } }).value?.id === 's1' && (gr.body as { value?: { id?: string } }).value?.id === 'r1')
+
+    const vs = await casGet('/api/cas/verify?store=snapshots&id=s1')
+    const vr = await casGet('/api/cas/verify?store=revisionPayloads&id=r1')
+    ok('⑪ /api/cas/verify 逐类校验通过', vs.status === 200 && vs.body.ok === true && vr.status === 200 && vr.body.ok === true, JSON.stringify({ vs, vr }))
+    ok('⑪ 非法 store 的校验被拒', (await casGet('/api/cas/verify?store=../../x&id=s1')).status === 400)
+
+    // 损坏清单：GET 必须 500（不能伪装 404），verify 明确 corruptManifest，GC 安全模式拒绝清扫
+    const manifestFile = path.join(blobDir, 'manifests', 'snapshots', 's1.json')
+    const goodManifest = await fs.readFile(manifestFile, 'utf8')
+    await fs.writeFile(manifestFile, '{ broken', 'utf8')
+    const broken = await getBlob('snapshots', 's1')
+    ok('🔴 ⑪ 坏清单 GET 返回 500 而非 404', broken.status === 500, `${broken.status} ${JSON.stringify(broken.body).slice(0, 120)}`)
+    const badVerify = await casGet('/api/cas/verify?store=snapshots&id=s1')
+    ok('🔴 ⑪ 坏清单校验明确 corruptManifest', badVerify.body.ok === false && badVerify.body.corruptManifest === true, JSON.stringify(badVerify.body))
+    const planBad = await casGet('/api/cas/gc/plan?graceMs=0')
+    ok('🔴 ⑪ 坏清单时 GC 计划进入安全模式',
+      planBad.body.safe === false && Array.isArray(planBad.body.releasable) && (planBad.body.releasable as string[]).length === 0
+      && Array.isArray(planBad.body.corruptManifests) && (planBad.body.corruptManifests as { store: string }[]).some(x => x.store === 'snapshots'),
+      JSON.stringify(planBad.body).slice(0, 300))
+    const orphanHashes = (planBad.body.orphans as { hash: string }[]).map(x => x.hash)
+    const runBad = await casPost('/api/cas/gc/run', { hashes: orphanHashes, graceMs: 0 })
+    ok('🔴 ⑪ 坏清单时清扫被拒绝，版本载荷仍可读',
+      runBad.body.ok === false && runBad.body.deleted === 0
+      && (await getBlob('revisionPayloads', 'r1')).status === 200,
+      JSON.stringify(runBad.body))
+
+    await fs.writeFile(manifestFile, goodManifest, 'utf8')
+    ok('⑪ 清单恢复后校验通过', (await casGet('/api/cas/verify?store=snapshots&id=s1')).body.ok === true)
+    ok('⑪ 删除快照清单', (await delBlob('snapshots', 's1')).status === 200)
+    const planGood = await casGet('/api/cas/gc/plan?graceMs=0')
+    ok('⑪ 删除后 GC 计划列出可回收孤儿块',
+      planGood.body.safe === true && ((planGood.body.releasable as string[]) ?? []).length > 0,
+      JSON.stringify(planGood.body).slice(0, 220))
+    const runGood = await casPost('/api/cas/gc/run', { hashes: planGood.body.releasable, graceMs: 0 })
+    ok('⑪ 两阶段回收删掉孤儿块且不伤版本载荷',
+      runGood.body.ok === true && Number(runGood.body.deleted) > 0
+      && JSON.stringify((await getBlob('revisionPayloads', 'r1')).body.value) === JSON.stringify(rev),
+      JSON.stringify(runGood.body))
   }
 } catch (e) {
   ok('运行期未抛错', false, e instanceof Error ? e.message : String(e))

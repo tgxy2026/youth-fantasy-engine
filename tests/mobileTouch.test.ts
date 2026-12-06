@@ -90,8 +90,10 @@ const css = read('src/index.css')
   const geo = read('src/components/world/GeoMapParts.tsx')
   ok('地图编辑：地图行标 data-touch-row，新建图按钮标 data-touch-target',
     /data-touch-row/.test(geo) && /data-touch-target="1"/.test(geo))
-  const outline = read('src/components/outline/OutlineSheet.tsx')
-  const tavern = read('src/components/tavern/TavernFree.tsx')
+  // 3.8.4 · C1/F5：改名键随详情区拆进 OutlineWorkspace
+  const outline = read('src/components/outline/OutlineSheet.tsx') + '\n' + read('src/components/outline/OutlineWorkspace.tsx')
+  // 3.8.4 · C5/F5：对话区拆进 TavernFreeChat，改名键随标题栏搬过去
+  const tavern = read('src/components/tavern/TavernFree.tsx') + '\n' + read('src/components/tavern/TavernFreeChat.tsx')
   ok('「点击改名」文字键（分卷 / 章节细纲、酒馆自由对话）都标了',
     /data-touch-target="1"/.test(outline) && /data-touch-target="1"/.test(tavern))
 }

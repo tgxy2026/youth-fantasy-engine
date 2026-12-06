@@ -113,7 +113,7 @@ async function main() {
     const preload = read('electron/preload.cjs')
     ok('preload 暴露 origin', /origin: \(\) => ipcRenderer\.invoke\('auth:desktopOrigin'\)/.test(preload))
 
-    const main = read('electron/main.cjs')
+    const main = (['main','agentIpc','authIpc','fileIpc'].map(f => read('electron/'+f+'.cjs')).join('\n'))
     ok('主进程有 origin 查询', /auth:desktopOrigin/.test(main))
     ok('主进程代发支持二进制返回', /opts\.binary/.test(main) && /base64: buf\.toString\('base64'\)/.test(main))
     ok('登录时记录 origin、登出时清掉', /saveAuthOrigin\(new URL\(baseUrl\)\.origin\)/.test(main) && /saveAuthOrigin\(''\)/.test(main))

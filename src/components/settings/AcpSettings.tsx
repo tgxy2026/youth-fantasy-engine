@@ -17,6 +17,7 @@ interface AcpSettingsStatus {
   config: { binary: string; model: string; thinking: string } | null
   options?: Partial<Record<'model' | 'thinking', { current?: string; values: { value: string; name: string }[] }>> | null
   ready?: boolean
+  requiresConnection?: boolean
   /** 运行方式：默认当前 Windows 用户；隔离需作者主动选择并开通。 */
   runAs?: 'current-user' | 'isolated' | null
   isolation?: 'required' | 'configured' | null
@@ -112,8 +113,11 @@ export default function AcpSettings({ disabled, showActiveMode }: { disabled: bo
    */
   async function connectFlow(login: boolean) {
     if (!api) return
+    const isCli = status?.adapters.find(a => a.id === status.selected)?.kind === 'cli'
     await run(
-      login ? '等待 Google 登录，首次启动约需 20–30 秒…' : '正在连接并读取模型选项…',
+      login
+        ? (isCli ? '正在认证外部 ACP 会话…' : '等待 Google 登录，首次启动约需 20–30 秒…')
+        : '正在连接并读取模型选项…',
       id => api.connect(id, login),
       undefined,
       async next => {
@@ -324,6 +328,8 @@ export default function AcpSettings({ disabled, showActiveMode }: { disabled: bo
         {selected?.kind !== 'cli' && !connected && <Button size="sm" variant="primary" disabled={controlsDisabled || isolationBlocked}
           title={isolationBlocked ? '请先开通 Windows 隔离' : undefined}
           onClick={() => void connectFlow(true)}>登录 Google 账号</Button>}
+        {selected?.kind === 'cli' && status.requiresConnection && !connected && <Button size="sm" variant="primary" disabled={controlsDisabled}
+          onClick={() => void connectFlow(true)}>认证并连接</Button>}
         <Button size="sm" variant="secondary" disabled={controlsDisabled || isolationBlocked}
           title={isolationBlocked ? '请先开通 Windows 隔离' : undefined}
           onClick={() => void connectFlow(false)}>{connected ? '刷新模型选项' : '连接已有会话'}</Button>

@@ -53,16 +53,28 @@ function createDesktopIndexManager({ cacheDir, schema, getSource }) {
   /** 启动装载或切换数据目录后确保索引健康且同步（缺失/损坏/换目录时自动重建） */
   function ensureSynced({ dataFilePath, revision, text } = {}) {
     try {
+      if (index.status().ready) return { ok: true, rebuilt: false }
+      // 冷重建分批执行：启动路径只负责点火，不阻塞主进程事件循环
+      void ensureSyncedAsync({ dataFilePath, revision, text }).catch(() => undefined)
+      return { ok: true, rebuilding: true }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /** 需要「拿到重建结果」的调用方（IPC 查询 / 手动重建）走这里：分批 + 防重入。 */
+  function ensureSyncedAsync({ dataFilePath, revision, text } = {}) {
+    try {
       const src = getSource()
       const file = dataFilePath || src?.dataFilePath || ''
       const rev = revision ?? (src?.v3Store?.exists() ? src.v3Store.currentRevision() : '') ?? ''
-      return index.ensureReady({
+      return index.ensureReadyAsync({
         sourceKey: sourceKeyOf(file),
         revision: rev || '',
         loadStores: () => loadStoresFromSource(text),
       })
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+      return Promise.resolve({ ok: false, error: e instanceof Error ? e.message : String(e) })
     }
   }
 
@@ -88,11 +100,13 @@ function createDesktopIndexManager({ cacheDir, schema, getSource }) {
       const file = dataFilePath || src?.dataFilePath || ''
       const stores = text !== undefined ? safeParseStores(text) : loadStoresFromSource()
       if (!stores) { index.markStale(); return { ok: false, error: '数据源不可读' } }
-      return index.rebuild({
+      // 分批重建在后台跑：主库写盘已经成功，派生物迟到几毫秒不影响正确性
+      void index.rebuildBatched({
         sourceKey: sourceKeyOf(file),
         revision: revision || '',
         stores,
-      })
+      }).catch(() => undefined)
+      return { ok: true, rebuilding: true }
     } catch (e) {
       index.markStale()
       return { ok: false, error: e instanceof Error ? e.message : String(e) }
@@ -115,37 +129,37 @@ function createDesktopIndexManager({ cacheDir, schema, getSource }) {
     const file = src?.dataFilePath || ''
     const rev = src?.v3Store?.exists() ? (src.v3Store.currentRevision() || '') : ''
     const stores = loadStoresFromSource()
-    if (!stores) return { ok: false, error: '数据源尚未就绪或不可读' }
-    return index.rebuild({ sourceKey: sourceKeyOf(file), revision: rev, stores })
+    if (!stores) return Promise.resolve({ ok: false, error: '数据源尚未就绪或不可读' })
+    return index.rebuildBatched({ sourceKey: sourceKeyOf(file), revision: rev, stores })
   }
 
   function registerIpc({ ipcMain, ownsCurrentData }) {
     ipcMain.handle('index:status', () => index.status())
-    ipcMain.handle('index:rebuild', () => {
+    ipcMain.handle('index:rebuild', async () => {
       if (ownsCurrentData && !ownsCurrentData()) {
         return { ok: false, error: '数据目录未取得独占权' }
       }
       return forceRebuild()
     })
-    ipcMain.handle('index:query-page', (_e, store, query) => {
+    ipcMain.handle('index:query-page', async (_e, store, query) => {
       try {
-        if (!index.status().ready) ensureSynced()
+        if (!index.status().ready) await ensureSyncedAsync()
         return { ok: true, result: index.queryPage(String(store || ''), query ?? {}) }
       } catch (e) {
         return { ok: false, unsupported: !index.available(), error: e instanceof Error ? e.message : String(e) }
       }
     })
-    ipcMain.handle('index:count', (_e, store, indexName, value) => {
+    ipcMain.handle('index:count', async (_e, store, indexName, value) => {
       try {
-        if (!index.status().ready) ensureSynced()
+        if (!index.status().ready) await ensureSyncedAsync()
         return { ok: true, count: index.countByIndex(String(store || ''), String(indexName || ''), value) }
       } catch (e) {
         return { ok: false, unsupported: !index.available(), error: e instanceof Error ? e.message : String(e) }
       }
     })
-    ipcMain.handle('index:fts', (_e, query) => {
+    ipcMain.handle('index:fts', async (_e, query) => {
       try {
-        if (!index.status().ready) ensureSynced()
+        if (!index.status().ready) await ensureSyncedAsync()
         return { ok: true, hits: index.searchFts(query ?? {}) }
       } catch (e) {
         return { ok: false, unsupported: !index.available(), error: e instanceof Error ? e.message : String(e) }
@@ -156,6 +170,7 @@ function createDesktopIndexManager({ cacheDir, schema, getSource }) {
   return {
     index,
     ensureSynced,
+    ensureSyncedAsync,
     applyOpsSafe,
     noteRevisionSafe,
     rebuildAfterReplace,

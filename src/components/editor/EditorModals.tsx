@@ -583,6 +583,8 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
   const [replacement, setReplacement] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   const [searched, setSearched] = useState(false)
+  const [replacing, setReplacing] = useState<{ done: number; total: number } | null>(null)
+  const cancelReplaceRef = useRef(false)
   const isReplace = mode === 'replace'
 
   /**
@@ -605,28 +607,42 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
 
   const replaceAll = async () => {
     const needle = q.trim()
-    if (!needle || replaceable === 0) return
-    const chaptersTouched = replaceTargets(hits).length
+    if (!needle || replaceable === 0 || replacing) return
+    const targets = replaceTargets(hits)
+    const chaptersTouched = targets.length
     const ok = await confirmDialog({
       title: scope === 'chapter' ? '本章替换' : '全书替换',
       message: scope === 'chapter'
-        ? `把本章正文里的「${needle}」替换为「${replacement || '（空）'}」，共 ${replaceable} 处。确认执行？`
-        : `把全书正文里的「${needle}」替换为「${replacement || '（空）'}」，共 ${replaceable} 处（${chaptersTouched} 章）。确认执行？`,
+        ? `把本章正文里的「${needle}」替换为「${replacement || '（空）'}」，共 ${replaceable} 处。替换前会自动留存章节快照，确认执行？`
+        : `把全书正文里的「${needle}」替换为「${replacement || '（空）'}」，共 ${replaceable} 处（${chaptersTouched} 章）。替换前会自动为受影响章节留存快照，确认执行？`,
     })
     if (!ok) return
+    cancelReplaceRef.current = false
+    setReplacing({ done: 0, total: chaptersTouched })
+    let completed = 0
     try {
-      for (const hit of replaceTargets(hits)) {
+      for (const hit of targets) {
+        if (cancelReplaceRef.current) break
         const next = replaceAllInContent(hit.chapter.content || '', needle, replacement)
+        await db.createSnapshot(hit.chapter, 'auto', owner).catch(() => undefined)
         // 🔴 只写正文相关字段（字段级 patch），不用 `saveChapter({ ...hit.chapter, ... })`：
         //    chapter 是**搜索那一刻**的快照，整章写回会把作者期间改过的标题/状态覆盖掉，
         //    也会把旧快照的正文盖掉自动保存刚落库的新稿（2026-10-17 全量审计 P2）。
         // 🔴 先落库再回写界面：归属切换或落库失败时不改内存态，避免界面显示已替换而库里没写。
         await db.patchChapter(hit.chapter.id, { content: next, wordCount: countWords(next) }, owner)
         onReplaced(hit.chapter.id, next)
+        completed++
+        setReplacing({ done: completed, total: chaptersTouched })
       }
-      showToast(`已替换 ${replaceable} 处（${scopeLabel}）`)
+      if (cancelReplaceRef.current) {
+        showToast(`已取消批量替换（已完成 ${completed}/${chaptersTouched} 章，已保留替换前快照）`, 'info')
+      } else {
+        showToast(`已替换 ${replaceable} 处（${scopeLabel}）`)
+      }
     } catch (e) {
       showToast(saveFailureMessage('替换失败：', e), 'error')
+    } finally {
+      setReplacing(null)
     }
     // 不清结果就是假象：重搜会拿到旧的 props 快照，看起来"还在"。改成清空让作者再搜一次核对。
     setSearched(false)
@@ -696,10 +712,15 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
             className="flex-1 !py-1.5 text-12"
           />
           <Button onClick={replaceAll}
-            disabled={!searched || replaceable === 0} variant="secondary" size="md"
+            disabled={!searched || replaceable === 0 || !!replacing} variant="secondary" size="md"
             title={searched && replaceable === 0 ? '没有可替换的正文命中（只命中章名时不会替换）' : undefined}>
-            全部替换{searched && replaceable > 0 ? `（${replaceable} 处）` : ''}
+            {replacing ? `替换中 ${replacing.done}/${replacing.total}` : `全部替换${searched && replaceable > 0 ? `（${replaceable} 处）` : ''}`}
           </Button>
+          {replacing && (
+            <Button onClick={() => { cancelReplaceRef.current = true }} variant="secondary" size="sm">
+              取消
+            </Button>
+          )}
         </div>
       )}
       {searched && (

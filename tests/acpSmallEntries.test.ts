@@ -124,7 +124,7 @@ for (const [file, task, label] of panelCases) {
 }
 
 const bridge = read('src/lib/agentHost/acpBridge.ts')
-const main = read('electron/main.cjs')
+const main = (['main','agentIpc','authIpc','fileIpc'].map(f => read('electron/'+f+'.cjs')).join('\n'))
 for (const task of ['change-list', 'pace', 'style-infer', 'plan-compare', 'style-fingerprint']) {
   ok(`任务标识登记与放行：${task}`, bridge.includes(`'${task}'`) && main.includes(`'${task}'`))
 }

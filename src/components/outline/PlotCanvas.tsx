@@ -3,8 +3,11 @@ import { writerBudgetFor } from '@/lib/ai/aiWriterBudget'
 import { PLOT_TYPE_COLORS } from '@/lib/settings/palette'
 import { useMonoTheme } from '@/lib/settings/useMonoTheme'
 import { monoCardBorder } from '@/lib/settings/monoMarks'
-import type { PointerEvent as RPointerEvent } from 'react'
-import { Loader2, Eraser, Sparkles, GitBranch, Check, X, Move, LayoutGrid } from 'lucide-react'
+import type { FocusEvent as RFocusEvent, KeyboardEvent as RKeyboardEvent, PointerEvent as RPointerEvent } from 'react'
+import { Loader2, Eraser, Sparkles, GitBranch, Check, X, LayoutGrid, Undo2, Pencil } from 'lucide-react'
+import { popPlotUndo, pushPlotUndo, runSequentialWithAbort, withCardEdit } from '@/components/outline/plotCanvasSession'
+import { PlotCanvasHeader, type PlotLegendEntry } from '@/components/outline/PlotCanvasHeader'
+import { PlotCanvasConnHandles, PlotCanvasEmptyState, PlotCanvasSvgEdges } from '@/components/outline/PlotCanvasOverlays'
 import * as db from '@/lib/db'
 import { canvasLeaseKey, registerFormEditor, waitForAgentForm } from '@/lib/agentHost/formLease'
 import type { TableRow, TabDef } from '@/lib/types'
@@ -15,12 +18,10 @@ import { useAIReady } from '@/lib/ai/useAIReady'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
-import HelpPopover from '@/components/common/HelpPopover'
-import { PAGE_DESCRIPTION_CLASS } from '@/components/common/PageHeader'
-import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import TempAttachmentPicker from '@/components/ai/TempAttachmentPicker'
 import { Button } from '@/components/common/Button'
 import { usePersistedBool } from '@/lib/settings/uiPrefs'
+import { currentUiZoom } from '@/lib/settings/theme'
 import { dataDigestOf } from '@/lib/creative/plotCandidates'
 
 
@@ -32,6 +33,8 @@ type CardType = 'foreshadow' | 'hook' | 'character' | 'next' | 'beat' | 'idea'
 interface CardItem { id: string; chapter: string; type: CardType; text: string; x: number; y: number; /** 灵感融合卡（idea）的溯源编号（1 起，指向融合时勾选的灵感条目）；旧快照无此字段 */ basedOn?: number[]; /** 3.7.0 · W2：推演卡的来源章节台账行 id 与生成时的那一行摘要；旧快照无此字段 */ basedOnId?: string; basedOnDigest?: string }
 type Conn = [string, string]
 interface PlotPersist { selected: string[]; cards: CardItem[]; conns: Conn[] }
+/** 卡片内联编辑：标题 = 头部归属文本（chapter），要点 = 卡片正文 */
+interface CardEdit { id: string; field: 'title' | 'body'; title: string; text: string }
 
 const TYPE_META: Record<CardType, { label: string; color: string }> = {
   foreshadow: { label: '待办伏笔', color: PLOT_TYPE_COLORS.foreshadow },
@@ -43,6 +46,7 @@ const TYPE_META: Record<CardType, { label: string; color: string }> = {
 }
 /** 类型在色板中的固定次序 —— mono 下按它分配边框线型（保证六类互不相同） */
 const TYPE_ORDER = Object.keys(TYPE_META)
+const LEGEND_ITEMS: PlotLegendEntry[] = TYPE_ORDER.map(k => ({ key: k, ...TYPE_META[k as CardType] }))
 const typeIndexOf = (t: CardType) => { const i = TYPE_ORDER.indexOf(t); return i < 0 ? 0 : i }
 
 const HEADER_TO_TYPE: Record<string, CardType> = {
@@ -97,6 +101,9 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
   const mono = useMonoTheme()
   const ink = 'rgb(var(--ink-100))'
   const [cards, setCards] = useState<CardItem[]>([])
+  const [dragCard, setDragCard] = useState<{ id: string; x: number; y: number } | null>(null)
+  const dragCardRef = useRef<{ id: string; x: number; y: number } | null>(null)
+  const cardById = useMemo(() => new Map(cards.map(c => [c.id, c])), [cards])
   /** 3.7.0 · W2：来源台账行的当前摘要（画布卡「来源已变化」只读角标；不改卡、不删卡） */
   const sourceDigests = useMemo(() => new Map(chapters.map(c => [c.id, dataDigestOf(c.data)])), [chapters])
   const [conns, setConns] = useState<Conn[]>([])
@@ -121,6 +128,92 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
   /** 最新待落库快照 + 是否有未落库改动 —— 卸载冲刷用（不能读卸载那一刻闭包里的 state，那是旧值） */
   const snapRef = useRef<PlotPersist>({ selected: [], cards: [], conns: [] })
   const dirtyRef = useRef(false)
+  /** C2：本地单步撤销栈（仅本次画布会话；不落库、不持久化，卸载即丢） */
+  type CanvasSnapshot = { cards: CardItem[]; conns: Conn[] }
+  const undoRef = useRef<CanvasSnapshot[]>([])
+  const [undoDepth, setUndoDepth] = useState(0)
+  /** C2：卡片标题/要点的内联编辑（Enter/失焦提交，Esc 取消；编辑期间禁止拖拽） */
+  const [editing, setEditing] = useState<CardEdit | null>(null)
+  const editingRef = useRef<CardEdit | null>(null)
+  /** Esc 先把编辑态置空，随后输入框失焦 —— 用这个标记拦住那次「失焦提交」 */
+  const cancelEditRef = useRef(false)
+  /** 异步生成结束时取「当时的画布」做撤销快照（闭包里的 state 可能已过期） */
+  const cardsRef = useRef(cards)
+  const connsRef = useRef(conns)
+  cardsRef.current = cards
+  connsRef.current = conns
+  /** 生成本次的取消器；卸载 / 切项目时中止，避免在已卸载组件上继续发请求 */
+  const genAbortRef = useRef<AbortController | null>(null)
+
+  const rememberCanvas = useCallback((snapshot?: CanvasSnapshot) => {
+    undoRef.current = pushPlotUndo(undoRef.current, snapshot ?? { cards, conns })
+    setUndoDepth(undoRef.current.length)
+  }, [cards, conns])
+
+  const undoCanvas = useCallback(() => {
+    const popped = popPlotUndo(undoRef.current)
+    if (!popped) return
+    undoRef.current = popped.rest
+    setUndoDepth(popped.rest.length)
+    setCards([...popped.snapshot.cards])
+    setConns([...popped.snapshot.conns])
+    setPendingConn(null)
+    setConnectMode(false)
+    editingRef.current = null
+    setEditing(null)
+  }, [])
+
+  const beginCardEdit = useCallback((c: CardItem, field: CardEdit['field']) => {
+    const next: CardEdit = { id: c.id, field, title: c.chapter, text: c.text }
+    cancelEditRef.current = false
+    editingRef.current = next
+    setEditing(next)
+  }, [])
+
+  const updateEditDraft = (patch: Partial<Pick<CardEdit, 'title' | 'text'>>) => {
+    const cur = editingRef.current
+    if (!cur) return
+    const next = { ...cur, ...patch }
+    editingRef.current = next
+    setEditing(next)
+  }
+
+  const commitCardEdit = useCallback(() => {
+    const ed = editingRef.current
+    if (!ed) return
+    editingRef.current = null
+    setEditing(null)
+    const { cards: next, changed } = withCardEdit(cardsRef.current, ed.id, ed.title.trim(), ed.text.trim())
+    if (!changed) return
+    rememberCanvas()
+    setCards(next)
+  }, [rememberCanvas])
+
+  const cancelCardEdit = useCallback(() => {
+    cancelEditRef.current = true
+    editingRef.current = null
+    setEditing(null)
+  }, [])
+
+  const onEditBlur = useCallback((e: RFocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    if (cancelEditRef.current) { cancelEditRef.current = false; return }
+    const nextTarget = e.relatedTarget as HTMLElement | null
+    if (nextTarget?.dataset?.cardEdit && e.currentTarget.closest('[data-plot-card]')?.contains(nextTarget)) return
+    commitCardEdit()
+  }, [commitCardEdit])
+
+  const onEditKeyDown = (e: RKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>, field: CardEdit['field']) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      cancelCardEdit()
+      return
+    }
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing && (field === 'title' || !e.shiftKey)) {
+      e.preventDefault()
+      commitCardEdit()
+    }
+  }
 
   // 载入章节 + 从项目库恢复推演快照（切页 / 重启后内容不丢）
   useEffect(() => {
@@ -178,6 +271,9 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
     void db.setSetting('plotCanvas', snapRef.current)
   }, [])
 
+  // C2：卸载（切页签 / 切项目）即中止在途生成；已生成的整批卡片按下方逻辑安全落回。
+  useEffect(() => () => { genAbortRef.current?.abort() }, [])
+
   // 可视尺寸实测（容器变化时跟随）
   useEffect(() => {
     const el = scrollRef.current
@@ -198,14 +294,16 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
   const canvas = useMemo(() => {
     let needW = 0; let needH = 0
     for (const c of cards) {
-      needW = Math.max(needW, c.x + PAD_X)
-      needH = Math.max(needH, c.y + PAD_Y)
+      const cx = dragCard?.id === c.id ? dragCard.x : c.x
+      const cy = dragCard?.id === c.id ? dragCard.y : c.y
+      needW = Math.max(needW, cx + PAD_X)
+      needH = Math.max(needH, cy + PAD_Y)
     }
     return {
       w: Math.min(MAX_W, Math.max(vp.w, Math.ceil(needW))),
       h: Math.min(MAX_H, Math.max(vp.h, Math.ceil(needH))),
     }
-  }, [cards, vp])
+  }, [cards, dragCard, vp])
 
   const toggleChapter = (id: string) =>
     setSelected(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
@@ -215,6 +313,8 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
     const chosen = chapters.filter(c => selected.has(c.id))
     if (chosen.length === 0) { showToast('请先在左侧选择至少一个章节', 'info'); return }
     showToast('AI 推演本生成需要 30–90 秒，请耐心等待（并非卡死）', 'info')
+    const controller = new AbortController()
+    genAbortRef.current = controller
     setGenerating({ i: 0, total: chosen.length })
     // ACP 发送器：本次只发所选章节的要素/压缩摘要与设定资料，逐章各一次（确认由闸门按 Agent 记账）
     const acp = acpWriting?.ready ? { generation: acpWriting.generation, name: acpWriting.name } : null
@@ -229,56 +329,92 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
           askOnce: true,
         })
       : undefined
-    const projCtx = (await buildProjectContext({ budget: await writerBudgetFor('plot-canvas') })).text
-    const newCards: CardItem[] = []
-    // 续接在已有卡片右侧，避免与旧推演重叠；首列从可见区内起排，避免最左一列被裁切
-    const baseX = cards.length ? Math.max(...cards.map(c => c.x)) + 360 : CARD_W / 2 + 40
-    for (let i = 0; i < chosen.length; i++) {
-      const ch = chosen[i]
-      setGenerating({ i: i + 1, total: chosen.length })
-      const title = `章节：${ch.data['章节号'] || ''} ${ch.data['章节标题'] || ''}`
-      // 简略模式：只喂「章节压缩摘要」（约原文 1/10；无摘要则回退完整要素并提示）；完整模式：章节全要素
-      let ctx: string
-      if (briefMode) {
-        const s = (ch.data['一句话事件'] || '').trim()
-        if (!s) {
-          showToast(`第 ${i + 1} 章「${ch.data['章节标题'] || ''}」未填章节压缩摘要，已用完整要素推演`, 'info')
+    try {
+      const projCtx = (await buildProjectContext({ budget: await writerBudgetFor('plot-canvas') })).text
+      // 续接在已有卡片右侧，避免与旧推演重叠；首列从可见区内起排，避免最左一列被裁切
+      const baseX = cards.length ? Math.max(...cards.map(c => c.x)) + 360 : CARD_W / 2 + 40
+      const outcome = await runSequentialWithAbort(chosen, controller.signal, async (ch, i) => {
+        setGenerating({ i: i + 1, total: chosen.length })
+        const title = `章节：${ch.data['章节号'] || ''} ${ch.data['章节标题'] || ''}`
+        // 简略模式：只喂「章节压缩摘要」（约原文 1/10；无摘要则回退完整要素并提示）；完整模式：章节全要素
+        let ctx: string
+        if (briefMode) {
+          const s = (ch.data['一句话事件'] || '').trim()
+          if (!s) {
+            showToast(`第 ${i + 1} 章「${ch.data['章节标题'] || ''}」未填章节压缩摘要，已用完整要素推演`, 'info')
+            ctx = [
+              title,
+              `出场人物：${ch.data['出场人物'] || ''}`,
+              `埋设伏笔：${ch.data['埋设伏笔编号'] || ''}`,
+              `回收伏笔：${ch.data['回收伏笔编号'] || ''}`,
+            ].filter(Boolean).join('\n')
+          } else {
+            ctx = [title, `事件：${s}`].join('\n')
+          }
+        } else {
           ctx = [
             title,
-            `出场人物：${ch.data['出场人物'] || ''}`,
-            `埋设伏笔：${ch.data['埋设伏笔编号'] || ''}`,
-            `回收伏笔：${ch.data['回收伏笔编号'] || ''}`,
+            ch.data['一句话事件'] ? `事件：${ch.data['一句话事件']}` : '',
+            ch.data['出场人物'] ? `出场人物：${ch.data['出场人物']}` : '',
+            ch.data['埋设伏笔编号'] ? `埋设伏笔：${ch.data['埋设伏笔编号']}` : '',
+            ch.data['回收伏笔编号'] ? `回收伏笔：${ch.data['回收伏笔编号']}` : '',
           ].filter(Boolean).join('\n')
-        } else {
-          ctx = [title, `事件：${s}`].join('\n')
         }
+        try {
+          const res = await aiBriefing(projCtx, ctx, {
+            signal: controller.signal,
+            ...(acpText ? { acpText } : {}),
+          })
+          if (controller.signal.aborted) return []
+          const parsed = parseBriefing(res.report, ch.data['章节标题'] || ch.data['章节号'] || `第${i + 1}章`)
+          // 自动布局：每章一列，卡片纵向堆叠
+          const colX = baseX + i * 360
+          return parsed.map((c, j) => ({
+            ...c, id: `c${Date.now()}_${i}_${j}`, x: colX, y: 110 + j * 130,
+            basedOnId: ch.id, basedOnDigest: dataDigestOf(ch.data),
+          }))
+        } catch (e) {
+          // 主动中止不算失败，也不弹错误（已生成的部分照常保留）
+          if (controller.signal.aborted) return []
+          showToast(`第 ${i + 1} 章推演失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+          return []
+        }
+      })
+      const newCards = outcome.results.flat()
+      if (newCards.length > 0) {
+        // 撤销快照取「追加前一刻」的画布：生成期间作者若拖过卡，撤销也只回退这次生成。
+        rememberCanvas({ cards: cardsRef.current, conns: connsRef.current })
+        setCards(prev => [...prev, ...newCards])
+      }
+      if (outcome.aborted) {
+        showToast(newCards.length > 0
+          ? `已中止生成：保留已生成的 ${newCards.length} 张卡片`
+          : '已中止生成，未写入新卡片', 'info')
       } else {
-        ctx = [
-          title,
-          ch.data['一句话事件'] ? `事件：${ch.data['一句话事件']}` : '',
-          ch.data['出场人物'] ? `出场人物：${ch.data['出场人物']}` : '',
-          ch.data['埋设伏笔编号'] ? `埋设伏笔：${ch.data['埋设伏笔编号']}` : '',
-          ch.data['回收伏笔编号'] ? `回收伏笔：${ch.data['回收伏笔编号']}` : '',
-        ].filter(Boolean).join('\n')
+        showToast(`已为 ${chosen.length} 章生成推演卡片`, 'success')
       }
-      try {
-        const res = await aiBriefing(projCtx, ctx, acpText ? { acpText } : undefined)
-        const parsed = parseBriefing(res.report, ch.data['章节标题'] || ch.data['章节号'] || `第${i + 1}章`)
-        // 自动布局：每章一列，卡片纵向堆叠
-        const colX = baseX + i * 360
-        parsed.forEach((c, j) => {
-          newCards.push({ ...c, id: `c${Date.now()}_${i}_${j}`, x: colX, y: 110 + j * 130, basedOnId: ch.id, basedOnDigest: dataDigestOf(ch.data) })
-        })
-      } catch (e) {
-        showToast(`第 ${i + 1} 章推演失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        showToast(`生成推演失败：${e instanceof Error ? e.message : String(e)}`, 'error')
       }
+    } finally {
+      if (genAbortRef.current === controller) genAbortRef.current = null
+      setGenerating(null)
     }
-    setCards(prev => [...prev, ...newCards])
-    setGenerating(null)
-    showToast(`已为 ${chosen.length} 章生成推演卡片`, 'success')
   }
 
-  const clearCanvas = () => {
+  const clearCanvas = async () => {
+    if (!cards.length && !conns.length) return
+    const ok = await confirmDialog({
+      title: '清空推演本',
+      message: `将清空画布上的全部 ${cards.length} 张卡片与 ${conns.length} 条连线。可用「撤销上一步」恢复本次清空，确认吗？`,
+      confirmText: '确认清空',
+      danger: true,
+    })
+    if (!ok) return
+    rememberCanvas()
+    editingRef.current = null
+    setEditing(null)
     setCards([]); setConns([]); setPendingConn(null); setConnectMode(false)
     const el = scrollRef.current
     if (el) { el.scrollLeft = 0; el.scrollTop = 0 }
@@ -304,31 +440,46 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
       x: Math.min(MAX_W - 40, baseX + (i % PER_ROW) * stepX),
       y: Math.min(MAX_H - 40, 110 + Math.floor(i / PER_ROW) * stepY),
     }))
+    rememberCanvas()
     setCards(prev => [...prev, ...newCards])
     showToast(`已铺出「${tpl.name}」${tpl.beats.length} 个节拍卡（紫色）`, 'success')
   }
 
   const removeCard = (id: string) => {
+    rememberCanvas()
+    if (editingRef.current?.id === id) {
+      editingRef.current = null
+      setEditing(null)
+    }
     setCards(prev => prev.filter(c => c.id !== id))
     setConns(prev => prev.filter(([a, b]) => a !== id && b !== id))
     setPendingConn(p => (p === id ? null : p))
   }
 
-  const removeConn = (idx: number) => setConns(prev => prev.filter((_, i) => i !== idx))
+  const removeConn = (idx: number) => {
+    rememberCanvas()
+    setConns(prev => prev.filter((_, i) => i !== idx))
+  }
 
   // ---------- 卡片拖拽 ----------
   const onCardDown = (e: RPointerEvent<HTMLDivElement>, id: string) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return
+    // 编辑中的卡片不响应拖拽（否则在输入框里选字会把卡片拖走）
+    if (editingRef.current?.id === id) return
     if (connectMode) {
       e.stopPropagation()
       if (!pendingConn) { setPendingConn(id); return }
       if (pendingConn !== id) {
-        setConns(prev => prev.some(([a, b]) => (a === pendingConn && b === id) || (a === id && b === pendingConn)) ? prev : [...prev, [pendingConn, id]])
+        const exists = conns.some(([a, b]) => (a === pendingConn && b === id) || (a === id && b === pendingConn))
+        if (!exists) {
+          rememberCanvas()
+          setConns(prev => [...prev, [pendingConn, id]])
+        }
       }
       setPendingConn(null)
       return
     }
-    const card = cards.find(c => c.id === id)
+    const card = cardById.get(id)
     if (!card) return
     e.stopPropagation()
     ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
@@ -349,7 +500,7 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
     const d = dragRef.current
     if (!d) return
     // 🔴 除界面缩放：clientX 是视口像素，而 scrollLeft/scrollTop 是 CSS 像素
-    const z = Number(document.documentElement.style.zoom) || 1
+    const z = currentUiZoom()
     const dx = (e.clientX - d.startX) / z; const dy = (e.clientY - d.startY) / z
     if (d.kind === 'pan') {
       const el = scrollRef.current
@@ -360,14 +511,29 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
     }
     if (!d.moved && Math.hypot(dx, dy) > 3) d.moved = true
     if (!d.moved) return
-    setCards(prev => prev.map(c => c.id === d.id
-      ? { ...c, x: Math.max(CARD_W / 2 + 8, Math.min(MAX_W - 40, d.origX + dx)), y: Math.max(40, Math.min(MAX_H - 40, d.origY + dy)) }
-      : c))
+    const nextPos = {
+      id: d.id,
+      x: Math.max(CARD_W / 2 + 8, Math.min(MAX_W - 40, d.origX + dx)),
+      y: Math.max(40, Math.min(MAX_H - 40, d.origY + dy)),
+    }
+    dragCardRef.current = nextPos
+    setDragCard(nextPos)
   }
-  const onCanvasUp = useCallback(() => { dragRef.current = null; setPanning(false) }, [])
+  const onCanvasUp = useCallback(() => {
+    const d = dragRef.current
+    const preview = dragCardRef.current
+    dragRef.current = null
+    dragCardRef.current = null
+    setDragCard(null)
+    setPanning(false)
+    if (d?.kind === 'card' && d.moved && preview && preview.id === d.id) {
+      setCards(prev => prev.map(c => (c.id === preview.id ? { ...c, x: preview.x, y: preview.y } : c)))
+    }
+  }, [])
 
   const cardCenter = (id: string) => {
-    const c = cards.find(x => x.id === id)
+    if (dragCard?.id === id) return { x: dragCard.x, y: dragCard.y }
+    const c = cardById.get(id)
     return c ? { x: c.x, y: c.y } : { x: 0, y: 0 }
   }
 
@@ -377,56 +543,22 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
     <div className="flex flex-col h-full min-h-0">
       {/* 顶部通栏标题条（与左侧「选择章节」窗口左缘对齐） */}
       <div data-guide="page-header" className="px-4 py-2.5 border-b border-ink-700/60 bg-ink-900/95 backdrop-blur shrink-0">
-        <div className="flex items-center gap-3 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0">
-          <GitBranch size={15} className="text-amber shrink-0" />
-          <span className="font-semibold text-ink-100">{tab.name}</span>
-          <span className="text-11 text-ink-500 ws-num">{cards.length} 张卡片 · {conns.length} 条推演链</span>
-          <HelpPopover
-            title="情节推演"
-            width="20rem"
-            className="ml-1"
-          >
-            {'把本章写作简报升级成可拖拽、可连线的结构化推演画布\n\n'
-              + '· 左侧勾选章节 → 点「生成推演」，复用颉文姬「本章写作简报」同一 AI 管线，每章生成一列卡片（待办伏笔 / 钩子爽点 / 角色状态 / 下一章衔接）。\n'
-              + '· 结构模板：左下角选一套叙事结构，点「按模板铺节点」把节拍铺成紫色卡片（不耗 AI）；与推演卡混排连线，可以对着骨架推演全书走向。\n'
-              + '· 拖动卡片自由排布；按住空白处左键拖动可平移画布，卡片多到超出一屏时画布自动扩展并出现滚动条。\n'
-              + '· 连接模式：依次点两张卡即可连成一条推演链；鼠标移到连线上点「×」可取消该连线。\n'
-              + '· 推演内容会自动保存为项目快照（切换页面 / 重启都不丢失）。「清空推演本」可一键复位。'}
-            <AIDataSourceNote feature="plot-canvas" />
-          </HelpPopover>
-        </div>
-        <div className="flex items-center gap-1.5 ml-auto flex-wrap">
-          {Object.entries(TYPE_META).map(([k, m]) => {
-            const b = monoCardBorder(typeIndexOf(k as CardType))
-            return (
-              <span key={k} className="flex items-center gap-1 text-10 text-ink-400">
-                {mono
-                  ? <span className="w-3 h-3 inline-block rounded-sm" style={{ borderStyle: b.borderStyle, borderWidth: b.borderWidth, borderColor: ink }} />
-                  : <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: m.color }} />}
-                {m.label}
-              </span>
-            )
-          })}
-          <span className="flex items-center gap-1 text-10 text-ink-500 border border-ink-700 rounded-md px-1.5 py-1" title="按住鼠标左键拖动空白处即可平移画布">
-            <Move size={10} /> 左键拖动平移
-          </span>
-          <Button variant="bare" data-touch-control="1"
-            onClick={() => { setConnectMode(v => !v); setPendingConn(null) }}
-            className={`flex items-center gap-1 px-2 py-1 rounded-md border text-11 transition-colors ${connectMode ? 'border-amber/40 text-amber bg-amber/15' : 'border-ink-700 text-ink-400 hover:text-ink-200'}`}
-            title="连接模式：依次点两张卡连成推演链；鼠标移到连线上点 × 取消"
-          >
-            <GitBranch size={11} /> {connectMode ? '连接中…' : '连接模式'}
-          </Button>
-        </div>
-        </div>
-        <p className={PAGE_DESCRIPTION_CLASS}>把本章简报铺成可拖拽、可连线的剧情卡片画布。</p>
+        <PlotCanvasHeader
+          title={tab.name}
+          cardCount={cards.length}
+          connCount={conns.length}
+          legend={LEGEND_ITEMS}
+          mono={mono}
+          ink={ink}
+          connectMode={connectMode}
+          onToggleConnectMode={() => { setConnectMode(v => !v); setPendingConn(null) }}
+        />
       </div>
 
       {/* 主体：左章节选择 + 右推演画布（两列等高） */}
       <div data-plot-layout className="flex-1 flex min-h-0">
         {/* 左侧：章节选择 */}
-        <div data-plot-sidebar className="w-64 shrink-0 border-r border-ink-700/70 bg-ink-900/90 flex flex-col min-h-0">
+        <div data-guide="plot-chapters" data-plot-sidebar className="w-64 shrink-0 border-r border-ink-700/70 bg-ink-900/90 flex flex-col min-h-0">
           <div className="px-3 py-2.5 border-b border-ink-700/60">
             <div className="flex items-center gap-2 text-ink-100 font-medium"><GitBranch size={14} className="text-amber" /> 选择章节</div>
             <div className="text-10 text-ink-500 mt-0.5">多选后点「生成推演」，复用颉文姬「本章写作简报」同一 AI 管线</div>
@@ -461,7 +593,19 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
             <Button variant="primary" disabled={!writingReady || generating != null} onClick={() => void generate()} className="w-full flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
               {generating ? <><Loader2 size={12} className="animate-spin" /> 生成中 {generating.i}/{generating.total}</> : <><Sparkles size={12} /> 生成推演</>}
             </Button>
-            <Button onClick={clearCanvas} variant="danger" size="md" className="w-full flex items-center justify-center"><Eraser size={11} /> 清空推演本</Button>
+            {generating && (
+              <Button variant="secondary" size="md"
+                onClick={() => { genAbortRef.current?.abort(); showToast('正在中止生成，已完成的章节会保留', 'info') }}
+                className="w-full flex items-center justify-center">
+                <X size={11} /> 中止生成（保留已完成）
+              </Button>
+            )}
+            <Button onClick={() => void clearCanvas()} variant="danger" size="md" className="w-full flex items-center justify-center"><Eraser size={11} /> 清空推演本</Button>
+            <Button variant="secondary" size="md" disabled={undoDepth === 0} onClick={undoCanvas}
+              className="w-full flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
+              title="仅撤销本次画布会话里的上一步（卡片增删 / 连线 / 清空）；不会改动已保存的其它数据">
+              <Undo2 size={11} /> 撤销上一步
+            </Button>
 
             {/* 2.5.0 · A1 结构模板铺节点：纯本地零 AI；选择不持久化（铺出的卡片已进快照） */}
             <div className="flex items-center gap-1.5 text-10 text-ink-500 px-0.5 pt-1">
@@ -486,7 +630,7 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
         </div>
 
         {/* 右侧：推演本画布 */}
-        <div data-plot-surface className="flex-1 min-w-0 min-h-0">
+        <div data-guide="plot-surface" data-plot-surface className="flex-1 min-w-0 min-h-0">
           <div
             ref={scrollRef}
             className={`h-full bg-ink-900 relative ${scrollable ? 'overflow-auto' : 'overflow-hidden'}`}
@@ -508,30 +652,21 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
               onPointerCancel={onCanvasUp}
             >
               {/* 连线层 */}
-              <svg className="absolute inset-0 pointer-events-none" width={canvas.w} height={canvas.h}>
-                <defs>
-                  <marker id="pc-arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
-                    {/* 主题化连线色（表现属性不解析 var()，故走 style） */}
-                    <path d="M0,0 L8,3 L0,6 Z" style={{ fill: 'rgb(var(--graph-edge-label))' }} />
-                  </marker>
-                </defs>
-                {conns.map(([a, b], i) => {
-                  const pa = cardCenter(a); const pb = cardCenter(b)
-                  const mx = (pa.x + pb.x) / 2
-                  return <path key={i} d={`M ${pa.x} ${pa.y} C ${mx} ${pa.y}, ${mx} ${pb.y}, ${pb.x} ${pb.y}`} style={{ stroke: 'rgb(var(--graph-edge-label))' }} strokeWidth={2} fill="none" markerEnd="url(#pc-arrow)" strokeOpacity={mono ? 1 : 0.7} />
-                })}
-              </svg>
+              <PlotCanvasSvgEdges width={canvas.w} height={canvas.h} conns={conns} mono={mono} cardCenter={cardCenter} />
 
               {cards.map(c => {
                 const meta = TYPE_META[c.type]
                 const monoBorder = monoCardBorder(typeIndexOf(c.type))
                 const isPending = pendingConn === c.id
+                const px = dragCard?.id === c.id ? dragCard.x : c.x
+                const py = dragCard?.id === c.id ? dragCard.y : c.y
                 return (
                   <div
                     key={c.id}
+                    data-plot-card={c.id}
                     onPointerDown={e => onCardDown(e, c.id)}
                     className={`group absolute w-[260px] -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-ink-850 shadow-lg select-none ${connectMode ? 'cursor-pointer' : 'cursor-grab'}`}
-                    style={{ left: c.x, top: c.y, borderColor: isPending ? (mono ? ink : meta.color) : 'rgb(var(--graph-grid))', boxShadow: isPending ? `0 0 0 2px ${mono ? ink : meta.color}` : undefined, ...(mono ? monoBorder : {}) }}
+                    style={{ left: px, top: py, borderColor: isPending ? (mono ? ink : meta.color) : 'rgb(var(--graph-grid))', boxShadow: isPending ? `0 0 0 2px ${mono ? ink : meta.color}` : undefined, ...(mono ? monoBorder : {}) }}
                   >
                     <div className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-ink-700" style={mono ? { borderTopWidth: monoBorder.borderWidth, borderTopStyle: monoBorder.borderStyle, borderTopColor: ink } : { borderTopColor: meta.color }}>
                       {mono
@@ -540,17 +675,65 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
                       <span className="text-10 font-medium" style={{ color: mono ? ink : meta.color }}>{meta.label}</span>
                       {/* C-1 · 2.6.0：灵感融合卡兑现「每张卡标注用了哪几条灵感」——溯源编号显示在头部右侧（idea 卡 chapter 恒空）；
                           旧快照的 idea 卡没有 basedOn 字段 → 明示「未记录」，不留空白让人以为坏了 */}
-                      <span className="text-9 text-ink-500 ml-auto truncate">
-                        {c.type === 'idea'
-                          ? (c.basedOn?.length ? `基于灵感 ${c.basedOn.map(n => '#' + n).join(' ')}` : '（未记录灵感来源）')
-                          : c.chapter}
-                      </span>
+                      {editing?.id === c.id ? (
+                        <input
+                          data-card-edit="title"
+                          autoFocus={editing.field === 'title'}
+                          value={editing.title}
+                          onChange={e => updateEditDraft({ title: e.target.value })}
+                          onKeyDown={e => onEditKeyDown(e, 'title')}
+                          onBlur={onEditBlur}
+                          onPointerDown={e => e.stopPropagation()}
+                          onDoubleClick={e => e.stopPropagation()}
+                          placeholder="卡片标题"
+                          aria-label="卡片标题"
+                          className="ml-auto min-w-0 w-28 !select-text bg-ink-800 border border-amber/40 rounded px-1 py-0.5 text-10 text-ink-100 outline-none"
+                        />
+                      ) : (
+                        <span
+                          className="text-9 text-ink-500 ml-auto truncate"
+                          title="双击编辑标题"
+                          onDoubleClick={e => { e.stopPropagation(); beginCardEdit(c, 'title') }}
+                        >
+                          {c.type === 'idea'
+                            ? (c.chapter || (c.basedOn?.length ? `基于灵感 ${c.basedOn.map(n => '#' + n).join(' ')}` : '（未记录灵感来源）'))
+                            : c.chapter}
+                        </span>
+                      )}
                     </div>
-                    <div className="px-2.5 py-2 text-12 text-ink-200 leading-snug">{c.text}</div>
+                    {editing?.id === c.id ? (
+                      <textarea
+                        data-card-edit="body"
+                        autoFocus={editing.field === 'body'}
+                        value={editing.text}
+                        rows={3}
+                        onChange={e => updateEditDraft({ text: e.target.value })}
+                        onKeyDown={e => onEditKeyDown(e, 'body')}
+                        onBlur={onEditBlur}
+                        onPointerDown={e => e.stopPropagation()}
+                        onDoubleClick={e => e.stopPropagation()}
+                        placeholder="卡片要点（Shift+Enter 换行）"
+                        aria-label="卡片要点"
+                        className="w-full !select-text bg-ink-800 border border-amber/40 rounded px-2 py-1.5 text-12 text-ink-200 leading-snug outline-none resize-none"
+                      />
+                    ) : (
+                      <div
+                        className="px-2.5 py-2 text-12 text-ink-200 leading-snug"
+                        title="双击编辑要点"
+                        onDoubleClick={e => { e.stopPropagation(); beginCardEdit(c, 'body') }}
+                      >{c.text}</div>
+                    )}
                     {/* 3.7.0 · W2：来源台账已改 ⇒ 只读提示“来源已变化”，不改卡内容、不自动删卡 */}
                     {c.basedOnId && c.basedOnDigest && sourceDigests.get(c.basedOnId) !== undefined && sourceDigests.get(c.basedOnId) !== c.basedOnDigest && (
                       <div className="px-2.5 pb-1.5 text-9 text-amber">来源已变化（章节台账改过，这张卡仍保留）</div>
                     )}
+                    <Button variant="bare" data-card-edit-btn="1"
+                      onPointerDown={e => { e.stopPropagation(); beginCardEdit(c, 'body') }}
+                      onDoubleClick={e => e.stopPropagation()}
+                      className="absolute -top-2 right-5 w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-400 hover:text-amber hover:border-amber/50 items-center justify-center hidden group-hover:flex"
+                      title="编辑标题与要点"
+                      aria-label="编辑卡片"
+                    ><Pencil size={10} /></Button>
                     <Button variant="bare"
                       onPointerDown={e => { e.stopPropagation(); removeCard(c.id) }}
                       className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-400 hover:text-danger hover:border-red-400 items-center justify-center hidden group-hover:flex"
@@ -560,30 +743,9 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
                 )
               })}
 
-              {/* 连线删除按钮（悬停显示；连接模式下常显） */}
-              {conns.map(([a, b], i) => {
-                const pa = cardCenter(a); const pb = cardCenter(b)
-                const mx = (pa.x + pb.x) / 2; const my = (pa.y + pb.y) / 2
-                return (
-                  <Button variant="bare"
-                    key={`del-${i}`}
-                    onPointerDown={e => { e.stopPropagation(); removeConn(i) }}
-                    title="取消这条推演链"
-                    className={`absolute w-5 h-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink-800 border border-ink-600 text-ink-300 hover:text-danger hover:border-red-400 flex items-center justify-center ${connectMode ? 'opacity-100' : 'opacity-0 hover:opacity-100'}`}
-                    style={{ left: mx, top: my, pointerEvents: 'auto' }}
-                  ><X size={11} /></Button>
-                )
-              })}
-
-              {cards.length === 0 && (
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="text-center text-ink-500 text-sm max-w-sm">
-                    <GitBranch size={28} className="mx-auto mb-2 opacity-50" />
-                    左侧选择章节 → 点「生成推演」<br />AI 会把本章写作简报升级成可拖拽、可连线的结构化卡片
-                    <div className="text-11 text-ink-600 mt-2">卡片多到超出一屏时，画布会自动扩展并出现滚动条；按住左键拖动空白处即可平移。</div>
-                  </div>
-                </div>
-              )}
+              {/* 连线删除按钮与空态提示 */}
+              <PlotCanvasConnHandles conns={conns} connectMode={connectMode} cardCenter={cardCenter} onRemoveConn={removeConn} />
+              {cards.length === 0 && <PlotCanvasEmptyState />}
             </div>
           </div>
         </div>

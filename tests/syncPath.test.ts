@@ -28,7 +28,7 @@ console.log('\n—— syncPath 用例开始 ——')
 // ---------- ① 源码闸：规则抽成模块、main.cjs 用它、与 quarantine 命名对得上 ----------
 {
   const guard = read('electron/syncPath.cjs')
-  const main = read('electron/main.cjs')
+  const main = read('electron/main.cjs') + read('electron/syncIpc.cjs')
   const transport = read('src/lib/sync/syncTransport.ts')
 
   ok('① electron/syncPath.cjs 存在且导出 assertSyncPath',

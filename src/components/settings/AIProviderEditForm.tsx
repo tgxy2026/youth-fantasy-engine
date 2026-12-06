@@ -251,7 +251,19 @@ export function AIProviderEditForm({
           })()}
           <div>
             <label className="block text-11 text-ink-500 mb-1">{protocolOf(editing) === 'anthropic' ? 'Anthropic API 密钥（x-api-key）' : protocolOf(editing) === 'gemini' ? 'Gemini API 密钥（x-goog-api-key）' : 'API 密钥'}</label>
-            <input type="password" className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 font-mono placeholder:text-ink-600" value={editing.apiKey} onChange={e => setEditing({ ...editing, apiKey: e.target.value })} placeholder="密钥只存本机，不随云盘同步" />
+            <input type="password" className="w-full bg-ink-800 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-1.5 outline-none focus:border-amber/40 font-mono placeholder:text-ink-600" value={editing.apiKey} onChange={e => setEditing({ ...editing, apiKey: e.target.value })} placeholder={editing.secretRef ? '已安全保存，留空保持不变（填新值可覆盖）' : '密钥只存本机，不随云盘同步'} />
+            {editing.secretRef && !editing.apiKey && (
+              <div className="mt-1 flex items-center justify-between gap-2 text-10 text-ink-400">
+                <span>已加密存入本机凭证仓{editing.keyMask ? `（${editing.keyMask}）` : ''}，留空保持不变</span>
+                <button
+                  type="button"
+                  className="text-red hover:underline cursor-pointer"
+                  onClick={() => setEditing({ ...editing, apiKey: '', secretRef: undefined, keyMask: undefined })}
+                >
+                  清除已存密钥
+                </button>
+              </div>
+            )}
           </div>
           <div>
             <label className="block text-11 text-ink-500 mb-1">模型名称</label>

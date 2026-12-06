@@ -16,6 +16,8 @@ directories:
 
 # 只打包运行所需文件：渲染产物 + Electron 主进程（依赖已全部内联进 dist，无需 node_modules）
 files:
+  # electron/** 覆盖主进程与同步自检的所有同目录子模块
+  # （storeIpc / syncSelftestCloud / syncSelftestSteps* / syncSelftestRun 等自动随包）
   - electron/**/*
   - dist/**/*
   - shared/**/*

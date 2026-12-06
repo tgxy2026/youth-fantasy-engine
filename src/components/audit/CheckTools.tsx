@@ -32,6 +32,7 @@ import { SEVERITY_LABEL, type AuditIssue, type AuditLocation } from '@/lib/audit
 import { Button } from '@/components/common/Button'
 import WcpExportModal from '@/components/wcp/WcpExportModal'
 import WcpImportModal from '@/components/wcp/WcpImportModal'
+import { useWcpInboxOpenRequest } from '@/components/wcp/useWcpInboxWatch'
 
 // 风险 / 严重度色标签
 const riskBadge = (r: string) =>
@@ -58,6 +59,7 @@ export default function CheckTools() {
   /** 3.7.3 · WCP 连续性找茬：导出长窗口找茬包 / 粘贴网页回复（只列事实，不评分） */
   const [wcpOpen, setWcpOpen] = useState(false)
   const [wcpImportOpen, setWcpImportOpen] = useState(false)
+  useWcpInboxOpenRequest(setWcpImportOpen)
   const [wordInput, setWordInput] = useState('')
   const [scanResult, setScanResult] = useState<{ title: string; hits: ReturnType<typeof scanText> }[]>([])
   const [scanning, setScanning] = useState(false)

@@ -240,17 +240,19 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
   // 活跃列表里可能残留已删除条目的 id（跨设备删除）⇒ 一律经 splitActive 过滤后再用
   const { active } = useMemo(() => splitActive(subs, activeIds), [subs, activeIds])
 
-  /** 把当前条目的草稿落库（切条 / 点保存 / 卸载前都走它） */
-  const flush = useCallback(async (silent = false) => {
-    if (!dirty || !selSub) return
+  /** 把当前条目的草稿落库（切条 / 点保存 / 卸载前都走它；返回是否成功以拦截切走丢稿） */
+  const flush = useCallback(async (silent = false): Promise<boolean> => {
+    if (!dirty || !selSub) return true
     setSaving(true)
     try {
       await db.saveSubSet(tab.id, { ...selSub, data: draft })
       setSubs(prev => prev.map(s => (s.id === sel ? { ...s, data: draft } : s)))
       setDirty(false)
       if (!silent) { setSaved(true); setTimeout(() => setSaved(false), 1500) }
+      return true
     } catch {
       showToast('保存失败，请重试', 'error')
+      return false
     } finally {
       setSaving(false)
     }
@@ -266,7 +268,7 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
 
   const selectSub = async (id: string) => {
     if (id === sel) return
-    await flush(true)                 // 🔴 先落库再切（否则刚改的字会丢）
+    if (!(await flush(true))) return  // 🔴 保存失败不得切走或覆写草稿，否则刚改的字会静默丢失
     setSel(id)
     setDraft(subs.find(s => s.id === id)?.data ?? {})
     setDirty(false)
@@ -276,10 +278,7 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
   const addSub = async (name: string) => {
     const n = name.trim()
     if (!n) return
-    // 🔴 先把当前条目的草稿落库再切走 —— 与 selectSub / delSub 同范式。
-    //    漏了这一步：填了一半的条目在点「新增」后内容全消失，且下面 setDirty(false)
-    //    把卸载兜底也一起拆了 ⇒ 彻底静默丢数据（2026-10-02 六维审计 P1）。
-    await flush(true)
+    if (!(await flush(true))) return
     const rec: CardRecord = { id: uid(), projectId: '', tabId: '', name: n, data: {}, order: subs.length } as CardRecord
     try {
       await db.saveSubSet(tab.id, rec)

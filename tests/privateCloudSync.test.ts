@@ -179,7 +179,7 @@ const remote = nodeRequire(path.join(process.cwd(), 'electron/remoteSync.cjs')) 
 
 // ---------- ③ 主进程桥 + 凭据不外泄 ----------
 {
-  const main = read('electron/main.cjs')
+  const main = read('electron/main.cjs') + read('electron/syncIpc.cjs')
   const preload = read('electron/preload.cjs')
   const remoteSrc = read('electron/remoteSync.cjs')
   const dcs = read('src/lib/sync/desktopCloudSync.ts')

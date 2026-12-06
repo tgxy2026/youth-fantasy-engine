@@ -64,7 +64,7 @@ function main() {
 
   // ⑥ 静态契约：主进程
   {
-    const mainSrc = read('electron/main.cjs')
+    const mainSrc = read('electron/main.cjs') + read('electron/windowIpc.cjs')
     const bossSrc = read('electron/bossKey.cjs')
     const preloadSrc = read('electron/preload.cjs')
     ok('主进程注册了三个老板键 IPC', /boss:apply/.test(mainSrc) && /boss:status/.test(mainSrc) && /boss:toggle/.test(mainSrc))

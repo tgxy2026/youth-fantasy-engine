@@ -22,7 +22,11 @@ import { USERS_DATA_DIR } from './config.mjs'
 import { writeTextAtomic, dirBytesSync } from './atomic.mjs'
 
 /** 允许的 store 名（白名单）：未知 store 一律拒绝，防止拿它当任意文件写入器 */
-const ALLOWED_STORES = new Set(['backupPayloads', 'vecRows', 'kbDocs', 'kbBodies'])
+// 3.8.4 · 第 16 批：与 shared/storeSchema.json 的 external.portable 白名单保持一致
+// （snapshots / revisionPayloads 为 cold-cas 按条载荷；向量 / 知识库为整表）
+const ALLOWED_STORES = new Set([
+  'backupPayloads', 'snapshots', 'revisionPayloads', 'vecRows', 'kbDocs', 'kbBodies',
+])
 
 export function userDir(uid) {
   return join(USERS_DATA_DIR, uid)

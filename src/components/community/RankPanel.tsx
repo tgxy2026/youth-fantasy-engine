@@ -5,7 +5,7 @@
 // 🔴 两种形态：`compact` = 宽屏广场右侧竖栏（只显示前十与口径摘要）；
 //    完整形态 = 窄屏展开区域/独立查看，含日期与完整说明。
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronRight, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { fetchRank } from '@/lib/community/api'
@@ -37,14 +37,22 @@ export default function RankPanel({ compact = false, dense = false, max = 8, onO
   const [closed, setClosed] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const loadSeqRef = useRef(0)
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     setLoading(true); setError('')
     try {
       const r = await fetchRank(period, date)
+      if (seq !== loadSeqRef.current) return
       setBoard({ period: r.period, range: r.range ?? null, entries: r.entries })
       setClosed(!!r.closed)
-    } catch (e) { setError(errorText(e)); setBoard(null) } finally { setLoading(false) }
+    } catch (e) {
+      if (seq !== loadSeqRef.current) return
+      setError(errorText(e)); setBoard(null)
+    } finally {
+      if (seq === loadSeqRef.current) setLoading(false)
+    }
   }, [period, date])
 
   useEffect(() => { void load() }, [load])

@@ -91,7 +91,7 @@ ok('取消沿用任务中心信号', /acpGatedText\(\{[\s\S]{0,500}signal: ctx\.
 
 const bridge = read('src/lib/agentHost/acpBridge.ts')
 ok('任务标识登记 bookbreak', /'bookbreak'/.test(bridge))
-const main = read('electron/main.cjs')
+const main = (['main','agentIpc','authIpc','fileIpc'].map(f => read('electron/'+f+'.cjs')).join('\n'))
 ok('主进程白名单放行 bookbreak', main.includes("'bookbreak'"))
 
 // 承接：不得为了让 ACP 通过而放宽本地核对

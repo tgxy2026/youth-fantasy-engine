@@ -76,6 +76,30 @@ export interface StoreOps {
 }
 
 /**
+ * 按主键把 `incoming` 原位 upsert 进 `rows`（不改原数组），使用单次哈希索引保证 `O(N + M)`。
+ * 主键提取为空串的记录会被跳过，防止无主键脏记录污染存储。
+ */
+export function upsertByKey<T>(rows: T[], incoming: T[], keyOfFn: (rec: T) => string): T[] {
+  const out = rows.slice()
+  const idxByKey = new Map<string, number>()
+  for (let i = 0; i < out.length; i++) {
+    const k = keyOfFn(out[i])
+    if (k) idxByKey.set(k, i)
+  }
+  for (const rec of incoming) {
+    const k = keyOfFn(rec)
+    if (!k) continue
+    const idx = idxByKey.get(k)
+    if (idx !== undefined) out[idx] = rec
+    else {
+      idxByKey.set(k, out.length)
+      out.push(rec)
+    }
+  }
+  return out
+}
+
+/**
  * 当前数据文件格式版本。
  *   · v1 —— 所有 store 都在整库 JSON 里
  *   · v2 —— 大块数据（备份载荷 / 向量 / 知识库）**外置**为独立文件（2026-10-11）

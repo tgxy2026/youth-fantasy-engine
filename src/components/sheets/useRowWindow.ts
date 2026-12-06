@@ -132,23 +132,16 @@ export function useRowWindow({ ids, rowRefs, scrollRef, enabled, estimate = 56, 
     if (changed) setTick(t => t + 1)
   }, [rowRefs])
 
-  useLayoutEffect(() => { if (enabled) measure() })
-
-  // The window already manages its spacer offsets and density anchor. Native scroll anchoring
-  // would compensate for the same spacer-height change again, moving the visible logical row.
-  useLayoutEffect(() => {
-    const el = scrollRef.current
-    if (!enabled || !el) return
-    const previous = el.style.overflowAnchor
-    el.style.overflowAnchor = 'none'
-    return () => { el.style.overflowAnchor = previous }
-  }, [enabled, scrollRef])
-
-  // 行集合「内容」变了（筛选/换页签/增删行）⇒ 之前缓存的偏移作废，等重新实测。
-  // 🔴 用 join 出来的键而不是数组引用：`bodyRows` 在改草稿时也会换新数组，
-  //    拿引用当依赖会把高度缓存每次按键清一遍（视口跳动 + 反复重算）。
+  // 行集合「内容」变了（筛选/换页签/增删行）⇒ 仅清除已不存在行的高度缓存，保留仍存活行避免跳滚。
   const idsKey = useMemo(() => ids.join('\u0001'), [ids])
-  useEffect(() => { heights.current.clear(); setTick(t => t + 1) }, [idsKey])
+  useEffect(() => {
+    const alive = new Set(ids)
+    for (const k of heights.current.keys()) {
+      if (!alive.has(k)) heights.current.delete(k)
+    }
+    setTick(t => t + 1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idsKey])
   useEffect(() => { heights.current.clear(); setTick(t => t + 1) }, [enabled])
 
   useEffect(() => {
@@ -215,6 +208,21 @@ export function useRowWindow({ ids, rowRefs, scrollRef, enabled, estimate = 56, 
     return { ...range, active: true, revealId: () => {} }
     // tick 参与依赖：高度实测更新后必须重算
   }, [enabled, ids, viewport.top, viewport.height, overscan, estimate, pinnedId, tick])
+
+  // The window already manages its spacer offsets and density anchor. Native scroll anchoring
+  // would compensate for the same spacer-height change again, moving the visible logical row.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!enabled || !el) return
+    const previous = el.style.overflowAnchor
+    el.style.overflowAnchor = 'none'
+    return () => { el.style.overflowAnchor = previous }
+  }, [enabled, scrollRef])
+
+  // 3.8.4：仅在启用状态、列表内容或当前视口窗口区间变更时重测行高，避免每个单元格击键触发全窗回流。
+  useLayoutEffect(() => {
+    if (enabled) measure()
+  }, [enabled, measure, idsKey, window.start, window.end])
 
   /**
    * 把某一行滚进视口（用于「跨组件跳转聚焦」到还没挂载的行）。

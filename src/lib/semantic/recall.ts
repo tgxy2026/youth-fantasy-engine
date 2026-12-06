@@ -79,6 +79,37 @@ const RECALL_PER_REF_CAP = 2
 const RECALL_PREFILTER_AT = 1200
 
 /**
+ * 已把整张向量表副本交给当前 Worker 会话的项目版本。
+ * 🔴 只记「送过」，不持有 buffer：Worker 走丢时下一次会返回 cacheMiss，再由这里重发独立副本。
+ */
+const vectorCachesSent = new Set<string>()
+const VECTOR_CACHE_SENT_MAX = 8
+
+function vectorCacheKey(projectId: string, rows: VecRow[]): string {
+  // FNV-1a：包含行数、模型与每行 id/hash，行序变化也会得到不同键（缓存表按行号索引）
+  let h = 2166136261
+  for (const r of rows) {
+    const s = `${r.id}\0${r.hash}`
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i)
+      h = Math.imul(h, 16777619)
+    }
+  }
+  const model = rows[0]?.model ?? ''
+  return `${projectId}|${model}|${rows.length}|${h >>> 0}`
+}
+
+function markVectorCacheSent(key: string): void {
+  vectorCachesSent.delete(key)
+  vectorCachesSent.add(key)
+  while (vectorCachesSent.size > VECTOR_CACHE_SENT_MAX) {
+    const oldest = vectorCachesSent.values().next().value
+    if (oldest === undefined) break
+    vectorCachesSent.delete(oldest)
+  }
+}
+
+/**
  * 关键词降级召回的词面覆盖率阈值。
  *
  * 🔴 **不能沿用余弦的 0.35** —— 两者量纲不同。查询是「本意标题 + 摘要 + 前 900 字正文」，
@@ -232,13 +263,31 @@ export async function recallRelevant(query: string, opts: RecallOptions): Promis
 
   const scored: RecallHit[] = []
   if (narrowed.length >= 120 && typeof Worker !== 'undefined') {
-    const hits = await runComputeTask('semantic:scoreVectors', {
-      queryVec,
-      items: narrowed.map((r, idx) => ({ idx, vec: r.vec })),
-      minScore,
-    })
-    for (const h of hits) {
-      const r = narrowed[h.idx]
+    const cacheKey = vectorCacheKey(opts.projectId, rows)
+    const rowIndexById = new Map(rows.map((r, idx) => [r.id, idx]))
+    const indices = narrowed
+      .map(r => rowIndexById.get(r.id))
+      .filter((idx): idx is number => idx !== undefined)
+    /**
+     * 首次把**独立副本**交给 Worker 会话；之后只发行号。
+     * 🔴 绝不 transfer `rows[i].vec` 本体 —— 它属于主线程 LRU 缓存，detach 后第二次命中就读不出来了。
+     */
+    const runCached = async (withVectors: boolean) => {
+      const copies = withVectors ? rows.map((r, idx) => ({ idx, vec: r.vec.slice(0) })) : undefined
+      const result = await runComputeTask('semantic:scoreVectorsCached', {
+        cacheKey, queryVec, minScore, indices,
+        ...(copies ? { rows: copies } : {}),
+      }, copies ? copies.map(c => c.vec) : [])
+      return result
+    }
+    let result = await runCached(!vectorCachesSent.has(cacheKey))
+    if (result.cacheMiss) {
+      vectorCachesSent.delete(cacheKey)
+      result = await runCached(true)
+    }
+    if (!result.cacheMiss) markVectorCacheSent(cacheKey)
+    for (const h of result.hits) {
+      const r = rows[h.idx]
       if (!r) continue
       scored.push({
         kind: r.kind, refId: r.refId, chunkIdx: r.chunkIdx,

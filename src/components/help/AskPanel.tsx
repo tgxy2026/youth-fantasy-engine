@@ -4,7 +4,7 @@
 // 三条纪律：
 //   ① **不配模型也能用** —— 打开就能提问，本地检索照样出结果；只是标注「这一条不是 AI 回答」；
 //   ② **回答必须带依据** —— 每条来源可点开原文那一段；校验不过就退回检索结果，不显示半真半假的答案；
-//   ③ **对话只在内存** —— 关掉面板即丢；不写项目数据、不写问题与回答全文（规划 §7 末段）。
+//   ③ **对话只在内存** —— 切换面板 / 辅助态不丢，刷新页面即空；不写项目数据、不写 localStorage（规划 §7 末段）。
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ArrowRight, BookOpen, CornerDownRight, HelpCircle, Loader2, RefreshCw, Send, Square, Trash2 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
@@ -22,6 +22,19 @@ import { helpSourceSnapshot } from '@/lib/aiTasks/helpAnswer'
 type Turn =
   | { id: number; role: 'question'; text: string }
   | { id: number; role: 'result'; result: AskResult }
+
+/**
+ * 模块级会话缓存（3.8.4 · C6）。
+ *
+ * 🔴 只活在**进程内存**里：不写 DB、不写 localStorage / sessionStorage。
+ *    切换「查手册 / 问 AI」或切去别的辅助态导致 AskPanel 卸载时，对话与上下文仍可原样回来；
+ *    整页刷新 / 重启进程自然清空 —— 这正是规划 §7「不落盘」的边界。
+ */
+const askMemory: { turns: Turn[]; lastTopic: AskTopic | null; nextId: number } = {
+  turns: [],
+  lastTopic: null,
+  nextId: 1,
+}
 
 interface Props {
   /** 当前页签：只用于检索加权，不进提示词 */
@@ -51,15 +64,26 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
   // 3.5.6：ACP 就绪时由 Agent 回答，不再要求先配 API 模型。
   const acpWriting = useAcpWriting()
   const [question, setQuestion] = useState('')
-  const [turns, setTurns] = useState<Turn[]>([])
+  const [turns, setTurnsState] = useState<Turn[]>(() => askMemory.turns)
+  /** 同步写入模块级缓存：面板卸载后切回仍能续上；刷新页面时模块重载即清空 */
+  const setTurns = (updater: Turn[] | ((prev: Turn[]) => Turn[])) => {
+    setTurnsState(prev => {
+      const next = typeof updater === 'function' ? updater(prev) : updater
+      askMemory.turns = next
+      return next
+    })
+  }
   const [pending, setPending] = useState(false)
   const [staleSourceTurn, setStaleSourceTurn] = useState<number | null>(null)
   /**
    * 上一轮**已验证**的主题（规划 §5.5）。只有 `kind:'answer'` 会写入它 ——
    * 失败输出、未校验流、"没有依据"都不会成为下一轮的上下文。
    */
-  const [lastTopic, setLastTopic] = useState<AskTopic | null>(null)
-  const nextId = useRef(1)
+  const [lastTopic, setLastTopicState] = useState<AskTopic | null>(() => askMemory.lastTopic)
+  const setLastTopic = (topic: AskTopic | null) => {
+    askMemory.lastTopic = topic
+    setLastTopicState(topic)
+  }
   /** 取消信号 + 代次：晚到的结果不许覆盖新一轮（连点、停止后重问都会发生） */
   const abort = useRef<AbortController | null>(null)
   const generation = useRef(0)
@@ -77,7 +101,7 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
   const submit = async (raw: string) => {
     const text = raw.trim()
     if (!text || pending) return
-    const askId = nextId.current++
+    const askId = askMemory.nextId++
     setQuestion('')
     setTurns(prev => [...prev, { id: askId, role: 'question', text }])
     setPending(true)
@@ -104,7 +128,7 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
     if (mine !== generation.current) return
     abort.current = null
     setPending(false)
-    setTurns(prev => [...prev, { id: nextId.current++, role: 'result', result }])
+    setTurns(prev => [...prev, { id: askMemory.nextId++, role: 'result', result }])
     // 🔴 只有校验通过的回答才更新主题：答不出来时不把「半个答案」变成下一轮的依据
     if (result.kind === 'answer') {
       const topic = topicFromAnswer(text, result.answer, result.sources)
@@ -119,7 +143,7 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
     abort.current = null
     setPending(false)
     setTurns(prev => (prev.length === 0 ? prev : [...prev, {
-      id: nextId.current++, role: 'result',
+      id: askMemory.nextId++, role: 'result',
       result: { kind: 'cancelled', hits: [] },
     }]))
   }
@@ -281,7 +305,7 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
         </div>
       )}
       <div className="rounded-lg bg-ink-800/60 border border-ink-700/60 px-3 py-2 text-11 text-ink-400 leading-relaxed">
-        回答只依据内置手册，不读你的稿件、不改任何数据；对话只在本次打开期间存在，关闭即清空。
+        回答只依据内置手册，不读你的稿件、不改任何数据；对话只在本次使用期间保留在内存里，切换面板不丢，刷新页面即清空。
         {acpWriting?.ready
           ? <span className="text-ink-300"> 本次回答由 {acpWriting.name} 处理；手册片段与你的问题会发送给它。</span>
           : !aiReady && <span className="text-amber/80"> 未配置模型时只能给手册片段，不会有 AI 回答。</span>}

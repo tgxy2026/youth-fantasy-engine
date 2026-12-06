@@ -119,10 +119,9 @@ async function main() {
 
   // ── ④ Electron 主进程 payload IPC 无同步阻塞 ──
   {
-    const mainSrc = fs.readFileSync(path.join(process.cwd(), 'electron/main.cjs'), 'utf8')
-    const pStart = mainSrc.indexOf("ipcMain.handle('payload:read'")
-    const pEnd = mainSrc.indexOf("ipcMain.on('store:save-sync'")
-    const payloadBlock = pStart >= 0 && pEnd > pStart ? mainSrc.slice(pStart, pEnd) : ''
+    // 3.8.4：payload IPC 已拆到独立模块，直接检查该模块
+    const payloadSrc = fs.readFileSync(path.join(process.cwd(), 'electron/payloadIpc.cjs'), 'utf8')
+    const payloadBlock = payloadSrc
     /**
      * 3.8.0 · S3：payload IPC 已改为委托内容寻址仓（`casOf()`），文件操作不再写在这里。
      * 判据随之升级为两条：①这段 IPC 里不许出现同步文件调用；②真正的读写实现必须走异步。

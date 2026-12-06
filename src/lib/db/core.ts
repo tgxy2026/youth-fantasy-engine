@@ -9,7 +9,9 @@ import { openDB, type IDBPDatabase } from 'idb'
 import { accountLocalDatabaseName } from '@/lib/app/platform'
 import { invalidateStorageContext } from '@/lib/storage/contextEpoch'
 import type { Project } from '@/lib/types'
-import type { StoreOps } from '@/lib/storage/storeOps'
+import type {
+  FtsSearchHit, FtsSearchQuery, StoreOps, StorePageQuery, StorePageResult,
+} from '@/lib/storage/storeOps'
 import { DESKTOP, desktopStore, flushDesktop, KEY_PATHS, getDesktopState, desktopStoreReady } from '@/lib/app/desktop'
 import { PORTABLE, portableStore, flushPortable } from '@/lib/storage/fileBackend'
 import {
@@ -368,7 +370,40 @@ export function makeCloudStoreWrapper(cloud: StoreOps, local: StoreOps, isUnavai
     const r = await (cloud[op] as OpFn)(...args)
     return isUnavailable() ? (local[op] as OpFn)(...args) : r
   }
-  return {
+
+  // ============ StoreOps v2 可选能力（分页 / 索引计数 / FTS5）============
+  // 🔴 包装层原先只包七个基础方法，`queryPage / countByIndex / searchFts` 整个丢失：
+  //    开着云同步时 `ops.queryPage` 恒为 undefined，`indexFallback` 于是**静默**退回全表扫描
+  //    （aiRuns 台账分页、章节 FTS5 首屏检索都受影响，且界面上看不出任何异常）。
+  // 🔴 但**不能无条件透传**：三者都是可选能力，云端实例（syncCore 内存 cache）与本地实例
+  //    （桌面 / 便携的 SQLite 索引）实现情况并不相同。包装层按 `cloudOrLocal` 的同一套降级顺序
+  //    选边，并在「被选中的那一侧没实现」时**如实抛错** —— 由 `indexFallback` 捕获后回落既有扫描，
+  //    绝不拿本地索引冒充云端结果（云模式下本地库是开启同步前的冻结快照，串着读会读到旧数据）。
+  // 🔴 两侧都没实现时**不挂这个键**（不伪造能力）：调用方 `typeof ops.queryPage === 'function'`
+  //    的判空因此保持诚实。
+  type OptionalOp = 'queryPage' | 'countByIndex' | 'searchFts'
+  const optionalFn = (side: StoreOps, op: OptionalOp): OpFn | undefined => {
+    const fn = side[op]
+    return typeof fn === 'function' ? (fn as OpFn) : undefined
+  }
+  /**
+   * @param store 记录所属 store 名；`searchFts` 没有 store 维度，传 null（只按可用性选边）
+   */
+  async function optionalOrLocal(op: OptionalOp, store: string | null, args: unknown[]): Promise<unknown> {
+    const viaLocal = optionalFn(local, op)
+    if ((store !== null && isLocalOnlyStore(store)) || isUnavailable()) {
+      if (!viaLocal) throw new Error(`[db] 本地存储未实现 ${op}，已回退本地，请走 indexFallback 回落`)
+      return viaLocal(...args)
+    }
+    const viaCloud = optionalFn(cloud, op)
+    if (!viaCloud) throw new Error(`[db] 云端存储未实现 ${op}，请走 indexFallback 回落（不拿本地索引冒充云端结果）`)
+    const r = await viaCloud(...args)
+    if (!isUnavailable()) return r
+    if (!viaLocal) throw new Error(`[db] 云端在查询期间变为不可用且本地存储未实现 ${op}，请走 indexFallback 回落`)
+    return viaLocal(...args)
+  }
+
+  const wrapper: StoreOps = {
     getAll: async <T,>(store: string): Promise<T[]> => {
       if (store !== 'meta') return cloudOrLocal('getAll', store) as Promise<T[]>
       if (isUnavailable()) return local.getAll<T>('meta')
@@ -421,6 +456,21 @@ export function makeCloudStoreWrapper(cloud: StoreOps, local: StoreOps, isUnavai
       await cloudOrLocal('bulkDel', store, keys)
     },
   }
+
+  // —— 可选能力按「至少一侧实现」才挂键（判空策略见上方注释）——
+  if (optionalFn(cloud, 'queryPage') || optionalFn(local, 'queryPage')) {
+    wrapper.queryPage = async <T,>(store: string, query: StorePageQuery): Promise<StorePageResult<T>> =>
+      optionalOrLocal('queryPage', store, [store, query]) as Promise<StorePageResult<T>>
+  }
+  if (optionalFn(cloud, 'countByIndex') || optionalFn(local, 'countByIndex')) {
+    wrapper.countByIndex = async (store: string, indexName: string, value: unknown): Promise<number> =>
+      optionalOrLocal('countByIndex', store, [store, indexName, value]) as Promise<number>
+  }
+  if (optionalFn(cloud, 'searchFts') || optionalFn(local, 'searchFts')) {
+    wrapper.searchFts = async (query: FtsSearchQuery): Promise<FtsSearchHit[]> =>
+      optionalOrLocal('searchFts', null, [query]) as Promise<FtsSearchHit[]>
+  }
+  return wrapper
 }
 
 // 云盘文件同步包装层（desktopCloudStore 之上叠加本地回退）。

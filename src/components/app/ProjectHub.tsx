@@ -5,14 +5,11 @@ import { listBackups, type BackupMeta } from '@/lib/db/backups'
 import type { Project } from '@/lib/types'
 import { isDemoProjectName } from '@/lib/constants'
 import {
-  BookPlus, FileDown, X, Loader2, ImageIcon, Pencil, Check, ListChecks, Compass,
-  BookOpen, MessagesSquare, Search, ChevronDown, Plus, Sparkles,
+  BookPlus, FileDown, Loader2, ImageIcon, Compass,
+  BookOpen, MessagesSquare, ChevronDown, Plus,
 } from 'lucide-react'
-import HelpPopover from '@/components/common/HelpPopover'
 import { lazyPage } from '@/components/common/LazyPage'
 import { Modal } from '@/components/dialogs/Modal'
-import SafeImage from '@/components/common/SafeImage'
-import SelectRow from '@/components/common/SelectRow'
 import { Z } from '@/lib/app/zLayer'
 // 3.5.0 · 投稿广场：项目中心入口（没有打开任何书时也能进广场）
 import { openCommunity } from '@/lib/community/entry'
@@ -24,19 +21,20 @@ import { markExported } from '@/lib/sync/backupReminder'
 import { rebuildKbIndexAfterRestore } from '@/lib/search/kbRestoreIndex'
 import { APP_VERSION_LABEL } from '@/lib/app/env'
 import { usePersistedBool } from '@/lib/settings/uiPrefs'
-import { foldVh } from '@/lib/settings/theme'
-import { LOCKED_IDS, DEFAULT_IDS } from '@/lib/schema'
-import { DEFAULT_PACK, normalizeGenrePack, setActivePack, type GenrePack } from '@/lib/schemaTemplates/index'
+import { DEFAULT_PACK, normalizeGenrePack, setActivePack } from '@/lib/schemaTemplates/index'
 import { getGenreToAIFor, setGenreToAIFor } from '@/lib/ai/aiGenreHint'
-import { GenrePackSelect } from '@/components/creative/GenrePackSelect'
 import workbenchBg from '@/assets/workbench-bg.png'
 import { Button } from '@/components/common/Button'
 import CloudSyncPanel from '@/components/app/CloudSyncPanel'
-import { useImageDrop, DropOverlay } from '@/components/common/ImageDropZone'
+import { useImageDrop } from '@/components/common/ImageDropZone'
 import { appIconSupported } from '@/lib/app/desktop'
 import { loadProjectIntroTexts } from '@/lib/app/projectIntroForm'
-import ProjectAutoCover from '@/components/app/ProjectAutoCover'
-import ProjectHubDetail, { formatRelativeDay, type ProjectHubRow } from '@/components/app/ProjectHubDetail'
+import ProjectHubDetail, { type ProjectHubRow } from '@/components/app/ProjectHubDetail'
+import ProjectCatalogRow from '@/components/app/ProjectCatalogRow'
+import ProjectCatalogFilters, { type ProjectFilterType, type ProjectSortKey } from '@/components/app/ProjectCatalogFilters'
+import ProjectCreateForm, { type CreateFormValue } from '@/components/app/ProjectCreateForm'
+import ProjectEditDialog, { type EditFormValue } from '@/components/app/ProjectEditDialog'
+import { ProjectHubNoProjects, ProjectHubNoSelection } from '@/components/app/ProjectHubEmptyStates'
 
 const HelpCenter = lazyPage(() => import('@/components/help/HelpCenter'), '帮助中心')
 const BackupManager = lazyPage(() => import('@/components/app/BackupManager'), '备份管理')
@@ -55,15 +53,14 @@ interface Props {
 
 type Row = ProjectHubRow
 
-type CreateType = 'full' | 'custom'
-type FilterType = 'all' | 'full' | 'custom'
-type SortKey = 'recent' | 'words' | 'created' | 'name'
+type FilterType = ProjectFilterType
+type SortKey = ProjectSortKey
 
 export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   const [projects, setProjects] = useState<Row[]>([])
   const [loaded, setLoaded] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [form, setForm] = useState<{ name: string; cover: string; projectType: CreateType; features: string[]; genre: GenrePack }>({ name: '', cover: '', projectType: 'full', features: [], genre: DEFAULT_PACK })
+  const [form, setForm] = useState<CreateFormValue>({ name: '', cover: '', projectType: 'full', features: [], genre: DEFAULT_PACK })
   const [busy, setBusy] = useState(false)
   /** 3.3.1 · P4：未打开项目也能读手册（规划 §4.3「项目管理页也提供手册入口」） */
   const [helpOpen, setHelpOpen] = useState(false)
@@ -78,7 +75,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   //    页签里不再提供切换 ⇒ 这里成了老项目改题材的**唯一入口**，不能缺。
   // 3.0：题材「要不要告诉 AI」—— 与题材同处一地（编辑项目是老项目改题材的唯一入口）。
   // 默认关（见 aiGenreHint）；读的是**被编辑的那个项目**，不是当前打开的项目。
-  const [editForm, setEditForm] = useState<{ name: string; cover: string; genre: GenrePack; projectType: CreateType; features: string[]; genreToAI: boolean }>({ name: '', cover: '', genre: '东方修真', projectType: 'full', features: [], genreToAI: false })
+  const [editForm, setEditForm] = useState<EditFormValue>({ name: '', cover: '', genre: '东方修真', projectType: 'full', features: [], genreToAI: false })
   // 功能勾选弹窗：createFeatures / editFeatures 为初始勾选集合（不含锁定项），分别服务于"新建自定义"与"编辑自定义"
   const [featureModal, setFeatureModal] = useState<{ mode: 'create' | 'edit'; initial: string[] } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -476,67 +473,15 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
       <div className="relative flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]" style={{ zIndex: Z.pageHandle }}>
         {/* 左栏：作品目录（搜索 / 排序 / 胶囊筛选 + 独立滚动） */}
         <aside className="border-b lg:border-b-0 lg:border-r border-ink-700/65 yfe-surface-1 flex flex-col min-h-0 max-h-[340px] lg:max-h-none">
-          <div className="px-3.5 pt-3.5 pb-2.5 space-y-2.5 shrink-0 border-b border-ink-700/40">
-            <div className="flex items-center gap-2">
-              <label className="flex-1 min-w-0 flex items-center gap-2 rounded-lg border border-ink-700/80 bg-ink-900/85 px-2.5 h-[34px] focus-within:border-amber/60 transition-colors ws-control">
-                <Search size={13} className="text-ink-500 shrink-0" />
-                <input
-                  value={query}
-                  onChange={e => setQuery(e.target.value)}
-                  placeholder="搜索书名或简介…"
-                  aria-label="搜索作品"
-                  className="w-full min-w-0 !bg-transparent !border-0 !p-0 !ring-0 text-12 text-ink-100 placeholder:text-ink-500 focus:outline-none"
-                />
-                {query && (
-                  <Button variant="icon-muted" size="xs" iconOnly onClick={() => setQuery('')} title="清空搜索" aria-label="清空搜索">
-                    <X size={12} />
-                  </Button>
-                )}
-              </label>
-              <select
-                value={sortBy}
-                onChange={e => setSortBy(e.target.value as SortKey)}
-                aria-label="排序方式"
-                className="h-[34px] rounded-lg border border-ink-700/80 bg-ink-900/85 px-2.5 text-12 text-ink-200 shrink-0 ws-control"
-              >
-                <option value="recent">最近活动</option>
-                <option value="words">字数</option>
-                <option value="created">创建时间</option>
-                <option value="name">书名</option>
-              </select>
-            </div>
-
-            <div className="flex items-center justify-between gap-2">
-              <div
-                className="inline-flex items-center p-[3px] gap-0.5 rounded-[9px] border border-ink-700/70 bg-ink-900/85"
-                role="group"
-                aria-label="按项目形态筛选"
-              >
-                {([
-                  { k: 'all', label: '全部' },
-                  { k: 'full', label: '完整' },
-                  { k: 'custom', label: '自定义' },
-                ] as const).map(opt => (
-                  <Button
-                    key={opt.k}
-                    variant="toggle"
-                    size="xs"
-                    selected={filterType === opt.k}
-                    onClick={() => setFilterType(opt.k)}
-                  >
-                    {opt.label}
-                  </Button>
-                ))}
-              </div>
-              <h2 className="text-11 font-medium text-ink-400 flex items-center gap-1 shrink-0">
-                <Sparkles size={12} className="text-amber" />
-                <span>我的作品 (<span className="ws-num">{projects.length}</span>)</span>
-                <HelpPopover title="项目管理怎么用" width="22rem" size={12}>
-                  {'一本书 = 一个独立项目，设定 / 大纲 / 正文 / 统计互不干扰。\n\n· 新建小说项目：只需书名即可开工，封面与其他信息随时可补；\n· 创建示范项目：一键写入完整范例数据（卷章正文、设定表单、角色卡、伏笔、时间脉络、码字统计），用来快速摸清各功能怎么用，体验完可直接删除；\n· 导入已有项目：选择之前导出的 .json 备份即可还原全部内容；\n· 备份：把某本书导出成 .json 文件，换设备或重装前务必先导一份；\n· 设定集：一键导出汇总全书世界观 / 人物 / 设定表的 Markdown 文档；\n· 备份与恢复：查看打开项目时自动生成的备份（定时滚动与每日首次打开各一类），可一键恢复历史版本；\n· 打开项目：进入该书的完整创作面板。'}
-                </HelpPopover>
-              </h2>
-            </div>
-          </div>
+          <ProjectCatalogFilters
+            query={query}
+            onQuery={setQuery}
+            filterType={filterType}
+            onFilterType={setFilterType}
+            sortBy={sortBy}
+            onSortBy={setSortBy}
+            projectCount={projects.length}
+          />
 
           <div
             className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-2 space-y-1"
@@ -558,48 +503,15 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
                     <span className="px-1.5 py-px rounded bg-ink-800/90 text-ink-400 border border-ink-700/70 ws-num">{group.items.length}</span>
                   </div>
                   <div className="space-y-1">
-                    {group.items.map(p => {
-                      const active = !creating && selected?.id === p.id
-                      return (
-                        <SelectRow
-                          key={p.id}
-                          selected={active}
-                          variant="outline"
-                          onClick={() => selectProject(p.id)}
-                          onDoubleClick={() => onOpen(p.id)}
-                          title={`${p.name}（双击直接打开）`}
-                          className="relative items-center gap-3 rounded-xl px-2.5 py-2 overflow-hidden"
-                        >
-                          <span
-                            aria-hidden
-                            className={`w-[3px] h-7 rounded-full shrink-0 transition-colors ${active ? 'bg-amber' : 'bg-transparent'}`}
-                          />
-                          {p.cover ? (
-                            <SafeImage
-                              src={p.cover}
-                              alt={p.name}
-                              retry={false}
-                              className="w-9 h-[52px] object-cover rounded-r-md rounded-l-[3px] border border-ink-700/80 shrink-0 shadow-sm"
-                            />
-                          ) : (
-                            <ProjectAutoCover
-                              name={p.name}
-                              genre={p.genre}
-                              size="xs"
-                              className="w-9 h-[52px] shadow-sm"
-                            />
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className={`text-13 font-semibold truncate ${active ? 'text-ink-50' : 'text-ink-100'}`}>
-                              {p.name}
-                            </div>
-                            <div className="mt-0.5 text-11 text-ink-500 ws-num truncate">
-                              {p.stats?.chapters ?? 0} 章 · {((p.stats?.words ?? 0) / 10000).toFixed(1)} 万字 · {formatRelativeDay(p.updatedAt)}
-                            </div>
-                          </div>
-                        </SelectRow>
-                      )
-                    })}
+                    {group.items.map(p => (
+                      <ProjectCatalogRow
+                        key={p.id}
+                        project={p}
+                        active={!creating && selected?.id === p.id}
+                        onSelect={() => selectProject(p.id)}
+                        onOpen={() => onOpen(p.id)}
+                      />
+                    ))}
                   </div>
                 </div>
               ))
@@ -614,176 +526,26 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
 
             {/* 新建表单 */}
             {creating ? (
-              <div className="mb-6 rounded-2xl border border-amber/30 bg-ink-850/92 backdrop-blur-md p-6 ws-surface page-enter">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-14 font-semibold text-ink-100">新建小说项目</h3>
-                  <Button variant="icon-muted" onClick={() => setCreating(false)} title="关闭" aria-label="关闭"><X size={16} /></Button>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-5">
-                  {/* 封面上传（也可把图片直接拖到这张封面位上） */}
-                  <div className="relative shrink-0" {...dropCreateCover.dropProps}>
-                    <Button variant="bare"
-                      onClick={() => coverRef.current?.click()}
-                      className="group relative w-[88px] h-[123px] rounded-lg border border-dashed border-ink-600 hover:border-amber/50 overflow-hidden transition-colors flex items-center justify-center"
-                      title="上传封面（可选，2MB 以内；也可以把图片直接拖到这里）"
-                    >
-                      {form.cover ? (
-                        <>
-                          <SafeImage src={form.cover} alt="封面预览" retry={false} className="w-full h-full object-cover" />
-                          <span
-                            onClick={e => { e.stopPropagation(); setForm(f => ({ ...f, cover: '' })) }}
-                            className="absolute top-1 right-1 p-0.5 rounded bg-black/60 text-white/90 opacity-0 group-hover:opacity-100 transition-opacity"
-                            title="移除封面"
-                          >
-                            <X size={11} />
-                          </span>
-                        </>
-                      ) : (
-                        <div className="flex flex-col items-center gap-1.5 text-ink-500 group-hover:text-amber/70 transition-colors">
-                          <ImageIcon size={20} />
-                          <span className="text-10">上传封面</span>
-                        </div>
-                      )}
-                    </Button>
-                    {dropCreateCover.dragging && <DropOverlay compact label="松开上传" />}
-                    <input
-                      ref={coverRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={e => {
-                        const f = e.target.files?.[0]
-                        if (f) pickCover(f)
-                        e.target.value = ''
-                      }}
-                    />
-                  </div>
-                  {/* 书名 + 创建 */}
-                  <div className="flex-1 flex flex-col gap-3 min-w-0">
-                    {/* 项目形态：完整 / 自定义 */}
-                    <div>
-                      <label className="text-11 text-ink-400 mb-1 block flex items-center gap-1">项目形态
-                        <HelpPopover title="项目形态怎么选" width="23rem" size={11}>
-                          {'新建时选择完整项目或自定义项目。自定义项目创建后可在「编辑项目」调整功能清单。\n\n· 完整项目：功能最全，适合中长篇连载——含全部设定表（力量体系、人物关系、国家 / 地理 / 种族 / 物品设定、历史事件、伏笔、时间脉络、知情权限、分卷大纲、设定变更等）与灵感 / 检查工具；\n· 自定义项目：从完整项目功能全集里自由勾选要启用的模块（工作面板里的「写作面板 / 模型设置 / 使用指南 / 关于打赏」、正文写作，以及灵感工具里的「灵感启发 / 素材资料 / 检查工具」为必选、不可取消，拆书与创意写作默认不勾选、需要时单独勾上；备份与恢复 / 全文检索 / 设定检索为全局基础设施、始终常开（不进入清单、不可取消）；其余模块自由勾选）。拿不准就选「完整项目」，用不到的模块不填即可。'}
-                        </HelpPopover>
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        {([
-                          { v: 'full' as const, label: '完整项目', desc: '适合中长篇连载·功能最完整，开箱即用' },
-                          { v: 'custom' as const, label: '自定义项目', desc: '从功能全集里自由勾选要启用的模块' },
-                        ]).map(opt => {
-                          const active = form.projectType === opt.v
-                          return (
-                            <Button variant="toggle" selected={active}
-                              key={opt.v}
-                              type="button"
-                              onClick={() => {
-                                if (opt.v === 'custom' && form.projectType !== 'custom') {
-                                  setForm(f => ({ ...f, projectType: 'custom', features: [] }))
-                                  setFeatureModal({ mode: 'create', initial: DEFAULT_IDS })
-                                } else {
-                                  setForm(f => ({ ...f, projectType: opt.v }))
-                                }
-                              }}
-                              className="flex-1 text-left px-3 py-2 rounded-lg border hover:border-ink-500"
-                              title={opt.desc}
-                            >
-                              <div className="text-12 font-medium">{opt.label}</div>
-                              <div className="text-10 text-ink-500 mt-0.5">{opt.desc}</div>
-                            </Button>
-                          )
-                        })}
-                      </div>
-                      {form.projectType === 'custom' && (
-                        <div className="mt-2 flex items-center gap-2 flex-wrap">
-                          <Button variant="secondary" type="button" onClick={() => setFeatureModal({ mode: 'create', initial: form.features.length ? form.features.filter(id => !LOCKED_IDS.includes(id)) : DEFAULT_IDS })} className="flex items-center gap-1.5 rounded-lg transition-colors">
-                            <ListChecks size={13} /> {form.features.length ? `已选 ${form.features.length} 个功能 · 重新选择` : '选择功能模块'}
-                          </Button>
-                          {form.features.length > 0 && (
-                            <span className="text-11 text-ink-500">含必选模块与依赖自动带入项，共 {form.features.length} 项</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    {/* 作品题材（2.7.1 建 · 2.7.2 改口径）：只决定各页签里的字段名与示例怎么写。
-                        🔴 2.7.2 主人定案：题材**不再决定页签显隐**（完整项目全部显示、自定义项目按勾选），
-                           也不在页签里提供切换（改题材回项目管理页「编辑项目」）。 */}
-                    <div>
-                      <label className="text-11 text-ink-400 mb-1 flex items-center gap-1">作品题材
-                        <HelpPopover title="作品题材怎么选" width="23rem" size={11}>
-                          {'题材会改变适用表单的填写说明与示例。\n\n'
-                            + '· 选「历史古代」，「政治架构」里的示例会是「九品十八级、府兵制、刑部大理寺」；\n'
-                            + '· 选「科幻末世」，同一批字段的示例会变成「联交所、行星防卫军、生态舱配给」。\n\n'
-                            + '📌 它「不影响页签数量」 —— 完整项目的《开书定位》七个页签全部显示；'
-                            + '自定义项目则按你在「功能模块」里勾的来。\n'
-                            + '📌 选错了不要紧：回项目管理页「编辑项目」能改，填过的内容不会丢（换题材只换示例，不动字段名）。\n\n'
-                            + '它「默认不会告诉 AI」 —— 题材不进模型看到的资料，AI 不会因为看到「类型：都市异能」'
-                            + '就照题材套路发挥。想让它知道：回「编辑项目」打开「把作品题材告诉 AI」，'
-                            + '或直接填《作品信息》页的「类型赛道」字段（当任务带入作品信息时，可按资料范围发送你填的描述）。'}
-                        </HelpPopover>
-                      </label>
-                      <GenrePackSelect value={form.genre} onChange={g => setForm(f => ({ ...f, genre: g }))} className="w-full" />
-                    </div>
-                    <div className="flex-1">
-                      <label htmlFor="create-project-name" className="text-11 text-ink-400 mb-1 block">书名 *</label>
-                      <input
-                        id="create-project-name"
-                        value={form.name}
-                        onChange={e => setForm({ ...form, name: e.target.value })}
-                        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) create() }}
-                        placeholder="给这本书起个名字，其他信息之后随时可以补"
-                        autoFocus
-                        className="w-full text-13"
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <Button onClick={create}
-                        disabled={busy} variant="primary" solid size="md">
-                        {busy ? '创建中…' : '创建并进入项目'}
-                      </Button>
-                      <Button variant="secondary" size="md" onClick={() => setCreating(false)}>
-                        取消
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <ProjectCreateForm
+                form={form}
+                setForm={setForm}
+                busy={busy}
+                onCreate={create}
+                onClose={() => setCreating(false)}
+                onRequestFeatures={initial => setFeatureModal({ mode: 'create', initial })}
+                dropCover={dropCreateCover}
+                coverInputRef={coverRef}
+                onPickCover={pickCover}
+              />
             ) : projects.length === 0 ? (
-              <div className="flex items-center justify-center" style={{ minHeight: foldVh('55vh') }}>
-                <div className="text-center max-w-md rounded-2xl border border-ink-700/75 yfe-surface-2 backdrop-blur-md p-8 ws-surface">
-                  <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-amber/12 border border-amber/30 flex items-center justify-center text-amber">
-                    <BookPlus size={26} />
-                  </div>
-                  <h2 className="text-xl font-bold text-ink-50">还没有作品，开启第一本书</h2>
-                  <p className="mt-2 text-12 text-ink-400 leading-relaxed">
-                    只需要书名即可开工。想先摸清各功能？创建一个带完整范例数据的示范项目，体验完可直接删除。
-                  </p>
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                    <Button variant="primary" solid size="md" onClick={() => setCreating(true)}>
-                      <Plus size={14} /> 新建小说项目
-                    </Button>
-                    <Button variant="secondary" size="md" onClick={createDemo} disabled={busy}>
-                      <BookPlus size={14} /> 创建示范项目
-                    </Button>
-                    <Button variant="secondary" size="md" onClick={() => fileRef.current?.click()}>
-                      <FileDown size={14} /> 导入已有项目
-                    </Button>
-                  </div>
-                </div>
-              </div>
+              <ProjectHubNoProjects
+                busy={busy}
+                onCreate={() => setCreating(true)}
+                onCreateDemo={createDemo}
+                onImport={() => fileRef.current?.click()}
+              />
             ) : !selected ? (
-              <div className="flex items-center justify-center" style={{ minHeight: foldVh('45vh') }}>
-                <div className="text-center rounded-2xl border border-ink-700/75 yfe-surface-2 backdrop-blur-md px-8 py-7 ws-surface">
-                  <div className="w-11 h-11 mx-auto mb-3 rounded-xl bg-ink-900/70 border border-ink-700/70 flex items-center justify-center text-ink-500">
-                    <Search size={20} />
-                  </div>
-                  <div className="text-14 font-semibold text-ink-200">没有符合条件的作品</div>
-                  <div className="mt-1.5 text-12 text-ink-500">调整左侧搜索关键词或形态筛选后再看</div>
-                  <Button variant="secondary" size="sm" className="mt-4" onClick={() => { setQuery(''); setFilterType('all') }}>
-                    重置筛选
-                  </Button>
-                </div>
-              </div>
+              <ProjectHubNoSelection onReset={() => { setQuery(''); setFilterType('all') }} />
             ) : (
               <ProjectHubDetail
                 selected={selected}
@@ -815,116 +577,18 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
       )}
 
       {editingId && (
-        <Modal
-          open
-          onClose={closeEdit}
-          title={`编辑项目${editingProject ? ` · ${editingProject.name}` : ''}`}
-          icon={<Pencil size={15} className="text-amber" />}
-          width="lg"
-          accent="amber"
-          footer={
-            <>
-              <Button variant="secondary" size="md" onClick={closeEdit}>
-                取消
-              </Button>
-              <Button onClick={saveEdit} disabled={busy} variant="primary" solid size="md">
-                <Check size={14} /> 保存修改
-              </Button>
-            </>
-          }
-        >
-          <div className="flex flex-col sm:flex-row items-start gap-5">
-            <div className="relative shrink-0" {...dropEditCover.dropProps}>
-              <Button
-                variant="bare"
-                onClick={() => editCoverRef.current?.click()}
-                className="group/cover relative w-[108px] h-[156px] rounded-lg border border-dashed border-ink-600 hover:border-amber/50 overflow-hidden transition-colors flex items-center justify-center shrink-0"
-                title="上传封面（可选，2MB 以内；也可以把图片直接拖到这里）"
-              >
-                {editForm.cover ? (
-                  <>
-                    <SafeImage src={editForm.cover} alt="封面预览" retry={false} className="w-full h-full object-cover" />
-                    <span
-                      onClick={e => { e.stopPropagation(); setEditForm(f => ({ ...f, cover: '' })) }}
-                      className="absolute top-1 right-1 p-0.5 rounded bg-black/60 text-white/90 opacity-0 group-hover/cover:opacity-100 transition-opacity"
-                      title="移除封面"
-                    >
-                      <X size={11} />
-                    </span>
-                  </>
-                ) : (
-                  <div className="flex flex-col items-center gap-1.5 text-ink-500 group-hover/cover:text-amber/70 transition-colors">
-                    <ImageIcon size={18} />
-                    <span className="text-10">上传封面</span>
-                  </div>
-                )}
-              </Button>
-              {dropEditCover.dragging && <DropOverlay compact radius="rounded-lg" label="松开上传" />}
-            </div>
-            <input
-              ref={editCoverRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={e => { const f = e.target.files?.[0]; if (f) pickEditCover(f); e.target.value = '' }}
-            />
-            <div className="min-w-0 flex-1 w-full">
-              {/* 🔴 3.2.2（审计 U2）：看得见 ≠ 有名称 —— label 必须用 htmlFor 真正关联到输入框 */}
-              <label htmlFor="edit-project-name" className="text-11 text-ink-400 mb-1 block">书名 *</label>
-              <input
-                id="edit-project-name"
-                value={editForm.name}
-                onChange={e => setEditForm({ ...editForm, name: e.target.value })}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) saveEdit() }}
-                autoFocus
-                className="w-full text-13"
-              />
-              {/* 🔴 2.7.2：题材改到这里（页签里已没有切换入口，这里是老项目的唯一改法）。
-                  只影响各页签里的字段说明与示例怎么写，不影响页签数量；填过的内容不会丢。 */}
-              <label className="text-11 text-ink-400 mt-3 mb-1 block">作品题材</label>
-              <GenrePackSelect
-                value={editForm.genre}
-                onChange={g => setEditForm(f => ({ ...f, genre: g }))}
-                className="w-full"
-              />
-              {/* 3.0 · 社区反馈：题材此前会**无条件**混进 AI 上下文（「类型：都市异能」），
-                  而它的定位只是「决定各页签字段名与示例」。现在默认不注入，想要就显式打开。 */}
-              <label className="mt-3 inline-flex items-center gap-2 text-12 text-ink-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={editForm.genreToAI}
-                  onChange={e => setEditForm(f => ({ ...f, genreToAI: e.target.checked }))}
-                  className="m-0 h-3.5 w-3.5 shrink-0 accent-amber"
-                />
-                <span className="inline-flex items-center gap-1 leading-none">
-                  <span>把作品题材告诉 AI</span>
-                  <HelpPopover title="把作品题材告诉 AI" width="22rem" size={12}>
-                    {'默认「不告诉」。\n\n'
-                      + '· 关（默认）：题材只决定各页签里的字段名 / 说明 / 示例怎么写，'
-                      + '不会出现在发给模型的资料里 —— AI 不会因为看到「类型：都市异能」就照题材套路发挥。\n'
-                      + '· 开：发给模型的「作品概览」里会多一行「类型：都市异能」。'
-                      + '适合希望 AI 明确知道赛道 / 题材常识的场合。\n\n'
-                      + '📌 想要更具体的题材描述，推荐填《作品信息》页的「类型赛道」字段'
-                      + '（例如「东方玄幻·升级流」）—— 那是你自己写的，会随设定资料照常发给 AI，'
-                      + '比四字包名信息量大得多，也不受这个开关影响。'}
-                  </HelpPopover>
-                </span>
-              </label>
-            </div>
-          </div>
-          {editForm.projectType === 'custom' && (
-            <div className="mt-4 pt-3.5 border-t border-ink-700/60">
-              <div className="text-11 text-ink-400 mb-1.5 flex items-center gap-1">功能模块
-                <HelpPopover title="自定义项目功能" width="20rem" size={11}>
-                  {'勾选 / 取消勾选要启用的功能模块。必选模块（工作面板里的写作面板 / 模型设置 / 使用指南 / 关于打赏，正文写作，灵感工具下的灵感启发 / 素材资料 / 检查工具）与依赖自动带入的模块不可取消；其余模块（含拆书、创意写作）自由调整。修改后点击「保存修改」生效。'}
-                </HelpPopover>
-              </div>
-              <Button variant="secondary" type="button" onClick={() => setFeatureModal({ mode: 'edit', initial: editForm.features.filter(id => !LOCKED_IDS.includes(id)) })} className="flex items-center gap-1.5 rounded-lg transition-colors">
-                <ListChecks size={13} /> 已启用 {editForm.features.length} 个功能 · 编辑功能
-              </Button>
-            </div>
-          )}
-        </Modal>
+        <ProjectEditDialog
+          form={editForm}
+          setForm={setEditForm}
+          projectName={editingProject?.name ?? null}
+          busy={busy}
+          onCancel={closeEdit}
+          onSave={saveEdit}
+          onRequestFeatures={initial => setFeatureModal({ mode: 'edit', initial })}
+          dropCover={dropEditCover}
+          coverInputRef={editCoverRef}
+          onPickCover={pickEditCover}
+        />
       )}
 
       {featureModal && (

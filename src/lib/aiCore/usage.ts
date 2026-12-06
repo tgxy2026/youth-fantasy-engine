@@ -63,6 +63,11 @@ export interface ChatUsage {
   /** 结束原因（stop / length / content_filter…） */
   finishReason?: string
   /**
+   * 本次调用是否失败（网络 / 4xx / 5xx / 超时 / 被拒等）。
+   * 🔴 用户主动取消不算失败；成功调用不写这个字段（缺省＝成功 / 未记录）。
+   */
+  failed?: boolean
+  /**
    * 本次调用是从备用链切换过来的（3.8.0 · M1）：`from` = 上一个失败模型，`reason` = 切换原因。
    * 🔴 只在真正切换后成功（或切换后的失败）时写；主模型直通时没有这个字段。
    */

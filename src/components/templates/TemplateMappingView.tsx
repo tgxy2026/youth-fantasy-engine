@@ -23,6 +23,7 @@ import { slotsForTab } from '@/lib/templates/semanticSlots'
 import { canonicalBindingText, saveDeclaredBindings } from '@/lib/templates/mappingConfirm'
 import { canSemanticWrite } from '@/lib/templates/fieldPolicy'
 import { getCurrentProjectId } from '@/lib/db'
+import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
 import { Button } from '@/components/common/Button'
 import { showToast } from '@/components/dialogs/dialogs'
 
@@ -108,6 +109,7 @@ export default function TemplateMappingView({ tab, def, template, onSaved }: Pro
   const writable = plan.bindings.filter(b => b.fieldIds.length === 1).length
   const dirty = canonicalBindingText(draftBindings) !== canonicalBindingText(def?.bindings)
   const expanded = open ?? ambiguous > 0
+  const saveScope = useSaveHotkey(() => void save(), !!def && dirty && !busy)
 
   if (!slots.length) {
     return (
@@ -149,7 +151,7 @@ export default function TemplateMappingView({ tab, def, template, onSaved }: Pro
   }
 
   return (
-    <section className="rounded-xl border border-ink-700 bg-ink-800/40">
+    <section data-save-scope={saveScope} className="rounded-xl border border-ink-700 bg-ink-800/40">
       <div className="px-3.5 py-3 space-y-1.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <h3 className="text-12 font-semibold text-ink-200 flex items-center gap-1.5">

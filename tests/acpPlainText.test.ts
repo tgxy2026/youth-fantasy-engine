@@ -204,7 +204,7 @@ async function run() {
 
   console.log('--- 7. 主进程白名单与源码契约 ---')
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-  const main = fs.readFileSync(path.join(root, 'electron/main.cjs'), 'utf8')
+  const main = (['main','agentIpc','authIpc','fileIpc'].map(f => fs.readFileSync(path.join(root, 'electron/'+f+'.cjs'), 'utf8')).join('\n'))
   const whitelist = main.split(/\r?\n/).find(line => line.includes('request.task') && line.includes('includes')) ?? ''
   for (const task of ['continuation', 'rewrite', 'diagnosis', 'pleasure', 'opening', 'briefing', 'summary']) {
     ok(`主进程放行 ${task}`, whitelist.includes(`'${task}'`), whitelist)

@@ -3,7 +3,7 @@
 // Electron 桌面端：prompt 未实现（点了没反应）；confirm/alert 虽能用但是原生样式且阻塞交互。
 // 约定：项目内禁止再使用 window.prompt / confirm / alert，统一走本模块。
 import { foldVh } from '@/lib/settings/theme'
-import { createRoot } from 'react-dom/client'
+import { createRoot, type Root } from 'react-dom/client'
 import type { ReactNode } from 'react'
 import { CheckCircle2, AlertCircle, Info, AlertTriangle } from 'lucide-react'
 import { Modal, Z } from '@/components/dialogs/Modal'
@@ -82,8 +82,30 @@ function ConfirmView({ title, message, confirmText = '确定', cancelText = '取
 
 export type ToastType = 'success' | 'error' | 'info'
 
+/** 可选的行内动作：例如「打开 WCP 回流」。点击后提示条立即消失。 */
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
+type ToastEntry = { id: number; message: string; type: ToastType; action?: ToastAction }
 let toastRoot: HTMLDivElement | null = null
-function ensureToastRoot() {
+let toastReactRoot: Root | null = null
+let nextToastId = 1
+const toastEntries: ToastEntry[] = []
+
+function dismissToast(id: number) {
+  const idx = toastEntries.findIndex(t => t.id === id)
+  if (idx < 0) return
+  toastEntries.splice(idx, 1)
+  renderToasts()
+}
+
+function renderToasts() {
+  if (toastEntries.length === 0) {
+    toastReactRoot?.render(null)
+    return
+  }
   if (!toastRoot) {
     toastRoot = document.createElement('div')
     // 只设 class，层级由 style.zIndex 从 zLayer 真源取（Tailwind 的任意值 class 无法引用常量）
@@ -93,19 +115,19 @@ function ensureToastRoot() {
     toastRoot.dataset.toast = ''
     document.body.appendChild(toastRoot)
   }
-  return toastRoot
+  if (!toastReactRoot) toastReactRoot = createRoot(toastRoot)
+  toastReactRoot.render(
+    <>
+      {toastEntries.map(t => <ToastItem key={t.id} entry={t} onDismiss={() => dismissToast(t.id)} />)}
+    </>,
+  )
 }
 
-export function showToast(message: string, type: ToastType = 'success', duration = 2800) {
-  const el = document.createElement('div')
-  ensureToastRoot().appendChild(el)
-  const root = createRoot(el)
-  const remove = () => {
-    root.unmount()
-    el.remove()
-  }
-  root.render(<ToastItem message={message} type={type} />)
-  setTimeout(remove, duration)
+export function showToast(message: string, type: ToastType = 'success', duration = 2800, action?: ToastAction) {
+  const id = nextToastId++
+  toastEntries.push({ id, message, type, ...(action ? { action } : {}) })
+  renderToasts()
+  setTimeout(() => dismissToast(id), duration)
 }
 
 /**
@@ -153,7 +175,8 @@ export async function copyText(text: string, okMsg: string, options: { silent?: 
   }
 }
 
-function ToastItem({ message, type }: { message: string; type: ToastType }) {
+function ToastItem({ entry, onDismiss }: { entry: ToastEntry; onDismiss: () => void }) {
+  const { message, type, action } = entry
   const icon: ReactNode =
     type === 'success' ? <CheckCircle2 size={14} /> : type === 'error' ? <AlertCircle size={14} /> : <Info size={14} />
   const cls =
@@ -166,6 +189,16 @@ function ToastItem({ message, type }: { message: string; type: ToastType }) {
     <div className={`pointer-events-auto flex items-center gap-2 px-4 py-2 rounded-lg border shadow-2xl text-12 ${cls} animate-[fadeInUp_0.2s_ease]`}>
       {icon}
       <span style={{ maxWidth: foldVh('70vw') }}>{message}</span>
+      {action && (
+        <Button
+          variant="bare"
+          size="xs"
+          className="shrink-0 rounded px-1.5 text-amber hover:text-amber-soft underline-offset-2 hover:underline"
+          onClick={() => { onDismiss(); action.onClick() }}
+        >
+          {action.label}
+        </Button>
+      )}
     </div>
   )
 }

@@ -44,7 +44,7 @@ function main() {
 
   // ③ 静态契约：写回实现带快照
   {
-    const bak = read('src/lib/db/backups.ts')
+    const bak = read('src/lib/db/backups.ts') + read('src/lib/db/backupRestore.ts')
     ok('写回时会写入包里带的快照', /bundle\.snapshots\?\.length/.test(bak), '缺少 snapshots 写入分支')
     ok('快照 chapterId 必须映射到新章', /chMap\.get\(s\.chapterId\)/.test(bak))
     ok('先写后删（旧实现不许回退成先清空）', /这才删除旧记录/.test(bak) && !/先清空、再写回/.test(bak.replace('旧实现是「先清空、再写回」', '')))

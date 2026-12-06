@@ -100,7 +100,7 @@ const setup = read('src/components/creative/CreativeSetupSection.tsx')
 ok('未就绪提示区分 ACP 未连接', /acpWriting \? '请先在模型设置中连接 ACP Agent'/.test(setup))
 const bridge = read('src/lib/agentHost/acpBridge.ts')
 for (const task of ['creative-bible', 'creative-outline', 'autocontinue', 'chapter-rewrite']) ok(`任务标识登记 ${task}`, bridge.includes(`'${task}'`))
-const main = read('electron/main.cjs')
+const main = (['main','agentIpc','authIpc','fileIpc'].map(f => read('electron/'+f+'.cjs')).join('\n'))
 for (const task of ['creative-bible', 'creative-outline', 'autocontinue', 'chapter-rewrite']) ok(`主进程放行 ${task}`, main.includes(`'${task}'`))
 
 console.log(`\nACP_CREATIVE ${pass}/${pass + fail}`)

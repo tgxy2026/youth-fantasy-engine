@@ -7,7 +7,7 @@
 // ③ 上一章无正文（第一卷第一章 / 上一章还没写）→ 原样返回，宁缺毋滥；
 // ④ 「上一章」按全书卷章顺序（orderedChapters）——跨卷时是上一卷的最后一章，不是同卷上一章。
 import type { Chapter, Volume } from '../src/lib/types'
-import { GHOST_CONTEXT_CHARS, orderedChapters, scanRefHighlight, stitchGhostBefore } from '../src/components/editor/novelEditorHelpers'
+import { GHOST_CONTEXT_CHARS, isRefHighlightTooLong, orderedChapters, scanRefHighlight, stitchGhostBefore } from '../src/components/editor/novelEditorHelpers'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, extra = '') {
@@ -79,6 +79,9 @@ const mkCh = (id: string, volumeId: string, order: number, content = ''): Chapte
   // 超长正文走「只读纯文本」降级路径，同样必须转义（这是最容易被漏掉的分支）
   const huge = '<b>x</b>'.repeat(12000)
   ok('超长正文降级路径也转义', huge.length > 60000 && !scanRefHighlight(huge, ['陈渊']).html.includes('<b>'))
+  // 3.8.4 · C1：降级判据可被界面复用，阈值边界明确（6 万整不降级，超过才降级）
+  ok('高亮降级判据：等于 6 万字不降级', !isRefHighlightTooLong('字'.repeat(60_000)))
+  ok('高亮降级判据：超过 6 万字才降级', isRefHighlightTooLong('字'.repeat(60_001)))
 
   // 引用名本身含正则元字符时不能把扫描搞崩（名字是作者填的，可能带 . * ( ) ）
   const meta = scanRefHighlight('a.b 与 a*b', ['a.b', 'a*b'])

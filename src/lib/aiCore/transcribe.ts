@@ -11,6 +11,7 @@
 import * as db from '@/lib/db'
 import { aiFetch, vaultRequest } from '@/lib/aiCore/proxyFetch'
 import { stashSecret } from '@/lib/vault/storeSecret'
+import { vault } from '@/lib/vault'
 import { REF_TRANSCRIBE } from '@/lib/vault/refs'
 
 export const TRANSCRIBE_CONFIG_KEY = 'transcribeConfig'
@@ -56,6 +57,7 @@ export async function saveTranscribeConfig(config: TranscribeConfig): Promise<vo
   const st = await stashSecret(REF_TRANSCRIBE, next.apiKey, next)
   if (st.secretRef) { next.apiKey = ''; Object.assign(next, st) }
   await db.setMeta(TRANSCRIBE_CONFIG_KEY, next)
+  if (!next.secretRef && !next.apiKey) void vault.delete(REF_TRANSCRIBE).catch(() => {})
 }
 
 /** 「能用」判据：地址合法且 Key/model 不为空（不做连通性探测 —— 那会在作者没录音时就发请求） */

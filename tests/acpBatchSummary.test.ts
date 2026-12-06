@@ -52,7 +52,7 @@ ok('未连接时提示去连 Agent', /acpWriting \? '请先在模型设置中连
 ok('文案不再写「批量重生成使用 API 模式」', !editor.includes('批量重生成使用 API 模式'))
 const bridge = read('src/lib/agentHost/acpBridge.ts')
 ok('任务标识登记 batch-summary', bridge.includes("'batch-summary'"))
-ok('主进程白名单放行 batch-summary', read('electron/main.cjs').includes("'batch-summary'"))
+ok('主进程白名单放行 batch-summary', (['main','agentIpc','authIpc','fileIpc'].map(f => read('electron/'+f+'.cjs')).join('\n')).includes("'batch-summary'"))
 
 console.log(`\nACP_BATCH_SUMMARY ${pass}/${pass + fail}`)
 if (fail > 0) process.exit(1)

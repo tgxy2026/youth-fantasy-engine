@@ -26,6 +26,12 @@ function ok(name: string, cond: boolean, extra = '') {
 function read(rel: string): string {
   try { return fs.readFileSync(path.join(process.cwd(), rel), 'utf8') } catch { return '' }
 }
+/** 3.8.4：路由按职责拆分后，静态契约合读入口与子模块 */
+const readCommunityApi = () => [
+  'server/lib/communityApi.mjs', 'server/lib/communityViews.mjs',
+  'server/lib/communityReadRoutes.mjs', 'server/lib/communityPostRoutes.mjs',
+  'server/lib/communityProfileRoutes.mjs', 'server/lib/communityAdminRoutes.mjs',
+].map(read).join('\n')
 
 console.log('\n—— communitySafety 用例开始 ——')
 
@@ -50,7 +56,7 @@ ok('待审标题和正文各自通过原文边界进入模型', (() => {
   const source = read('src/lib/community/advice.ts')
   return /authorBlock\(fence, \(input\.title/.test(source) && /authorBlock\(fence, material\.text\)/.test(source)
 })())
-ok('建议记录写入 endpoint / coverage（服务端）', /endpoint: String\(body\?\.endpoint/.test(read('server/lib/communityApi.mjs')))
+ok('建议记录写入 endpoint / coverage（服务端）', /endpoint: String\(body\?\.endpoint/.test(readCommunityApi()))
 
 // ---- ② 提交回执 ----
 const snap = { accountKey: 'acc-a', title: '标题', body: '正文一' }
@@ -146,9 +152,9 @@ ok('延迟补记保留原始发生时间', (() => {
 })())
 ok('含标点净增量复用既有口径', netDeltaOfTexts('字'.repeat(5000), '字'.repeat(10000) + '，') === 5001)
 ok('批次上限与服务器一致（400）', /const BATCH_SIZE = 400/.test(read('src/lib/community/rankUpload.ts'))
-  && /entries.slice\(0, 400\)/.test(read('server/lib/communityApi.mjs')))
+  && /entries.slice\(0, 400\)/.test(readCommunityApi()))
 ok('请求体字节上限与服务器一致（32 KiB）', /MAX_REPORT_BYTES = 32 \* 1024/.test(read('src/lib/community/rankUpload.ts'))
-  && /readJSONBody\(req, 32 \* 1024\)/.test(read('server/lib/communityApi.mjs')))
+  && /readJSONBody\(req, 32 \* 1024\)/.test(readCommunityApi()))
 ok('上报前先补记失败增量', /flushPendingRankDeltas\(\)/.test(read('src/lib/community/rankUpload.ts')))
 
 // Drive the upload entry point through its actual store and transport interfaces.
@@ -236,9 +242,9 @@ ok('运维提供资格盘点与找回码签发', (() => {
   const src = read('server/admin.mjs')
   return /cmdSyncAudit/.test(src) && /cmdRecovery/.test(src) && /sync-audit/.test(src)
 })())
-ok('已发布投稿可单独改为匿名（服务端）', /sub === '\/display'/.test(read('server/lib/communityApi.mjs')))
+ok('已发布投稿可单独改为匿名（服务端）', /sub === '\/display'/.test(readCommunityApi()))
 ok('昵称禁止官方/管理身份字样', /NICKNAME_IMPERSONATION/.test(read('server/lib/communityRules.mjs')))
-ok('申诉绑定版本并可重新进入待审', /kind: 'appeal'/.test(read('server/lib/communityApi.mjs')) && /action === 'reopen'/.test(read('server/lib/communityApi.mjs')))
+ok('申诉绑定版本并可重新进入待审', /kind: 'appeal'/.test(readCommunityApi()) && /action === 'reopen'/.test(readCommunityApi()))
 
 // ---- 3.5.6 · 投稿审核不接 ACP（本地性无法证明） ----
 {

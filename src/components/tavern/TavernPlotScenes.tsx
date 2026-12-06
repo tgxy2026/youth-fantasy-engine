@@ -51,7 +51,7 @@ export function PlotSessionList({ list, activeId, setActiveId, setSetupOpen }: {
   const rows = useMemo(() => groupSessionsByBranch(sessionRows, treeMode), [sessionRows, treeMode])
 
   return (
-        <aside className="flex w-56 shrink-0 flex-col gap-2 rounded-lg border border-ink-700 bg-ink-850/40 p-3">
+        <aside data-guide="plot-sessions" className="flex w-56 shrink-0 flex-col gap-2 rounded-lg border border-ink-700 bg-ink-850/40 p-3">
           <Button variant="primary" size="md" className="w-full" onClick={() => setSetupOpen(true)}>＋ 新建推演</Button>
           {list.length > 4 && (
             <input
@@ -122,7 +122,7 @@ export function PlotInfoPanel({
   removeSession: () => void | Promise<void>
 }) {
   return (
-            <aside className="w-64 shrink-0 overflow-y-auto rounded-lg border border-ink-700 bg-ink-850/40 p-3 space-y-3">
+            <aside data-guide="plot-info" className="w-64 shrink-0 overflow-y-auto rounded-lg border border-ink-700 bg-ink-850/40 p-3 space-y-3">
               <div>
                 <div className="text-12 font-medium text-ink-200 break-words">{session.title}</div>
                 <div className="mt-0.5 text-11 text-ink-500">最近更新 {new Date(session.updatedAt).toLocaleDateString()}</div>

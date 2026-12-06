@@ -21,8 +21,9 @@ interface WorkerReply {
 }
 
 const directDispatch = createComputeDispatcher()
+const MAX_WORKER_FAILURES = 3
 let workerInstance: Worker | null = null
-let workerFailed = false
+let workerFailures = 0
 let nextRequestId = 1
 const pendingCalls = new Map<number, PendingCall>()
 
@@ -32,7 +33,7 @@ function rejectAllPending(err: Error) {
 }
 
 function getOrStartWorker(): Worker | null {
-  if (workerFailed || typeof Worker === 'undefined') return null
+  if (workerFailures >= MAX_WORKER_FAILURES || typeof Worker === 'undefined') return null
   if (workerInstance) return workerInstance
   try {
     const w = new Worker(new URL('./computeWorker.ts', import.meta.url), { type: 'module' })
@@ -46,14 +47,15 @@ function getOrStartWorker(): Worker | null {
       else pending.reject(new Error(reply.error || 'Worker task failed'))
     })
     w.addEventListener('error', () => {
-      workerFailed = true
+      workerFailures++
       workerInstance = null
+      try { w.terminate?.() } catch { /* 忽略终止异常 */ }
       rejectAllPending(new Error('Compute worker failed'))
     })
     workerInstance = w
     return w
   } catch {
-    workerFailed = true
+    workerFailures++
     return null
   }
 }

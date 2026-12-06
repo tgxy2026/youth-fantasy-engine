@@ -11,7 +11,7 @@
 
 import { OLLAMA_DEFAULT_URL, protocolOf } from '@/lib/aiCore/core'
 import { DEFAULT_TIMEOUTS } from '@/lib/ai/streaming'
-import { aiFetch, type VaultInit } from '@/lib/aiCore/proxyFetch'
+import { aiFetch, vaultRequest, type VaultInit } from '@/lib/aiCore/proxyFetch'
 import { mergeHeaders } from '@/lib/aiCore/headers'
 import { shouldDegradeSamplingOn400 } from '@/lib/aiCore/protocols/shared'
 import type { AIProvider } from '@/lib/aiCore/core'
@@ -157,7 +157,7 @@ const NON_CHAT_MODEL_RE = /embedding|dall-e|whisper|tts|moderation|babbage|davin
  * 中转站的清单可能上百条且混入非对话模型 → 按 NON_CHAT_MODEL_RE 剔除后原序返回。
  * 失败抛中文可读原因（调用方 toast 展示，UI 保留手动填写，不阻塞配置）。
  */
-async function listOpenAIModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'headers'>): Promise<string[]> {
+async function listOpenAIModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'secretRef' | 'headers'>): Promise<string[]> {
   const base = openaiBaseOf(config.baseUrl)
   if (!base) throw new Error('未填写 API 接口地址（baseUrl）：先填地址再获取模型列表。')
   let res: Response
@@ -165,6 +165,7 @@ async function listOpenAIModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKe
     res = await fetchWithTimeout(`${base}/models`, {
       // 自定义请求头同样要带上 —— 否则「获取可用模型」这条通路会先 400（见 lib/aiCore/headers.ts）
       headers: mergeHeaders({ ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}) }, config.headers),
+      vault: vaultRequest(config.secretRef, 'bearer'),
     }, 10_000)
   } catch (e) {
     if (isAbortError(e)) throw new Error('获取模型列表超时（10 秒）：请检查接口地址与网络。')
@@ -191,7 +192,7 @@ async function listOpenAIModelsInner(config: Pick<AIProvider, 'baseUrl' | 'apiKe
 }
 
 /** 拉取可用模型清单：整段请求持有 API 租约（Agent 模式下直接拒绝）。 */
-export function listOpenAIModels(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'headers'>): Promise<string[]> {
+export function listOpenAIModels(config: Pick<AIProvider, 'baseUrl' | 'apiKey' | 'secretRef' | 'headers'>): Promise<string[]> {
   return withApiModeLease(() => listOpenAIModelsInner(config))
 }
 

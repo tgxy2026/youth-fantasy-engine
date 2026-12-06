@@ -205,9 +205,64 @@ async function main() {
     ok('⑦ 重试后内容与原始一致', sha(retry.data.backupPayloads?.find(p => (p as { id: string }).id === 'pl-2')) === sha(P2))
   }
 
-  // ---------- ⑧ 源码守卫：迁移"主库写盘失败"必须能传到界面 ----------
+  // ---------- ⑨ snapshots / revisionPayloads：同为 cold-cas 的 per-id 外置 ----------
   {
-    const src = (await import('node:fs')).readFileSync('src/lib/storage/fileBackend.ts', 'utf8')
+    const SPEC_COLD: SidecarSpec = {
+      snapshots: { layout: 'per-id', keyField: 'id' },
+      revisionPayloads: { layout: 'per-id', keyField: 'id' },
+    }
+    const S1 = { id: 'snap-1', projectId: 'p1', chapterId: 'c1', content: '第一版正文'.repeat(30) }
+    const S2 = { id: 'snap-2', projectId: 'p1', chapterId: 'c1', content: '第二版正文'.repeat(30) }
+    const R1 = { id: 'check-1', projectId: 'p1', kind: 'report', report: { ok: true }, summary: '检查结果' }
+    const main = {
+      fileVersion: 1,
+      stores: {
+        chapters: [{ id: 'c1', text: '第一章正文' }],
+        snapshots: [S1, S2],
+        revisionPayloads: [R1],
+      } as Record<string, unknown>,
+    }
+    const base = baseOps()
+    const api = new MemApi()
+    registerSidecarApi(api)
+    const ops = withSidecar(base, api, SPEC_COLD)
+    let persisted = 0
+    const r = await migrateSidecar(main, ops, SPEC_COLD, async () => { persisted++; return true })
+    ok('⑨ 快照与修订载荷都按条迁出（2 + 1）',
+      r.moved.snapshots === 2 && r.moved.revisionPayloads === 1, JSON.stringify(r.moved))
+    ok('⑨ 迁移后主 JSON 不再内联这两张表',
+      !('snapshots' in main.stores) && !('revisionPayloads' in main.stores) && persisted === 1)
+    ok('⑨ 外置文件逐条落盘（id 与内容哈希一致）',
+      api.files.has('snapshots/snap-1') && api.files.has('snapshots/snap-2')
+      && api.files.has('revisionPayloads/check-1')
+      && sha(api.files.get('snapshots/snap-2')) === sha(S2)
+      && sha(api.files.get('revisionPayloads/check-1')) === sha(R1))
+
+    const back = await collectSidecarForExport(ops, SPEC_COLD)
+    ok('🔴 导出把两张 cold-cas 表内联回来（不静默丢快照）',
+      back.complete === true && (back.data.snapshots ?? []).length === 2
+      && (back.data.revisionPayloads ?? []).length === 1,
+      JSON.stringify({ complete: back.complete, issues: back.issues, snaps: back.data.snapshots?.length, revs: back.data.revisionPayloads?.length }))
+
+    // 读回 / 删除：per-id 删除必须清理外置文件，而不是只摘主库
+    const got = await ops.get<typeof S1>('snapshots', 'snap-1')
+    ok('⑨ 迁移后仍能按 id 读到快照', sha(got) === sha(S1))
+    ok('🔴 按 projectId 索引读取外置快照（exportProject includeSnapshots 的取数路径）',
+      (await ops.getAllByIndex('snapshots', 'projectId', 'p1')).length === 2)
+    await ops.del('snapshots', 'snap-2')
+    ok('🔴 删除快照会同时清外置文件（不留孤儿）',
+      !api.files.has('snapshots/snap-2') && (await ops.getAll('snapshots')).length === 1)
+    const re = await migrateSidecar({ fileVersion: 1, stores: { snapshots: [S1, S2] } }, ops, SPEC_COLD, async () => true)
+    ok('⑨ 重跑迁移幂等（upsert 不重复堆放）',
+      re.failed.length === 0 && api.files.has('snapshots/snap-2')
+      && sha(api.files.get('snapshots/snap-1')) === sha(S1))
+  }
+
+  // ---------- ⑩ 源码守卫：迁移"主库写盘失败"必须能传到界面 ----------
+  {
+    const fs = await import('node:fs')
+    const src = fs.readFileSync('src/lib/storage/fileBackend.ts', 'utf8')
+      + fs.readFileSync('src/lib/storage/portableMigration.ts', 'utf8')
     ok('🔴 ⑧ migratePortableSidecar 检查 ok===false 并写 lastError（否则作者看不到主库没落盘）',
       /total > 0 && !r\.ok/.test(src) && /主数据文件未写成功/.test(src))
     ok('⑧ extractSidecarRows 不修改入参（迁移判定依赖它）',

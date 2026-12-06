@@ -73,7 +73,7 @@ const assist = read('src/components/ai/AIAssist.tsx')
 ok('辅助规划有 ACP 分支', /task: 'ai-assist'/.test(assist) && assist.includes('writingReady'))
 ok('辅助规划不再强制 API provider', assist.includes('acpSend ? null : await requireActiveProvider'))
 const bridge = read('src/lib/agentHost/acpBridge.ts')
-const main = read('electron/main.cjs')
+const main = (['main','agentIpc','authIpc','fileIpc'].map(f => read('electron/'+f+'.cjs')).join('\n'))
 for (const task of ['inspiration-fuse', 'name-suggest', 'ai-assist']) {
   ok(`任务标识登记 ${task}`, bridge.includes(`'${task}'`))
   ok(`主进程放行 ${task}`, main.includes(`'${task}'`))

@@ -6,16 +6,16 @@
 
 **把世界观、角色、大纲、正文串成一条线的长篇创作工作台**
 
-桌面版（Windows）｜ 便携版（U 盘即走）｜ **网页版**（浏览器直接用） ｜ 当前源码版本 `v3.8.3`
+桌面版（Windows）｜ 便携版（U 盘即走）｜ **网页版**（浏览器直接用） ｜ 当前源码版本 `v3.8.4`
 
 📦 仓库：[Gitee](https://gitee.com/tgxy2026/youth-fantasy-engine)　｜　[GitHub](https://github.com/tgxy2026/youth-fantasy-engine)　｜　⬇️ 下载：[Gitee Releases](https://gitee.com/tgxy2026/youth-fantasy-engine/releases)　｜　[GitHub Releases](https://github.com/tgxy2026/youth-fantasy-engine/releases)
 
 🖥️ 三种形态：**桌面安装版**（免 Node，双击安装）　｜　**便携版**（U 盘即走，需 Node.js）　｜　**网页版**（免安装，游客本地存 / 登录账号云端存）
 🌐 网页版直达：<https://youth-fantasy-engine.online>（浏览器打开就能写，不用装任何东西）
 
+📌 **3.8.4**：MCP 双传输端点（`/mcp` Streamable HTTP + `/sse` 遗留 SSE）与 `data-v3` 只读桥 · `snapshots` / `revisionPayloads` 外置 CAS 与坏清单护栏 · 本地 SQLite 非阻塞重建与多表 FTS5 · 宽表列窗口 / 图鉴分批 / 情节画布内联编辑与全仓拆包收口（**向后兼容，覆盖安装即可**）  
 📌 **3.8.3**：`data-v3` 分域存储写入防线 · `DATA_CONFLICT` 冻结与 `legacyClockGuard` 时钟回拨护栏 · 删前/关窗/迁移安全兜底 · `npm run recover:backups` CAS 备份恢复与「安全副本」入口（**零数据格式破坏，覆盖安装即可**）  
 📌 **3.8.2**：《吞天神脉（示范）》第 1–30 章正文重校与上下文衔接重构 · 全站设定表单、角色卡、小传、细纲、数据表与剧情画布全量对齐（**零存储结构改动，覆盖安装即可**）  
-📌 **3.8.1**：作品信息 / 全书总纲 / 分卷大纲 / 章节细纲四个页签补齐「设定草稿箱」（不发给 AI、不进设定集，可一键让 AI 整理进上方字段）
 
 </div>
 
@@ -273,7 +273,7 @@ npm run build:desktop  # 产物输出到 release/ 目录
 
 ### 桌面接入外部 Agent（ACP，3.5.4 起；3.5.6 覆盖面补齐；3.8.0 扩展 CLI 生态）
 
-**仅 Windows x64 桌面安装版**可用。模型设置里提供 **API / MCP / ACP / WCP** 四种运行模式：其中 **MCP**（3.8.0 起）基于 Streamable HTTP `/mcp` 提供结构化 Tools / Resources，并在高权限或外部采样动作前弹出人工确认；**ACP** 除内置连接本机 Antigravity（校验官方摘要与 Google 签名并走 OAuth）外，3.8.0 起还支持自动探测并接入符合协议的本地标准 ACP CLI 适配器，默认以受限沙盒环境与最小化环境变量启动，并在项目工作区收敛上下文。三种在线模式（API / MCP / ACP）**同一时间只运行一种**，切换前先排空旧任务、确认运行时已退出；**WCP** 资料包模式则可随时并行使用并校验增量包内容。
+**仅 Windows x64 桌面安装版**完整覆盖全部模式（便携版支持 API / MCP / WCP）。模型设置里提供 **API / MCP / ACP / WCP** 四种运行模式：其中 **MCP**（3.8.0 起，3.8.4 兼容加固）在同一本机回环端口提供标准 **Streamable HTTP（`/mcp`）** 与 **HTTP+SSE（`/sse` + `/messages`）** 服务端点（同时兼容保留 `yfe-agent.mjs` / `yfe-readonly.mjs` stdio 桥及 `data-v3` 分域只读），向外部客户端开放结构化 Tools、按项目/动作与预设授权、可轮换稳定令牌、双端点连通自检及带写前快照回滚的调用审计时间线，内置 Trae IDE、Cherry Studio、CodeBuddy / WorkBuddy、通义灵码 / Qoder、百度文心快码 Comate、LobeChat、ChatBox、Dify、Cursor、Cline、Claude Desktop 与 Codex CLI 配置模板（完整协议规范见 [MCP 第三方开发者适配规范](docs/agent/MCP第三方开发者适配规范.md)）；**ACP** 除内置连接本机 Antigravity（校验官方摘要与 Google 签名并走 OAuth）外，3.8.0 起还支持自动探测并接入符合协议的本地标准 ACP CLI 适配器，默认以受限沙盒环境与最小化环境变量启动，并在项目工作区收敛上下文。三种在线模式（API / MCP / ACP）**同一时间只运行一种**，切换前先排空旧任务、确认运行时已退出；**WCP** 资料包模式则可随时并行使用并校验增量包内容。
 
 3.5.4 首版只覆盖七个纯文本入口；3.5.5 起扩到**结构化任务**（章节编辑意见、OOC 人设偏离、续写方向、文字 / 逻辑校对，要求 Agent 返回结构化结果、由引擎逐项校验，截断或引文对不上直接报错）；3.5.6 起覆盖面补齐到**几乎所有 AI 入口**，可用性判据统一成「API 模型 或 可用的 ACP 连接，任一就绪即可」。发送前会确认接收方与资料范围，等待期间你改了草稿或资料会保留你的输入。
 
@@ -309,7 +309,7 @@ npm run build:desktop  # 产物输出到 release/ 目录
 | 样式 | Tailwind CSS 4.3.5 |
 | 存储 | `data-v3` 分域分片 + 增量 WAL + CAS 去重 + `node:sqlite` FTS5 派生索引 + 二进制向量分片（桌面·便携）／IndexedDB（浏览器·网页版游客）／服务器目录（网页版云端） |
 | 图标 | lucide-react 1.x |
-| 模型调用 | M1 API（OpenAI / Responses / Anthropic / Gemini / Ollama，SecretVault 加密与按用途主备路由）/ M2 MCP（Streamable HTTP + Sampling 确认）/ M3 ACP（内置与外部标准 CLI）/ M4 WCP（结构化资料包与本地工作区） |
+| 模型调用 | M1 API（OpenAI / Responses / Anthropic / Gemini / Ollama，SecretVault 加密与按用途主备路由）/ M2 MCP（Streamable HTTP `/mcp` + HTTP+SSE `/sse` + stdio 桥，Tools 授权预设与写前快照审计）/ M3 ACP（内置与外部标准 CLI）/ M4 WCP（结构化资料包与本地工作区） |
 
 ---
 
@@ -440,6 +440,13 @@ youth-fantasy-engine/
 | **3.8.1** | **作品信息与大纲三页签补齐设定草稿箱**：把世界设定页签下方的「设定草稿箱」原样推广到「作品信息」「全书总纲」「分卷大纲」「章节细纲」—— 作品信息与全书总纲各一份，分卷大纲与章节细纲按卡片各一份（切条目独立保存、复制卡片一并复制）；草稿随本页保存，支持「AI 整理到上方字段」把草稿整理进未填字段（已填不动）；草稿以 `__` 前缀内部字段存储，**不进 AI 上下文 / 语义召回 / 设定集导出，也不计入「已填 N 项」**。**数据格式没有变化**，覆盖安装即可。详见 [3.8.1 更新说明](docs/归档/3.8/3.8.1-更新说明-2026-11-30.md)。 |
 | **3.8.2** | **示范项目第 1–30 章正文重校与全站数据全量对齐**：通读并重校《吞天神脉（示范）》第 1–30 章正文（约 12.1 万字），统一幼年火灾记忆（7 岁）、修复第 3–5 章时间倒挂、补全第 6–20 章跨批交接细节与佩剑/信物/境界体系口径、清理第 21–30 章坐标时间错位与 AI 套话并统一中文双引号对话；同步补齐开书定位与力量体系字段、9 名次要角色卡、物品去重（`I0025` 冢字铜令）、第 3–29 章细纲、伏笔回收状态、时间脉络、知情权限、角色小传节点、酒馆骨架及剧情画布。**数据格式没有变化**，覆盖安装即可（旧库须重新创建示范项目方可见新版）。详见 [3.8.2 更新说明](docs/归档/3.8/3.8.2-更新说明-2026-12-02.md)。 |
 | **3.8.3** | **分域存储可靠性加固、写入防线与备份恢复工具**：`data-v3` 拒止空索引覆盖、分片缺失自动锁写（`integrityCheck`）并严格校验未知表；`replaceAll`/导入/便携覆盖前先落盘 `safety` 安全副本，关窗同步落盘失败弹窗确认；WAL 每 5 秒 / 4 MB 及关库执行 `fsync` 并设 64 MB 单会话上限；新增 `DATA_CONFLICT` 冻结与 `legacyClockGuard` 时钟回拨/未来时间护栏（超前 5 分钟锁写止损）；删项目前强制备份、孤儿项目支持副本恢复、识别网盘同步目录提示；新增 `npm run recover:backups`（只读扫描 `blobs/` 导出可导入包）、桌面端「安全副本」入口及网页端导入前自动备份。**零数据格式破坏**，覆盖安装即可。详见 [3.8.3 更新说明](docs/归档/3.8/3.8.3-更新说明-2026-12-05.md)。 |
+| **3.8.4** | **MCP 双传输加固 · `cold-cas` 全量外置 · 非阻塞 FTS5 · 宽表与画布强化**：本地 MCP 宿主同口同时挂载 Streamable HTTP（`/mcp`）与遗留 HTTP+SSE（`/sse` + `/messages`），支持多版本协商、跨重启稳定令牌及国产/主流客户端模板，`yfe-readonly.mjs` 离线只读桥原生支持 `data-v3`；`snapshots` 与 `revisionPayloads` 接入 `per-id` CAS 外置并加损坏清单 GC 护栏，`shared/indexStore.cjs` 冷重建升级为分批让出事件循环、并发防重入与失败退避；`FullTextSearch` 直连多 store SQLite FTS5；`TableSheet` 接入宽表横向列窗口、`AtlasView` 接入卡片墙渐进挂载、`PlotCanvas` 支持内联编辑与会话撤销，并完成全仓核心模块拆分治理（零 >800 行代码文件）。**向后兼容无破坏**，覆盖安装即可。详见 [3.8.4 更新说明](docs/归档/3.8/3.8.4-更新说明-2026-12-06.md)。 |
+
+### 3.8.4 本版重点（MCP 双协议兼容 · CAS 与 FTS5 全栈打通 · 大表提速与全仓收口）
+
+- ⭐ **MCP 双传输协议与第三方生态**：同一回环端口并行挂载 `/mcp`（Streamable HTTP）与 `/sse`（HTTP+SSE），对齐布尔 Confirm 与字符串映射 JSON Schema，支持端口记忆与独立令牌轮换，并补齐 [MCP 第三方开发者适配规范](docs/agent/MCP第三方开发者适配规范.md) 及多款桌面客户端模板；`yfe-readonly.mjs` 支持直读 `data-v3` 分域库。
+- ⭐ **`cold-cas` 外置收敛与 SQLite 非阻塞索引**：`snapshots` / `revisionPayloads` 纳入 CAS 按条外置存储，`casStore` 对坏清单阻断 GC 误删与误覆盖；`shared/indexStore.cjs` 冷重建支持分批让出事件循环与退避；`FullTextSearch` 直连多 store SQLite FTS5 并遵循可见性过滤。
+- ⭐ **高频编辑与大数据集性能收口**：`TableSheet` 增加宽表横向列窗口与行记忆化、`AtlasView` 增加卡片墙分批渐进挂载、`PlotCanvas` 支持卡片内联编辑与单步撤销，全仓客户端/宿主/服务端均收敛至 `800` 行软上限内，三端静态审计候选清零。
 
 ### 3.8.3 本版重点（分域存储可靠性加固 · 写入防线与时钟护栏 · 备份恢复工具）
 

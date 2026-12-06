@@ -59,8 +59,10 @@ ok('桌面主键映射与 3.8.0 逐项一致', eqMap(DESKTOP_KEY_PATHS, EXPECT_D
 ok('便携主键映射与 3.8.0 逐项一致', eqMap(PORTABLE_KEY_FIELDS, EXPECT_PORTABLE), JSON.stringify(PORTABLE_KEY_FIELDS))
 ok('SYNC_STORES 与 3.8.0 逐项一致（含顺序）', eq(SYNC_STORES, EXPECT_SYNC), JSON.stringify(SYNC_STORES))
 ok('LOCAL_ONLY_STORES 与 3.8.0 逐项一致', eq(LOCAL_ONLY_STORES, EXPECT_LOCAL_ONLY))
-ok('桌面外置白名单只有 backupPayloads', eq(DESKTOP_SIDECAR_STORES, ['backupPayloads']))
-ok('便携外置白名单仍为四个', eq(PORTABLE_SIDECAR_STORES, ['backupPayloads', 'vecRows', 'kbDocs', 'kbBodies']))
+ok('桌面外置白名单为三类 cold-cas 按条载荷',
+  eq(DESKTOP_SIDECAR_STORES, ['snapshots', 'backupPayloads', 'revisionPayloads']))
+ok('便携外置白名单含三类按条载荷 + 三个整表派生库',
+  eq(PORTABLE_SIDECAR_STORES, ['snapshots', 'backupPayloads', 'revisionPayloads', 'vecRows', 'kbDocs', 'kbBodies']))
 ok('未知 store 按 id 兜底（与旧 ?? 行为一致）', keyPathOf('__nope__') === 'id' && !isKnownStore('__nope__'))
 ok('isLocalOnlyStore 与清单同源', isLocalOnlyStore('backups') && !isLocalOnlyStore('chapters'))
 ok('分层查询可用（cold-cas 含四类不可变载荷）',
@@ -95,6 +97,9 @@ ok('便携打包复制 shared/v3Store.cjs',
 ok('便携打包预检包含 shared 全量核心模块',
   ['shared/storeSchema.json', 'shared/v3Store.cjs', 'shared/casStore.cjs', 'shared/indexStore.cjs', 'shared/vecBinaryStore.cjs']
     .every((p) => portablePkgSrc.includes(p)))
+ok('便携打包包含服务拆出的同目录子模块（漏一个包内就启动失败）',
+  ['portable-static.mjs', 'portable-kb-txn.mjs', 'portable-blob-routes.mjs', 'portable-agent-routes.mjs', 'portable-data-routes.mjs']
+    .every((p) => portablePkgSrc.includes(`scripts/${p}`)))
 
 console.log(`\n———— storageSchemaRegistry：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

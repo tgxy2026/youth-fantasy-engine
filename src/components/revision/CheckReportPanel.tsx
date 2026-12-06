@@ -23,7 +23,7 @@ import {
   listCheckReportViews, reportSourceLabel, summarizeReportViews, type CheckReportView,
 } from '@/lib/revision/checkReports'
 import { getCurrentProjectId } from '@/lib/db/core'
-import { getAllChapters } from '@/lib/db'
+import { getChapter } from '@/lib/db'
 import { hashOf } from '@/lib/semantic/chunk'
 import { copyText, showToast } from '@/components/dialogs/dialogs'
 import {
@@ -96,10 +96,15 @@ function ReportWorkspace({ onClose }: { onClose: () => void }) {
   // 3.7.0 · W2：报告记了基准正文摘要的就现算一次 —— 不一致 ⇒ 「报告基于旧稿」；老报告没有摘要 ⇒ 不提示
   useEffect(() => {
     if (!rows?.length) { setStaleReports(new Set()); return }
+    const ids = [...new Set(rows.filter(r => r.bodyDigest && r.chapterId).map(r => r.chapterId!))]
+    if (ids.length === 0) { setStaleReports(new Set()); return }
     let cancelled = false
-    void getAllChapters().then(chapters => {
+    void Promise.all(ids.map(id => getChapter(id).catch(() => undefined))).then(chapters => {
       if (cancelled) return
-      const bodies = new Map(chapters.map(c => [c.id, hashOf(c.content ?? '')]))
+      const bodies = new Map<string, string>()
+      for (const c of chapters) {
+        if (c) bodies.set(c.id, hashOf(c.content ?? ''))
+      }
       const next = new Set<string>()
       for (const r of rows) {
         if (!r.bodyDigest || !r.chapterId) continue

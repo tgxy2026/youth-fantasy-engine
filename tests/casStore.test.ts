@@ -18,16 +18,17 @@ const { createCasStore } = require('../shared/casStore.cjs') as {
 }
 interface CasStore {
   write(store: string, id: string, text: string): Promise<{ ok: boolean; error?: string; sha256?: string; size?: number; chunks?: number; stored?: number; reused?: number }>
-  read(store: string, id: string): { ok: boolean; text?: string; missing?: boolean; error?: string; legacy?: boolean; missingChunk?: boolean }
+  read(store: string, id: string): { ok: boolean; text?: string; missing?: boolean; error?: string; legacy?: boolean; missingChunk?: boolean; corruptManifest?: boolean }
   remove(store: string, id: string): Promise<{ ok: boolean }>
   listIds(store: string): { ok: boolean; ids: string[] }
-  verify(store: string, id: string): { ok: boolean; chunks?: number; missing?: number; error?: string; legacy?: boolean; missingAny?: boolean }
+  verify(store: string, id: string): { ok: boolean; chunks?: number; missing?: number | boolean; error?: string; legacy?: boolean; missingAny?: boolean; corruptManifest?: boolean }
   migrateLegacy(store: string, id: string): Promise<{ ok: boolean; migrated?: boolean }>
   gcPlan(o?: { graceMs?: number; now?: number }): {
-    ok: boolean; chunks: number; referenced: number; totalBytes: number; orphanBytes: number
+    ok: boolean; safe?: boolean; chunks: number; referenced: number; totalBytes: number; orphanBytes: number
+    corruptManifests?: { store: string; id: string; error: string }[]
     orphans: { hash: string; size: number; ageMs: number }[]; releasable: string[]
   }
-  gcRun(hashes: string[], o?: { graceMs?: number; now?: number }): Promise<{ ok: boolean; deleted: number; freed: number; blocked: number; skipped: number }>
+  gcRun(hashes: string[], o?: { graceMs?: number; now?: number }): Promise<{ ok: boolean; deleted: number; freed: number; blocked: number; skipped: number; error?: string; corruptManifests?: unknown[] }>
   stats(): { chunks: number; bytes: number; manifests: number }
 }
 
@@ -286,6 +287,66 @@ const tmpRoot = () => fs.mkdtempSync(path.join(os.tmpdir(), 'yfe-cas-'))
     && (await cas.read('backupPayloads', 'p5')).missing === true)
   ok('⑦ 共享块仍只有一份（物理块数 < 逻辑块数）',
     cas.stats().chunks < 4 * 4, JSON.stringify(cas.stats()))
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
+// ---------- ⑧ snapshots / revisionPayloads：三类 cold-cas 同仓隔离 + 坏清单安全模式 ----------
+{
+  const root = tmpRoot()
+  const cas = createCasStore({ root })
+  const big = (tag: string) => `${tag}-` + 'Z'.repeat(150_000)
+  const snap = JSON.stringify({ id: 's1', projectId: 'p1', chapterId: 'c1', content: big('快照') })
+  const rev = JSON.stringify({ id: 'r1', projectId: 'p1', kind: 'checkpoint', payload: big('检查点') })
+  ok('⑧ 快照写入成功', (await cas.write('snapshots', 's1', snap)).ok === true)
+  ok('⑧ 版本载荷写入成功', (await cas.write('revisionPayloads', 'r1', rev)).ok === true)
+
+  ok('⑧ 三类 store 的 id 清单互不串台',
+    cas.listIds('snapshots').ids.join() === 's1'
+    && cas.listIds('revisionPayloads').ids.join() === 'r1'
+    && cas.listIds('backupPayloads').ids.length === 0,
+    JSON.stringify({ snap: cas.listIds('snapshots').ids, rev: cas.listIds('revisionPayloads').ids }))
+
+  const vs = cas.verify('snapshots', 's1'), vr = cas.verify('revisionPayloads', 'r1')
+  ok('⑧ 快照与版本载荷分别校验通过', vs.ok === true && vr.ok === true && (vs.chunks ?? 0) > 1, JSON.stringify({ vs, vr }))
+  ok('⑧ 单条缺失按“不存在”返回（不误报损坏）',
+    cas.verify('snapshots', 'ghost').missing === true
+    && (await cas.read('revisionPayloads', 'ghost')).missing === true)
+
+  // 坏清单：读/校验必须报“清单损坏”，绝不能当成缺失（否则调用方会覆盖）
+  const snapManifest = path.join(root, 'manifests', 'snapshots', 's1.json')
+  const goodSnapManifest = fs.readFileSync(snapManifest, 'utf-8')
+  fs.writeFileSync(snapManifest, '{ broken json', 'utf-8')
+  const badRead = await cas.read('snapshots', 's1')
+  const badVerify = cas.verify('snapshots', 's1')
+  ok('🔴 ⑧ 坏清单读取报损坏而非缺失',
+    badRead.ok === false && badRead.corruptManifest === true && badRead.missing !== true, JSON.stringify(badRead))
+  ok('🔴 ⑧ 坏清单校验明确 corruptManifest',
+    badVerify.ok === false && badVerify.corruptManifest === true, JSON.stringify(badVerify))
+
+  const planBad = cas.gcPlan({ graceMs: 0 })
+  ok('🔴 ⑧ 坏清单时 GC 进入安全模式（不给可回收清单）',
+    planBad.safe === false && planBad.releasable.length === 0
+    && (planBad.corruptManifests ?? []).some(x => x.store === 'snapshots' && x.id === 's1'),
+    JSON.stringify({ plan: planBad }))
+  const blockBefore = JSON.stringify(cas.verify('revisionPayloads', 'r1'))
+  const runBad = await cas.gcRun(planBad.orphans.map(o => o.hash), { graceMs: 0 })
+  ok('🔴 ⑧ 坏清单时清扫被整体拒绝，一份块都不删',
+    runBad.ok === false && runBad.deleted === 0
+    && JSON.stringify(cas.verify('revisionPayloads', 'r1')) === blockBefore,
+    JSON.stringify(runBad))
+
+  // 恢复清单后回归正常：删快照清单 → GC 只回收快照独有块，版本载荷仍可读
+  fs.writeFileSync(snapManifest, goodSnapManifest, 'utf-8')
+  const planGood = cas.gcPlan({ graceMs: 0 })
+  ok('⑧ 清单恢复后 GC 回到安全模式为真', planGood.safe === true && planGood.releasable.length === 0, JSON.stringify(planGood))
+  await cas.remove('snapshots', 's1')
+  const planOrphan = cas.gcPlan({ graceMs: 0 })
+  ok('⑧ 删除快照后出现孤儿块', planOrphan.safe === true && planOrphan.orphans.length > 0, String(planOrphan.orphans.length))
+  const runGood = await cas.gcRun(planOrphan.releasable, { graceMs: 0 })
+  ok('⑧ 孤儿块被回收且版本载荷字节级不变',
+    runGood.ok === true && runGood.deleted > 0
+    && String((await cas.read('revisionPayloads', 'r1')).text) === rev,
+    JSON.stringify(runGood))
   fs.rmSync(root, { recursive: true, force: true })
 }
 

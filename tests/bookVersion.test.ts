@@ -152,6 +152,7 @@ function vol(over: Partial<Volume> & { id: string; order: number }): Volume {
 // ---------- ⑤ 源码闸 ----------
 {
   const backups = fs.readFileSync('src/lib/db/backups.ts', 'utf8')
+    + fs.readFileSync('src/lib/db/backupPlan.ts', 'utf8')
   ok("🔴 BackupKind 含 'frozen'", /'auto5min' \| 'daily' \| 'manual' \| 'frozen'/.test(backups))
   ok('🔴 createFrozenVersion 复用 exportProject（不另写导出）', /export async function createFrozenVersion/.test(backups)
     && /createFrozenVersion[\s\S]{0,400}exportProject\(projectId\)/.test(backups))

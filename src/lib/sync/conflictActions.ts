@@ -11,6 +11,7 @@
  *    顺序换了会改变提示文案，等于改用户可见行为。
  */
 import { conflictStoreLabel } from '@/lib/sync/conflictView'
+import { isRestorableConflictStore } from '@/lib/sync/conflictRecords'
 
 /** JSON 预览最多显示多少字符（超出提示"导出文件含完整内容"） */
 export const CONFLICT_PREVIEW_LIMIT = 20000
@@ -45,17 +46,19 @@ export type ConflictRestoreDecision =
 /**
  * 能不能「恢复云端那一版」。
  * 条件与 `db/syncConflicts.ts` 的前置校验逐条对齐：
- * 章节冲突 + 云端版还在 + 本机章还在 + 属当前项目。
+ * 可恢复的 store（章节 / 角色卡 / 表格设定）+ 云端版还在 + 本机那条还在 + 属当前项目。
+ * 🔴 判定顺序与 3.1.1 起**逐条一致**（先类型、再云端、再本机、最后项目归属）：
+ *    顺序换了会改变提示文案，等于改用户可见行为。
  */
 export function decideConflictRestore(c: ConflictLike, currentProjectId: string | null): ConflictRestoreDecision {
-  if (c.store !== 'chapters') {
+  if (!isRestorableConflictStore(c.store)) {
     return { allowed: false, reason: '此类型暂不支持安全的原位恢复。导出双方完整数据后，可在对应项目中手工核对。' }
   }
   if (c.server == null) {
-    return { allowed: false, reason: '云端已删除这一章，没有可恢复的云端版本；如需保留本机内容，请先导出双方完整数据。' }
+    return { allowed: false, reason: '云端已删除这条记录，没有可恢复的云端版本；如需保留本机内容，请先导出双方完整数据。' }
   }
   if (c.local == null) {
-    return { allowed: false, reason: '本机已删除这一章，无法原位恢复；如需云端版本，请先导出双方完整数据后手工核对。' }
+    return { allowed: false, reason: '本机已删除这条记录，无法原位恢复；如需云端版本，请先导出双方完整数据后手工核对。' }
   }
   const owner = (c.server as { projectId?: string }).projectId
   if (currentProjectId !== owner) {
@@ -79,9 +82,10 @@ export interface ConflictPrompt {
 
 /** 恢复前的二次确认文案（说清会建备份、备份失败就不覆盖） */
 export function conflictRestorePrompt(c: ConflictLike): ConflictPrompt {
+  const label = conflictStoreLabel(c.store)
   return {
-    title: '恢复云端那一版章节',
-    message: `将用冲突副本覆盖当前章节「${conflictLabel(c)}」。操作前会自动建立一份完整项目备份；备份失败时不会覆盖。请确认已查看双方内容。`,
+    title: `恢复云端那一版${label}`,
+    message: `将用冲突副本覆盖当前${label}「${conflictLabel(c)}」。操作前会自动建立一份完整项目备份；备份失败时不会覆盖。请确认已查看双方内容。`,
     confirmText: '建立备份并恢复',
     danger: true,
   }

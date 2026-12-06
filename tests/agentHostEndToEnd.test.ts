@@ -12,7 +12,7 @@ import * as db from '@/lib/db'
 import { AGENT_ACTIONS } from '@/lib/agentHost/contract'
 import { createAgentExecutor, defaultExecutorDeps } from '@/lib/agentHost/executor'
 import { ACTIONS, createAgentHost } from '../scripts/agent-host/core.mjs'
-import { invoke } from '../scripts/mcp/yfe-agent.mjs'
+import { BRIDGE_TOOLS, invoke } from '../scripts/mcp/yfe-agent.mjs'
 import { __resetMockStores, memoryOps } from './mock-memory'
 
 let pass = 0, fail = 0
@@ -144,9 +144,40 @@ async function main() {
   ok('只读正文和设定内容不进入请求账本', !ledger.includes('这是通过 MCP 工具写入的正文') && !ledger.includes('诚实'))
   ok('任务只读结果不写入请求账本', !ledger.includes('私有任务备注哨兵'))
 
-  // 真正通过 stdio / JSON-RPC 调用，确认工具业务失败会按 MCP 错误标记返回。
+  // 真实 MCP stdio 对业务失败设置 isError 并保留 JSON 错误码
   const protoFail = await mcpStdioCall(configFile, 'yfe_read_chapter', { projectId, chapterId: 'not-found' })
   ok('真实 MCP stdio 对业务失败设置 isError 并保留 JSON 错误码', protoFail.isError === true && jsonOf(protoFail.text)?.code === 'NOT_FOUND', protoFail.text)
+
+  // 3.8.4：68 个工具 Schema 兼容性守卫（禁用无 type 的 const，fields 对象须明确 additionalProperties）
+  const badSchemas: string[] = []
+  for (const tool of BRIDGE_TOOLS) {
+    const schema = tool.inputSchema as { type?: string; properties?: Record<string, Record<string, unknown>> }
+    if (schema?.type !== 'object') badSchemas.push(`${tool.name}: root.type`)
+    for (const [key, prop] of Object.entries(schema?.properties ?? {})) {
+      if ('const' in prop && !('type' in prop)) badSchemas.push(`${tool.name}.${key}: bare const`)
+      if (prop.type === 'object' && !prop.properties && !prop.additionalProperties) badSchemas.push(`${tool.name}.${key}: empty object`)
+    }
+  }
+  ok('68 个 MCP 工具 Schema 均无裸 const 或空对象定义', badSchemas.length === 0, badSchemas.join('; '))
+
+  // 3.8.4：stdin 提前关闭时必须等待在途异步请求返回后再退出，且支持 JSON-RPC batch
+  const eofChild = spawn(process.execPath, ['scripts/mcp/yfe-agent.mjs', '--host-file', configFile], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const eofLines: string[] = []
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('stdin EOF 等待测试超时')), 10_000)
+    eofChild.stdout.on('data', chunk => {
+      for (const ln of String(chunk).split('\n')) if (ln.trim()) eofLines.push(ln)
+    })
+    eofChild.once('close', () => { clearTimeout(timer); resolve() })
+    eofChild.once('error', reject)
+    eofChild.stdin.write(JSON.stringify([
+      { jsonrpc: '2.0', id: 1, method: 'ping' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'yfe_host_info', arguments: {} } },
+    ]) + '\n')
+    eofChild.stdin.end()
+  })
+  const batchReply = eofLines.length === 1 ? JSON.parse(eofLines[0]) as Array<{ id: number; result?: { content?: { text?: string }[] } }> : []
+  ok('stdin 提前关闭仍等待在途 tools/call 并正确回复 batch', Array.isArray(batchReply) && batchReply.length === 2 && batchReply[1]?.id === 2 && (batchReply[1]?.result?.content?.[0]?.text ?? '').includes('"available": true'), JSON.stringify(eofLines))
 
   // ⑤ 状态查询
   const status = await invoke('yfe_request_status', { requestId: 'req-e2e-0001' }, configFile) as { request?: { state?: string } }

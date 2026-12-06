@@ -106,7 +106,7 @@ ok('模板补全在 ACP 下用直连检索', read('src/components/ai/AITemplateF
 ok('角色卡起草在 ACP 下用直连检索', read('src/components/tavern/TavernCardDraftDialog.tsx').includes('searchFn: webSearchWithoutLease'))
 
 const bridge = read('src/lib/agentHost/acpBridge.ts')
-const main = read('electron/main.cjs')
+const main = (['main','agentIpc','authIpc','fileIpc'].map(f => read('electron/'+f+'.cjs')).join('\n'))
 ok('任务标识登记与放行：market-radar', bridge.includes("'market-radar'") && main.includes("'market-radar'"))
 
 console.log(`\n—— acpSearch 用例结束：${pass} 通过 / ${fail} 失败`)

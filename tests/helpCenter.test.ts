@@ -13,6 +13,7 @@ import {
   checkHelpContent, coveredTabIds, getHelpArticle, helpArticlesForTab, searchHelp,
   suggestHelpGroups, tabsWithoutHelp, tokenizeHelpQuery,
 } from '../src/lib/help'
+import { ALL_VERSION_NOTES } from '../src/lib/help/articles/version-index'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, extra = '') {
@@ -26,6 +27,8 @@ const pkgVersion = JSON.parse(read('package.json')).version as string
 // ---------- ① 内容结构 ----------
 {
   const issues = checkHelpContent()
+  ok('版本聚合出口与注册表同源（不各拼一份）',
+    ALL_VERSION_NOTES.length > 0 && ALL_VERSION_NOTES.every(a => HELP_ARTICLES.some(x => x.id === a.id)))
   ok('内容自检无硬错误', issues.length === 0, issues.map(i => `${i.articleId ?? '-'}:${i.problem}`).join(' ｜ '))
   ok('每篇文章都有至少一段正文', HELP_ARTICLES.every(article => article.sections.length > 0))
   ok('每篇文章都标了核对版本与日期', HELP_ARTICLES.every(article => !!article.verifiedAgainst && /^\d{4}-\d{2}-\d{2}$/.test(article.reviewedAt)))

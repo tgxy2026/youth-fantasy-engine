@@ -31,7 +31,8 @@ const consumers = [
   ['src/components/atlas/AtlasDetail.tsx', '图鉴详情大图'],
   ['src/components/world/CharacterPortraitSlots.tsx', '角色立绘'],
   ['src/components/world/CharacterProfileHeader.tsx', '档案缩略图'],
-  ['src/components/app/ProjectHub.tsx', '项目封面'],
+  // 3.8.4 · C1/F5：目录行拆到 ProjectCatalogRow（SafeImage 随封面一起搬过去）
+  ['src/components/app/ProjectCatalogRow.tsx', '项目封面'],
 ]
 // 内置看板娘（`mascotCustom || jiewenjiGufeng`）是随包资源，不属于作者自己的图：
 // 它失败时给「图片没能加载」的文字占位反而更突兀，故**刻意**保持裸 img。

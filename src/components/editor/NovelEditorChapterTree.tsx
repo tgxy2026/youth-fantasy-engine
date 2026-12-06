@@ -10,8 +10,12 @@ import { isFreeVolume, realVolumes, nextVolumeNo } from '@/lib/outline/freeVolum
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { foldVh } from '@/lib/settings/theme'
 import { flattenChapters } from '@/lib/outline/chapterSeq'
+import { chapterTreeWindow } from '@/lib/editor/chapterTreeWindow'
 import { getCurrentProjectId } from '@/lib/db/core'
 import { chapterWriteIssues } from '@/lib/outline/chapterWriteLog'
+
+/** 展开卷后最多同时渲染的章节行数；超过它按窗口切片（千章长篇不一次铺满 DOM） */
+const CHAPTER_TREE_WINDOW_SIZE = 120
 
 /**
  * 正文编辑页的**左侧章节树**（2026-09-19 从 NovelEditor.tsx 抽出，原 1113~1287 行）。
@@ -160,6 +164,31 @@ function NovelEditorChapterTree({
     for (const arr of m.values()) arr.sort((a, b) => a.order - b.order)
     return m
   }, [chapters])
+  /** 全书叙事顺序（扁平）—— 导出菜单与逐一导出共用，避免渲染期重复 flatten */
+  const allChapters = useMemo(() => flattenChapters(volumes, chapters), [volumes, chapters])
+  /** 视窗放大档位：每次「显示更多」多渲染一屏；切章时仍以当前激活章为中心 */
+  const [windowExtra, setWindowExtra] = useState(0)
+  /** 当前真的会渲染的章节 id 顺序（只含展开卷；用于窗口锚点计算） */
+  const openChapterIds = useMemo(() => {
+    const out: string[] = []
+    for (const vol of volumes) {
+      if (!expanded.has(vol.id)) continue
+      const chs = chaptersByVolume.get(vol.id)
+      if (chs) for (const c of chs) out.push(c.id)
+    }
+    return out
+  }, [volumes, expanded, chaptersByVolume])
+  const windowRange = useMemo(
+    () => chapterTreeWindow(openChapterIds, activeId, CHAPTER_TREE_WINDOW_SIZE * (1 + windowExtra)),
+    [openChapterIds, activeId, windowExtra],
+  )
+  /** null = 全量渲染（未超过阈值）；Set = 只渲染窗口内的章 */
+  const visibleChapterIds = useMemo(() => {
+    if (windowRange.start === 0 && windowRange.end === openChapterIds.length) return null
+    return new Set(openChapterIds.slice(windowRange.start, windowRange.end))
+  }, [openChapterIds, windowRange])
+  const hiddenBefore = windowRange.start
+  const hiddenAfter = Math.max(0, openChapterIds.length - windowRange.end)
   return (
       <div
         data-guide="chapter-tree"
@@ -271,7 +300,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                         // 每章一个文件——使用循环 setTimeout 避免浏览器拦截多个下载
                         const m = await import('@/lib/storage/exporter')
                         let i = 0
-                        const all = flattenChapters(volumes, chapters)
+                        const all = allChapters
                         const tick = () => {
                           if (i >= all.length) return
                           m.exportChapter(projectName, all[i++])
@@ -285,7 +314,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       <Upload size={11} /> 全部章节逐一导出（{chapters.length} 个文件）
                     </Button>
                     <div className="max-h-40 overflow-y-auto">
-                      {flattenChapters(volumes, chapters).map(ch => (
+                      {allChapters.map(ch => (
                         <Button variant="bare"
                           key={ch.id}
                           onClick={() => runExport(m => m.exportChapter(projectName, ch))}
@@ -378,11 +407,19 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
               点击右上角「新建卷」开始，或直接用「新建章节」写第一章
             </div>
           )}
+          {visibleChapterIds && hiddenBefore > 0 && (
+            <Button variant="bare" onClick={() => setWindowExtra(n => n + 1)}
+              className="w-full mb-1 px-2 py-1.5 rounded-md text-10 text-ink-500 hover:text-amber transition-colors"
+              title="展开卷后同时渲染的行数有上限；点这里向上放出一屏">
+              上方还有 {hiddenBefore} 章 · 显示更多
+            </Button>
+          )}
           {volumes.map(vol => {
             const chs = chaptersByVolume.get(vol.id) ?? []
             // 自由卷＝托管「未归类章节」的系统保留卷：不可拖、不可删，样式与真卷区分（见 lib/freeVolume.ts）
             const free = isFreeVolume(vol)
             const open = expanded.has(vol.id)
+            const visibleChs = visibleChapterIds ? chs.filter(c => visibleChapterIds.has(c.id)) : chs
             const volWords = chs.reduce((s, c) => s + c.wordCount, 0)
             return (
               <div key={vol.id} className="mb-1.5" data-volume-id={vol.id}>
@@ -455,7 +492,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                 </div>
                 {open && (
                   <div className="ml-3 border-l border-ink-700 pl-1 mt-0.5 space-y-0.5">
-                    {chs.map(ch => {
+                    {visibleChs.map(ch => {
                       const isActive = activeId === ch.id
                       return (
                         <div
@@ -562,11 +599,23 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                         + 新建第一章
                       </Button>
                     )}
+                    {chs.length > 0 && visibleChs.length === 0 && (
+                      <div className="px-2 py-1 text-10 text-ink-500">
+                        本卷 {chs.length} 章在当前窗口外，可点上/下方「显示更多」
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
             )
           })}
+          {visibleChapterIds && hiddenAfter > 0 && (
+            <Button variant="bare" onClick={() => setWindowExtra(n => n + 1)}
+              className="w-full mt-1 px-2 py-1.5 rounded-md text-10 text-ink-500 hover:text-amber transition-colors"
+              title="展开卷后同时渲染的行数有上限；点这里向下放出一屏">
+              下方还有 {hiddenAfter} 章 · 显示更多
+            </Button>
+          )}
         </div>
       </div>
   )

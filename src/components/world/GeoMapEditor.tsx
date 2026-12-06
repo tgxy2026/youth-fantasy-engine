@@ -213,7 +213,7 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
           onChanged={() => void load()}
           disabled={loading}
         />
-        <div {...dropMap.dropProps} ref={wrapRef} className="flex-1 min-w-0 relative overflow-hidden" style={{ background: 'rgb(var(--ink-900))' }}>
+        <div data-guide="geo-map-canvas" {...dropMap.dropProps} ref={wrapRef} className="flex-1 min-w-0 relative overflow-hidden" style={{ background: 'rgb(var(--ink-900))' }}>
           {/* 拖图进画布 ⇒ 直接设成底图（覆盖层 pointer-events-none，不影响继续拖动画布） */}
           {dropMap.dragging && <DropOverlay label="松开即可用作地图底图" radius="" />}
           {/* 空态提示必须 pointer-events-none，否则会挡住「单击空白新增」 */}

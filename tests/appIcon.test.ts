@@ -81,7 +81,7 @@ ok('② 反向守卫：内核不写 process.execPath 这个文件本身',
 }
 
 // ---------- ④ 主进程接线：IPC + 启动自愈 + 自检入口 ----------
-const main = read('electron/main.cjs')
+const main = read('electron/main.cjs') + read('electron/windowIpc.cjs')
 for (const ch of ['appicon:supported', 'appicon:list', 'appicon:current', 'appicon:apply', 'appicon:reset']) {
   ok(`④ 主进程注册 ${ch}`, main.includes(ch))
 }

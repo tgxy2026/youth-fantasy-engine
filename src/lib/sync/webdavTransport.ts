@@ -85,7 +85,7 @@ function joinUrl(base: string, rel: string): string {
 function callPath(cfg: WebdavConfig, path: string, method: string, body?: string | null): Promise<BridgeResult> {
   return call({
     baseUrl: cfg.baseUrl, path, method, body,
-    username: cfg.username, password: cfg.password, trustSelfSigned: cfg.trustSelfSigned,
+    username: cfg.username, password: cfg.password, secretRef: cfg.secretRef, trustSelfSigned: cfg.trustSelfSigned,
   })
 }
 

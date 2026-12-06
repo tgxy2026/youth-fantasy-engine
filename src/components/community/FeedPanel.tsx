@@ -16,10 +16,11 @@ import { ChevronLeft, ChevronRight, Eye, LibraryBig, MessageSquare, ThumbsDown, 
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
 import CollectionPanel from '@/components/community/CollectionPanel'
+import { confirmDialog } from '@/components/dialogs/dialogs'
 import { COMMUNITY_LIMITS, COMMUNITY_TAGS, charCount } from '@/lib/community/limits'
 import { formatViews as fmtViews } from '@/lib/community/format'
 import {
-  addComment, getPost, listComments, listPosts, reportContent, votePost,
+  addComment, deleteComment, getPost, listComments, listPosts, reportContent, votePost,
   CommunityError,
 } from '@/lib/community/api'
 import { classifyCommentFailure, forgetIntent, tokenForIntent, type CommentIntent } from '@/lib/community/pendingComment'
@@ -87,25 +88,31 @@ export default function FeedPanel({ canWrite, defaultDisplay, onNeedLogin, shell
 
   // 当前详情会话：每次打开/关闭/切换帖子都递增，旧请求回执据此丢弃
   const commentSeqRef = useRef(0)
+  const listSeqRef = useRef(0)
   const commentCursorRef = useRef('')
   const detailIdRef = useRef('')
   // 「意图 → 令牌」只活在当前页面会话；账号切换/刷新页面后不保证去重（文案不承诺）
   const pendingIntentsRef = useRef(new Map<string, string>())
 
   const load = useCallback(async (opts: { append?: boolean; tag?: string } = {}) => {
+    const seq = ++listSeqRef.current
     setLoading(true); setError('')
     try {
       const r = await listPosts({
         tag: opts.tag ?? tagRef.current,
         cursor: opts.append ? cursorRef.current : '',
       })
+      if (seq !== listSeqRef.current) return
       setItems(opts.append ? (prev) => [...prev, ...r.items] : r.items)
       setCursor(r.nextCursor)
       cursorRef.current = r.nextCursor
       setClosed(!!r.closed)
     } catch (e) {
+      if (seq !== listSeqRef.current) return
       setError(errorText(e))
-    } finally { setLoading(false) }
+    } finally {
+      if (seq === listSeqRef.current) setLoading(false)
+    }
   }, [])
 
   useEffect(() => { void load() }, [load])
@@ -241,6 +248,37 @@ export default function FeedPanel({ canWrite, defaultDisplay, onNeedLogin, shell
         forgetIntent(pendingIntentsRef.current, intent)
         setNotice(e instanceof CommunityError && e.code === 'COMMENTS_CLOSED' ? e.message : errorText(e))
       }
+    } finally { setBusy(false) }
+  }
+
+  /**
+   * 就地删除**自己**的那条评论（3.8.4 · 第 7 批 C6）。
+   * 🔴 入口只按服务端给的 `myComment` 显示 —— 别人的评论（包括投稿作者本人的）一律不给按钮，
+   *    服务端 `deleteComment` 还会按会话 uid 再判一次，这里只是不给「点了必失败」的入口。
+   * 🔴 与「我的」面板同一口径：先二次确认（不可逆），确认后才发请求；失败如实提示，不假装删掉。
+   */
+  async function removeComment(c: CommunityComment) {
+    if (!detail || !canWrite) return
+    const ok = await confirmDialog({
+      title: '删除这条评论？',
+      message: '删除后它会立即从广场上移除，无法恢复；争议处理所需的记录会按政策保留。',
+      confirmText: '删除', danger: true,
+    })
+    if (!ok) return
+    const postId = detail.id
+    const seq = commentSeqRef.current
+    setBusy(true)
+    try {
+      await deleteComment(c.id)
+      if (seq !== commentSeqRef.current || detailIdRef.current !== postId) return
+      setComments((prev) => prev.filter((x) => x.id !== c.id))
+      setCommentTotal((prev) => Math.max(0, prev - 1))
+      setDetail((d) => (d && d.id === postId
+        ? { ...d, counts: { ...d.counts, comments: Math.max(0, d.counts.comments - 1) } }
+        : d))
+      setNotice('评论已删除')
+    } catch (e) {
+      if (seq === commentSeqRef.current && detailIdRef.current === postId) setNotice(errorText(e))
     } finally { setBusy(false) }
   }
 
@@ -409,10 +447,16 @@ export default function FeedPanel({ canWrite, defaultDisplay, onNeedLogin, shell
               <ul className="mt-3 space-y-3">
                 {comments.map((c) => (
                   <li key={c.id} className="rounded-xl border border-ink-700/70 yfe-surface-3 p-3.5">
-                    <p className="text-11 text-ink-400">
-                      <span className="text-ink-300">{c.displayName}</span>
-                      {c.byAuthor ? ' · 作者' : ''} · {formatTime(c.createdAt)}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-11 text-ink-400">
+                        <span className="text-ink-300">{c.displayName}</span>
+                        {c.byAuthor ? ' · 作者' : ''} · {formatTime(c.createdAt)}
+                      </p>
+                      {c.myComment && canWrite && (
+                        <Button size="xs" variant="danger" className="ml-auto" disabled={busy}
+                          onClick={() => void removeComment(c)}>删除</Button>
+                      )}
+                    </div>
                     <p className="mt-1.5 whitespace-pre-wrap break-words text-13 leading-7 text-ink-200">{c.body}</p>
                   </li>
                 ))}

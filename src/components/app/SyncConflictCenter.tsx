@@ -15,6 +15,7 @@ import {
   conflictDeletePrompt, conflictLabel, conflictPreview, conflictRestorePrompt,
   decideConflictRestore, pickConflictSelection,
 } from '@/lib/sync/conflictActions'
+import { conflictFieldDiff } from '@/lib/sync/conflictRecords'
 
 
 export default function SyncConflictCenter({ compact = false }: { compact?: boolean }) {
@@ -68,6 +69,9 @@ export default function SyncConflictCenter({ compact = false }: { compact?: bool
   }, [filtered, selected])
 
   const current = filtered.find(c => c.metaKey === selected)
+  // 🔴 字段级差异：整段 JSON 对比时，几十万字的正文里根本看不出「哪一栏变了」。
+  //    只在选中项变化时算一次（两侧都是大对象）。
+  const fieldDiff = useMemo(() => (current ? conflictFieldDiff(current) : null), [current])
   const unresolved = stats.unresolved
   const totalWarn = stats.bytes > CONFLICT_TOTAL_WARN_BYTES
   // 🔴 能不能原位恢复、不能时为什么 —— 判定与文案都在 `conflictActions`（那里有单测）；
@@ -87,8 +91,9 @@ export default function SyncConflictCenter({ compact = false }: { compact?: bool
     try {
       // 主操作成功后可能带回「下游动作没跟上」的告警（字数统计 / 处理状态 / 落盘），如实合并进提示
       const projectId = db.getCurrentProjectId()
-      const { warnings, persisted } = await db.restoreServerChapterFromConflict(c.metaKey)
-      const base = persisted ? '章节已恢复并保存到本机，恢复前项目备份可在备份管理中找到' : '章节已在内存中恢复'
+      const label = conflictStoreLabel(c.store)
+      const { warnings, persisted } = await db.restoreServerRecordFromConflict(c.metaKey)
+      const base = persisted ? `${label}已恢复并保存到本机，恢复前项目备份可在备份管理中找到` : `${label}已在内存中恢复`
       showToast(warnings.length ? `${base}；但${warnings.join('、')}` : base, warnings.length ? 'error' : 'success')
       await reload()
       if (persisted && db.getCurrentProjectId() === projectId) location.reload()
@@ -177,10 +182,28 @@ export default function SyncConflictCenter({ compact = false }: { compact?: bool
               <div><h3 className="mb-1 text-11 text-ink-300">本机那一版</h3><pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-ink-700 bg-ink-900 p-2 text-10 text-ink-300">{conflictPreview(current.local)}</pre></div>
               <div><h3 className="mb-1 text-11 text-ink-300">云端那一版</h3><pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-ink-700 bg-ink-900 p-2 text-10 text-ink-300">{conflictPreview(current.server)}</pre></div>
             </div>
+            {/* 🔴 字段级差异（3.8.4）：先看「哪一栏从 A 变成 B」，需要核对全文时再看上面两段 JSON */}
+            {fieldDiff && fieldDiff.total > 0 && (
+              <div className="rounded-lg border border-ink-700 bg-ink-900/60 p-2 text-10">
+                <p className="mb-1 text-ink-300">字段差异（共 {fieldDiff.total} 处；长值只显示开头，完整内容在导出文件里）</p>
+                <ul className="space-y-1">
+                  {fieldDiff.items.map(d => (
+                    <li key={d.field} className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="font-medium text-ink-200">{d.field}</span>
+                      <span className="text-ink-400">本机：{d.local}</span>
+                      <span className="text-amber">云端：{d.server}</span>
+                    </li>
+                  ))}
+                </ul>
+                {fieldDiff.total > fieldDiff.items.length && (
+                  <p className="mt-1 text-ink-500">还有 {fieldDiff.total - fieldDiff.items.length} 处差异未列出。</p>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" disabled={busy} onClick={() => exportRecord(current)}><FileUp size={12} /> 导出双方完整数据</Button>
               {restoreDecision?.allowed &&
-                <Button variant="secondary" disabled={busy} onClick={() => void restore(current)}><RotateCcw size={12} /> 恢复云端章节</Button>}
+                <Button variant="secondary" disabled={busy} onClick={() => void restore(current)}><RotateCcw size={12} /> 恢复云端{conflictStoreLabel(current.store)}</Button>}
               {!current.resolvedAt && <Button variant="secondary" disabled={busy} onClick={() => void resolve(current)}>标为已处理</Button>}
               <Button variant="danger" disabled={busy} onClick={() => void remove(current)}><Trash2 size={12} /> 删除副本</Button>
             </div>

@@ -96,20 +96,24 @@ function main() {
     const root = process.cwd()
     const read = (p: string) => readFileSync(path.join(root, p), 'utf8')
 
-    const zones: [string, string, number][] = [
+    // 3.8.4 · C1/F5：ProjectHub 的封面拖拽区拆进新建/编辑两个子组件 —— hook 仍在 Hub，
+    // dropProps 由子组件摊到容器上，故这里分开核对文件清单。
+    const zones: [string, string, number, string[]?][] = [
       ['头像（角色卡 / 我的档案共用）', 'src/components/common/AvatarPicker.tsx', 1],
-      ['项目中心 · 封面（新建 + 编辑两处）', 'src/components/app/ProjectHub.tsx', 2],
+      ['项目中心 · 封面（新建 + 编辑两处）', 'src/components/app/ProjectHub.tsx', 2,
+        ['src/components/app/ProjectCreateForm.tsx', 'src/components/app/ProjectEditDialog.tsx']],
       ['图鉴详情 · 主图', 'src/components/atlas/AtlasDetail.tsx', 1],
       ['地图编辑器 · 底图', 'src/components/world/GeoMapEditor.tsx', 1],
       ['看板娘设置', 'src/components/settings/MascotSettingsDialog.tsx', 1],
       // 立绘两格在 3.2.0 拆成独立组件（CharacterSheet 已顶到 1200 行硬上限）
       ['角色卡 · 立绘两格', 'src/components/world/CharacterPortraitSlots.tsx', 2],
     ]
-    for (const [label, file, want] of zones) {
+    for (const [label, file, want, spreadFiles] of zones) {
       const src = read(file)
       const got = (src.match(/useImageDrop\(/g) ?? []).length
       ok(`⑤ ${label}：接线 ${want} 处`, got === want, `实测 ${got}`)
-      ok(`⑤ ${label}：拖拽处理器摊到了容器上`, src.includes('dropProps'))
+      ok(`⑤ ${label}：拖拽处理器摊到了容器上`,
+        (spreadFiles ?? [file]).every(f => read(f).includes('dropProps')))
     }
 
     const hook = read('src/components/common/ImageDropZone.tsx')

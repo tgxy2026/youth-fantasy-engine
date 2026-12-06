@@ -378,7 +378,7 @@ export default function TavernScript() {
         <p className={PAGE_DESCRIPTION_CLASS}>故事定世界，剧本定这一场；先建故事，再往下挂剧本。</p>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2 pt-3">
+      <div data-guide="tavern-script-toolbar" className="flex flex-wrap items-center gap-2 pt-3">
         <Button variant="primary" size="md" onClick={() => void createStoryNow()}>＋ 新建故事</Button>
         <Button
           variant="secondary" size="md"
@@ -446,7 +446,7 @@ export default function TavernScript() {
         }}
       />
 
-      <div data-conversation-layout className="flex flex-1 min-h-0 gap-3 pt-3">
+      <div data-conversation-layout data-guide="tavern-script-layout" className="flex flex-1 min-h-0 gap-3 pt-3">
         {/* 左：故事 → 剧本 树状列表（3.0 · W3-3 · §11.1 L5：抽成独立组件，props 面最窄的一头） */}
         <TavernScriptTree
           stories={stories} scripts={scripts} openIds={openIds}

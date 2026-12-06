@@ -103,13 +103,16 @@ function main() {
   ok('大纲规划仍留在 NO_AI_GROUPS 里（兜住该组其余页签）',
     /const NO_AI_GROUPS = \['大纲规划', '运营维护'\]/.test(scope2))
 
+  // 3.8.4 · C1/F5：页头工具条与弹窗已拆出，契约需跨三个文件整体核对
   const os = read('src/components/outline/OutlineSheet.tsx')
+    + '\n' + read('src/components/outline/OutlineHeader.tsx')
+    + '\n' + read('src/components/outline/OutlineModals.tsx')
   ok('🔴 分卷大纲 / 章节细纲：两个入口并存（AI 新增 + AI 补全）',
     os.includes('AI 新增') && os.includes('AI 补全'))
   ok('🔴 AI 新增：独立状态 + 弹窗标题「AI 新增 · 页签名」',
-    os.includes('onClick={() => setShowFillNew(true)}') && os.includes('AI 新增 · ${tab.name}'))
+    os.includes('setShowFillNew(true)') && os.includes('AI 新增 · ${tab.name}'))
   ok('🔴 AI 补全：独立状态 setShowFillExisting(true) + 传 existing={draft.data}',
-    os.includes('onClick={() => setShowFillExisting(true)}') && os.includes('existing={draft.data}'))
+    os.includes('setShowFillExisting(true)') && os.includes('existing={draft.data}'))
   ok('🔴 AI 补全：弹窗标题带当前条目名 + 未选条目时禁用',
     os.includes('AI 补全 · ${draft.name}') && /disabled=\{!(?:aiReady|writingReady) \|\| !draft\}/.test(os))
   ok('🔴 AI 补全采用时只写非空字段（已填的保留，与 FormSheet / CharacterSheet 同口径）',

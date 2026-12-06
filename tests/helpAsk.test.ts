@@ -175,8 +175,13 @@ const hub = read('src/components/app/ProjectHub.tsx')
   ok('问 AI 打开后保持挂载，手册与文章只隐藏面板',
     /askOpened &&/.test(center) && /mode !== 'ask' \|\| article \? 'hidden' : ''/.test(center))
   ok('🔴 会话只在组件内存（无持久化、无写库）',
-    !/localStorage|sessionStorage|from '@\/lib\/db'/.test(panel))
+    !/localStorage|sessionStorage|from '@\/lib\/db'/.test(
+      panel.split('\n').filter(line => !line.trim().startsWith('//') && !line.trim().startsWith('*')).join('\n')))
+  ok('🔴 切回面板仍保留对话（模块级内存缓存，刷新即空）',
+    /const askMemory/.test(panel) && /useState<Turn\[\]>\(\(\) => askMemory\.turns\)/.test(panel)
+    && /askMemory\.turns = next/.test(panel))
   ok('对话可清空，且写明不影响统计', /清空/.test(panel) && /不会删除运行统计/.test(panel))
+  ok('清空同时清空模块级缓存与上一轮主题', /setTurns\(\[\]\); setLastTopic\(null\)/.test(panel))
   ok('未配置模型时仍可提问，只是标注不是 AI 回答', /这一条不是 AI 回答/.test(panel))
   ok('回答必须展示依据并可点开原文', /依据（点开看原文那一段）/.test(panel))
   ok('输入法组合中不误发（中文打字不会打一半就发出去）', /isComposing/.test(panel))

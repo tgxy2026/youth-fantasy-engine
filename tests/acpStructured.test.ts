@@ -554,7 +554,7 @@ async function run() {
   {
     const adapterSrc = fs.readFileSync(path.join(process.cwd(), 'scripts/agent-host/antigravity-adapter.mjs'), 'utf8')
     const rtSrc = fs.readFileSync(path.join(process.cwd(), 'scripts/agent-host/acp-runtime.mjs'), 'utf8')
-    const mainSrc = fs.readFileSync(path.join(process.cwd(), 'electron/main.cjs'), 'utf8')
+    const mainSrc = (['main','agentIpc','authIpc','fileIpc'].map(f => fs.readFileSync(path.join(process.cwd(), 'electron/'+f+'.cjs'), 'utf8')).join('\n'))
     const uiSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/settings/AcpSettings.tsx'), 'utf8')
 
     ok('🔴 当前用户分支在「要求开通隔离」之前返回（未开通也能连）',
@@ -646,7 +646,7 @@ async function run() {
     const panel = fs.readFileSync(path.join(process.cwd(), 'src/components/settings/AIConfigPanel.tsx'), 'utf8')
     const svc = fs.readFileSync(path.join(process.cwd(), 'scripts/agent-host/mode-service.mjs'), 'utf8')
     const bridge = fs.readFileSync(path.join(process.cwd(), 'src/lib/agentHost/modeBridge.ts'), 'utf8')
-    const mainSrcForQuit = fs.readFileSync(path.join(process.cwd(), 'electron/main.cjs'), 'utf8')
+    const mainSrcForQuit = (['main','agentIpc','authIpc','fileIpc'].map(f => fs.readFileSync(path.join(process.cwd(), 'electron/'+f+'.cjs'), 'utf8')).join('\n'))
     ok('模式服务暴露 lastMode（只读记录文件，供界面落位）',
       /readRecordedMode\(/.test(svc) && /lastMode: snapshot\.mode \?\? await readRecordedMode/.test(svc))
     ok('🔴 blocked 时 mode 必须仍为 null，lastMode 不冒充「已生效」',
@@ -704,7 +704,7 @@ async function run() {
 
   console.log('--- 17. 主进程白名单与源码契约 ---')
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-  const main = fs.readFileSync(path.join(root, 'electron/main.cjs'), 'utf8')
+  const main = (['main','agentIpc','authIpc','fileIpc'].map(f => fs.readFileSync(path.join(root, 'electron/'+f+'.cjs'), 'utf8')).join('\n'))
   const whitelist = main.split(/\r?\n/).find(line => line.includes('request.task') && line.includes('includes')) ?? ''
   for (const task of ['review', 'ooc', 'advice', 'proofread', 'extract', 'changes', 'organize', 'fill', 'companion']) ok(`主进程放行 ${task}`, whitelist.includes(`'${task}'`), whitelist)
   for (const task of ['continuation', 'rewrite', 'diagnosis', 'pleasure', 'opening', 'briefing', 'summary']) {

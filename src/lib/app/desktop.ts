@@ -664,6 +664,7 @@ const baseDesktopStore: StoreOps = {
     return (data.stores[store] ?? {})[key] as T | undefined
   },
   async put(store: string, value: unknown): Promise<void> {
+    if (writeLocked) return
     const kp = KEY_PATHS[store] ?? 'id'
     const key = String((value as Record<string, unknown>)[kp])
     const st = data.stores[store] ?? (data.stores[store] = {})
@@ -674,6 +675,7 @@ const baseDesktopStore: StoreOps = {
     scheduleSave()
   },
   async del(store: string, key: string): Promise<void> {
+    if (writeLocked) return
     const st = data.stores[store]
     const had = !!st && key in st
     const prev = had && st ? st[key] : undefined
@@ -695,6 +697,7 @@ const baseDesktopStore: StoreOps = {
     return all.filter(r => r[indexName] === value) as T[]
   },
   async bulkPut(store: string, values: unknown[]): Promise<void> {
+    if (writeLocked || !values.length) return
     const kp = KEY_PATHS[store] ?? 'id'
     for (const v of values) {
       const key = String((v as Record<string, unknown>)[kp])
@@ -706,6 +709,7 @@ const baseDesktopStore: StoreOps = {
     scheduleSave()
   },
   async bulkDel(store: string, keys: (string | number)[]): Promise<void> {
+    if (writeLocked || !keys.length) return
     const st = data.stores[store]
     let changed = false
     if (st) {

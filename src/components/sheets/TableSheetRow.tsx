@@ -8,6 +8,7 @@
  * 状态一律来自 `model`（同名解构，JSX 保持原样）；本组件不持有任何状态。
  * ⚠️ 唯一改动：原来的 `i`（map 下标）改名为 `index` —— 单字符参数名做 props 太容易读错。
  */
+import { memo } from 'react'
 import { ChevronDown, ChevronRight, GitBranch, Link2, PenLine, Search, Sparkles, Trash2, ArrowUpRight } from 'lucide-react'
 import type { TabDef, TableRow } from '@/lib/types'
 import { SABC_LABELS, isVolumeLedgerTab } from '@/lib/schema'
@@ -25,6 +26,7 @@ import AtlasCellInput from '@/components/atlas/AtlasCellInput'
 import { ROW_ACTION_COL_W, type TableSheetModel } from '@/components/sheets/useTableSheetModel'
 import type { CustomOptionPayload } from '@/lib/db'
 import { readAliases } from '@/lib/settings/aliases'
+import { columnIsLive, type ColumnWindow } from '@/lib/sheets/columnWindow'
 
 /**
  * 「资料提及」入口适用的资料表（3.1 P1）。
@@ -51,7 +53,7 @@ const MENTION_TABS = new Set<string>([
   'relations', 'nations', 'faction-rels', 'geography', 'races', 'items', 'history', 'terms', 'subplots',
 ])
 
-export default function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, dupHint, onConvert, ctx }: {
+export interface TableSheetRowProps {
   tab: TabDef
   model: TableSheetModel
   /** 一行 + 它在树形层级里的位置（父组件负责排列） */
@@ -63,9 +65,63 @@ export default function TableSheetRow({ tab, model, entry, index, onNavigate, on
   /** 灵感素材重复提示（3.3.3 · B4）：只提示，不拦编辑、不自动合并 */
   dupHint?: { peers: string[]; exact: boolean }
   /** 灵感素材「转为目标条目」（3.3.3 · B4）：只对 ideas 表传入 */
-  onConvert?: () => void
+  onConvert?: (row: TableRow) => void
+  rowDraft?: Record<string, string>
+  isHighlighted?: boolean
+  isCollapsed?: boolean
+  isCodeInvalid?: boolean
+  /** 横向列窗口：窗口外的列只挂轻量文本占位（不挂下拉 / 日期 / 角色选择等重控件） */
+  liveColumns: ColumnWindow
   ctx: VisCtx
-}) {
+}
+
+function sameDupHint(a?: { peers: string[]; exact: boolean }, b?: { peers: string[]; exact: boolean }): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.exact === b.exact && a.peers.length === b.peers.length && a.peers.every((p, idx) => p === b.peers[idx])
+}
+
+function areTableRowPropsEqual(prev: TableSheetRowProps, next: TableSheetRowProps): boolean {
+  if (
+    prev.tab !== next.tab ||
+    prev.index !== next.index ||
+    prev.onNavigate !== next.onNavigate ||
+    prev.onOpenMentions !== next.onOpenMentions ||
+    prev.onConvert !== next.onConvert ||
+    prev.rowDraft !== next.rowDraft ||
+    prev.isHighlighted !== next.isHighlighted ||
+    prev.isCollapsed !== next.isCollapsed ||
+    prev.isCodeInvalid !== next.isCodeInvalid ||
+    prev.liveColumns.start !== next.liveColumns.start ||
+    prev.liveColumns.end !== next.liveColumns.end ||
+    prev.liveColumns.enabled !== next.liveColumns.enabled ||
+    prev.ctx !== next.ctx ||
+    prev.entry.row !== next.entry.row ||
+    prev.entry.depth !== next.entry.depth ||
+    prev.entry.hasChildren !== next.entry.hasChildren ||
+    !sameDupHint(prev.dupHint, next.dupHint)
+  ) return false
+  const pm = prev.model
+  const nm = next.model
+  return (
+    pm.rows === nm.rows &&
+    pm.effectiveColumns === nm.effectiveColumns &&
+    pm.colWidths === nm.colWidths &&
+    pm.refOptions === nm.refOptions &&
+    pm.customOpts === nm.customOpts &&
+    pm.calendars === nm.calendars &&
+    pm.calendarRule === nm.calendarRule &&
+    pm.writingReady === nm.writingReady &&
+    pm.codeCol === nm.codeCol &&
+    pm.parentCol === nm.parentCol &&
+    pm.aiCap === nm.aiCap &&
+    pm.isMaster === nm.isMaster &&
+    Boolean(pm.tree) === Boolean(nm.tree) &&
+    pm.tree?.nameOf(prev.entry.row) === nm.tree?.nameOf(next.entry.row)
+  )
+}
+
+function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, dupHint, onConvert, isCodeInvalid, liveColumns, ctx }: TableSheetRowProps) {
   const {
     rowRefs,
     hlRowId,
@@ -103,6 +159,7 @@ export default function TableSheetRow({ tab, model, entry, index, onNavigate, on
     // 合并 draft 后的最终数据，用于行底色
     const bg = rowBadgeClass(tab.id, row.data)
     const rowDirty = isRowDirty(row)
+    const rowInvalid = isCodeInvalid ?? isInvalidCode(row)
     // 章节总表 / 各卷台账联动行：id 形如 ch-<chapterId>，提供直达写作入口
     const chapterLink = (tab.id === 'chapter-master' || isVolumeLedgerTab(tab.id)) && row.id.startsWith('ch-')
       ? row.id.slice(3) : null
@@ -159,7 +216,7 @@ export default function TableSheetRow({ tab, model, entry, index, onNavigate, on
           )}
           {onConvert && (
             <Button variant="bare" iconOnly size="xs"
-              onClick={onConvert}
+              onClick={() => onConvert(row)}
               className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
               title="把这条灵感转为目标条目（伏笔 / 支线 / 爽点）：先预览，确认后才建行"
             >
@@ -192,8 +249,21 @@ export default function TableSheetRow({ tab, model, entry, index, onNavigate, on
           )}
           </div>
         </td>
-        {effectiveColumns.map(col => {
+        {effectiveColumns.map((col, colIndex) => {
           const val = cellVal(row, col.name)
+          /**
+           * 横向窗口外的列只渲染轻量文本：宽表滚动时不再为每一行挂几十个下拉 / 日期 /
+           * 角色选择器（它们各自带状态与 effect）。列宽、cellIndex、竖向键盘导航都不变。
+           */
+          if (!columnIsLive(colIndex, liveColumns)) {
+            return (
+              <td key={col.name} data-col-light className="px-2 py-1.5 align-middle border-r border-ink-700/20 last:border-r-0 text-ink-500" style={{ width: widthOf(col.name) }}>
+                <div className="text-12 whitespace-pre-wrap break-words leading-relaxed overflow-hidden" style={{ maxHeight: 78 }}>
+                  {val ? val : <span className="text-ink-600">—</span>}
+                </div>
+              </td>
+            )
+          }
           // 3.1.3：自定义字段走专用控件（内置列的控件一个都没换）
           if (col.atlasField) {
             return (
@@ -326,8 +396,8 @@ export default function TableSheetRow({ tab, model, entry, index, onNavigate, on
                       <CellTextarea
                         value={val}
                         onChange={v => setCellDraft(row.id, col.name, v)}
-                        invalid={col.name === codeCol && isInvalidCode(row)}
-                        title={col.name === codeCol && isInvalidCode(row) ? '编号与同表其它行重复，保存前请修改' : undefined}
+                        invalid={col.name === codeCol && rowInvalid}
+                        title={col.name === codeCol && rowInvalid ? '编号与同表其它行重复，保存前请修改' : undefined}
                         nowrap={isCodeLikeCol(col.name)}
                       />
                       {/* 编号联动：F01 → 伏笔追踪，H01 → 历史事件 */}
@@ -352,8 +422,8 @@ export default function TableSheetRow({ tab, model, entry, index, onNavigate, on
                   <CellTextarea
                     value={val}
                     onChange={v => setCellDraft(row.id, col.name, v)}
-                    invalid={col.name === codeCol && isInvalidCode(row)}
-                    title={col.name === codeCol && isInvalidCode(row) ? '编号与同表其它行重复，保存前请修改' : undefined}
+                    invalid={col.name === codeCol && rowInvalid}
+                    title={col.name === codeCol && rowInvalid ? '编号与同表其它行重复，保存前请修改' : undefined}
                     nowrap={isCodeLikeCol(col.name)}
                   />
                   {/* 编号联动：F01 → 伏笔追踪，H01 → 历史事件 */}
@@ -380,3 +450,5 @@ export default function TableSheetRow({ tab, model, entry, index, onNavigate, on
       </tr>
     )
 }
+
+export default memo(TableSheetRow, areTableRowPropsEqual)

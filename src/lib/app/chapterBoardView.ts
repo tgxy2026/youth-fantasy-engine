@@ -26,7 +26,16 @@ export const OUTLINE_STATUS_WORDS = 2000
 const FINISHED_STATUS: ReadonlySet<string> = new Set(['完稿', '已发布'])
 
 /** 判据需要的字段（`Chapter` 结构上兼容；便于单测少造字段） */
-type MismatchInput = Pick<Chapter, 'status' | 'content' | 'wordCount'>
+type MismatchInput = Pick<Chapter, 'status' | 'wordCount'> & Partial<Pick<Chapter, 'content' | 'hasContent'>>
+
+/**
+ * 本章有没有正文。
+ * 🔴 轻量摘要的 `content` 是空占位，必须优先读 `hasContent`；普通整章读取没有该字段时
+ *    才回落到正文（与「已有 / 尚无正文」的显示判据同一口径）。
+ */
+export function chapterHasContent(c: { content?: string; hasContent?: boolean }): boolean {
+  return c.hasContent ?? (c.content ?? '').trim().length > 0
+}
 
 /**
  * 状态与正文明显不一致 ⇒ 返回**事实陈述**的提示文案；一致则返回 null。
@@ -35,7 +44,7 @@ type MismatchInput = Pick<Chapter, 'status' | 'content' | 'wordCount'>
  *    单看其中任一项都可能被误读。
  */
 export function chapterStatusMismatch(c: MismatchInput): string | null {
-  const hasContent = (c.content ?? '').trim().length > 0
+  const hasContent = chapterHasContent(c)
   if (FINISHED_STATUS.has(c.status) && !hasContent) {
     return `状态标为「${c.status}」，但正文为空`
   }

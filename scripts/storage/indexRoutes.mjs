@@ -45,9 +45,20 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
 
   function ensureSynced({ revision, fallbackText } = {}) {
     try {
+      if (index.status().ready) return { ok: true, rebuilt: false }
+      // 冷重建分批执行：数据读写路径只点火，不让便携服事件循环卡在首次建库
+      void ensureSyncedAsync({ revision, fallbackText }).catch(() => undefined)
+      return { ok: true, rebuilding: true }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  function ensureSyncedAsync({ revision, fallbackText } = {}) {
+    try {
       const src = getSource()
       const rev = revision ?? src?.revision ?? ''
-      return index.ensureReady({
+      return index.ensureReadyAsync({
         sourceKey,
         revision: rev || '',
         loadStores: () => {
@@ -57,7 +68,7 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
         },
       })
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+      return Promise.resolve({ ok: false, error: e instanceof Error ? e.message : String(e) })
     }
   }
 
@@ -82,7 +93,8 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
     try {
       const stores = parseStoresText(text)
       if (!stores) { index.markStale(); return { ok: false, error: '数据源不是有效 PortableData' } }
-      return index.rebuild({ sourceKey, revision: revision || '', stores })
+      void index.rebuildBatched({ sourceKey, revision: revision || '', stores }).catch(() => undefined)
+      return { ok: true, rebuilding: true }
     } catch (e) {
       index.markStale()
       return { ok: false, error: e instanceof Error ? e.message : String(e) }
@@ -92,8 +104,8 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
   function forceRebuild() {
     const src = getSource()
     const stores = src?.loadStores?.()
-    if (!stores) return { ok: false, error: '数据源尚未就绪或不可读' }
-    return index.rebuild({ sourceKey, revision: src?.revision || '', stores })
+    if (!stores) return Promise.resolve({ ok: false, error: '数据源尚未就绪或不可读' })
+    return index.rebuildBatched({ sourceKey, revision: src?.revision || '', stores })
   }
 
   async function parseJsonBody(req, res) {
@@ -122,7 +134,7 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
       return true
     }
     if (route === '/api/index/rebuild' && req.method === 'POST') {
-      const r = forceRebuild()
+      const r = await forceRebuild()
       sendJson(res, r.ok ? 200 : 500, r)
       return true
     }
@@ -130,7 +142,7 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
       const body = await parseJsonBody(req, res)
       if (body === null) return true
       try {
-        if (!index.status().ready) ensureSynced()
+        if (!index.status().ready) await ensureSyncedAsync()
         const result = index.queryPage(String(body?.store || ''), body?.query ?? {})
         sendJson(res, 200, { ok: true, result })
       } catch (e) {
@@ -142,7 +154,7 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
       const body = await parseJsonBody(req, res)
       if (body === null) return true
       try {
-        if (!index.status().ready) ensureSynced()
+        if (!index.status().ready) await ensureSyncedAsync()
         const count = index.countByIndex(String(body?.store || ''), String(body?.index || ''), body?.value)
         sendJson(res, 200, { ok: true, count })
       } catch (e) {
@@ -154,7 +166,7 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
       const body = await parseJsonBody(req, res)
       if (body === null) return true
       try {
-        if (!index.status().ready) ensureSynced()
+        if (!index.status().ready) await ensureSyncedAsync()
         const hits = index.searchFts(body ?? {})
         sendJson(res, 200, { ok: true, hits })
       } catch (e) {
@@ -169,6 +181,7 @@ export function createPortableIndex({ dataDir, schema, getSource, sendJson, read
   return {
     index,
     ensureSynced,
+    ensureSyncedAsync,
     applyOpsSafe,
     noteRevisionSafe,
     rebuildFromText,

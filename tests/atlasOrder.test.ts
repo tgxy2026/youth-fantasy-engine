@@ -8,7 +8,8 @@
 import { readFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { sortAtlasRows, codeKeyOf, idColumnOf } from '@/lib/atlas/order'
-import { atlasGridNeighbour, atlasDetailNeighbour } from '@/lib/atlas/navigation'
+import { atlasGridNeighbour, atlasDetailNeighbour, gridColumnCountFromTemplate } from '@/lib/atlas/navigation'
+import { ATLAS_MOUNT_CHUNK, atlasMountLimit, atlasMountMore, atlasEnsureMounted } from '@/lib/atlas/windowing'
 import { codeSortKey } from '@/components/sheets/tableSheetOrder'
 import type { TabDef, TableRow } from '@/lib/types'
 
@@ -83,7 +84,11 @@ function main() {
   {
     const root = process.cwd()
     const view = readFileSync(path.join(root, 'src/components/atlas/AtlasView.tsx'), 'utf8')
-    ok('④ 卡片渲染用排序后的 orderedRows', /orderedRows\.map\(/.test(view) && !/\{rows\.map\(row => \(/.test(view))
+    ok('④ 卡片渲染用排序后的 orderedRows（3.8.4 起按批切片挂载）',
+      /orderedRows\.slice\(0, visibleCount\)/.test(view) && /\{visibleRows\.map\(/.test(view)
+      && !/\{rows\.map\(row => \(/.test(view))
+    ok('④ 大列表渐进挂载：首屏一批 + 触底续批 + 未挂载目标补批',
+      /ATLAS_MOUNT_CHUNK/.test(view) && /mountMoreRef/.test(view) && /ensureRowMounted\(target\)/.test(view))
     ok('④ 排序状态按页签偏好持久化（atlas-order）', view.includes("'atlas-order'"))
     ok('④ 三档按钮确实渲染在工具条里', view.includes('ATLAS_ORDERS.map('))
     ok('④ 排序只影响展示：不写库（组件里没有 saveTableRow / onSaveImage 之外的数据写入）',
@@ -99,6 +104,39 @@ function main() {
     ok('无当前项或列数无效时不猜目标', atlasGridNeighbour(ids, 'x', 3, 'ArrowDown') === null && atlasGridNeighbour(ids, 'a', 0, 'ArrowDown') === null)
     ok('详情上下左右均按顺序而非列数', atlasDetailNeighbour(ids, 'c', 'ArrowUp') === 'b' && atlasDetailNeighbour(ids, 'c', 'ArrowLeft') === 'b' && atlasDetailNeighbour(ids, 'c', 'ArrowDown') === 'd' && atlasDetailNeighbour(ids, 'c', 'ArrowRight') === 'd')
     ok('详情首尾及空列表不循环', atlasDetailNeighbour(ids, 'a', 'ArrowLeft') === null && atlasDetailNeighbour(ids, 'e', 'ArrowDown') === null && atlasDetailNeighbour([], 'a', 'ArrowRight') === null)
+  }
+
+  // ---------- 六、键盘导航列数来自网格样式（C4：不再逐卡测量） ----------
+  {
+    ok('已解析的像素轨道按空格数列', gridColumnCountFromTemplate('178px 178px 178px') === 3)
+    ok('单个轨道 = 1 列', gridColumnCountFromTemplate('178px') === 1)
+    ok('repeat(n, …) 取 n', gridColumnCountFromTemplate('repeat(4, 178px)') === 4)
+    ok('minmax 里的空格不会把一列拆成两列', gridColumnCountFromTemplate('minmax(150px, 1fr) minmax(150px, 1fr)') === 2)
+    ok('未解析的 auto-fill 交给调用方兜底', gridColumnCountFromTemplate('repeat(auto-fill, minmax(150px, 1fr))') === 0)
+    ok('none / 空串 → 0', gridColumnCountFromTemplate('none') === 0 && gridColumnCountFromTemplate('') === 0)
+
+    const view = readFileSync(path.join(process.cwd(), 'src/components/atlas/AtlasView.tsx'), 'utf8')
+    ok('🔴 键盘导航不再对全部卡片调用 getBoundingClientRect',
+      !/cards\.map\([^\n]*getBoundingClientRect/.test(view) && !/querySelectorAll<HTMLButtonElement>\('\[data-workspace-record\]'\)/.test(view))
+    ok('🔴 列数改从 computed grid-template-columns 读取', /gridColumnCountFromTemplate\(getComputedStyle\(grid\)\.gridTemplateColumns\)/.test(view))
+    ok('方向键仍只对目标卡片做可见滚动定位', /querySelector<HTMLButtonElement>\(`\[data-workspace-record="\$\{target\}"\]`\)/.test(view))
+  }
+  // ---------- 七、大列表渐进挂载（窗口化纯计算） ----------
+  {
+    ok('首屏只挂一批（不把 5000 条全塞进 DOM）', atlasMountLimit(5000) === ATLAS_MOUNT_CHUNK)
+    ok('数据少于一屏时只挂实际条数', atlasMountLimit(30) === 30 && atlasMountLimit(0) === 0)
+    ok('🔴 锚点条目必须落在首屏内（位置恢复需要锚点卡片）',
+      atlasMountLimit(5000, 900) === 900 + ATLAS_MOUNT_CHUNK)
+    ok('锚点尾部不越界', atlasMountLimit(1000, 999) === 1000)
+    ok('续批按固定步长推进且不越界',
+      atlasMountMore(120, 5000) === 240 && atlasMountMore(4980, 5000) === 5000)
+    ok('🔴 键盘目标未挂载时把上限推到它（保证能聚焦）',
+      atlasEnsureMounted(120, 500, 5000) === 501 && atlasEnsureMounted(120, 50, 5000) === 120)
+    ok('无效下标不改变上限', atlasEnsureMounted(120, -1, 5000) === 120)
+    ok('组件接线：首屏/续批/补批都走纯函数 + 触底哨兵',
+      /atlasMountLimit\(orderedRows\.length/.test(readFileSync(path.join(process.cwd(), 'src/components/atlas/AtlasView.tsx'), 'utf8'))
+      && /atlasMountMore\(count, orderedRows\.length\)/.test(readFileSync(path.join(process.cwd(), 'src/components/atlas/AtlasView.tsx'), 'utf8'))
+      && /if \(selectedId\) ensureRowMounted\(selectedId\)/.test(readFileSync(path.join(process.cwd(), 'src/components/atlas/AtlasView.tsx'), 'utf8')))
   }
   console.log(`\n▶ atlasOrder: ${pass} passed, ${fail} failed`)
   if (fail) process.exit(1)

@@ -11,6 +11,7 @@ import { ForeshadowBoard, ContinuityCheck, StyleAudit } from '@/components/audit
 import FormatModal from '@/components/dialogs/FormatModal'
 import WcpExportModal from '@/components/wcp/WcpExportModal'
 import WcpImportModal from '@/components/wcp/WcpImportModal'
+import { useWcpInboxOpenRequest } from '@/components/wcp/useWcpInboxWatch'
 import JieWenJi from '@/components/jiewenji/JieWenJi'
 import GuideOverlay from '@/components/help/GuideOverlay'
 import PromptModal from '@/components/dialogs/PromptModal'
@@ -89,6 +90,7 @@ export function NovelEditorOverlays(p: Props) {
     styleNotePrompt, setStyleNotePrompt, companionStyleDims, setCompanionStyleDims, companionStyleNote, setCompanionStyleNote,
     exportFormatTab, setExportFormatTab, projectName, volumes, chapters, importOpen, setImportOpen,
   } = p
+  useWcpInboxOpenRequest(setWcpImportOpen)
 
   return (
     <>

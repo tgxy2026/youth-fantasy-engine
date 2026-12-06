@@ -98,7 +98,7 @@ export function GeoMapList({ maps, mapId, onPick, rowCountOf, onChanged, disable
   }
 
   return (
-    <aside className="w-40 shrink-0 border-r border-ink-700 flex flex-col min-h-0">
+    <aside data-guide="geo-map-list" className="w-40 shrink-0 border-r border-ink-700 flex flex-col min-h-0">
       <div className="flex items-center gap-1.5 px-2.5 py-2 border-b border-ink-700 shrink-0">
         <Layers size={12} className="text-amber" />
         <span className="text-11 font-medium text-ink-200">地图</span>

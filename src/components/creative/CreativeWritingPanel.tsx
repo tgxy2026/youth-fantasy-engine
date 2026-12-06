@@ -51,9 +51,9 @@ export default function CreativeWritingPanel() {
       </div>
 
       <NewProjectAdvice kind="creative-writing" />
-      <CreativeSetupSection m={m} />
-      <CreativeFlowSections m={m} />
-      <CreativeRewriteSection m={m} />
+      <div data-guide="creative-setup"><CreativeSetupSection m={m} /></div>
+      <div data-guide="creative-flow"><CreativeFlowSections m={m} /></div>
+      <div data-guide="creative-rewrite"><CreativeRewriteSection m={m} /></div>
       <CreativeDialogs m={m} />
       {/* 对话引导：聊完把要点拼回「一句话想法」 */}
       {interview && (

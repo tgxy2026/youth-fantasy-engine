@@ -121,6 +121,29 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
     'src/components/settings/ModelSettingsPanel.tsx': 'src/components/settings/ModelSettingsPanel.tsx',
     // 3.5.6：后台任务拆为独立页签后，它的引导锚点在页面组件里（task-center-header）
     'src/components/app/TaskCenterPanel.tsx': 'src/components/app/TaskCenterPanel.tsx',
+    // 3.8.4 · C6：高复杂度专有页的聚焦引导锚点（情节画布 / 地理图谱 / 一键拆书 / 创意写作）
+    'src/components/outline/PlotCanvas.tsx': 'src/components/outline/PlotCanvas.tsx',
+    'src/components/world/GeoMapEditor.tsx': 'src/components/world/GeoMapEditor.tsx',
+    'src/components/world/GeoMapParts.tsx': 'src/components/world/GeoMapParts.tsx',
+    'src/components/bookbreak/BookBreakPanel.tsx': 'src/components/bookbreak/BookBreakPanel.tsx',
+    'src/components/bookbreak/BookBreakInputSections.tsx': 'src/components/bookbreak/BookBreakInputSections.tsx',
+    'src/components/bookbreak/BookBreakRunBar.tsx': 'src/components/bookbreak/BookBreakRunBar.tsx',
+    'src/components/creative/CreativeWritingPanel.tsx': 'src/components/creative/CreativeWritingPanel.tsx',
+    // 3.8.4 · C6：酒馆三个核心交互页的聚焦引导锚点（自由对话 / 剧情推演 / 跑团）
+    'src/components/tavern/TavernFree.tsx': 'src/components/tavern/TavernFree.tsx',
+    'src/components/tavern/TavernFreeHeader.tsx': 'src/components/tavern/TavernFreeHeader.tsx',
+    'src/components/tavern/TavernFreeChat.tsx': 'src/components/tavern/TavernFreeChat.tsx',
+    'src/components/tavern/TavernFreeSidePanel.tsx': 'src/components/tavern/TavernFreeSidePanel.tsx',
+    'src/components/tavern/TavernFreeSessionList.tsx': 'src/components/tavern/TavernFreeSessionList.tsx',
+    'src/components/tavern/TavernPlotScenes.tsx': 'src/components/tavern/TavernPlotScenes.tsx',
+    'src/components/tavern/TavernPlotChat.tsx': 'src/components/tavern/TavernPlotChat.tsx',
+    'src/components/tavern/RunPanel.tsx': 'src/components/tavern/RunPanel.tsx',
+    // 3.8.4 · C6：其余五个酒馆页签的专页引导锚点
+    'src/components/tavern/TavernControl.tsx': 'src/components/tavern/TavernControl.tsx',
+    'src/components/tavern/TavernWorld.tsx': 'src/components/tavern/TavernWorld.tsx',
+    'src/components/tavern/TavernCard.tsx': 'src/components/tavern/TavernCard.tsx',
+    'src/components/tavern/TavernScript.tsx': 'src/components/tavern/TavernScript.tsx',
+    'src/components/tavern/TavernReport.tsx': 'src/components/tavern/TavernReport.tsx',
   }
   const sources = Object.fromEntries(Object.keys(anchorsByFile).map(file => [file, read(file)]))
   const allSource = Object.values(sources).join('\n')
@@ -144,6 +167,75 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
     .filter(step => step.anchor && !allSource.includes(`data-guide="${step.anchor}"`))
     .map(step => `${guide.id}:${step.anchor}`))
   ok('🔴 每个锚点都在页面源码里真实存在（写错会静默降级）', missingAnchors.length === 0, missingAnchors.join('、'))
+}
+
+// ---------- ③-b 高复杂度页签的聚焦引导（3.8.4 · C6） ----------
+{
+  const cases = [
+    ['plot-canvas', 'page-plot-canvas', 'src/components/outline/PlotCanvas.tsx'],
+    ['geography-map', 'world-misc-engine-map', 'src/components/world/GeoMapEditor.tsx'],
+    ['bookbreak', 'tools-bookbreak', 'src/components/bookbreak/BookBreakPanel.tsx'],
+    ['creative-writing', 'tools-creative-writing', 'src/components/creative/CreativeWritingPanel.tsx'],
+  ] as const
+  for (const [tabId, articleId, file] of cases) {
+    const guide = PAGE_GUIDES.find(item => item.tabId === tabId)
+    ok(`🔴 ${tabId}：不再走 2 步通用兜底（手写 3~4 步）`,
+      !!guide && guide.steps.length >= 3 && guide.steps.length <= 4,
+      guide ? `${guide.steps.length} 步` : '未登记')
+    ok(`${tabId}：绑定已存在的手册文章 ${articleId}`,
+      !!guide && guide.articleId === articleId && !!getHelpArticle(articleId))
+    const src = read(file)
+      + (tabId === 'geography-map' ? read('src/components/world/GeoMapParts.tsx') : '')
+      + (tabId === 'bookbreak'
+        ? read('src/components/bookbreak/BookBreakInputSections.tsx') + read('src/components/bookbreak/BookBreakRunBar.tsx')
+        : '')
+    const missing = (guide?.steps ?? []).filter(step => step.anchor && !src.includes(`data-guide="${step.anchor}"`))
+    ok(`${tabId}：步骤锚点都在页面组件里`, missing.length === 0, missing.map(s => s.anchor).join('、'))
+    ok(`${tabId}：至少一个步骤能高亮到页面主体区块`,
+      (guide?.steps ?? []).some(step => !!step.anchor && step.anchor !== 'page-header' && src.includes(`data-guide="${step.anchor}"`)))
+  }
+}
+
+// ---------- ③-c 酒馆三个核心交互页的聚焦引导（3.8.4 · C6） ----------
+{
+  const cases: [string, string, string[]][] = [
+    ['tavern-free', 'tavern-free', [
+      'src/components/tavern/TavernFreeHeader.tsx',
+      'src/components/tavern/TavernFreeSessionList.tsx',
+      'src/components/tavern/TavernFreeChat.tsx',
+    ]],
+    ['tavern-plot', 'tavern-session', [
+      'src/components/tavern/TavernPlot.tsx',
+      'src/components/tavern/TavernPlotScenes.tsx',
+      'src/components/tavern/TavernPlotChat.tsx',
+    ]],
+    ['tavern-run', 'tavern-session', [
+      'src/components/tavern/RunPanel.tsx',
+    ]],
+    // 3.8.4 · C6：其余五个页签补齐专页引导（8 个酒馆页签全覆盖）
+    ['tavern-control', 'tavern-overview', ['src/components/tavern/TavernControl.tsx']],
+    ['tavern-world', 'tavern-overview', ['src/components/tavern/TavernWorld.tsx']],
+    ['tavern-card', 'tavern-free', ['src/components/tavern/TavernCard.tsx']],
+    ['tavern-script', 'tavern-script', ['src/components/tavern/TavernScript.tsx']],
+    ['tavern-report', 'tavern-session', ['src/components/tavern/TavernReport.tsx']],
+  ]
+  const tavernTabs = ALL_TAB_IDS.filter(id => id.startsWith('tavern-'))
+  ok('🔴 酒馆 8 个页签全部登记了专页引导', tavernTabs.length === 8
+    && tavernTabs.every(tabId => !!PAGE_GUIDES.find(guide => guide.tabId === tabId)),
+    tavernTabs.filter(tabId => !PAGE_GUIDES.find(guide => guide.tabId === tabId)).join('、'))
+  for (const [tabId, articleId, files] of cases) {
+    const guide = PAGE_GUIDES.find(item => item.tabId === tabId)
+    ok(`🔴 ${tabId}：不再走 2 步通用兜底（手写 3~4 步）`,
+      !!guide && guide.steps.length >= 3 && guide.steps.length <= 4,
+      guide ? `${guide.steps.length} 步` : '未登记')
+    ok(`${tabId}：绑定已存在的手册文章 ${articleId}`,
+      !!guide && guide.articleId === articleId && !!getHelpArticle(articleId))
+    const src = files.map(read).join('\n')
+    const missing = (guide?.steps ?? []).filter(step => step.anchor && !src.includes(`data-guide="${step.anchor}"`))
+    ok(`${tabId}：步骤锚点都在页面组件里`, missing.length === 0, missing.map(s => s.anchor).join('、'))
+    ok(`${tabId}：至少一个步骤能高亮到页面主体区块`,
+      (guide?.steps ?? []).some(step => !!step.anchor && step.anchor !== 'page-header' && src.includes(`data-guide="${step.anchor}"`)))
+  }
 }
 
 // ---------- ④ 接入与行为守卫 ----------
@@ -248,7 +340,8 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
     'src/components/tavern/TavernWorld.tsx',
     'src/components/tavern/TavernPlot.tsx',
     'src/components/tavern/TavernReport.tsx',
-    'src/components/tavern/TavernFree.tsx',
+    // 3.8.4 · C5/F5：自由对话页头拆出，页头锚点随 Header 组件
+    'src/components/tavern/TavernFreeHeader.tsx',
     'src/components/tavern/RunPanel.tsx',
     'src/components/tavern/TavernScript.tsx',
     'src/components/tavern/TavernCard.tsx',

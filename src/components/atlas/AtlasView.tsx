@@ -27,8 +27,9 @@ import { atlasFieldsOfTemplate } from '@/lib/templates/render'
 import { usePersistedEnum } from '@/lib/settings/uiPrefs'
 // 卡片排序（纯函数 + 单测钉住；编号比较与表格同口径，见该文件头）
 import { ATLAS_ORDERS, sortAtlasRows, type AtlasOrder } from '@/lib/atlas/order'
-import { atlasDetailNeighbour, atlasGridNeighbour } from '@/lib/atlas/navigation'
+import { atlasDetailNeighbour, atlasGridNeighbour, gridColumnCountFromTemplate } from '@/lib/atlas/navigation'
 import { buildSemanticPreview } from '@/lib/atlas/semanticPreview'
+import { ATLAS_MOUNT_CHUNK, atlasMountLimit, atlasMountMore, atlasEnsureMounted } from '@/lib/atlas/windowing'
 import { Button } from '@/components/common/Button'
 import { showToast } from '@/components/dialogs/dialogs'
 import { useListWorkspaceView } from '@/components/common/useListWorkspaceView'
@@ -129,6 +130,7 @@ export default function AtlasView({
   const [focusNavId, setFocusNavId] = useState<string | null>(null)
   const [focusCardId, setFocusCardId] = useState<string | null>(null)
   const gridRef = useRef<HTMLDivElement>(null)
+  const mountMoreRef = useRef<HTMLDivElement>(null)
   const navigationGuard = useRef<(() => boolean) | null>(null)
   const [guardRevision, setGuardRevision] = useState(0)
   const onNavigationStateChange = useCallback(() => setGuardRevision(value => value + 1), [])
@@ -299,8 +301,72 @@ export default function AtlasView({
 
   /** 卡片展示顺序（纯函数在 lib/atlas/order.ts，这里只负责接状态） */
   const orderedRows = useMemo(() => sortAtlasRows(tab, rows, orderKey), [tab, rows, orderKey])
-  const activeCard = orderedRows.some(row => row.id === focusCardId) ? focusCardId
+  const orderedIds = useMemo(() => orderedRows.map(row => row.id), [orderedRows])
+  /**
+   * 渐进挂载：首屏只挂一批卡片，滚动到接近底部或键盘导航指向未挂载项时再续批。
+   * 🔴 首屏起点要覆盖「上次选中的条目」—— 否则位置恢复（usePaneWorkspaceScroll）
+   *    在深位置找不到锚点卡片，滚动会退化成 0。
+   */
+  const [visibleCount, setVisibleCount] = useState(() => {
+    const anchor = focusRowId ?? selectedId
+    const idx = anchor ? orderedRows.findIndex(row => row.id === anchor) : -1
+    return atlasMountLimit(orderedRows.length, idx)
+  })
+  const visibleRows = useMemo(() => orderedRows.slice(0, visibleCount), [orderedRows, visibleCount])
+  const ensureRowMounted = useCallback((id: string) => {
+    const idx = orderedRows.findIndex(row => row.id === id)
+    if (idx < 0) return
+    setVisibleCount(count => atlasEnsureMounted(count, idx, orderedRows.length))
+  }, [orderedRows])
+  // 筛选 / 排序改变集合时收敛到一批；内容就地编辑（id 不变）不重置，避免打断阅读位置
+  useEffect(() => {
+    setVisibleCount(count => Math.min(orderedRows.length, Math.max(ATLAS_MOUNT_CHUNK, Math.min(count, orderedRows.length))))
+  }, [orderedIds, orderedRows.length])
+  // 跳转/详情上下条切换目标（含 focusRowId 与 selectedId）必须已挂载，否则关闭详情时的焦点与滚动恢复都会落空
+  useEffect(() => { if (focusRowId) ensureRowMounted(focusRowId) }, [focusRowId, ensureRowMounted])
+  useEffect(() => { if (selectedId) ensureRowMounted(selectedId) }, [selectedId, ensureRowMounted])
+  useEffect(() => {
+    if (visibleCount >= orderedRows.length) return
+    const el = mountMoreRef.current
+    if (!el) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisibleCount(orderedRows.length)
+      return
+    }
+    const io = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisibleCount(count => atlasMountMore(count, orderedRows.length))
+      }
+    }, { root: listRef.current, rootMargin: '800px 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [visibleCount, orderedRows.length])
+
+  /** 键盘目标可能尚未挂载：先补批，再在后续帧里聚焦并做 O(1) 滚动定位 */
+  const focusCardAfterMount = useCallback((target: string) => {
+    const attempt = (left: number) => {
+      const card = gridRef.current?.querySelector<HTMLButtonElement>(`[data-workspace-record="${target}"]`)
+      if (!card) {
+        if (left > 0) requestAnimationFrame(() => attempt(left - 1))
+        return
+      }
+      card.focus({ preventScroll: true })
+      const list = listRef.current
+      if (!list) return
+      const targetRect = card.getBoundingClientRect(), listRect = list.getBoundingClientRect()
+      const scale = list.offsetHeight > 0 ? listRect.height / list.offsetHeight : 1
+      if (targetRect.top < listRect.top) list.scrollTop -= (listRect.top - targetRect.top) / (scale || 1)
+      else if (targetRect.bottom > listRect.bottom) list.scrollTop += (targetRect.bottom - listRect.bottom) / (scale || 1)
+    }
+    requestAnimationFrame(() => attempt(2))
+  }, [])
+
+  const activeCandidate = orderedRows.some(row => row.id === focusCardId) ? focusCardId
     : orderedRows.some(row => row.id === selectedId) ? selectedId : orderedRows[0]?.id ?? null
+  // 当前候选若还没挂载（深位置筛选恢复），让第一个已挂载卡片保持可 Tab 进入
+  const activeCard = activeCandidate && visibleRows.some(row => row.id === activeCandidate)
+    ? activeCandidate
+    : visibleRows[0]?.id ?? null
 
   return (
     <div ref={hostRef} className="relative flex-1 min-h-0 flex gap-4">
@@ -408,30 +474,22 @@ export default function AtlasView({
                 if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
                 const current = event.target instanceof HTMLButtonElement ? event.target.dataset.workspaceRecord : undefined
                 if (!current || !gridRef.current) return
-                const cards = [...gridRef.current.querySelectorAll<HTMLButtonElement>('[data-workspace-record]')]
-                const ids = orderedRows.map(row => row.id)
-                if (cards.length !== ids.length || cards.some((card, i) => card.dataset.workspaceRecord !== ids[i])) return
-                const rects = cards.map(card => card.getBoundingClientRect())
-                if (!rects.length || rects.some(rect => rect.width <= 0 || rect.height <= 0)) return
-                const columns = rects.findIndex(rect => Math.abs(rect.top - rects[0].top) > 1)
-                const count = columns < 0 ? rects.length : columns
-                const target = atlasGridNeighbour(ids, current, count, event.key)
+                // 🔴 列数从网格样式读一次即可 —— 不再对每张卡调用 getBoundingClientRect()
+                //    （卡片多时每次方向键都会触发整窗布局回流）。拿不到时按容器宽与卡片最小宽兜底。
+                const grid = gridRef.current
+                const columns = gridColumnCountFromTemplate(getComputedStyle(grid).gridTemplateColumns)
+                  || Math.max(1, Math.floor((grid.clientWidth + 12) / (MIN_CARD_W[density] + 12)))
+                const target = atlasGridNeighbour(orderedIds, current, columns, event.key)
                 event.preventDefault()
                 if (!target) return
                 if (selectedId && !select(target)) return
                 setFocusCardId(target)
-                const card = cards.find(item => item.dataset.workspaceRecord === target)
-                card?.focus({ preventScroll: true })
-                const list = listRef.current
-                if (card && list) {
-                  const targetRect = card.getBoundingClientRect(), listRect = list.getBoundingClientRect()
-                  const scale = list.offsetHeight > 0 ? listRect.height / list.offsetHeight : 1
-                  if (targetRect.top < listRect.top) list.scrollTop -= (listRect.top - targetRect.top) / (scale || 1)
-                  else if (targetRect.bottom > listRect.bottom) list.scrollTop += (targetRect.bottom - listRect.bottom) / (scale || 1)
-                }
+                // 目标可能还在下一批未挂载：先补批，再在后续帧聚焦（只量目标卡片，O(1)）
+                ensureRowMounted(target)
+                focusCardAfterMount(target)
               }}
             >
-              {orderedRows.map(row => (
+              {visibleRows.map(row => (
                 <AtlasCard
                   key={row.id}
                   row={row}
@@ -452,6 +510,12 @@ export default function AtlasView({
                   }}
                 />
               ))}
+              {visibleRows.length < orderedRows.length && (
+                <div ref={mountMoreRef} data-atlas-mount-more style={{ gridColumn: '1 / -1' }}
+                  className="py-2 text-center text-10 text-ink-600">
+                  已显示 {visibleRows.length} / {orderedRows.length} 条，继续滚动加载更多
+                </div>
+              )}
             </div>
           </>
         )}

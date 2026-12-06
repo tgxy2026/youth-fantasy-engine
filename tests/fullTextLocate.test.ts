@@ -6,8 +6,11 @@
 //   · 命中在标题/摘要里 ⇒ 不给偏移（只开章节，不瞎跳）；
 //   · 一章多处命中 ⇒ 最多拆 3 行，每行一个精确位置；
 //   · 近似匹配（二元组）不进定位，只进摘要。
-import { chapterHitOffsets } from '../src/lib/search/search'
+import { chapterHitOffsets, ftsHitsToResults } from '../src/lib/search/search'
 import type { SearchDoc } from '../src/lib/search/search'
+import { buildSearchIndexData, querySearchIndexData } from '../src/lib/workers/computeKernel'
+import type { FtsSearchHit } from '../src/lib/storage/storeOps'
+import type { VisCtx } from '../src/lib/schema'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, extra = '') {
@@ -67,7 +70,89 @@ const doc: SearchDoc = {
   ok('偏移对原文精确（第二处是大写 ALPHA）', enHits.length === 2 && 'Alpha beta ALPHA'.slice(enHits[1], enHits[1] + 5) === 'ALPHA')
 }
 
+// ---------- 原生 FTS5 直连：命中还原 / 可见性 / 与 Worker 口径一致 ----------
+{
+  const hit = (store: FtsSearchHit['store'], pk: string, tabId = '', title = ''): FtsSearchHit => ({
+    store, pk, projectId: 'p1', tabId, title, snippet: '',
+  })
+  const fullCtx: VisCtx = { type: 'full', features: [] }
+  const slimCtx: VisCtx = { type: 'custom', features: [] }
+
+  const chapters = new Map([[ '1', doc ]])
+  const one = ftsHitsToResults([hit('chapters', '1')], '林渊握紧了刀', fullCtx, 10, {
+    chapters, cards: new Map(), rows: new Map(),
+  })
+  ok('🔴 原生命中换算成正文偏移（与 Worker 同一条换算）',
+    one.length === 1 && one[0].matchAt === content.indexOf('林渊握紧了刀'), JSON.stringify(one.map(r => r.matchAt)))
+
+  const twice = ftsHitsToResults([hit('chapters', '1')], '林渊', fullCtx, 10, {
+    chapters, cards: new Map(), rows: new Map(),
+  })
+  ok('🔴 一章多处命中照旧拆行，并带上第 n/N 处',
+    twice.length === 2 && twice[1].hitIndex === 2 && twice[1].hitCount === 2
+    && twice[1].matchAt === content.indexOf('林渊', content.indexOf('林渊') + 1),
+    JSON.stringify(twice.map(r => [r.hitIndex, r.hitCount, r.matchAt])))
+
+  const cards = new Map([['c9', { title: '林渊', body: '少年剑客', tabId: 'char-main', source: '主要角色' }]])
+  const rows = new Map([['r9', { title: '雾谷', body: '终年大雾', tabId: 'relations', source: '人物关系' }]])
+  const book = [
+    ...ftsHitsToResults([hit('cardRecords', 'c9', 'char-main')], '林渊', fullCtx, 10, {
+      chapters: new Map(), cards, rows: new Map(),
+    }),
+    ...ftsHitsToResults([hit('tableRows', 'r9', 'relations')], '雾谷', fullCtx, 10, {
+      chapters: new Map(), cards: new Map(), rows,
+    }),
+  ]
+  ok('🔴 完整项目：角色/设定命中还原来源徽标与页签',
+    book.length === 2 && book[0].source === '主要角色' && book[0].type === 'character'
+    && book[1].source === '人物关系' && book[1].type === 'setting', JSON.stringify(book.map(r => [r.type, r.source])))
+
+  const hidden = [
+    ...ftsHitsToResults([hit('cardRecords', 'c9', 'char-main')], '林渊', slimCtx, 10, {
+      chapters: new Map(), cards, rows: new Map(),
+    }),
+    ...ftsHitsToResults([hit('tableRows', 'r9', 'relations')], '雾谷', slimCtx, 10, {
+      chapters: new Map(), cards: new Map(), rows,
+    }),
+  ]
+  ok('🔴 精简/自定义项目里被隐藏的页签命中一律不返回', hidden.length === 0, JSON.stringify(hidden))
+
+  const missing = ftsHitsToResults([hit('chapters', 'nope'), hit('cardRecords', 'nope', 'char-main')], '林渊', fullCtx, 10, {
+    chapters: new Map(), cards: new Map(), rows: new Map(),
+  })
+  ok('命中记录取不到时不编造结果（宁缺毋错）', missing.length === 0)
+
+  const worker = querySearchIndexData(buildSearchIndexData([doc]), '林渊握紧了刀', 10)
+  const direct = ftsHitsToResults([hit('chapters', '1')], '林渊握紧了刀', fullCtx, 10, {
+    chapters, cards: new Map(), rows: new Map(),
+  })
+  ok('🔴 原生直连与 Worker 倒排口径一致（同位置、同标题、同摘要）',
+    worker.length === 1 && direct.length === 1
+    && worker[0].matchAt === direct[0].matchAt
+    && worker[0].matchLength === direct[0].matchLength
+    && worker[0].title === direct[0].title
+    && worker[0].snippet === direct[0].snippet,
+    JSON.stringify({ worker: worker[0], direct: direct[0] }))
+}
+
 // ---------- 源码守卫：位置必须一路传下去 ----------
+{
+  const fs = await import('node:fs')
+  const read = (p: string) => fs.readFileSync(`${process.cwd()}/${p}`, 'utf8')
+  const panel = read('src/components/editor/FullTextSearch.tsx')
+  const search = read('src/lib/search/search.ts')
+  const chapters = read('src/lib/db/chapters.ts')
+  ok('🔴 桌面/便携有原生 FTS5 时不再建全库 Worker 倒排',
+    /nativeFtsSearchAvailable\(\)/.test(panel) && /searchNativeFts\(ctx, query\)/.test(panel)
+    && /if \(canNative\) \{[\s\S]{0,120}?setReady\(true\)/.test(panel))
+  ok('🔴 无原生索引时才借用共享 Worker 会话', /if \(canNative\)[\s\S]{0,500}?acquireSharedSearchEngine\(ctx\)/.test(panel))
+  ok('🔴 原生直连查询三个 store（章节 + 角色卡 + 设定表）',
+    /stores: \['chapters', 'cardRecords', 'tableRows'\]/.test(chapters))
+  ok('原生能力检测不伪造（没有 searchFts 时返回 null，交给 Worker）',
+    /typeof fn !== 'function'\) return null/.test(chapters) && /hasNativeFtsSearch/.test(search))
+}
+
+// ---------- 原有源码守卫：位置必须一路传下去 ----------
 {
   const fs = await import('node:fs')
   const read = (p: string) => fs.readFileSync(`${process.cwd()}/${p}`, 'utf8')

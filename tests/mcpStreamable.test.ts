@@ -163,7 +163,8 @@ async function main() {
       params: { name: 'yfe_replace_chapter', arguments: { projectId, chapterId: 'ch-1', content: '新正文', expectedUpdatedAt: 1, requestId: 'req-mcp-write-01' } },
     }, {}, sessionId)
     const replayBody = await replay.json() as RpcReply
-    ok('同一 requestId 重放不重复执行', replayBody.result?.isError !== true && calls.filter(call => call.call.tool === 'yfe_replace_chapter').length === 1, JSON.stringify(calls))
+    const replayText = replayBody.result?.content?.[0]?.text ?? ''
+    ok('同一 requestId 重放不重复执行且保留 replayed/requestId', replayBody.result?.isError !== true && calls.filter(call => call.call.tool === 'yfe_replace_chapter').length === 1 && replayText.includes('"replayed": true') && replayText.includes('req-mcp-write-01'), replayText)
   }
 
   // ⑥ 审计与 probe
@@ -175,9 +176,22 @@ async function main() {
     ok('审计带写前 / 写后字数差异', latest?.previousWordCount === 900 && latest?.wordCount === 1200, JSON.stringify(latest))
     ok('审计不含正文', !JSON.stringify(audit).includes('新正文'), JSON.stringify(audit).slice(0, 200))
     const probe = await fetch(`http://127.0.0.1:${port}/api/agent/mcp/probe`, { headers: auth }).then(r => r.json()) as { ok: boolean; protocols: string[]; sessions: number; enabled: boolean }
-    ok('probe 返回协议 / 会话 / 开关', probe.ok === true && probe.protocols.length === 2 && probe.sessions >= 1 && probe.enabled === true, JSON.stringify(probe))
+    ok('probe 返回协议 / 会话 / 开关', probe.ok === true && probe.protocols.length >= 2 && probe.protocols.includes('2025-06-18') && probe.protocols.includes('2024-11-05') && probe.sessions >= 1 && probe.enabled === true, JSON.stringify(probe))
     const recent = host.mcpInfo().recent as unknown as AuditEntry[]
     ok('status.mcp.recent 供界面时间线读取', recent.length >= 3 && recent[0].tool === 'yfe_replace_chapter', JSON.stringify(recent.slice(0, 2)))
+  }
+
+  // ⑥-b yfe_host_info 与 yfe_request_status 信封完整性（3.8.4：防止 payload.result 缺失导致 content[0].text 为空）
+  {
+    const hostInfo = await rpc({ jsonrpc: '2.0', id: 101, method: 'tools/call', params: { name: 'yfe_host_info', arguments: {} } }, {}, sessionId)
+    const hostInfoBody = await hostInfo.json() as RpcReply
+    const hostInfoJson = JSON.parse(hostInfoBody.result?.content?.[0]?.text ?? 'null') as { ok?: boolean; value?: { available?: boolean; port?: number } } | null
+    ok('yfe_host_info 经 MCP 返回完整 JSON 信封', hostInfoBody.result?.isError !== true && hostInfoJson?.ok === true && hostInfoJson?.value?.available === true && hostInfoJson?.value?.port === port, JSON.stringify(hostInfoBody))
+
+    const reqStatus = await rpc({ jsonrpc: '2.0', id: 102, method: 'tools/call', params: { name: 'yfe_request_status', arguments: { requestId: 'req-mcp-write-01' } } }, {}, sessionId)
+    const reqStatusBody = await reqStatus.json() as RpcReply
+    const reqStatusJson = JSON.parse(reqStatusBody.result?.content?.[0]?.text ?? 'null') as { ok?: boolean; value?: { state?: string } } | null
+    ok('yfe_request_status 经 MCP 返回完整 JSON 信封', reqStatusBody.result?.isError !== true && reqStatusJson?.ok === true && reqStatusJson?.value?.state === 'success', JSON.stringify(reqStatusBody))
   }
 
   // ⑦ 方法与会话生命周期
@@ -206,6 +220,123 @@ async function main() {
     ok('仅通知 → 202 且协商版本头为 2025-03-26', notify.status === 202 && notify.headers.get('mcp-protocol-version') === '2025-03-26', `${notify.status} ${notify.headers.get('mcp-protocol-version')}`)
     const other = await rpc({ jsonrpc: '2.0', method: 'notifications/cancelled', params: {} }, {}, sid)
     ok('其它通知也接受 202', other.status === 202, String(other.status))
+  }
+
+  // ⑨ 3.8.4 兼容性回归：CORS / 跨端口回环 Origin / 2024-11-05 / 重连旧会话 initialize / 端口复用与令牌轮换
+  {
+    const inspectorCors = await fetch(base, { method: 'OPTIONS', headers: { Origin: 'http://127.0.0.1:6274' } })
+    ok('本机其他端口 OPTIONS CORS 预检放行 204', inspectorCors.status === 204 && inspectorCors.headers.get('access-control-allow-origin') === 'http://127.0.0.1:6274', String(inspectorCors.status))
+    const evilCors = await fetch(base, { method: 'OPTIONS', headers: { Origin: 'http://evil.example' } })
+    ok('外部 Origin OPTIONS 仍返回 403', evilCors.status === 403, String(evilCors.status))
+    const inspectorPing = await rpc({ jsonrpc: '2.0', id: 21, method: 'ping' }, { Origin: 'http://localhost:6274' })
+    ok('本机其他端口带 token 请求放行', inspectorPing.status === 200, String(inspectorPing.status))
+
+    const legacyHeader = await rpc({ jsonrpc: '2.0', id: 22, method: 'tools/list' }, { 'MCP-Protocol-Version': '2024-11-05' })
+    ok('支持 2024-11-05 MCP-Protocol-Version 头', legacyHeader.status === 200, String(legacyHeader.status))
+
+    const reconnectInit = await rpc({
+      jsonrpc: '2.0', id: 23, method: 'initialize',
+      params: { protocolVersion: '2025-06-18', clientInfo: { name: 'reconnect', version: '1' } },
+    }, {}, 'mcp-sess-stale-old')
+    const reconnectText = await unknownReply(reconnectInit) as { result?: { serverInfo?: { version?: string } } }
+    const reconnectSid = reconnectInit.headers.get('mcp-session-id') || ''
+    ok('携带过期会话重发 initialize 创建新会话且带当前版本', reconnectInit.status === 200 && reconnectSid.startsWith('mcp-sess-') && reconnectSid !== 'mcp-sess-stale-old' && reconnectText.result?.serverInfo?.version !== '3.8.0', JSON.stringify(reconnectText))
+
+    const trailingSlash = await fetch(`${base}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...auth, 'Mcp-Session-Id': reconnectSid },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 24, method: 'ping' }),
+    })
+    ok('/mcp/ 尾部斜杠兼容', trailingSlash.status === 200, String(trailingSlash.status))
+
+    const rotatedToken = 'rotated-token-0123456789abcdef0123456789abcdef'
+    host.setToken(rotatedToken)
+    const oldTokenDenied = await rpc({ jsonrpc: '2.0', id: 25, method: 'ping' }, {}, reconnectSid)
+    await oldTokenDenied.text()
+    ok('轮换令牌后旧令牌立即返回 401', oldTokenDenied.status === 401, String(oldTokenDenied.status))
+    const newTokenOk = await rpc({ jsonrpc: '2.0', id: 26, method: 'ping' }, { Authorization: `Bearer ${rotatedToken}` })
+    await newTokenOk.text()
+    ok('轮换令牌后新令牌立即生效', newTokenOk.status === 200, String(newTokenOk.status))
+  }
+
+  await host.stop()
+  await new Promise(r => setTimeout(r, 20))
+  const stoppedCfg = loadConfig(host.configFile)
+  ok('stop() 清零运行 port 但保留 lastPort', stoppedCfg.port === 0 && stoppedCfg.lastPort === port, JSON.stringify(stoppedCfg))
+  const restartedPort = await host.start()
+  ok('重启优先复用 lastPort', restartedPort === port, `expected ${port}, got ${restartedPort}`)
+
+  // ⑩ 3.8.4：遗留 HTTP+SSE（/sse + /messages）兼容（适配国内存量客户端与插件）
+  {
+    const curToken = loadConfig(host.configFile).token
+    const sseAuth = { Authorization: `Bearer ${curToken}` }
+    const noTokSse = await fetch(`http://127.0.0.1:${restartedPort}/sse`, { headers: { Connection: 'close' } })
+    await noTokSse.text()
+    ok('SSE 无 token → 401', noTokSse.status === 401, String(noTokSse.status))
+
+    const badMsg = await fetch(`http://127.0.0.1:${restartedPort}/messages?sessionId=missing`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Connection: 'close', ...sseAuth },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    })
+    await badMsg.text()
+    ok('/messages 未知 sessionId → 404', badMsg.status === 404, String(badMsg.status))
+
+    const sseRes = await fetch(`http://127.0.0.1:${restartedPort}/sse`, {
+      headers: { Accept: 'text/event-stream', ...sseAuth },
+    })
+    ok('GET /sse 返回 text/event-stream 200', sseRes.status === 200 && (sseRes.headers.get('content-type') || '').includes('text/event-stream'), String(sseRes.status))
+
+    const reader = sseRes.body!.getReader()
+    const decoder = new TextDecoder()
+    let sseBuf = ''
+    const events: { event: string; data: string }[] = []
+    const nextSseEvent = async (): Promise<{ event: string; data: string }> => {
+      while (!events.length) {
+        const sep = sseBuf.indexOf('\n\n')
+        if (sep >= 0) {
+          const block = sseBuf.slice(0, sep)
+          sseBuf = sseBuf.slice(sep + 2)
+          let event = 'message'
+          const dataLines: string[] = []
+          for (const line of block.split('\n')) {
+            if (line.startsWith(':')) continue
+            if (line.startsWith('event:')) event = line.slice(6).trim()
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+          }
+          if (dataLines.length) events.push({ event, data: dataLines.join('\n') })
+          continue
+        }
+        const { value, done } = await reader.read()
+        if (value) sseBuf += decoder.decode(value, { stream: true })
+        if (done) throw new Error('SSE stream closed early')
+      }
+      return events.shift()!
+    }
+
+    const endpointEvt = await nextSseEvent()
+    ok('SSE 首包下发 event: endpoint', endpointEvt.event === 'endpoint' && endpointEvt.data.startsWith('/messages?sessionId='), JSON.stringify(endpointEvt))
+
+    const msgUrl = `http://127.0.0.1:${restartedPort}${endpointEvt.data}`
+    const sseInit = await fetch(msgUrl, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...sseAuth },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', clientInfo: { name: 'cherry-legacy', version: '1.0' } } }),
+    })
+    ok('POST /messages initialize 返回 202', sseInit.status === 202, String(sseInit.status))
+    const initMsg = await nextSseEvent()
+    const initRpc = JSON.parse(initMsg.data) as RpcReply
+    ok('SSE 推送 initialize 响应（2024-11-05）', initMsg.event === 'message' && initRpc.id === 1 && initRpc.result?.protocolVersion === '2024-11-05', initMsg.data)
+
+    const sseCall = await fetch(msgUrl, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...sseAuth },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'yfe_host_info', arguments: {} } }),
+    })
+    ok('POST /messages tools/call 返回 202', sseCall.status === 202, String(sseCall.status))
+    const callMsg = await nextSseEvent()
+    const callRpc = JSON.parse(callMsg.data) as RpcReply
+    const callJson = JSON.parse(callRpc.result?.content?.[0]?.text ?? 'null') as { ok?: boolean; value?: { available?: boolean } } | null
+    ok('SSE 推送 yfe_host_info 完整结果', callRpc.id === 2 && callRpc.result?.isError !== true && callJson?.ok === true && callJson?.value?.available === true, callMsg.data)
+
+    await reader.cancel()
   }
 
   await host.stop()

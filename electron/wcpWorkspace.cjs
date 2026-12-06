@@ -437,9 +437,12 @@ function registerWcpWorkspaceIpc(deps) {
     }
   })
 
+  let suppressInboxUntil = 0
   ipcMain.handle('wcpWorkspace:archive', async (_e, payload) => {
     const blocked = guardWrite()
     if (blocked) return { ...blocked, archived: [] }
+    // 3.8.4：归档会把文件移入 inbox/imported/；抑制本方归档产生的 fs.watch 误弹窗。
+    suppressInboxUntil = Date.now() + 1500
     try { return await archiveOutbox({ ...payload, root: rootOf(payload && payload.root) }) } catch (err) {
       return { ok: false, error: String(err), archived: [] }
     }
@@ -476,13 +479,19 @@ function registerWcpWorkspaceIpc(deps) {
       await fsp.mkdir(inbox, { recursive: true })
       closeInboxWatcher()
       const sender = event.sender
+      const safeRoot = rootOf(payload && payload.root)
       let lastFile = ''
       inboxWatcher = fs.watch(inbox, { persistent: false }, (_type, file) => {
-        lastFile = file ? String(file) : lastFile
+        const name = file ? String(file) : ''
+        if (name) lastFile = name
+        if (Date.now() < suppressInboxUntil || name === 'imported') return
         if (inboxTimer) clearTimeout(inboxTimer)
-        inboxTimer = setTimeout(() => {
+        inboxTimer = setTimeout(async () => {
           inboxTimer = null
-          if (!sender.isDestroyed()) sender.send('wcpWorkspace:inbox', { folder, file: lastFile })
+          if (sender.isDestroyed() || Date.now() < suppressInboxUntil) return
+          const snap = await scanInbox({ root: safeRoot, folder }).catch(() => ({ entries: [] }))
+          if (!snap?.entries?.length || sender.isDestroyed()) return
+          sender.send('wcpWorkspace:inbox', { folder, file: lastFile })
         }, 250)
       })
       inboxWatcher.on('error', () => closeInboxWatcher())

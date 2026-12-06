@@ -80,6 +80,12 @@ export interface AiRunCall {
   firstByteMs?: number
   /** 结束原因（如 `stop` / `length` / `content_filter` / `eof`＝对端直接收掉、原因未知） */
   finishReason?: string
+  /**
+   * 本次调用是否**失败**（网络 / 4xx / 5xx / 超时 / 被拒等）。
+   * 🔴 可选：老账本没有这个字段，按「未记录」处理（统计时不倒推成失败）。
+   *    用户主动取消（`AICancelled`）不算失败，不写此字段。
+   */
+  failed?: boolean
   /** 这次逻辑调用实际发了几次请求（>1 才写） */
   attempts?: number
   /**

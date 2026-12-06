@@ -25,6 +25,7 @@ export interface AcpRuntime {
   configureBudget(patch: Record<string, string>): Promise<void>
   verifyQuiescent(): Promise<void>
   connect(input: { service: unknown; owner: string; id: string }, authenticate?: boolean): Promise<void>
+  warm(): Promise<void>
   stop(): Promise<void>
   probeAdapter(raw: unknown): Promise<{ ok: boolean; error?: string; version?: string; warning?: string }>
   saveAdapter(raw: unknown): Promise<void>

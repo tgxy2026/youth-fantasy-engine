@@ -28,7 +28,7 @@ import type { splitCast } from '@/lib/tavern/engine'
 export function PlotChat({
   session, casts, castNameOf, lastAiId, streaming, streamText, phase, postNotice,
   input, setInput, dialogChars, scrollRef, atBottom, updateAtBottom, scrollToBottom,
-  reroll, saveEdited, toggleHidden, removeMsg, branchAt, selectVariant, applyDirectorNote, send, stop, setUsageOpen,
+  reroll, saveEdited, toggleHidden, removeMsg, branchAt, selectVariant, applyDirectorNote, send, stop, setUsageOpen, readyNow = true,
 }: {
   session: TavernSession
   casts: ReturnType<typeof splitCast>
@@ -57,6 +57,7 @@ export function PlotChat({
   send: (preset?: string) => void | Promise<void>
   stop: () => void
   setUsageOpen: (open: boolean) => void
+  readyNow?: boolean
 }) {
   const quickActions: QuickAction[] = [
     { key: 'cont', label: '继续', hint: '让 AI 顺着往下演一轮', text: '「继续，不必解释。」' },
@@ -88,7 +89,7 @@ export function PlotChat({
   }
 
   return (
-          <div className="flex flex-1 min-w-0 flex-col rounded-lg border border-ink-700 overflow-hidden">
+          <div data-guide="plot-chat" className="flex flex-1 min-w-0 flex-col rounded-lg border border-ink-700 overflow-hidden">
             <div className="relative flex-1 min-h-0">
             <div ref={scrollRef} onScroll={updateAtBottom} className="absolute inset-0 overflow-y-auto p-4 space-y-4">
               {session.messages.length === 0 && (
@@ -195,7 +196,7 @@ export function PlotChat({
                 <div className="flex gap-2">
                   {streaming
                     ? <Button variant="secondary" size="md" onClick={stop}>停止</Button>
-                    : <Button variant="primary" size="md" disabled={!input.trim()} onClick={() => void send()}>发送</Button>}
+                    : <Button variant="primary" size="md" disabled={!readyNow || !input.trim()} onClick={() => void send()} title={!readyNow ? '请先在「模型设置」配置 API 模型，或连接桌面 ACP' : undefined}>发送</Button>}
                 </div>
               </div>
             </div>

@@ -20,7 +20,7 @@
 //   桌面版与便携版互导不受影响。老数据由迁移逻辑自动迁出（见各后端的 migrate 步骤）。
 //
 // 建立：2026-10-11（3.0 · 便携版审计后的根治项）
-import type { StoreOps } from '@/lib/storage/storeOps'
+import { upsertByKey, type StoreOps } from '@/lib/storage/storeOps'
 
 /** 外置 store 的物理布局 */
 export type SidecarLayout = 'per-id' | 'whole'
@@ -229,15 +229,7 @@ function keyOf(spec: SidecarStoreSpec, rec: unknown): string {
 
 /** 把一批记录 upsert 进数组（不改入参） */
 function upsertInto(spec: SidecarStoreSpec, rows: unknown[], incoming: unknown[]): unknown[] {
-  const out = rows.slice()
-  for (const rec of incoming) {
-    const k = keyOf(spec, rec)
-    if (!k) continue
-    const i = out.findIndex(r => keyOf(spec, r) === k)
-    if (i >= 0) out[i] = rec
-    else out.push(rec)
-  }
-  return out
+  return upsertByKey(rows, incoming, rec => keyOf(spec, rec))
 }
 
 /**
@@ -655,15 +647,28 @@ export async function collectSidecarForExport(
         console.warn(`[sidecar] 外置 store「${name}」列出记录失败，本次导出不含其数据：`, e)
         continue
       }
-      for (const id of ids) {
-        try {
-          const v = await api.read(name, id)
-          if (v != null) rows.push(v)
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e)
-          issues.push({ store: name, id, error: msg })
-          console.warn(`[sidecar] 外置 store「${name}」记录 ${id} 读取失败（本次导出缺这一条）：`, e)
+      const results: Array<{ id: string; value?: unknown; error?: string }> = new Array(ids.length)
+      let nextIdx = 0
+      const workers = Array.from({ length: Math.min(6, ids.length) }, async () => {
+        for (;;) {
+          const i = nextIdx++
+          if (i >= ids.length) return
+          const id = ids[i]
+          try {
+            const v = await api.read(name, id)
+            results[i] = { id, value: v }
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e)
+            results[i] = { id, error: msg }
+            console.warn(`[sidecar] 外置 store「${name}」记录 ${id} 读取失败（本次导出缺这一条）：`, e)
+          }
         }
+      })
+      await Promise.all(workers)
+      for (const item of results) {
+        if (!item) continue
+        if (item.error !== undefined) issues.push({ store: name, id: item.id, error: item.error })
+        else if (item.value != null) rows.push(item.value)
       }
     } else {
       try {

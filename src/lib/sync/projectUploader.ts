@@ -172,7 +172,9 @@ async function runUpload(opts: UploadOptions, knownHashes: ReadonlySet<string>):
   // 已确定在云端的哈希：基线清单里的 + 本轮传成功的。同一个哈希只发一次。
   const have = new Set<string>(knownHashes)
 
-  /** 带重试地上传一批字节；返回 null 表示「重试完仍失败」或「云端已有、跳过」 */
+  const inFlight = new Map<string, Promise<UploadOutcome | null>>()
+
+  /** 带重试与同批次哈希去重地上传一批字节；返回 null 表示成功或跳过 */
   const push = async (hash: string, bytes: Uint8Array, label: string): Promise<UploadOutcome | null> => {
     if (have.has(hash)) {
       // 跳过也要推进进度，否则界面停在「3/17」不动，用户以为卡住了
@@ -180,52 +182,90 @@ async function runUpload(opts: UploadOptions, knownHashes: ReadonlySet<string>):
       onProgress?.(done, total)
       return null
     }
-    let attempt = 0
-    for (;;) {
-      let r: { ok: boolean; code?: string }
-      try {
-        r = await transport.putObject(cloudProjectId, hash, bytes)
-      } catch (e) {
-        r = { ok: false, code: 'NETWORK' }
-        void e
-      }
-      if (r.ok) {
-        have.add(hash)
+    const pending = inFlight.get(hash)
+    if (pending) {
+      const shared = await pending
+      if (!shared) {
         done++
         onProgress?.(done, total)
-        return null
       }
-      if (!isRetryable({ ok: r.ok, code: r.code }) || attempt >= retries) {
-        const anomaly = !!r.code && DATA_ANOMALY_CODES.has(r.code)
-        return {
-          ok: false, status: 'error', code: r.code || 'UPLOAD_FAILED',
-          message: anomaly
-            ? '云端数据异常，本次未上传；本机稿件已保留，请联系管理员检查云端数据'
-            : `${label}上传失败${r.code ? `（${r.code}）` : ''}`,
-          retryable: isRetryable({ ok: r.ok, code: r.code }),
+      return shared
+    }
+
+    const work = (async (): Promise<UploadOutcome | null> => {
+      let attempt = 0
+      for (;;) {
+        let r: { ok: boolean; code?: string }
+        try {
+          r = await transport.putObject(cloudProjectId, hash, bytes)
+        } catch (e) {
+          r = { ok: false, code: 'NETWORK' }
+          void e
         }
+        if (r.ok) {
+          have.add(hash)
+          return null
+        }
+        if (!isRetryable({ ok: r.ok, code: r.code }) || attempt >= retries) {
+          const anomaly = !!r.code && DATA_ANOMALY_CODES.has(r.code)
+          return {
+            ok: false, status: 'error', code: r.code || 'UPLOAD_FAILED',
+            message: anomaly
+              ? '云端数据异常，本次未上传；本机稿件已保留，请联系管理员检查云端数据'
+              : `${label}上传失败${r.code ? `（${r.code}）` : ''}`,
+            retryable: isRetryable({ ok: r.ok, code: r.code }),
+          }
+        }
+        attempt++
+        await sleep(backoffMs * 2 ** (attempt - 1))
       }
-      attempt++
-      await sleep(backoffMs * 2 ** (attempt - 1))
+    })()
+
+    inFlight.set(hash, work)
+    try {
+      const outcome = await work
+      if (!outcome) {
+        done++
+        onProgress?.(done, total)
+      }
+      return outcome
+    } finally {
+      inFlight.delete(hash)
     }
   }
 
-  // ① 先传资源（图片），再传文本对象：图片大、更容易在网络抖动里失败，早点暴露
+  const runBounded = async (tasks: Array<() => Promise<UploadOutcome | null>>, concurrency = 4): Promise<UploadOutcome | null> => {
+    if (tasks.length === 0) return null
+    let nextIndex = 0
+    let firstBad: UploadOutcome | null = null
+    const workers = Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
+      while (!firstBad) {
+        const idx = nextIndex++
+        if (idx >= tasks.length) return
+        const bad = await tasks[idx]()
+        if (bad && !firstBad) firstBad = bad
+      }
+    })
+    await Promise.all(workers)
+    return firstBad
+  }
+
+  // ① 先校验并上传资源（图片），再传文本对象：有损坏图片立即停传；其余按有界并发加速
+  const decodedAssets: Array<{ hash: string; bytes: Uint8Array }> = []
   for (const a of assets) {
     const bytes = dataUrlBytes(a.dataUrl)
     if (!bytes) {
       // 快照生成阶段应已过滤掉非法 dataURL；走到这里说明上游有 bug，宁可停下也不传半张图
       return { ok: false, status: 'error', code: 'ASSET_DECODE_FAILED', message: '有图片无法解码，本次未提交', retryable: false }
     }
-    const bad = await push(a.hash, bytes, '图片')
-    if (bad) return bad
+    decodedAssets.push({ hash: a.hash, bytes })
   }
+  const assetBad = await runBounded(decodedAssets.map(a => () => push(a.hash, a.bytes, '图片')))
+  if (assetBad) return assetBad
 
-  // ② 再传文本对象
-  for (const o of objects) {
-    const bad = await push(o.hash, toBytes(o.payload), `${o.kind} `)
-    if (bad) return bad
-  }
+  // ② 再传文本对象（同样有界并发 4 路，按 hash 共享飞行中承诺不重复 PUT）
+  const objBad = await runBounded(objects.map(o => () => push(o.hash, toBytes(o.payload), `${o.kind} `)))
+  if (objBad) return objBad
 
   // ③ 全部就位才提交
   let attempt = 0

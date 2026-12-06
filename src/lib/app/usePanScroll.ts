@@ -26,7 +26,7 @@
  *      表体 textarea 允许起拖；拖拽一旦成立就 blur 掉它（平移意图明确，别留着光标/选区）。
  *   ③ **文本选中**：拖拽中给容器加 `select-none`，不然一拖就把整张表的文字选成一片蓝。
  */
-import { useCallback, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
 export interface UsePanScrollOptions {
   /** 超过多少像素才算「拖拽」而非「点击」（默认 4） */
@@ -62,6 +62,14 @@ export function usePanScroll<T extends HTMLElement = HTMLElement>(
   const draggingRef = useRef(false)
   /** 拖拽结束时刻（performance.now()）；0 = 没有待拦的 click（见 onClickCapture） */
   const suppressClickAt = useRef(0)
+  const cleanupWinRef = useRef<(() => void) | null>(null)
+
+  const detachWindow = useCallback(() => {
+    cleanupWinRef.current?.()
+    cleanupWinRef.current = null
+  }, [])
+
+  useEffect(() => () => detachWindow(), [detachWindow])
 
   /** 该区域的 mousedown 是否应该交给拖拽；false = 交给原有交互 */
   const shouldPan = useCallback((target: EventTarget | null): boolean => {
@@ -82,20 +90,11 @@ export function usePanScroll<T extends HTMLElement = HTMLElement>(
     return document.activeElement !== formEl
   }, [])
 
-  const onMouseDown = useCallback((e: React.MouseEvent) => {
-    // 只认左键（见文件头：主人拍板「保留一个常用的就好」）
-    if (e.button !== 0) return
-    const el = ref.current
-    if (!el || !shouldPan(e.target)) return
-    start.current = { x: e.clientX, left: el.scrollLeft }
-    armed.current = true
-  }, [shouldPan])
-
-  const onMouseMove = useCallback((e: React.MouseEvent) => {
+  const moveAt = useCallback((clientX: number, preventDefault?: () => void) => {
     if (!armed.current || !start.current) return
     const el = ref.current
     if (!el) return
-    const dx = e.clientX - start.current.x
+    const dx = clientX - start.current.x
     const threshold = optsRef.current.threshold ?? 4
     if (!draggingRef.current && Math.abs(dx) > threshold) {
       draggingRef.current = true
@@ -107,11 +106,12 @@ export function usePanScroll<T extends HTMLElement = HTMLElement>(
     }
     if (draggingRef.current) {
       el.scrollLeft = start.current.left - dx
-      e.preventDefault()
+      preventDefault?.()
     }
   }, [])
 
   const finish = useCallback(() => {
+    detachWindow()
     const wasDragging = draggingRef.current
     armed.current = false
     start.current = null
@@ -119,7 +119,29 @@ export function usePanScroll<T extends HTMLElement = HTMLElement>(
     setDragging(false)
     // 🔴 时间戳在「拖拽结束」时打：click 紧随 mouseup 派发，捕获阶段据此拦掉
     if (wasDragging) suppressClickAt.current = performance.now()
-  }, [])
+  }, [detachWindow])
+
+  const onMouseDown = useCallback((e: React.MouseEvent) => {
+    // 只认左键（见文件头：主人拍板「保留一个常用的就好」）
+    if (e.button !== 0) return
+    const el = ref.current
+    if (!el || !shouldPan(e.target)) return
+    detachWindow()
+    start.current = { x: e.clientX, left: el.scrollLeft }
+    armed.current = true
+    const onWinMove = (ev: MouseEvent) => moveAt(ev.clientX, () => ev.preventDefault())
+    const onWinUp = () => finish()
+    window.addEventListener('mousemove', onWinMove)
+    window.addEventListener('mouseup', onWinUp)
+    cleanupWinRef.current = () => {
+      window.removeEventListener('mousemove', onWinMove)
+      window.removeEventListener('mouseup', onWinUp)
+    }
+  }, [shouldPan, detachWindow, moveAt, finish])
+
+  const onMouseMove = useCallback((e: React.MouseEvent) => {
+    moveAt(e.clientX, () => e.preventDefault())
+  }, [moveAt])
 
   /**
    * 🔴 拖拽结束后 400ms 内到达的**第一次** click 一律拦掉（捕获阶段，赶在单元格 onClick 之前）。
@@ -137,7 +159,8 @@ export function usePanScroll<T extends HTMLElement = HTMLElement>(
 
   const onMouseUp = useCallback(() => finish(), [finish])
 
-  const onMouseLeave = useCallback(() => finish(), [finish])
+  // window 监听接管拖拽释放，鼠标移出容器边界时不意外中断平移；保留处理器名兼容调用方
+  const onMouseLeave = useCallback(() => { /* window mouseup handles release */ }, [])
 
   return {
     ref,

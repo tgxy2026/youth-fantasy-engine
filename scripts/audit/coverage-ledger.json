@@ -1,6 +1,6 @@
 {
   "note": "零覆盖台账：覆盖率报告里「零测试提及」且属安全/数据/算法类、但当前无法低成本补测的文件。每条必须写清 risk（风险类型）、why（为什么现在不补）、trigger（什么情况下必须补）。不是「批准不测」，是「记下风险与触发条件」。状态：open=整体没测；partial=可测部分已抽出来测掉（必须写 coveredBy 指向测试文件、remaining 说明剩余靠什么验收）。2026-11-18 首版 17 条；3.6.1 里 B1 四个数据/同步文件补测后移出（17 → 13），B2/B7 十个组件转 partial，open 归零。2026-11-26 3.7.5：self-check 接入高风险零覆盖自动对账（reconcileHotCoverage），补录 3.7.3/3.7.4 新增的 3 个 WCP 界面/hook 文件（均已由底层纯函数单测覆盖核心协议）。新增条目必须写满 why 与 trigger，否则自检失败。",
-  "updatedAt": "2026-11-26",
+  "updatedAt": "2026-12-06",
   "riskLevels": [
     "data",
     "sync",
@@ -152,6 +152,87 @@
       "trigger": "改工作区同步轮询时机、锁冲突判断或自动回流提示逻辑时补测",
       "coveredBy": "tests/wcpWorkspaceSync.test.ts",
       "remaining": "工作区增量导出、指纹对比与待审变更汇总已在纯逻辑单测覆盖；剩余靠真机：hook 挂载监听、目录切换与 toast 联动"
+    },
+    {
+      "file": "src/components/tavern/TavernCastSetting.tsx",
+      "risk": "ui",
+      "status": "partial",
+      "why": "组件本体是 React 弹窗渲染与表单状态编排，本版不引 DOM 测试栈；读写语义（六栏全空即整层跳过、按角色卡存取）已由 store/prompt 单测覆盖，界面渲染靠真机验收",
+      "trigger": "改六栏字段、保存/清空流程或「扮演设定是否下发」的判定时补",
+      "coveredBy": "tests/tavernFlow.test.ts",
+      "remaining": "存取与提示词渲染已测掉；剩余靠真机：每次打开重读、已填计数、清空与保存后的关闭/回调"
+    },
+    {
+      "file": "src/components/tavern/TavernCastDirector.tsx",
+      "risk": "ui",
+      "status": "partial",
+      "why": "组件本体是 React 弹窗渲染；静音/健谈度写回会话与提示词、轮转跳过静音角色的语义已由会话层单测覆盖，弹窗交互靠真机验收",
+      "trigger": "改「至少留一个会说话的角色」拦截、健谈度档位映射或点名逻辑时补",
+      "coveredBy": "tests/tavernFree.test.ts",
+      "remaining": "静音、健谈度、轮转语义已测掉；剩余靠真机：列表内逐角色开关、档位下拉与点名按钮的渲染"
+    },
+    {
+      "file": "src/components/app/VaultStatusBanner.tsx",
+      "risk": "display",
+      "status": "partial",
+      "why": "组件本体是定时刷新与横幅渲染；凭证仓状态机、迁移失败报告与失败关闭语义已有单测覆盖，横幅展示靠真机验收",
+      "trigger": "改锁定/迁移失败文案、刷新时机或重试动作时补",
+      "coveredBy": "tests/secretVault.test.ts",
+      "remaining": "vault 状态与迁移结果来源已测掉；剩余靠真机：15s 轮询、锁定与失败两种横幅、重试按钮的实际动作"
+    },
+    {
+      "file": "src/lib/templates/migratePlan.ts",
+      "risk": "data",
+      "status": "partial",
+      "why": "3.8.4 · C3/F5 从 migrate.ts 拆出的纯规划/值转换模块，本身尚无独立测试文件；其每条路径都由 applyTemplateMigration 的既有单测经 migrate.ts 门面覆盖（转换成功/失败、映射复制、人工项、基准核对）",
+      "trigger": "改类型转换判定、同名映射收集或基准核对口径时必须补：这里算错会直接搬错值或放行过期计划",
+      "coveredBy": "tests/templatesMigrate.test.ts",
+      "remaining": "转换矩阵、计划到写入的翻译与两类基准核对均由 templatesMigrate 经门面覆盖；剩余靠真机：极端脏值（超长文本 / 大小写布尔）在真实项目里的表现"
+    },
+    {
+      "file": "src/lib/db/backupRestore.ts",
+      "risk": "data",
+      "status": "partial",
+      "why": "3.8.4 · 第 14 批 F1/F5 从 backups.ts 拆出的恢复写入段；没有单独测试文件，但每条路径都由 backupSafety / backupPayloadSplit / backupVerify 经 restoreBackup / restoreBundleToProject 门面覆盖（预备份、先写后删、快照重映射、资料还原）",
+      "trigger": "改预备份强制度、快照重映射、删除顺序或恢复覆盖范围时必须补：这里算错会直接损坏作者原数据",
+      "coveredBy": "tests/backupSafety.test.ts",
+      "remaining": "恢复成功/失败矩阵、资料还原与结构校验由既有备份测试经门面覆盖；剩余靠真机：超大项目恢复时的真实磁盘耗时与中断体验"
+    },
+    {
+      "file": "src/lib/sync/syncPayload.ts",
+      "risk": "sync",
+      "status": "partial",
+      "why": "3.8.4 · 第 14 批 F2/F5 从 syncCore.ts 拆出的类型与纯归一化辅助；由 syncGuards / privateCloudSync 经 createCloudStore 门面覆盖（空载荷判定、本地专属剔除、敏感 meta 过滤、每日备份提取）",
+      "trigger": "改空推判定、敏感 meta 过滤或本地专属清单口径时必须补：判错会让空快照覆盖云端或密钥外泄",
+      "coveredBy": "tests/syncGuards.test.ts",
+      "remaining": "纯函数分支由同步守卫测试经门面覆盖；剩余靠真机：真实网盘目录下的跨设备合并"
+    },
+    {
+      "file": "src/lib/sync/syncCodec.ts",
+      "risk": "sync",
+      "status": "partial",
+      "why": "3.8.4 · 第 14 批 F2/F5 从 syncCore.ts 拆出的载荷加解密工厂；由 syncGuards / syncPath 经 createCloudStore 覆盖（AES-GCM 往返、XOR 降级、损坏载荷拒绝）",
+      "trigger": "改密钥派生、盐值、伪装前缀或降级策略时必须补：改错等于旧云端载荷全部解不开",
+      "coveredBy": "tests/syncGuards.test.ts",
+      "remaining": "加解密与损坏分支由同步守卫/路径测试覆盖；剩余靠真机：不同浏览器安全上下文下的 WebCrypto 可用性"
+    },
+    {
+      "file": "src/lib/sync/syncCacheStore.ts",
+      "risk": "sync",
+      "status": "partial",
+      "why": "3.8.4 · 第 14 批 F2/F5 从 syncCore.ts 工厂抽出的内存 cache StoreOps 适配；由 syncGuards / batch2FullChainSync 经 createCloudStore 覆盖（增删改、墓碑、防抖推送接线）",
+      "trigger": "改主键查表、墓碑清记或批量写入语义时必须补：这里写错会让删除复活或改动丢失",
+      "coveredBy": "tests/syncGuards.test.ts",
+      "remaining": "读写与墓碑语义由同步测试经门面覆盖；剩余靠真机：高频编辑下的推送串行与关窗冲刷"
+    },
+    {
+      "file": "src/lib/sync/syncSeed.ts",
+      "risk": "sync",
+      "status": "partial",
+      "why": "3.8.4 · 第 14 批 F2/F5 从 syncCore.ts 工厂抽出的本地播种流程；由 syncGuards 经 seedFromLocal 门面覆盖（逐 store 读取失败即中止、敏感 meta 剔除、冲突如实报错）",
+      "trigger": "改播种失败策略或读取范围时必须补：残缺载荷一旦推上去会成为新基线",
+      "coveredBy": "tests/syncGuards.test.ts",
+      "remaining": "失败中止与过滤口径由同步守卫测试覆盖；剩余靠真机：真实本机库首次开启同步的耗时"
     }
   ]
 }

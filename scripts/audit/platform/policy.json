@@ -10,14 +10,14 @@
   ],
   "flagSources": {"DESKTOP":"src/lib/app/desktop.ts","PORTABLE":"src/lib/storage/fileBackend.ts","WEB":"src/lib/app/platform.ts","WEB_GUEST":"src/lib/app/platform.ts","WEB_ACCOUNT_LOCAL":"src/lib/app/platform.ts","WEB_CLOUD":"src/lib/app/platform.ts"},
   "bridgeAdapters": ["src/lib/app/desktop.ts"],
-  "rawFlagAdapters": ["src/lib/app/desktop.ts","src/lib/app/platform.ts","src/lib/storage/fileBackend.ts"],
-  "httpStoreAdapters": ["src/lib/storage/fileBackend.ts", "src/lib/storage/portableSidecarHttp.ts"],
+  "rawFlagAdapters": ["src/lib/app/desktop.ts","src/lib/app/platform.ts","src/lib/storage/fileBackend.ts","src/lib/storage/portableEnv.ts"],
+  "httpStoreAdapters": ["src/lib/storage/fileBackend.ts", "src/lib/storage/portableSidecarHttp.ts", "src/lib/storage/portableLoad.ts"],
   "agentAuditPaths": ["src/lib/aiCore/chat.ts","scripts/mcp/yfe-readonly.mjs","scripts/mcp/yfe-agent.mjs","scripts/agent-host/core.mjs","src/lib/agentHost/contract.ts","src/lib/agentHost/executor.ts","src/lib/agentHost/host.ts","src/lib/agentHost/contentOps.ts","src/lib/editor/activeChapter.ts","tests/mcpReadonlyBridge.test.ts","tests/agentHostExecutor.test.ts","tests/agentHostServer.test.ts","tests/agentHostEndToEnd.test.ts","scripts/verify/agent-contract.mjs","scripts/audit/agent-contracts.mjs","src/lib/aiCore/backend/bridgeConfig.ts","src/components/settings/AgentBridgeSetup.tsx","tests/agentBridgeConfig.test.ts"],
   "wcpAuditPaths": ["electron/wcpWorkspace.cjs","src/lib/wcp/wcpWorkspaceClient.ts","src/lib/wcp/wcpWorkspaceBuilder.ts","src/lib/wcp/wcpWorkspaceSync.ts","src/lib/wcp/wcpParser.ts","src/lib/wcp/wcpPacker.ts","tests/wcpWorkspaceHost.test.ts","tests/wcpWorkspaceSync.test.ts"],
   "sidecars": [
-    {"file":"electron/main.cjs","symbol":"BLOB_STORES","expected":["backupPayloads"],"reason":"桌面向量/知识库独立存储，不强行要求与HTTP形态一致"},
-    {"file":"scripts/portable-server.mjs","symbol":"BLOB_STORES","expected":["backupPayloads","vecRows","kbDocs","kbBodies"],"reason":"便携数据必须随应用目录携带"},
-    {"file":"server/lib/userdata.mjs","symbol":"ALLOWED_STORES","expected":["backupPayloads","vecRows","kbDocs","kbBodies"],"reason":"网页云端复用HTTP协议，但必须按账号隔离"}
+    {"file":"electron/main.cjs","symbol":"BLOB_STORES","expected":["backupPayloads","snapshots","revisionPayloads"],"reason":"三类 cold-cas 按条载荷均已外置；桌面向量/知识库独立存储于 IndexedDB，不与 HTTP 共用整表 blob"},
+    {"file":"scripts/portable-server.mjs","symbol":"BLOB_STORES","expected":["backupPayloads","snapshots","revisionPayloads","vecRows","kbDocs","kbBodies"],"reason":"便携数据必须随应用目录携带（三类 cold-cas 按条 + 三类派生整表）"},
+    {"file":"server/lib/userdata.mjs","symbol":"ALLOWED_STORES","expected":["backupPayloads","snapshots","revisionPayloads","vecRows","kbDocs","kbBodies"],"reason":"网页云端复用HTTP协议，与便携同口径白名单并按账号隔离"}
   ],
   "runtimeCases": [
     {"id":"boot-store","profiles":["desktop","portable","web-cloud","web-account-local","web-guest"],"description":"实际启动前注入、选中正确后端、重启后从该后端读回","scenarios":["initial-flags","backend-selection","restart-readback"]},

@@ -8,9 +8,15 @@ import { touchProject } from '@/lib/db'
 import type { CardRecord, TableRow } from '@/lib/types'
 import { isMultiSetTab, subTabIdOf } from '@/lib/world/worldSets'
 import { getActivePack, modulesFor } from '@/lib/schemaTemplates/index'
+import { rememberAgentUndo } from '@/lib/agentHost/agentUndo'
 
 /** 字段级修改；不提供重命名或删除，保留卡片图片及未修改字段。 */
-export async function updateSettingCard(args: Record<string, unknown>, scope: AgentScope, deps: AgentExecutorDeps): Promise<AgentToolResult> {
+export async function updateSettingCard(
+  args: Record<string, unknown>,
+  scope: AgentScope,
+  deps: AgentExecutorDeps,
+  requestId = '',
+): Promise<AgentToolResult> {
   const projectId = typeof args.projectId === 'string' ? args.projectId : ''
   const tabId = typeof args.tabId === 'string' ? args.tabId : ''
   const cardId = typeof args.cardId === 'string' ? args.cardId : ''
@@ -64,6 +70,12 @@ export async function updateSettingCard(args: Record<string, unknown>, scope: Ag
     }
     if (deps.unsavedDraft()) return fail('DRAFT_DIRTY', '读取期间出现未保存的编辑草稿，请先保存。')
     if (isTabMigrationActive(projectId, tabId)) return fail('STORAGE_BLOCKED', '该设定栏目正在迁移模板。')
+    const oldFields: Record<string, string> = {}
+    const newFields: Record<string, string> = {}
+    for (const [path, value] of entries) {
+      oldFields[path] = old.data[path] ?? ''
+      newFields[path] = value as string
+    }
     const patchData: Record<string, string> = {}
     for (const [path, value] of entries) patchData[path] = value as string
     const next: CardRecord = { ...old, data: { ...old.data, ...patchData } }
@@ -75,7 +87,19 @@ export async function updateSettingCard(args: Record<string, unknown>, scope: Ag
     if (!flushed) return fail('SAVE_FAILED', '修改可能已进入内存但未确认落盘，请先核对。')
     const saved = await owner.store.get<CardRecord>('cardRecords', cardId)
     if (!saved || saved.projectId !== projectId || saved.tabId !== storageTabId || entries.some(([path, value]) => saved.data[path] !== value)) return fail('OUTCOME_UNKNOWN', '修改后未能确认内容，请先核对。')
+    if (requestId) {
+      rememberAgentUndo(requestId, {
+        kind: 'setting-card', projectId, tabId: storageTabId, cardId,
+        oldFields, newFields, at: deps.now(),
+      })
+    }
     deps.notify({ projectId, kind: worldSet ? 'world-set' : 'setting', tabId, cardId })
-    return { ok: true, value: { projectId, tabId, cardId, fields: entries.map(([path]) => path), saved: true } }
+    return {
+      ok: true,
+      value: {
+        projectId, tabId, cardId, fields: entries.map(([path]) => path), saved: true,
+        ...(requestId ? { undoKey: requestId } : {}),
+      },
+    }
   } finally { release() }
 }

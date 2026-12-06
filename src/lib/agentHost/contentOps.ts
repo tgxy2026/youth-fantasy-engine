@@ -12,6 +12,7 @@ import { recordChapterDeleted } from '@/lib/community/rankLedger'
 import { getSettingFor } from '@/lib/db/meta'
 import type { Chapter, Volume } from '@/lib/types'
 import { addItem as addInspirationItem, INSPIRATION_BOX_KEY, INSPIRATION_MAX, removeItem as removeInspirationItem, updateItem as updateInspirationItem } from '@/lib/creative/inspirationBox'
+import { rememberAgentUndo } from '@/lib/agentHost/agentUndo'
 
 const MAX_VOLUME_DESCRIPTION = 2_000
 const MAX_INSPIRATION_CHARS = 2_000
@@ -85,7 +86,12 @@ export async function updateVolume(args: Record<string, unknown>, scope: AgentSc
 
 // ---------- 章节删除（回收站） ----------
 
-export async function deleteChapter(args: Record<string, unknown>, scope: AgentScope, deps: AgentExecutorDeps): Promise<AgentToolResult> {
+export async function deleteChapter(
+  args: Record<string, unknown>,
+  scope: AgentScope,
+  deps: AgentExecutorDeps,
+  requestId = '',
+): Promise<AgentToolResult> {
   const projectId = readString(args, 'projectId', 200)
   const chapterId = readString(args, 'chapterId', 200)
   const expected = args.expectedUpdatedAt
@@ -107,7 +113,8 @@ export async function deleteChapter(args: Record<string, unknown>, scope: AgentS
     return fail('CONFLICT', '章节已在引擎中更新，本次删除未执行。请重新读取。', { chapterId, updatedAt: chapter.updatedAt, title: chapter.title })
   }
   if (deps.unsavedDraft() || deps.activeChapterId() === chapterId) return fail('DRAFT_DIRTY', '读取期间章节已打开或出现未保存草稿，请先保存并切换章节。')
-  await owner.store.put('trash', { ...chapter, deletedAt: deps.now(), kind: 'chapter' })
+  const deletedAt = deps.now()
+  await owner.store.put('trash', { ...chapter, deletedAt, kind: 'chapter' })
   if (deps.unsavedDraft() || deps.activeChapterId() === chapterId) return fail('OUTCOME_UNKNOWN', '删除过程中章节被打开或出现草稿，章节仍需核对，回收站可能已留副本。')
   const latest = await owner.store.get<Chapter>('chapters', chapterId)
   if (!latest || latest.projectId !== projectId || latest.updatedAt !== chapter.updatedAt || latest.content !== chapter.content
@@ -130,8 +137,19 @@ export async function deleteChapter(args: Record<string, unknown>, scope: AgentS
   const gone = await owner.store.get<Chapter>('chapters', chapterId)
   const trashed = await owner.store.get<{ kind?: string }>('trash', chapterId)
   if (gone || !trashed || trashed.kind !== 'chapter') return fail('OUTCOME_UNKNOWN', '删除后未能确认回收站记录，请先在引擎中核对。')
+  if (requestId) {
+    rememberAgentUndo(requestId, {
+      kind: 'chapter-delete', projectId, chapterId, deletedAt, at: deps.now(),
+    })
+  }
   deps.notify({ projectId, kind: 'chapter', chapterId, deleted: true })
-  return { ok: true, value: { chapterId, title: chapter.title, trashed: true, saved: true } }
+  return {
+    ok: true,
+    value: {
+      chapterId, title: chapter.title, trashed: true, saved: true,
+      ...(requestId ? { undoKey: requestId } : {}),
+    },
+  }
 }
 
 // ---------- 回收站 ----------

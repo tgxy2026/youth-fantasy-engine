@@ -28,6 +28,12 @@ function ok(name: string, cond: boolean, extra = '') {
 function read(rel: string): string {
   try { return fs.readFileSync(path.join(process.cwd(), rel), 'utf8') } catch { return '' }
 }
+/** 3.8.4：路由按职责拆成同目录模块，静态契约合读入口与子模块 */
+const readCommunityApi = () => [
+  'server/lib/communityApi.mjs', 'server/lib/communityViews.mjs',
+  'server/lib/communityReadRoutes.mjs', 'server/lib/communityPostRoutes.mjs',
+  'server/lib/communityProfileRoutes.mjs', 'server/lib/communityAdminRoutes.mjs',
+].map(read).join('\n')
 
 console.log('\n—— communityContract 用例开始 ——')
 
@@ -73,11 +79,11 @@ ok('Agent 删章与手动删章同口径', /recordChapterDeleted/.test(agentOps)
 // 导入 / 备份恢复 / 云应用：都必须**不经过** afterChapterWrite 的保存函数
 const projects = read('src/lib/db/projects.ts')
 ok('项目导入直接写表（不当作日常写作）', /put\('chapters'/.test(projects) && !/saveChapter/.test(projects))
-const backups = read('src/lib/db/backups.ts')
+const backups = read('src/lib/db/backups.ts') + read('src/lib/db/backupRestore.ts')
 ok('备份恢复直接写表（不当作日常写作）', /put\('chapters'/.test(backups) && !/saveChapter/.test(backups))
 
 // ---- 审核绑定版本的服务端契约 ----
-const api = read('server/lib/communityApi.mjs')
+const api = readCommunityApi()
 ok('审批必须携带并校验 versionId', /validateDecision\(post, versionId, action\)/.test(api))
 ok('AI 建议只登记、不改变状态', /admin\/advice[\s\S]{0,2000}p\.advice = advice/.test(api))
 ok('云同步资格与社区接口分离（社区路由在 v2 闸之前）', (() => {

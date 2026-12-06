@@ -15,6 +15,7 @@ import { Z } from '@/lib/app/zLayer'
 import { guideArticle, type PageGuide } from '@/lib/help/guides'
 import { requestHelpArticle } from '@/lib/help/helpNav'
 import { computeGuideLayout, guideMasks, type GuidePoint } from '@/lib/help/guideLayout'
+import { currentUiZoom } from '@/lib/settings/theme'
 
 const GUIDE_Z = Z.modal - 100
 
@@ -52,9 +53,7 @@ function findVisibleTarget(anchor: string | undefined): HTMLElement | null {
  *   统一「除以缩放」换算到布局单位之后，两者才在同一坐标系里。
  */
 function layoutZoom(): number {
-  const raw = getComputedStyle(document.documentElement).zoom
-  const value = Number.parseFloat(raw)
-  return Number.isFinite(value) && value > 0 ? value : 1
+  return currentUiZoom()
 }
 
 export default function GuideOverlay({ guide, startStep = 0, onClose, onOpenArticle, onDisableAuto }: Props) {

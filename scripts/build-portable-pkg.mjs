@@ -94,7 +94,15 @@ const VARIANTS = [
 if (!existsSync(path.join(DIST_DIR, 'index.html'))) {
   fail(`未找到前端产物：${DIST_DIR}/index.html\n  请先执行：npm run build:portable`)
 }
-for (const f of ['scripts/portable-server.mjs', 'scripts/mcp/yfe-readonly.mjs', 'scripts/mcp/yfe-agent.mjs', 'scripts/agent-host/core.mjs', 'shared/storeSchema.json', 'shared/v3Store.cjs', 'shared/casStore.cjs', 'shared/indexStore.cjs', 'shared/vecBinaryStore.cjs', 'docs/agent/MCP第三方开发者适配规范.md', 'docs/agent/API与Agent互斥模式设计.md', README_NAME]) {
+const PORTABLE_SERVER_MODULES = [
+  'scripts/portable-server.mjs',
+  'scripts/portable-static.mjs',
+  'scripts/portable-kb-txn.mjs',
+  'scripts/portable-blob-routes.mjs',
+  'scripts/portable-agent-routes.mjs',
+  'scripts/portable-data-routes.mjs',
+]
+for (const f of [...PORTABLE_SERVER_MODULES, 'scripts/mcp/yfe-readonly.mjs', 'scripts/mcp/yfe-agent.mjs', 'scripts/agent-host/core.mjs', 'shared/storeSchema.json', 'shared/v3Store.cjs', 'shared/casStore.cjs', 'shared/indexStore.cjs', 'shared/vecBinaryStore.cjs', 'docs/agent/MCP第三方开发者适配规范.md', 'docs/agent/API与Agent互斥模式设计.md', README_NAME]) {
   if (!existsSync(path.join(PORTABLE_SRC, f)) && !existsSync(path.join(root, f))) {
     fail(`缺少 ${f} —— 应位于 portable/（说明与启动脚本）或仓库根（服务脚本）`)
   }
@@ -273,7 +281,9 @@ for (const v of VARIANTS) {
   const distStat = copyTree(DIST_DIR, path.join(dir, 'dist'))
   // ② 本地服务源码（回退路径与"这套东西是什么"的可读凭证）
   mkdirSync(path.join(dir, 'scripts'), { recursive: true })
-  copyFileSync(path.join(root, 'scripts', 'portable-server.mjs'), path.join(dir, 'scripts', 'portable-server.mjs'))
+  for (const rel of PORTABLE_SERVER_MODULES) {
+    copyFileSync(path.join(root, rel), path.join(dir, rel))
+  }
   mkdirSync(path.join(dir, 'scripts', 'mcp'), { recursive: true })
   copyFileSync(path.join(root, 'scripts', 'mcp', 'yfe-readonly.mjs'), path.join(dir, 'scripts', 'mcp', 'yfe-readonly.mjs'))
   copyFileSync(path.join(root, 'scripts', 'mcp', 'yfe-agent.mjs'), path.join(dir, 'scripts', 'mcp', 'yfe-agent.mjs'))

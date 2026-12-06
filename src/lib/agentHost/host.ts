@@ -71,6 +71,9 @@ function desktopApi(): AgentHostDesktopAPI | null {
 interface AgentHostDesktopAPI {
   status(): Promise<AgentHostStatus>
   setConfig(patch: { enabled?: boolean; scope?: AgentScope }): Promise<{ ok: boolean; status?: AgentHostStatus; error?: string }>
+  getToken?(): Promise<{ ok: boolean; token?: string; error?: string }>
+  rotateToken?(): Promise<{ ok: boolean; token?: string; status?: AgentHostStatus; error?: string }>
+  probeMcp?(): Promise<{ ok: boolean; protocolVersion?: string; toolCount?: number; sseReady?: boolean; note?: string; summary: string }>
   writeBridgeScriptPath(): Promise<string>
   ready(): void
   onCall(handler: (payload: unknown) => Promise<AgentToolResult>): void
@@ -135,6 +138,55 @@ export async function updateAgentHostConfig(patch: { enabled?: boolean; scope?: 
       return { ok: true, status: raw.status ? { ...raw.status, mode: 'portable', scope: normalizeAgentScope(raw.status.scope) } : undefined }
     } catch (error) {
       return { ok: false, error: `无法连接便携本地服务：${error instanceof Error ? error.message : String(error)}` }
+    }
+  }
+  return { ok: false, error: '网页版不支持本机 Agent 连接。' }
+}
+
+/** 读取当前本机宿主连接令牌（仅桌面/便携受信任页面可取，不进 status() / 提示词）。 */
+export async function agentHostToken(): Promise<{ ok: boolean; token?: string; error?: string }> {
+  if (DESKTOP) {
+    const api = desktopApi()
+    if (!api?.getToken) return { ok: false, error: '当前桌面环境不支持直接读取令牌，请查看 agent-host.json。' }
+    try { return await api.getToken() } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+  if (WEB || WEB_GUEST) return { ok: false, error: '网页版不支持本机 Agent 连接。' }
+  if (PORTABLE) {
+    try {
+      const res = await fetch(apiBase() + '/api/agent/token', { cache: 'no-store', headers: pageHeaders() })
+      const raw = await res.json() as { ok?: boolean; token?: string; error?: string }
+      if (!res.ok || raw.ok === false || !raw.token) return { ok: false, error: raw.error ?? `HTTP ${res.status}` }
+      return { ok: true, token: raw.token }
+    } catch (error) {
+      return { ok: false, error: `无法读取令牌：${error instanceof Error ? error.message : String(error)}` }
+    }
+  }
+  return { ok: false, error: '网页版不支持本机 Agent 连接。' }
+}
+
+/** 轮换本机宿主令牌（旧配置立即失效，需重新生成客户端配置）。 */
+export async function rotateAgentHostToken(): Promise<{ ok: boolean; token?: string; status?: AgentHostStatus; error?: string }> {
+  if (DESKTOP) {
+    const api = desktopApi()
+    if (!api?.rotateToken) return { ok: false, error: '当前桌面环境不支持轮换令牌。' }
+    try {
+      const r = await api.rotateToken()
+      return r.ok ? { ok: true, token: r.token, status: r.status ? { ...r.status, mode: 'desktop', scope: normalizeAgentScope(r.status.scope) } : undefined } : { ok: false, error: r.error ?? '轮换失败' }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+  if (WEB || WEB_GUEST) return { ok: false, error: '网页版不支持本机 Agent 连接。' }
+  if (PORTABLE) {
+    try {
+      const res = await fetch(apiBase() + '/api/agent/token', { method: 'POST', headers: { 'Content-Type': 'application/json', ...pageHeaders() }, body: '{}' })
+      const raw = await res.json() as { ok?: boolean; token?: string; status?: AgentHostStatus; error?: string }
+      if (!res.ok || raw.ok === false || !raw.token) return { ok: false, error: raw.error ?? `HTTP ${res.status}` }
+      return { ok: true, token: raw.token, status: raw.status ? { ...raw.status, mode: 'portable', scope: normalizeAgentScope(raw.status.scope) } : undefined }
+    } catch (error) {
+      return { ok: false, error: `轮换令牌失败：${error instanceof Error ? error.message : String(error)}` }
     }
   }
   return { ok: false, error: '网页版不支持本机 Agent 连接。' }

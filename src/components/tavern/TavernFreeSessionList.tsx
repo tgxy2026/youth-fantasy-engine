@@ -28,7 +28,7 @@ export default function TavernFreeSessionList({ model }: { model: TavernFreeMode
   } = model
 
   return (
-    <aside className="flex w-56 shrink-0 flex-col gap-2 rounded-lg border border-ink-700 bg-ink-850/40 p-3">
+    <aside data-guide="free-sessions" className="flex w-56 shrink-0 flex-col gap-2 rounded-lg border border-ink-700 bg-ink-850/40 p-3">
       <Button
         variant="primary" size="md" className="w-full"
         onClick={async () => {

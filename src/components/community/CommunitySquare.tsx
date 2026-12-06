@@ -8,12 +8,14 @@
 // 🔴 页签模式不能给 fixed 定位：那会盖住侧栏，和「与正文编辑同级」相矛盾。
 // 🔴 社区服务故障不得影响本地写作：本组件是独立页面/浮层，任何异常都在内部显示。
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, X } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_TITLE_CLASS } from '@/components/common/PageHeader'
 import { Z } from '@/lib/app/zLayer'
+import { OverlayContext, registerDialog } from '@/lib/app/overlayScope'
 import { WEB, WEB_CLOUD, WEB_GUEST, WEB_ACCOUNT_LOCAL } from '@/lib/app/platform'
 import { DESKTOP } from '@/lib/app/desktop'
 import DesktopCloudAccount from '@/components/app/DesktopCloudAccount'
@@ -53,31 +55,29 @@ const TABS: Array<{ id: Tab; label: string }> = [
 
 export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout }: Props) {
   /**
-   * 浮层形态的键盘与焦点（3.6.2 · W6）。
+   * 浮层形态的键盘与焦点（3.6.2 · W6 起步，3.8.4 · 第 7 批 C6 接入 overlayScope）。
    *
-   * 🔴 补的是三件套里缺的两件：Esc 关闭、焦点移入与还原。原先这个 `role="dialog"`
-   *    既没有键盘出口、也不接管焦点 —— 键盘用户打开广场后只能靠 Tab 摸到关闭按钮。
-   * 🔴 **刻意不做焦点陷阱**：本面板是长滚动容器，把 Tab 锁在首屏反而会让人到不了下面的投稿流。
-   *    WCAG 2.1.2 要求的是「不能被键盘困住」，而 Esc 随时可退出已满足这一条。
+   * 🔴 原先这里**自造**了一套：自己监听 Escape、自己记 previous 焦点 —— 于是浮层形态缺了
+   *    基座（`overlayScope`）统一提供的两件事：背景 `inert` 隔离（读屏器与 Tab 仍能摸到被盖住的
+   *    编辑器）与 Tab 焦点环。同一时刻还可能叠着别的弹窗，自造的监听分不清谁在上层。
+   *    现在改成只**注册**（`registerDialog`），键盘、焦点、背景隔离全部由基座统一处理。
+   * 🔴 面板必须经 portal 挂在 `document.body` 下、且**面板是遮罩的子元素** ——
+   *    `syncBackground()` 靠 `panel.parentElement` 认出「哪一层不用 inert」，结构与 `Modal` 一致。
    */
-  const overlayRef = useRef<HTMLDivElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const parentScope = useContext(OverlayContext)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const scope = useMemo(() => ({
+    panel: panelRef,
+    ancestors: parentScope ? [...parentScope.ancestors, parentScope.panel] : [],
+    layer: parentScope ? parentScope.layer + 1 : Z.modal,
+  }), [parentScope])
   useEffect(() => {
     if (mode !== 'overlay') return
-    const prev = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
-    overlayRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      // 输入法组合期间的 Esc 是取消候选词，不是关面板
-      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return
-      e.preventDefault()
-      onClose?.()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      // 触发元素可能已被移除（比如它是列表里的按钮），只在还挂在文档上时才还原
-      if (prev && prev.isConnected) prev.focus()
-    }
-  }, [mode, onClose])
+    // 没有 onClose（页签形态）不注册；浮层形态下 Esc / 关闭按钮都走同一个回调
+    return registerDialog(scope, () => onCloseRef.current?.(), () => !!onCloseRef.current)
+  }, [mode, scope])
   const [tab, setTab] = useState<Tab>('feed')
   const [square, setSquare] = useState<CommunitySquareState | null>(null)
   const [profile, setProfile] = useState<CommunityProfile | null>(null)
@@ -186,17 +186,34 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   const squareClosed = !!square && !square.open
   const shellOwnsStatus = connectionDown || !!error || squareClosed
 
-  if (portableUnavailable) {
-    return (
-      <div className={mode === 'overlay' ? 'fixed inset-0 flex items-center justify-center bg-black/60 p-6' : 'flex h-full w-full items-center justify-center p-6'}
-        style={mode === 'overlay' ? { zIndex: Z.modal } : undefined} role="status">
-        <div className="w-full max-w-md space-y-3 rounded-2xl border border-ink-700 bg-surface-app p-6">
-          <h2 className="text-18 font-semibold text-ink-100">投稿广场暂不可用</h2>
-          <p className="text-13 leading-7 text-ink-300">便携版暂不支持社区连接。可在桌面版或网页版使用投稿广场和码字排行，本地写作不受影响。</p>
-          {mode === 'overlay' && onClose && <Button variant="secondary" onClick={onClose}>关闭</Button>}
+  /**
+   * 浮层外壳：portal 到 body + 交给 overlayScope 注册（遮罩是 body 的直接子元素，面板是遮罩的子元素 ——
+   * 基座靠 `panel.parentElement` 认出「哪一层不用 inert」，结构与 `Modal` 一致）。
+   * 「便携版不可用」那张卡也走这里：否则那条分支会失去 Esc 出口（自造监听已删）。
+   */
+  const renderOverlay = (content: ReactNode, label: string, panelClass: string) => createPortal(
+    <OverlayContext.Provider value={scope}>
+      <div className="fixed inset-0 flex items-center justify-center bg-black/60 p-2 sm:p-6" style={{ zIndex: scope.layer }}>
+        <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label}
+          className={`min-h-0 outline-none ${panelClass}`}>
+          {content}
         </div>
       </div>
+    </OverlayContext.Provider>,
+    document.body,
+  )
+
+  if (portableUnavailable) {
+    const card = (
+      <div className="w-full max-w-md space-y-3 rounded-2xl border border-ink-700 bg-surface-app p-6">
+        <h2 className="text-18 font-semibold text-ink-100">投稿广场暂不可用</h2>
+        <p className="text-13 leading-7 text-ink-300">便携版暂不支持社区连接。可在桌面版或网页版使用投稿广场和码字排行，本地写作不受影响。</p>
+        {mode === 'overlay' && onClose && <Button variant="secondary" onClick={onClose}>关闭</Button>}
+      </div>
     )
+    return mode === 'overlay'
+      ? renderOverlay(card, '投稿广场暂不可用', 'flex w-full max-w-md flex-col')
+      : <div className="flex h-full w-full items-center justify-center p-6" role="status">{card}</div>
   }
 
   function requireLogin() {
@@ -343,17 +360,6 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   )
 
   // 浮层形态：铺满屏、可关闭；页签形态直接占满内容区（不能 fixed，否则盖住侧栏）
-  if (mode === 'overlay') {
-    return (
-      <div
-        ref={overlayRef}
-        tabIndex={-1}
-        className="fixed inset-0 flex items-center justify-center bg-black/60 p-2 outline-none sm:p-6"
-        style={{ zIndex: Z.modal }} role="dialog" aria-modal="true" aria-label="投稿广场"
-      >
-        {shell}
-      </div>
-    )
-  }
+  if (mode === 'overlay') return renderOverlay(shell, '投稿广场', 'flex h-full w-full flex-col')
   return shell
 }

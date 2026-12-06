@@ -30,7 +30,6 @@ export function createAcpClient({ input, output, exited, clientVersion }) {
   let nextId = 0
   let failure = null
   let buffered = Buffer.alloc(0)
-  let receivedBytes = 0
   let turn = null
 
   function fail(error) {
@@ -90,13 +89,16 @@ export function createAcpClient({ input, output, exited, clientVersion }) {
   function onData(chunk) {
     if (failure) return
     try {
-      receivedBytes += chunk.length
-      if (receivedBytes > 8 * MAX_FRAME) throw new Error('ACP 会话输出超出大小限制。')
       let start = 0
       while (start < chunk.length) {
         const newline = chunk.indexOf(10, start)
         const end = newline < 0 ? chunk.length : newline
         if (buffered.length + end - start > MAX_FRAME) throw new Error('ACP 消息超出大小限制。')
+        // 3.8.4：按轮次而非整个常驻进程生命周期累计字节，避免多轮对话后累计破 8 MiB 误杀会话。
+        if (turn) {
+          turn.rawBytes = (turn.rawBytes || 0) + (end - start)
+          if (turn.rawBytes > 8 * MAX_FRAME) throw new Error('ACP 会话输出超出大小限制。')
+        }
         buffered = Buffer.concat([buffered, chunk.subarray(start, end)])
         if (newline < 0) return
         const frame = buffered

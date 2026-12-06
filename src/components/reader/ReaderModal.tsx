@@ -58,11 +58,12 @@ function saveProgress(projectId: string, chapterId: string, ratio: number) {
   writeTextPref(progressKey(projectId), JSON.stringify({ c: chapterId, r: Math.round(Math.min(1, Math.max(0, ratio)) * 1000) / 1000 }))
 }
 
-/** 正文按空行分段（纯文本）；段内换行保留 */
-function toParagraphs(content: string): string[] {
-  return content
-    .replace(/\r\n/g, '\n')
-    .split(/\n{2,}/)
+/** 正文分段：存在空行时按空行分段并保留段内换行；纯单换行文本回退按单换行分段 */
+export function toParagraphs(content: string): string[] {
+  const normalized = content.replace(/\r\n/g, '\n')
+  const sep = /\n\s*\n/.test(normalized) ? /\n{2,}/ : /\n/
+  return normalized
+    .split(sep)
     .map(p => p.trim())
     .filter(Boolean)
 }

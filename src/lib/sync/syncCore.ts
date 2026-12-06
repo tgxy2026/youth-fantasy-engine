@@ -15,14 +15,9 @@ import {
 } from '@/lib/sync/syncTransport'
 import { SAVE_DEBOUNCE_MS } from '@/lib/constants'
 import { todayKey } from '@/lib/app/date'
-import { markDeleted, clearDeleted, resetTombs } from '@/lib/sync/syncTombstone'
+import { clearDeleted, resetTombs } from '@/lib/sync/syncTombstone'
 // 三路合并规则已外抽到叶子模块 syncMerge（可单独验证）；运行时依赖经 mergeCtx 注入，避免 import 环。
 import { mergeCaches, sameStores, snapshotOf, type MergeContext } from '@/lib/sync/syncMerge'
-// 🔴 WebCrypto 取用器放在**叶子模块**：syncTransport 也要用它，而从 syncCore 导出会让
-//    syncTransport → syncCore 与本文件的 syncCore → syncTransport 凑成环（importCycles 会报红）。
-import { webcrypto, hasWebCrypto } from '@/lib/storage/webcrypto'
-// 敏感 meta 键清单（叶子模块）—— 云同步 / 数据文件导出 / 项目包导出三处共用一份判据
-import { SENSITIVE_META_KEYS, isSensitiveMetaKey } from '@/lib/storage/sensitiveMeta'
 
 // 3.8.0 · S1-1：对象库清单 / 主键 / 本地专属判据的唯一真源已上移到
 // `shared/storeSchema.json`（经 `storage/schemaRegistry` 派生）。这里 re-export 保持既有导入路径。
@@ -31,38 +26,18 @@ import { SENSITIVE_META_KEYS, isSensitiveMetaKey } from '@/lib/storage/sensitive
 import { SYNC_STORES, KEY_FIELD, LOCAL_ONLY_STORES, isLocalOnlyStore } from '@/lib/storage/schemaRegistry'
 export { SYNC_STORES, KEY_FIELD, LOCAL_ONLY_STORES, isLocalOnlyStore }
 
-// 不同步的敏感 meta（含密钥；UI 已承诺「仅本地保存，不上传」）
-//
-// 🔴 2026-09-22 六维审计 P1：加入 `app.search`。
-//    检索设置里有搜索服务的 apiKey，而 UI 明确写着「存在本机数据文件里，**不会上传到任何服务器**」
-//    （SearchSettingsPanel 密钥栏 hint）。但同步是**整条 key-value** 写出，没法只排除某个字段，
-//    原来的排除表只挡了 AI 那三个键 ⇒ 开启云盘同步后检索密钥会随 `.yfe` 文件落到网盘。
-//    与 `aiProviders` 完全同构：整条本地专属，换设备需要重填一次（安全上这是正确取舍）。
-//
-// 🔴 2026-10-13：清单**真源已下沉**到叶子模块 `lib/storage/sensitiveMeta.ts`。
-//    原因：除云同步外，「导出数据文件」与「导出项目包」也要用同一份判据，而它们分属
-//    storage / app / db 三层 —— 从本文件导出会让那几处反向依赖 sync 层，凑成 import 环
-//    （tests/importCycles 会报红）。此处保留 re-export 只为不打断既有引用点。
-export const EXCLUDED_META_KEYS = new Set<string>(SENSITIVE_META_KEYS)
-
-export const CONFLICT_KEY_PREFIX = 'syncConflict:'
-
-// ============ 同步层通用类型（2.3.0 · D7）============
-// 为什么要有这一组别名：同步层原先散着 100+ 处 `any`，读的人分不清「这里真的什么都可能」
-// 和「懒得写类型」。收窄到一处声明后，`any` 只剩在**真正无法静态描述**的边界（见各处的注释），
-// 其余位置读字段得到 `unknown` —— 用之前必须显式收窄，正是我们要的摩擦力。
-
-/**
- * 一条已落库记录。同步层**不关心**具体形状 —— 它只按主键（`id` / `key`）比对、搬运、判重。
- * 故用索引签名而非 `any`：读字段得 `unknown`，迫使调用点说清「我凭什么认为它是这个形状」。
- */
-export type SyncRow = Record<string, unknown>
-/** store 名 → 该 store 的记录数组。同步载荷（快照 / 缓存 / 备份 / 每日备份）统一是它。 */
-export type SyncStores = Record<string, SyncRow[]>
-/** 加密载荷解密后的形状：就是 store 快照本身，另挂一个可选的每日备份（#026）。 */
-// 只在本文件内用（外部无引用）→ **不 export**：audit-dead 的「多余 export」清单是刻意压着的，
-// 新增一个它就长一格，而那个清单一旦失控就再也看不出真正的死代码（见 skill 里的验尸率教训）
-type SyncPayload = SyncStores & { __cloudBackup?: CloudBackup }
+import {
+  CloudAuthError, RateLimitError, totalRecords, liveStores, takeCloudBackup,
+  type SyncStores, type SyncStatus, type SyncConflictInfo,
+  type CloudBackup, type CloudBackupMeta, type SyncPayload, type CloudStoreInstance,
+} from '@/lib/sync/syncPayload'
+export { EXCLUDED_META_KEYS, CONFLICT_KEY_PREFIX, totalRecords, isExcludedMetaKey, CloudAuthError } from '@/lib/sync/syncPayload'
+export type {
+  SyncRow, SyncStores, SyncStatus, SyncConflictInfo, CloudBackup, CloudBackupMeta, CloudStoreInstance,
+} from '@/lib/sync/syncPayload'
+import { createSyncCodec } from '@/lib/sync/syncCodec'
+import { createSyncCacheStore } from '@/lib/sync/syncCacheStore'
+import { seedSyncFromLocal } from '@/lib/sync/syncSeed'
 
 
 // #005 冲突处理器：两端都改过同一条记录时，把云端那版交给上层另存副本
@@ -95,114 +70,6 @@ export function onCloudRestored(h: (cache: SyncStores) => void | Promise<void>) 
  */
 let fallbackHandler: ((cache: SyncStores) => void) | null = null
 
-/** 敏感/本地专属 meta：AI 配置不上云；冲突副本只落本地、不上传 */
-export function isExcludedMetaKey(key: unknown): boolean {
-  if (typeof key !== 'string') return false
-  // 🔴 走叶子模块的判据而不是直接查 `EXCLUDED_META_KEYS`：前者还管**前缀族**
-  //    （3.2.0 的 `templateMigration32:` 迁移日志/备份是按项目+页签动态命名的，清单查不到）。
-  //    两边判据一旦分叉，就会出现"导出时剥掉了、同步时没剥"的半吊子状态。
-  return isSensitiveMetaKey(key) || key.startsWith(CONFLICT_KEY_PREFIX)
-}
-
-/**
- * 一份载荷里的**记录总数**（把所有 store 的行数加起来）。
- *
- * 🔴 判断「是不是空载荷」必须用它，不能用 `Object.keys(...).length`：
- *    `liveStores` 会把每个 store 都放成键（哪怕是空数组），12 个空数组照样能骗过键数判断
- *    —— 一份「看起来有 12 个 store」的空快照就这么被推上云端，覆盖掉真实数据。
- */
-export function totalRecords(m: SyncStores): number {
-  return Object.values(m || {}).reduce((n, rows) => n + (Array.isArray(rows) ? rows.length : 0), 0)
-}
-
-export type SyncStatus =
-  | 'idle'
-  | 'syncing'
-  | 'ok'
-  | 'error'
-  | 'auth-failed'
-  | 'rate-limited'
-  | 'too-large'
-  | 'offline'
-
-export type SyncConflictInfo = {
-  store: string
-  key: unknown
-  local: unknown
-  server: unknown
-  at: number
-}
-
-// #026/A+：云端每日滚动备份（最新一份，按自然日滚动）。
-export type CloudBackup = { day: string; ts: number; data: SyncStores }
-export type CloudBackupMeta = { day: string; ts: number }
-
-/** 被服务端限流（429）——与网络异常区分 */
-class RateLimitError extends Error {
-  constructor(public retryAfter = 600) {
-    super(`尝试过于频繁，请 ${Math.ceil(retryAfter / 60)} 分钟后再试`)
-    this.name = 'RateLimitError'
-  }
-}
-
-/** 同步凭据无效/已失效（服务端 401；服务器模式已下线，此分支为遗留路径）——与网络异常明确区分 */
-export class CloudAuthError extends Error {
-  constructor(msg = '同步凭据无效或已失效') {
-    super(msg)
-    this.name = 'CloudAuthError'
-  }
-}
-
-// ============ 加密（载荷级，rev 保持明文） ============
-// 探测逻辑已抽到 webcrypto.ts（syncTransport 也要判同一件事，不能各写一份）
-const hasSubtle = hasWebCrypto
-const SYNC_SALT = 'yfe-cloud-sync-v1'
-
-function bytesToB64(bytes: Uint8Array): string {
-  let bin = ''
-  const chunk = 0x8000
-  for (let i = 0; i < bytes.length; i += chunk) {
-    // 用 apply 而非展开：单块 32768 个参数，展开写法在部分引擎上会撞「参数过多」
-    bin += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunk)))
-  }
-  return btoa(bin)
-}
-function b64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
-
-async function deriveKey(c: string): Promise<CryptoKey> {
-  const enc = new TextEncoder()
-  const subtle = webcrypto().subtle
-  const material = await subtle.importKey('raw', enc.encode(c), 'PBKDF2', false, ['deriveKey'])
-  return subtle.deriveKey(
-    { name: 'PBKDF2', salt: enc.encode(SYNC_SALT), iterations: 100000, hash: 'SHA-256' },
-    material,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  ) as Promise<CryptoKey>
-}
-
-// HTTP 公网降级：XOR 混淆（非密码学强度，仅防服务器磁盘明文）
-function xorKeystream(c: string): Uint8Array {
-  const seed = new TextEncoder().encode(c + '::yfe-sync')
-  const key = new Uint8Array(256)
-  for (let i = 0; i < 256; i++) {
-    let b = seed[i % seed.length]
-    b = (b ^ ((i * 167) & 0xff) ^ ((i >>> 3) & 0xff)) & 0xff
-    key[i] = b
-  }
-  return key
-}
-
-// ↓ 注意：encryptObj/decryptObj 及 aesEncrypt/aesDecrypt/xorObfuscate/xorDeobfuscate
-// 依赖模块级 `code`，该变量由 createCloudStore 闭包持有，故这些函数定义在工厂内部（见下）。
-// 此处仅保留纯工具（bytesToB64/b64ToBytes/deriveKey/xorKeystream 均不引用 code）。
-
 // ============ 三路合并规则（已外抽到 syncMerge.ts，可单独验证）============
 // 运行时依赖在此构造一次：主键表 / 本地专属判据是常量；冲突回调用闭包**延迟读取**当前 conflictHandler
 // （onSyncConflict 可重新赋值，不能捕获旧值）。合并算法本身见 syncMerge.mergeCaches，行为逐字不变。
@@ -213,41 +80,12 @@ const mergeCtx: MergeContext = {
 }
 
 // ============ 云端 StoreOps 实例工厂（传输层无关）============
-export interface CloudStoreInstance {
-  store: StoreOps
-  configure(code: string): void
-  setTransport(t: SyncTransport): void
-  pullSnapshot(): Promise<{ rev: number; stores: SyncStores }>
-  seedFromLocal(getAll: (store: string) => Promise<unknown[]>): Promise<void>
-  getStatus(): SyncStatus
-  isCloudUnavailable(): boolean
-  isCloudAuthFailed(): boolean
-  getCloudBackupMeta(): CloudBackupMeta | null
-  restoreFromCloudBackup(): Promise<boolean>
-  /** 返回 false = 本次变更没处理成功，调用方可据此决定是否重试（轮询侧据此不推进 latch） */
-  backgroundPull(): Promise<boolean>
-  onSyncConflict(h: (info: SyncConflictInfo) => void): void
-  /** 注册「推不出去时的本地兜底」：回调收到当前内存 cache（store 名 → 行数组）。
-   *  云模式下写入先进内存、再推同步目录；推送被挡时若不兜底，关窗即丢。 */
-  onFallback(h: (cache: SyncStores) => void): void
-  /**
-   * 注册「读本地库快照」的回调。`ensureInit` 启动合并时把它当三路合并的 `local` 路 ——
-   * 用来区分「本机删掉了某记录」与「本机还没见过它（新设备 / 首次同步）」。
-   * 不注册时退回只用内存 cache（保守：不会误删云端数据，但也治不了幽灵项目）。
-   */
-  onLocalSnapshot(h: () => Promise<SyncStores>): void
-  armUnloadFlush(): void
-  /** 立即把内存里未推送的改动推出去（不等防抖计时器）。关同步 / 关窗前调用。 */
-  flushNow(): Promise<void>
-  /** 当前内存 cache 的快照（store 名 → 行数组）。用于「关闭同步前把云端数据镜像进本地」。 */
-  getCacheSnapshot(): SyncStores
-}
-
 const MAX_CONFLICT_RETRY = 5
 const STATUS_EVENT = 'yfe:sync-status'
 
 export function createCloudStore(initialTransport: SyncTransport): CloudStoreInstance {
   let code = ''
+  let codec = createSyncCodec(code)
   let cache: SyncStores = {}
   let rev = 0
   let remoteVersion: string | undefined
@@ -317,70 +155,6 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
     }
   }
 
-  // 仅含活数据（排除本地专属 store 与敏感 meta）
-  function liveStores(src: SyncStores): SyncStores {
-    const out: SyncStores = {}
-    for (const s of Object.keys(src || {})) {
-      if (isLocalOnlyStore(s)) continue
-      out[s] = (src[s] || []).slice()
-    }
-    if (out.meta) out.meta = out.meta.filter((r) => !isExcludedMetaKey(r.key))
-    return out
-  }
-
-  function adoptCloudBackup(obj: unknown) {
-    // 形参是 unknown（解密出来的东西可能根本不是对象），故先断言成载荷形状再判存在性
-    const o = obj as SyncPayload | null
-    if (o && o.__cloudBackup) {
-      cloudBackup = o.__cloudBackup
-      delete o.__cloudBackup
-    }
-  }
-
-  // 以下 4 个函数引用闭包内的 `code`，必须定义在工厂内部（createCloudStore 提供 `code` 作用域）。
-  async function aesEncrypt(obj: unknown): Promise<string> {
-    const iv = webcrypto().getRandomValues(new Uint8Array(12))
-    const data = new TextEncoder().encode(JSON.stringify(obj))
-    const buf = await webcrypto().subtle.encrypt({ name: 'AES-GCM', iv }, await deriveKey(code), data)
-    const ct = new Uint8Array(buf)
-    const combined = new Uint8Array(iv.length + ct.length)
-    combined.set(iv, 0)
-    combined.set(ct, iv.length)
-    return 'a1:' + bytesToB64(combined)
-  }
-  async function aesDecrypt(s: string): Promise<SyncPayload> {
-    const combined = b64ToBytes(s.slice(3))
-    const iv = combined.subarray(0, 12)
-    const data = combined.subarray(12)
-    const buf = await webcrypto().subtle.decrypt({ name: 'AES-GCM', iv }, await deriveKey(code), data)
-    return JSON.parse(new TextDecoder().decode(buf))
-  }
-  function xorObfuscate(obj: unknown): string {
-    const data = new TextEncoder().encode(JSON.stringify(obj))
-    const key = xorKeystream(code)
-    const out = new Uint8Array(data.length)
-    for (let i = 0; i < data.length; i++) out[i] = data[i] ^ key[i & 255]
-    return 'x1:' + bytesToB64(out)
-  }
-  function xorDeobfuscate(s: string): SyncPayload {
-    const data = b64ToBytes(s.slice(3))
-    const key = xorKeystream(code)
-    const out = new Uint8Array(data.length)
-    for (let i = 0; i < data.length; i++) out[i] = data[i] ^ key[i & 255]
-    return JSON.parse(new TextDecoder().decode(out))
-  }
-
-  async function encryptObj(obj: unknown): Promise<string> {
-    if (hasSubtle) return aesEncrypt(obj)
-    return xorObfuscate(obj)
-  }
-  async function decryptObj(s: string): Promise<SyncPayload> {
-    if (s.startsWith('a1:')) return await aesDecrypt(s)
-    if (s.startsWith('x1:')) return xorDeobfuscate(s)
-    return JSON.parse(s)
-  }
-
-  // ============ 通信（经传输层抽象）============
   async function ensureInit() {
     if (!initPromise) {
       initPromise = (async () => {
@@ -420,8 +194,8 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
             rev = Number(resp.rev) || 0
             remoteVersion = resp.version
             if (resp.enc) {
-              const serverCache = await decryptObj(resp.enc)
-              adoptCloudBackup(serverCache)
+              const serverCache = await codec.decryptObj(resp.enc)
+              cloudBackup = takeCloudBackup(serverCache) ?? cloudBackup
               // 🔴 不能写成 `cache = serverCache` 直接整体替换（2026-09-19 老大实测）：
               //    那样等于把内存数据整片换成云端那一版 —— 启动后界面会先显示**旧状态**，
               //    本地早已删掉的记录也会被云端那份顺手带回来。
@@ -560,42 +334,13 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
 
   /** 用本地数据播种（仅当远端为空时调用）。 */
   async function seedFromLocal(getAll: (store: string) => Promise<unknown[]>) {
-    // 🔴 审计 2026-09-18（P2-3）：逐 store 读失败**绝不能静默当空**继续播种。
-    //    残缺载荷一旦推上去就成了新基线，另一台设备 mergeCaches 时按「云端没有该记录、
-    //    本地也没改过」丢弃那些记录 —— 真实数据在**两端一起消失**。
-    //    所以先读到临时对象、全部成功才提交；有任何失败就中止（界面报错，下次再播）。
-    const next: SyncStores = {}
-    const failed: string[] = []
-    for (const s of SYNC_STORES) {
-      // 本地专属 store（backups / backupPayloads，判据见 LOCAL_ONLY_STORES）：
-      // 上传侧 liveStores 会剔除它们，读取侧 db/core.ts 的包装层也把读写短路到本地 store
-      // ——读进 cache 没有任何下游消费者，纯属无用功。
-      // 而备份体量不小（每份是一整份项目副本，最多 30 份滚动），播种时白读一次的代价真实可感。
-      if (isLocalOnlyStore(s)) continue
-      try {
-        // StoreOps.getAll 的签名是 Promise<unknown[]>（各业务域的记录类型），
-        // 落进同步通用 cache 前断言成 SyncRow[] —— 形状由写入方（put/bulkPut）保证
-        next[s] = ((await getAll(s)) || []) as SyncRow[]
-      } catch {
-        failed.push(s)
-      }
-    }
-    if (failed.length) {
-      throw new Error(`播种失败：读取本地数据出错（${failed.join('、')}），已中止以免把残缺数据推上云端`)
-    }
-    if (next['meta']) {
-      next['meta'] = next['meta'].filter((r) => !isExcludedMetaKey(r.key))
-    }
-    cache = next
-    const r = await pushNow(0)
-    // 🔴 同上：播种推送没成功就必须抛，否则调用方以为「已用本地数据播种」，
-    //    而云端仍是空的 / 旧的 —— 下次另一台设备同步会把这份"播种"当成不存在。
-    if (r?.conflict) {
-      setStatus('error')
-      throw new Error('播种未能推送到云端（并发更新重试已用尽），请稍后重试')
-    }
+    await seedSyncFromLocal({
+      getAll,
+      setCache: (next) => { cache = next },
+      pushNow: (baseRev) => pushNow(baseRev),
+      setStatus,
+    })
   }
-
   /**
    * 轮询发现远端更新时主动拉取并三路合并（文件模式跨设备同步的核心）。
    *
@@ -617,8 +362,8 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       const remoteVersionChanged = resp.version !== remoteVersion
       if (remoteRev < rev || (remoteRev === rev && !remoteVersionChanged)) return true // 确认无新变更
       if (resp.enc) {
-        const serverCache = await decryptObj(resp.enc)
-        adoptCloudBackup(serverCache)
+        const serverCache = await codec.decryptObj(resp.enc)
+        cloudBackup = takeCloudBackup(serverCache) ?? cloudBackup
         // 🔴 L2 收口：本地那一份必须走 `localForMerge` —— 首次 ensureInit 之前内存 cache 是空的，
         //    只看它会判 `localHasContent=false`、把墓碑闸短路（幽灵项目链路）。
         //    本机状态未知（null）⇒ 中止本次拉取且**不推进 rev**，留给下次轮询重试。
@@ -658,7 +403,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       cloudBackup = { day: todayKey(), ts: Date.now(), data: liveStores(cache) }
     }
     uploadCache.__cloudBackup = cloudBackup
-    const enc = await encryptObj(uploadCache)
+    const enc = await codec.encryptObj(uploadCache)
     let resp: RawSyncResponse
     try {
       resp = await transport.push(baseRev, enc, remoteVersion)
@@ -677,8 +422,8 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       let serverCache: SyncStores | null = null
       if (resp.enc) {
         try {
-          serverCache = await decryptObj(resp.enc)
-          adoptCloudBackup(serverCache)
+          serverCache = await codec.decryptObj(resp.enc)
+          cloudBackup = takeCloudBackup(serverCache) ?? cloudBackup
         } catch {
           // 🔴 云端那版**解不开**时必须停下来：继续重试会用本地 cache 以 serverRev 覆盖它，
           //    而加密载荷只有云端那一份 —— 覆盖之后连 .corrupt 都没留，那版彻底消失。
@@ -804,75 +549,11 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
     }, SAVE_DEBOUNCE_MS)
   }
 
-  function keyOf(store: string, value: unknown): unknown {
-    return (value as SyncRow | undefined)?.[KEY_FIELD[store] ?? 'id']
-  }
-
-  const store: StoreOps = {
-    getAll: async <T,>(store: string): Promise<T[]> => {
-      await ensureInit()
-      // cast 是「边界断言」：cache 里存的是各业务域的具体记录（Project/Chapter/…），
-      // 与 StoreOps 的泛型签名对齐只能靠它 —— 形状由写入方（put/bulkPut）保证。
-      return (cache[store] || []).map((x) => ({ ...x })) as unknown as T[]
-    },
-    get: async <T,>(store: string, key: string): Promise<T | undefined> => {
-      await ensureInit()
-      const kf = KEY_FIELD[store] ?? 'id'
-      return (cache[store] || []).find((x) => x[kf] === key) as unknown as T | undefined
-    },
-    put: async (store: string, value: unknown) => {
-      await ensureInit()
-      const arr = cache[store] || (cache[store] = [])
-      // StoreOps 的入参在类型上是 unknown（各业务域传进来的是自己的记录类型），
-      // 同步层只按主键搬运、不做形状校验 —— 这里断言成 SyncRow 存进通用 cache
-      const rec = value as SyncRow
-      const k = keyOf(store, rec)
-      const i = arr.findIndex((x) => x[KEY_FIELD[store] ?? 'id'] === k)
-      if (i >= 0) arr[i] = rec
-      else arr.push(rec)
-      // 🔴 写回同 key 的记录 → 清掉它的墓碑，允许「删掉之后又重建」（从项目备份导入等）
-      clearDeleted(store, [String(k)])
-      schedulePush()
-    },
-    del: async (store: string, key: string) => {
-      await ensureInit()
-      const kf = KEY_FIELD[store] ?? 'id'
-      cache[store] = (cache[store] || []).filter((x) => x[kf] !== key)
-      // 🔴 记墓碑：这是「本机明确删过它」的唯一凭据。没有它，云端那份旧记录会在下次启动
-      //    合并时被判成「另一端新增」而搬回来（幽灵项目，2026-09-19 实测）。
-      //    meta 不记 —— 那是配置/开关，删了就是删了，不需要跨启动的删除记忆。
-      if (store !== 'meta') markDeleted(store, [key])
-      schedulePush()
-    },
-    getAllByIndex: async <T,>(store: string, indexName: string, value: unknown): Promise<T[]> => {
-      await ensureInit()
-      return (cache[store] || [])
-        .filter((x) => x[indexName] === value)
-        .map((x) => ({ ...x })) as unknown as T[]
-    },
-    bulkPut: async (store: string, values: SyncRow[]) => {
-      await ensureInit()
-      const arr = cache[store] || (cache[store] = [])
-      const kf = KEY_FIELD[store] ?? 'id'
-      for (const v of values) {
-        const k = v?.[kf]
-        const i = arr.findIndex((x) => x[kf] === k)
-        if (i >= 0) arr[i] = v
-        else arr.push(v)
-      }
-      clearDeleted(store, values.map(v => v?.[kf]))
-      schedulePush()
-    },
-    bulkDel: async (store: string, keys: string[]) => {
-      await ensureInit()
-      const kf = KEY_FIELD[store] ?? 'id'
-      // Set 的元素类型用 unknown：x[kf] 是 unknown，若 Set<string> 则 has() 不接受
-      const set = new Set<unknown>(keys)
-      cache[store] = (cache[store] || []).filter((x) => !set.has(x[kf]))
-      if (store !== 'meta') markDeleted(store, keys)
-      schedulePush()
-    },
-  }
+  const store: StoreOps = createSyncCacheStore({
+    ensureInit,
+    getCache: () => cache,
+    schedulePush,
+  })
 
   /** 卸载落盘的监听只注册一次 —— 旧实现每次 configure 都加 3 个且从不注销，反复开关同步会不断累积 */
   let unloadArmed = false
@@ -889,6 +570,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
     store,
     configure(c: string) {
       code = c
+      codec = createSyncCodec(c)
       epoch++ // 换目录 → 作废在途 push 的回写（见 epoch 的说明）
       cache = {}
       rev = 0

@@ -58,9 +58,9 @@
       "reason": "同文件的完整客户端工厂；线上装配在 syncBoot + syncController，保留它作为 createHttpTransport 的同文件装配范例"
     },
     {
-      "file": "src/lib/sync/syncCore.ts",
+      "file": "src/lib/sync/syncPayload.ts",
       "symbol": "EXCLUDED_META_KEYS",
-      "reason": "清单下沉到 sensitiveMeta 后的兼容 re-export；electron/main.cjs 与 4 处注释逐条点名它，是「真源已下沉」的唯一代码锚点"
+      "reason": "清单下沉到 sensitiveMeta 后的兼容 re-export；electron/main.cjs 与 4 处注释逐条点名它，是「真源已下沉」的唯一代码锚点（3.8.4 第 14 批把声明移到 syncPayload，syncCore 继续 re-export）"
     },
     {
       "file": "src/lib/sync/syncQueueIdb.ts",

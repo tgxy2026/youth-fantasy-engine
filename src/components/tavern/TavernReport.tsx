@@ -120,7 +120,7 @@ export default function TavernReport() {
       ) : (
         <div className="flex flex-1 min-h-0 gap-3 pt-3">
           {/* 左栏：报告列表（名称默认「推演标题 + 报告」） */}
-          <aside className="flex w-72 shrink-0 flex-col gap-2 rounded-lg border border-ink-700 bg-ink-850/40 p-3">
+          <aside data-guide="tavern-report-list" className="flex w-72 shrink-0 flex-col gap-2 rounded-lg border border-ink-700 bg-ink-850/40 p-3">
             {list.length > 4 && (
               <input
                 className="w-full rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-11 text-ink-100 outline-none focus:border-amber/50"
@@ -169,7 +169,7 @@ export default function TavernReport() {
           </aside>
 
           {/* 右栏：详情 */}
-          <div className="flex-1 min-w-0 overflow-y-auto rounded-lg border border-ink-700 p-4">
+          <div data-guide="tavern-report-detail" className="flex-1 min-w-0 overflow-y-auto rounded-lg border border-ink-700 p-4">
             {!report ? (
               <div className="text-center text-12 text-ink-500 py-10">从左边选一份报告</div>
             ) : (

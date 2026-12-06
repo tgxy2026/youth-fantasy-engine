@@ -10,6 +10,9 @@ import { portableApiBase } from '@/lib/app/platform'
 
 export const PORTABLE_SIDECAR: SidecarSpec = {
   backupPayloads: { layout: 'per-id', keyField: 'id' },
+  // 3.8.4 · 第 16 批：同为 cold-cas 的历史载荷，按条外置；旧内联库由 migrateSidecar 无损搬出
+  snapshots: { layout: 'per-id', keyField: 'id' },
+  revisionPayloads: { layout: 'per-id', keyField: 'id' },
   vecRows: { layout: 'whole', keyField: 'id' },
   kbDocs: { layout: 'whole', keyField: 'id' },
   kbBodies: { layout: 'whole', keyField: 'id' },

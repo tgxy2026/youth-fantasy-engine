@@ -51,7 +51,7 @@ const ROOT = process.cwd()
  */
 const readSheetDomain = () => [
   'useTableSheetModel.ts', 'useTableAtlasConfig.ts', 'useTableAiWriteback.ts',
-  'useTableTree.ts', 'useTableCalendars.ts', 'useTableSheetIO.tsx',
+  'useTableTree.ts', 'useTableCalendars.ts', 'useTableSheetIO.tsx', 'TableSheetModals.tsx',
 ].map(f => read('src/components/sheets/' + f)).join('\n')
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8')
 const tabOf = (id: string): TabDef => {

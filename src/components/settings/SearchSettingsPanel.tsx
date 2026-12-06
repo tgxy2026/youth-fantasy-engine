@@ -67,7 +67,8 @@ export default function SearchSettingsPanel() {
     const next = { ...s, ...p }
     setS(next)
     try {
-      await saveSearchSettings(next)
+      const saved = await saveSearchSettings(next)
+      setS(saved)
       setSavedAt(Date.now())
     } catch (e) {
       showToast('联网检索设置保存失败：' + (e instanceof Error ? e.message : String(e)), 'error')
@@ -192,12 +193,29 @@ export default function SearchSettingsPanel() {
                 hint="存在本机数据文件里、不随云盘同步；只有起草时才会带着它去请求搜索接口（该请求会发给对应的搜索服务商）。SearXNG 这类自建实例不需要密钥，选了它这一栏就不显示。"
               >
                 <input
+                  key={`${s.engine}:${s.secretRef ?? 'plain'}`}
+                  type="password"
                   className={`${BOX} w-full`}
                   defaultValue={s.apiKey}
-                  onBlur={e => void patch({ apiKey: e.target.value })}
-                  placeholder="sk-…（博查控制台里生成）"
+                  onBlur={e => {
+                    const v = e.target.value
+                    if (v !== s.apiKey) void patch({ apiKey: v })
+                  }}
+                  placeholder={s.secretRef ? '已安全保存，留空保持不变（填新值可覆盖）' : 'sk-…（博查控制台里生成）'}
                   autoComplete="off"
                 />
+                {s.secretRef && !s.apiKey && (
+                  <div className="mt-1 flex items-center justify-between gap-2 text-10 text-ink-400">
+                    <span>已加密存入本机凭证仓{s.keyMask ? `（${s.keyMask}）` : ''}，留空保持不变</span>
+                    <button
+                      type="button"
+                      className="text-red hover:underline cursor-pointer"
+                      onClick={() => void patch({ apiKey: '', secretRef: undefined, keyMask: undefined })}
+                    >
+                      清除已存密钥
+                    </button>
+                  </div>
+                )}
               </Field>
             )}
 

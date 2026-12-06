@@ -15,6 +15,11 @@
 import fs from 'node:fs'
 
 const read = (p: string) => fs.readFileSync(p, 'utf8')
+// 3.8.4：/api/data 路由拆到同目录模块，静态文本检查须同时读两份
+const readPortable = () => read('scripts/portable-server.mjs') + read('scripts/portable-data-routes.mjs')
+// 3.8.4：fileBackend 的外置数据文件 / 迁移逻辑拆到同目录模块，静态文本检查须合读
+const readFileBackend = () =>
+  read('src/lib/storage/fileBackend.ts') + read('src/lib/storage/portableDataFile.ts')
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, extra = '') {
@@ -23,7 +28,8 @@ function ok(name: string, cond: boolean, extra = '') {
 }
 
 const preload = read('electron/preload.cjs')
-const main = read('electron/main.cjs')
+// 3.8.4：本地数据文件 IPC 拆到 storeIpc.cjs，静态文本检查须同时读三份
+const main = read('electron/main.cjs') + read('electron/dataPathIpc.cjs') + read('electron/storeIpc.cjs')
 const desktop = read('src/lib/app/desktop.ts')
 const bridges = read('src/lib/app/desktopBridges.ts')
 
@@ -82,15 +88,15 @@ ok('⑥ 换位置时空库不建 v3（hasStores 闸）', /let hasStores = false/
 ok('⑥ 接管空库目标会被拒绝', /目标位置的数据文件是空库/.test(main))
 ok('⑥ 空库不得覆盖已有 JSON（legacy 落盘闸）', /拒绝用空库覆盖已有数据文件/.test(main))
 ok('⑥ 桌面导入拒绝空库', /所选数据文件是空库/.test(desktop))
-ok('⑥ 便携导入拒绝空库', /所选数据文件是空库/.test(read('src/lib/storage/fileBackend.ts')))
-ok('⑥ 便携服务读取空清单先自愈、救不回则 500', /rebuildManifest\(\)/.test(read('scripts/portable-server.mjs')))
-ok('⑥ 便携服务拒绝写入空库', /拒绝写入空库/.test(read('scripts/portable-server.mjs')))
+ok('⑥ 便携导入拒绝空库', /所选数据文件是空库/.test(readFileBackend()))
+ok('⑥ 便携服务读取空清单先自愈、救不回则 500', /rebuildManifest\(\)/.test(readPortable()))
+ok('⑥ 便携服务拒绝写入空库', /拒绝写入空库/.test(readPortable()))
 ok('⑥ 换位置返回 v3 标记，渲染层据此启停运行时',
   /v3: v3Of\(p\)\.exists\(\)/.test(main) && /r\.v3 === true && typeof r\.revision === 'string'/.test(desktop))
 // 3.8.2 深查：分片被外部清理时 manifest 仍写 count>0 —— 必须检出并锁写盘
 ok('⑥ 启动会做分片完整性核对', /store\.integrityCheck\(/.test(main))
 ok('⑥ 分片缺失时明确报错（不当空表放行）', /本地数据分片缺失或损坏/.test(main))
-ok('⑥ 便携服务也做完整性核对', /\.integrityCheck\(/.test(read('scripts/portable-server.mjs')))
+ok('⑥ 便携服务也做完整性核对', /\.integrityCheck\(/.test(readPortable()))
 // 3.8.2 深查：搬迁前挪走目标残留目录，避免两份分片混在一起让旧记录复活
 ok('⑥ 搬迁前会挪走目标残留的 blobs / data-v3', /parkTargetTrees\(p\)/.test(main))
 // 3.8.2 深查：关窗同步写盘失败必须拦住关闭（否则最后一批 op 随进程消失）
@@ -130,7 +136,7 @@ ok('⑥ WAL 定期 fsync + 超限保护',
 ok('⑥ 安全副本目录可从界面打开',
   /store:open-safety/.test(main) && /openSafetyDir/.test(desktop))
 ok('⑥ 便携老库整库替换前留副本（仅替换请求触发）',
-  /snapshotBeforeReplace/.test(read('scripts/portable-server.mjs'))
+  /snapshotBeforeReplace/.test(readPortable())
   && /X-YFE-Replace/.test(read('src/lib/storage/fileBackend.ts')))
 ok('⑥ 网页导入前先自动导出当前数据（浏览器无目录可写）',
   /导入前自动备份/.test(read('src/components/app/Web.tsx')))

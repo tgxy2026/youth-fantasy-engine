@@ -38,6 +38,7 @@ console.log('\n—— uiUxGuards 用例开始 ——')
   ]
   for (const [file, label] of cases) {
     const s = read(file)
+      + (file.includes('BookBreakPanel') ? read('src/components/bookbreak/BookBreakRunBar.tsx') : '')
     ok(`🔴 ${label}：未配置模型时预先禁用（useAIReady）`,
       /const \{ ready: aiReady \} = useAIReady\(\)/.test(s), file)
     // 3.5.5：ACP 也是合法运行模式，就绪判据允许从 !aiReady 换成 !writingReady。
@@ -91,7 +92,8 @@ console.log('\n—— uiUxGuards 用例开始 ——')
   // ⚠️ 3.0 目录整理（G3）：这几张表已按领域进子目录，路径要带上新目录名。
   const saveTitles = ['world/CharacterSheet', 'sheets/FormSheet', 'sheets/TableSheet']
     .map(f => read(`src/components/${f}.tsx`))
-  const outlineSave = read('src/components/outline/OutlineSheet.tsx')
+  // 3.8.4 · C1/F5：保存按钮与提示文案随页头拆进 OutlineHeader
+  const outlineSave = read('src/components/outline/OutlineSheet.tsx') + '\n' + read('src/components/outline/OutlineHeader.tsx')
   // 3.3.0: a manual page submission may precede the real file write. Keep the legacy wording
   // for unmigrated pages and require the migrated page to distinguish the two receipts.
   ok('🔴 保存空态保留明确说明；大纲区分本页提交与实际存储确认',
@@ -115,14 +117,15 @@ console.log('\n—— uiUxGuards 用例开始 ——')
     !/萧炎|韩立|徐凤年|斗破苍穹|凡人修仙传/.test(read('src/components/app/AboutPage.tsx'))
     && /致谢名单按照打赏时间排序/.test(read('src/components/app/AboutPage.tsx')))
 
+  // 3.8.4 · C1/F5：新建表单与编辑弹窗已拆出 ProjectHub，两块必选说明分别落在两个子组件里
   ok('🔴 ProjectHub 的必选说明与 FEATURE_TIER 一致（拆书 / 创意写作可取消）',
-    /拆书与创意写作默认不勾选/.test(read('src/components/app/ProjectHub.tsx')))
+    /拆书与创意写作默认不勾选/.test(read('src/components/app/ProjectCreateForm.tsx')))
 
   // 2.8.0：「关于打赏」由 default 升 locked；2026-11-12 又从「运营维护」移到「工作面板」——
   // 两处必选说明都要跟上（防「改了档位 / 分组却忘改说明文案」）
   ok('🔴 ProjectHub 的两处必选说明都把「关于打赏」写在工作面板组下',
-    /工作面板里的「写作面板 \/ 模型设置 \/ 使用指南 \/ 关于打赏」/.test(read('src/components/app/ProjectHub.tsx'))
-    && /工作面板里的写作面板 \/ 模型设置 \/ 使用指南 \/ 关于打赏/.test(read('src/components/app/ProjectHub.tsx')))
+    /工作面板里的「写作面板 \/ 模型设置 \/ 使用指南 \/ 关于打赏」/.test(read('src/components/app/ProjectCreateForm.tsx'))
+    && /工作面板里的写作面板 \/ 模型设置 \/ 使用指南 \/ 关于打赏/.test(read('src/components/app/ProjectEditDialog.tsx')))
 
   // 2026-11-12：主人要求移动分组后仍是「默认锁定、无法取消、强制显示」
   ok('🔴 关于打赏属工作面板组且仍为 locked（自定义项目不可取消）',

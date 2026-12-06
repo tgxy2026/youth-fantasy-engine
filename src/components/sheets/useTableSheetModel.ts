@@ -291,7 +291,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
 
   const setCellDraft = (rowId: string, colName: string, value: string) => {
     setDrafts(prev => {
-      const prevData = prev[rowId] ?? rows.find(r => r.id === rowId)?.data ?? {}
+      const prevData = prev[rowId] ?? rowsRef.current.find(r => r.id === rowId)?.data ?? {}
       const base = { ...prevData, [colName]: value }
       // 🔴 2.4.4 时间口径（主人哥哥定版）：**时间点事件也要发生=结束**。
       //    填「发生时间」时「结束时间」跟随，直到作者手动改过它。判定"没手动改过"：
@@ -381,9 +381,9 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     // 🔴 编号改为「补最小空号」后（2026-09-29），被删编号可能被新条目重新占用 ——
     //    删除前先如实告诉作者「这个编号在别处出现了几处」，由他自己判断有没有引用。
     //    无引用就是无风险删除；有引用也只提示、不拦（作者可以自行确认后删除）。
-    const target = rows.find(r => r.id === rowId)
+    const target = rowsRef.current.find(r => r.id === rowId)
     const code = codeCol && target
-      ? ((drafts[target.id]?.[codeCol] ?? target.data[codeCol] ?? '') as string).trim()
+      ? ((draftsRef.current[target.id]?.[codeCol] ?? target.data[codeCol] ?? '') as string).trim()
       : ''
     let warn = ''
     if (code) {
@@ -404,7 +404,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
       showToast(`删除失败：${e instanceof Error ? e.message : String(e)}`, 'error')
       return
     }
-    setRows(rows.filter(r => r.id !== rowId))
+    setRows(prev => prev.filter(r => r.id !== rowId))
     setDrafts(prev => {
       const next = { ...prev }
       delete next[rowId]
@@ -690,7 +690,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     // 排序与筛选
     sortedRows, filteredRows, colFilters, setColFilters, filterOptionsOf,
     // 列宽与拖拽
-    widthOf, onResizeStart, totalWidth,
+    widthOf, colWidths, onResizeStart, totalWidth,
     // 树形层级
     parentCol, collapsed, toggleCollapse, tree, bodyRows, addChild,
     // 编号

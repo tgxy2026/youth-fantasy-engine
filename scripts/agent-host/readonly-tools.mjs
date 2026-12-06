@@ -157,10 +157,99 @@ function normalizeStores(raw) {
   return stores
 }
 
-export function createReadonlyTools(DATA_FILE, authorizedProjects = null) {
+const READONLY_V3_STORES = ['projects', 'volumes', 'chapters', 'cardRecords', 'tableRows', 'formData', 'settingsKV']
+const READONLY_V3_SHARDED = new Set(['volumes', 'chapters', 'cardRecords', 'tableRows'])
+
+function loadV3SnapshotReadonly(DATA_FILE) {
+  const v3Dir = path.join(path.dirname(DATA_FILE), 'data-v3')
+  const manifestPath = path.join(v3Dir, 'manifest.json')
+  if (!fs.existsSync(manifestPath)) return null
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'))
+  if (!manifest || typeof manifest !== 'object') return null
+  const shardRoot = path.join(v3Dir, 'shards')
+  const walRoot = path.join(v3Dir, 'wal')
+  const rawStores = Object.create(null)
+  for (const name of READONLY_V3_STORES) {
+    if (!manifest.stores || !Object.hasOwn(manifest.stores, name)) { rawStores[name] = []; continue }
+    const rows = []
+    if (READONLY_V3_SHARDED.has(name)) {
+      const d = path.join(shardRoot, name)
+      let files = []
+      try { files = fs.readdirSync(d).filter(f => f.endsWith('.json')) } catch { files = [] }
+      for (const f of files) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(path.join(d, f), 'utf-8'))
+          if (Array.isArray(parsed?.rows)) rows.push(...parsed.rows)
+        } catch { /* skip unreadable shard */ }
+      }
+    } else {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(path.join(shardRoot, `${name}.json`), 'utf-8'))
+        if (Array.isArray(parsed?.rows)) rows.push(...parsed.rows)
+      } catch { /* table not written yet */ }
+    }
+    rawStores[name] = rows
+  }
+  const keyed = normalizeStores(rawStores)
+  let walFiles = []
+  try { walFiles = fs.readdirSync(walRoot).filter(f => /^(\d+(-\d+)?)\.ndjson$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)) } catch { walFiles = [] }
+  for (const file of walFiles) {
+    let text = ''
+    try { text = fs.readFileSync(path.join(walRoot, file), 'utf-8') } catch { continue }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue
+      let op
+      try { op = JSON.parse(line) } catch { continue }
+      if (!op || typeof op.s !== 'string' || !READONLY_V3_STORES.includes(op.s)) continue
+      const key = String(op.k ?? '')
+      if (!key) continue
+      const map = keyed[op.s] || (keyed[op.s] = Object.create(null))
+      if (op.t === 'del') delete map[key]
+      else if (op.t === 'put' && op.v && typeof op.v === 'object') map[key] = op.v
+    }
+  }
+  return {
+    app: manifest.meta?.app || 'youth-fantasy-engine',
+    kind: manifest.meta?.kind || 'portable-data',
+    fileVersion: Number(manifest.meta?.fileVersion) || 2,
+    savedAt: Number(manifest.savedAt) || 0,
+    stores: keyed,
+  }
+}
+
+export function createReadonlyTools(DATA_FILE, authorizedProjects = null, loadLive = null) {
   let cache = null // { mtimeMs, size, data }
 
+  function scopeStores(stores) {
+    if (!authorizedProjects) return stores
+    const allowed = new Set(authorizedProjects)
+    for (const [name, projectOf] of Object.entries({
+      projects: row => row.id,
+      volumes: row => row.projectId,
+      chapters: row => row.projectId,
+      cardRecords: row => row.projectId,
+      tableRows: row => row.projectId,
+    })) {
+      stores[name] = Object.fromEntries(Object.entries(stores[name] ?? {}).filter(([, row]) => row && allowed.has(projectOf(row))))
+    }
+    for (const name of ['settingsKV', 'formData']) {
+      stores[name] = Object.fromEntries(Object.entries(stores[name] ?? {}).filter(([key]) => allowed.has(key.split('::')[0])))
+    }
+    return stores
+  }
+
   function loadData() {
+    if (typeof loadLive === 'function') {
+      const parsed = loadLive()
+      if (!parsed || parsed.app !== 'youth-fantasy-engine' || parsed.kind !== 'portable-data') {
+        throw new Error('实时库数据格式不正确，拒绝读取。')
+      }
+      return { fileVersion: parsed.fileVersion ?? 2, savedAt: parsed.savedAt ?? 0, stores: scopeStores(normalizeStores(parsed.stores)) }
+    }
+    const v3 = loadV3SnapshotReadonly(DATA_FILE)
+    if (v3) {
+      return { fileVersion: v3.fileVersion, savedAt: v3.savedAt, stores: scopeStores(v3.stores) }
+    }
     let stat
     try {
       stat = fs.statSync(DATA_FILE)
@@ -172,22 +261,7 @@ export function createReadonlyTools(DATA_FILE, authorizedProjects = null) {
     if (!parsed || parsed.app !== 'youth-fantasy-engine' || parsed.kind !== 'portable-data') {
       throw new Error('数据文件格式不正确（缺少 app/kind 标记），拒绝读取。')
     }
-    const stores = normalizeStores(parsed.stores)
-    if (authorizedProjects) {
-      const allowed = new Set(authorizedProjects)
-      for (const [name, projectOf] of Object.entries({
-        projects: row => row.id,
-        volumes: row => row.projectId,
-        chapters: row => row.projectId,
-        cardRecords: row => row.projectId,
-        tableRows: row => row.projectId,
-      })) {
-      stores[name] = Object.fromEntries(Object.entries(stores[name] ?? {}).filter(([, row]) => row && allowed.has(projectOf(row))))
-      }
-      for (const name of ['settingsKV', 'formData']) {
-        stores[name] = Object.fromEntries(Object.entries(stores[name] ?? {}).filter(([key]) => allowed.has(key.split('::')[0])))
-      }
-    }
+    const stores = scopeStores(normalizeStores(parsed.stores))
     const data = { fileVersion: parsed.fileVersion ?? 1, savedAt: parsed.savedAt ?? 0, stores }
     cache = { mtimeMs: stat.mtimeMs, size: stat.size, data }
     return data
@@ -439,47 +513,77 @@ export function serveReadonlyBridge({ tools, invoke }) {
   const reply = (id, result) => send({ jsonrpc: '2.0', id, result })
   const replyError = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } })
 
-  async function handle(msg) {
+  async function handleOne(msg) {
     if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
-      if (msg && msg.id != null) replyError(msg.id, -32600, 'Invalid Request')
-      return
+      return msg && msg.id != null ? { jsonrpc: '2.0', id: msg.id, error: { code: -32600, message: 'Invalid Request' } } : null
     }
     const { id, method, params } = msg
-    if (id == null) return // 通知（notifications/initialized 等）无需应答
+    if (id == null) return null // 通知（notifications/initialized 等）无需应答
     if (method === 'initialize') {
       const wanted = params?.protocolVersion
-      reply(id, {
-        protocolVersion: SUPPORTED_PROTOCOLS.includes(wanted) ? wanted : DEFAULT_PROTOCOL,
-        capabilities: { tools: {} },
-        serverInfo: { name: 'yfe-readonly-bridge', version: BRIDGE_VERSION },
-      })
-      return
-    }
-    if (method === 'ping') { reply(id, {}); return }
-    if (method === 'tools/list') {
-      reply(id, { tools })
-      return
-    }
-    if (method === 'tools/call') {
-      try {
-        const result = await invoke(params?.name, params?.arguments || {})
-        reply(id, { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] })
-      } catch (e) {
-        reply(id, { content: [{ type: 'text', text: (e && e.message) || String(e) }], isError: true })
+      return {
+        jsonrpc: '2.0', id,
+        result: {
+          protocolVersion: SUPPORTED_PROTOCOLS.includes(wanted) ? wanted : DEFAULT_PROTOCOL,
+          capabilities: { tools: {} },
+          serverInfo: { name: 'yfe-readonly-bridge', version: BRIDGE_VERSION },
+        },
       }
+    }
+    if (method === 'ping') return { jsonrpc: '2.0', id, result: {} }
+    if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools } }
+    if (method === 'tools/call') {
+      const rawArgs = params?.arguments
+      const toolArgs = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {}
+      try {
+        const result = await invoke(params?.name, toolArgs)
+        return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] } }
+      } catch (e) {
+        return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: (e && e.message) || String(e) }], isError: true } }
+      }
+    }
+    return { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } }
+  }
+
+  async function handlePayload(payload) {
+    if (Array.isArray(payload)) {
+      if (!payload.length) { replyError(null, -32600, 'Invalid Request'); return }
+      const out = []
+      for (const item of payload) {
+        try {
+          const res = await handleOne(item)
+          if (res) out.push(res)
+        } catch {
+          if (item && item.id != null) out.push({ jsonrpc: '2.0', id: item.id, error: { code: -32603, message: 'Internal error' } })
+        }
+      }
+      if (out.length) send(out)
       return
     }
-    replyError(id, -32601, `Method not found: ${method}`)
+    try {
+      const res = await handleOne(payload)
+      if (res) send(res)
+    } catch {
+      if (payload && payload.id != null) replyError(payload.id, -32603, 'Internal error')
+    }
   }
 
   const rl = readline.createInterface({ input: process.stdin, terminal: false })
+  let inFlight = 0
+  let stdinClosed = false
+  const maybeExit = () => { if (stdinClosed && inFlight === 0) process.exit(0) }
   rl.on('line', line => {
     if (!line.trim()) return
     let msg
     try { msg = JSON.parse(line) } catch { replyError(null, -32700, 'Parse error'); return }
-    void handle(msg).catch(() => {
-      if (msg && msg.id != null) replyError(msg.id, -32603, 'Internal error')
+    inFlight++
+    void handlePayload(msg).finally(() => {
+      inFlight--
+      maybeExit()
     })
   })
-  rl.on('close', () => process.exit(0))
+  rl.on('close', () => {
+    stdinClosed = true
+    maybeExit()
+  })
 }

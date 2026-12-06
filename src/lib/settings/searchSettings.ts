@@ -18,6 +18,7 @@ import * as db from '@/lib/db'
 import { K_TAVERN_SETTINGS } from '@/lib/tavern/settings'
 import { DEFAULT_SEARCH_SETTINGS, type SearchSettings } from '@/lib/ai/webSearch'
 import { stashSecret } from '@/lib/vault/storeSecret'
+import { vault } from '@/lib/vault'
 import { REF_SEARCH } from '@/lib/vault/refs'
 
 /** 全局设置键（meta） */
@@ -67,5 +68,6 @@ export async function saveSearchSettings(next: SearchSettings): Promise<SearchSe
   const st = await stashSecret(REF_SEARCH, merged.apiKey, merged)
   if (st.secretRef) { merged.apiKey = ''; Object.assign(merged, st) }
   await db.setMeta(K_APP_SEARCH, merged)
+  if (!merged.secretRef && !merged.apiKey.trim()) void vault.delete(REF_SEARCH).catch(() => {})
   return merged
 }

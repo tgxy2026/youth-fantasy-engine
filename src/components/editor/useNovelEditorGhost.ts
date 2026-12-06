@@ -347,8 +347,17 @@ export function useNovelEditorGhost({
     const next = draftContent.slice(0, at) + ghost.text + draftContent.slice(at)
     const pos = at + ghost.text.length
     const produced = ghost.text.length   // 先取长度：下面 setGhost(null) 之后这个建议就没了
+    const ghostText = ghost.text
     setGhost(null)
-    onContentChange(next)
+    // 3.8.4：走 execCommand('insertText') 保留浏览器原生 Ctrl+Z 撤销栈
+    const curTa = taRef.current
+    let inserted = false
+    if (curTa) {
+      curTa.focus()
+      curTa.setSelectionRange(at, at)
+      try { inserted = document.execCommand('insertText', false, ghostText) } catch { inserted = false }
+    }
+    onContentChange(inserted && curTa ? curTa.value : next)
     onAiAssist?.(produced)
     // 受控组件：要等 React 把新 value 写回 textarea 之后才能设光标位置
     requestAnimationFrame(() => {

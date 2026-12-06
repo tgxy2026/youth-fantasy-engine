@@ -201,6 +201,14 @@ export interface Chapter {
   wordCount: number
   createdAt: number
   updatedAt: number
+  /**
+   * 轻量摘要读取（`getChapterSummariesFor`）时写入的真实正文有无。
+   *
+   * 🔴 **只在 `content` 被省略、置空时存在**：普通整章读取没有这个字段，调用方应按
+   *    `hasContent ?? content.trim()` 判断，不能只看 `content`（摘要对象的 content 恒为空串，
+   *    把它当「没有正文」会让「已有正文」显示与状态-正文不一致提示全部误判）。
+   */
+  hasContent?: boolean
   /** 不计入序号（1.9.2）：序章 / 番外 / 后记等不占正文号，但仍按真实位置参与叙事排序 */
   excludeFromNumbering?: boolean
   /**

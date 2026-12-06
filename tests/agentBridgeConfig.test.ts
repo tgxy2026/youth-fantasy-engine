@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { makeAgentBridgeConfig, makeAgentConnectionPrompt, makeCodexAgentBridgeConfig, makeBridgeConfig } from '../src/lib/aiCore/backend/bridgeConfig'
+import { makeMcpClientConfig } from '../src/lib/agentHost/mcpClient'
 import { beginModeTransition, canStartModeWork, createModeCoordinator, finishModeTransition, parsePersistedMode } from '../src/lib/agentHost/modeTransition'
 const script = 'C:\\Program Files\\YFE\\resources\\scripts\\mcp\\yfe-readonly.mjs'
 {
@@ -112,4 +113,35 @@ try {
   assert.ok(portablePrompt.includes('--portable-root') && portablePrompt.includes(JSON.stringify('F:\\作品 便携版')))
   assert.throws(() => makeAgentConnectionPrompt('node', agentScript, { kind: 'hostFile', path: '' }), /完整路径/)
   console.log('PASS 可写桥配置指向宿主文件并保留空格路径')
+}
+{
+  const claude = JSON.parse(makeMcpClientConfig('claude', 18765, '', { node: 'node', script: 'C:\\YFE\\yfe-agent.mjs', hostFile: 'C:\\YFE\\agent-host.json' }))
+  assert.deepEqual(claude.mcpServers['yfe-agent'], { command: 'node', args: ['C:\\YFE\\yfe-agent.mjs', '--host-file', 'C:\\YFE\\agent-host.json'] })
+  const cursor = JSON.parse(makeMcpClientConfig('cursor', 18765, 'tok-123'))
+  assert.equal(cursor.mcpServers['yfe-engine'].url, 'http://127.0.0.1:18765/mcp')
+  assert.equal(cursor.mcpServers['yfe-engine'].type, undefined)
+  const cline = JSON.parse(makeMcpClientConfig('cline', 18765, 'tok-123'))
+  assert.equal(cline.mcpServers['yfe-engine'].type, 'streamableHttp')
+  const codexHttp = makeMcpClientConfig('codex', 18765, 'tok-123')
+  assert.ok(codexHttp.includes('http://127.0.0.1:18765/mcp') && codexHttp.includes('Bearer tok-123'))
+  const trae = JSON.parse(makeMcpClientConfig('trae', 18765, 'tok-123'))
+  assert.equal(trae.mcpServers['yfe-engine'].type, 'streamableHttp')
+  assert.equal(trae.mcpServers['yfe-engine'].url, 'http://127.0.0.1:18765/mcp')
+  const traeSse = JSON.parse(makeMcpClientConfig('trae', 18765, 'tok-123', undefined, 'sse'))
+  assert.equal(traeSse.mcpServers['yfe-engine'].type, 'sse')
+  assert.equal(traeSse.mcpServers['yfe-engine'].url, 'http://127.0.0.1:18765/sse')
+  const lobechat = JSON.parse(makeMcpClientConfig('lobechat', 18765, 'tok-123'))
+  assert.equal(lobechat.mcpServers['yfe-engine'].type, 'streamable-http')
+  const lingma = JSON.parse(makeMcpClientConfig('lingma', 18765, 'tok-123'))
+  assert.equal(lingma.mcpServers['yfe-engine'].type, 'http')
+  const comate = JSON.parse(makeMcpClientConfig('comate', 18765, 'tok-123'))
+  assert.equal(comate.mcpServers['yfe-engine'].type, 'http')
+  const codebuddy = JSON.parse(makeMcpClientConfig('codebuddy', 18765, 'tok-123'))
+  assert.equal(codebuddy.mcpServers['yfe-engine'].type, 'streamableHttp')
+  const dify = JSON.parse(makeMcpClientConfig('dify', 18765, 'tok-123'))
+  assert.equal(dify['yfe-engine'].transport, 'streamable_http')
+  const difySse = JSON.parse(makeMcpClientConfig('dify', 18765, 'tok-123', undefined, 'sse'))
+  assert.equal(difySse['yfe-engine'].transport, 'sse')
+  assert.equal(difySse['yfe-engine'].url, 'http://127.0.0.1:18765/sse')
+  console.log('PASS MCP 客户端模板生成（含国内平台及 SSE/Streamable HTTP 双模式）与 Claude Desktop stdio 降级正确')
 }

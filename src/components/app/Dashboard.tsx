@@ -7,7 +7,7 @@ import * as db from '@/lib/db'
 import type { Volume, Chapter, TableRow, CardRecord } from '@/lib/types'
 import {
   PenLine, BookOpen, Flame, Clock, GitBranch, Lightbulb, Sparkles,
-  TrendingUp, FileText, ChevronRight, ChevronLeft, CalendarDays, Zap, Users, Loader2, AlertCircle
+  TrendingUp, FileText, ChevronRight, Users, Loader2, AlertCircle
 } from 'lucide-react'
 import HelpPopover from '@/components/common/HelpPopover'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
@@ -15,6 +15,7 @@ import CharacterDistribution from '@/components/world/CharacterDistribution'
 import WritingGoals from '@/components/creative/WritingGoals'
 import { TABS, tabVisible, type VisCtx } from '@/lib/schema'
 import { todayKey } from '@/lib/app/date'
+import { buildWritingReview } from '@/lib/outline/writingReview'
 import { useWritingReady } from '@/lib/agentHost/useWritingReady'
 import { buildProjectContext } from '@/lib/ai/aiContext'
 import { aiDiagnoseProject, type ProjectDiagnosis } from '@/lib/ai/aiTasks'
@@ -23,7 +24,6 @@ import PageHeader from '@/components/common/PageHeader'
 import { LoadingState } from '@/components/common/LoadingState'
 import { useWordCountWithPunct } from '@/lib/editor/wordCountMode'
 import { countWords } from '@/lib/editor/textStats'
-import { buildWritingReview } from '@/lib/outline/writingReview'
 // 3.4.0 · A.3：规划板卡片上的「细纲绑定 / 固定资料」只读摘要（来源：chapterContext32:<章>）
 import { buildChapterContextIndex, type ChapterContextBrief } from '@/lib/app/chapterBoardContext'
 // 2.9.1 · E 档：把「检查工具 → 全书结构配比」的结论接到主面板（模板来源与创意写作共用同一份会话输入）
@@ -31,6 +31,9 @@ import { hydrateCreativeSession, useCreativeSession } from '@/lib/creative/creat
 import { getStoryTemplate } from '@/lib/outline/storyStructures'
 import { buildChapterShares, alignBeats, PACE_MIN_CHAPTERS } from '@/lib/outline/structurePace'
 import WritingWorkflow from '@/components/app/WritingWorkflow'
+import DashboardWritingCalendar from '@/components/app/DashboardWritingCalendar'
+import DashboardWeekChart from '@/components/app/DashboardWeekChart'
+import DashboardReviewPanel from '@/components/app/DashboardReviewPanel'
 
 interface Props {
   onNavigate: (id: string, chapterId?: string) => void
@@ -41,11 +44,6 @@ interface Props {
   /** 项目形态：自定义项目（未启用「伏笔追踪」时）隐藏「未回收伏笔」卡与「伏笔告警」；「角色出场分布」对自定义项目同样隐藏 */
   ctx: VisCtx
 }
-
-/** 码字日历数字卡：≥1 万显示「X.XX 万」，否则带千分位 */
-const fmtWords = (n: number) => (n >= 10000 ? `${(n / 10000).toFixed(2)} 万` : `${n.toLocaleString()}`)
-/** 闰年判定（打卡率的分母：365 / 366） */
-const isLeapYear = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0
 
 export default function Dashboard({ onNavigate, projectId, projectName, onExport, refreshKey, ctx }: Props) {
   /** 结构配比预警用的模板来源 —— `creativeSession.inputs.structureId` 是它的单一真源 */
@@ -71,8 +69,6 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
   // 🔴 落库的 `wordCount` 始终是**不含标点**的口径、不改动用户数据 —— 含标点模式只在显示层
   //    用 countWords(content, 'text-punct') 实时重算，所以开关随时可逆、历史数据不会被打脏。
   const [withPunct, setWithPunct] = useWordCountWithPunct()
-  /** B1 创作复盘：从每日字数提炼"跟之前比"的指标（纯本地） */
-  const review = useMemo(() => buildWritingReview(dailyStats), [dailyStats])
 
   /**
    * 结构配比预警（2.9.1 · E 档打通）。
@@ -102,11 +98,15 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
     return off.length > 0 ? off : null
   }, [chapters, cs.inputs.structureId])
 
+  /** 含标点字数（只在开启「文字＋标点」口径时按需从整章正文重算一次；不驻留正文） */
+  const [punctTotal, setPunctTotal] = useState<number | null>(null)
+
   const totalWords = useMemo(
     () => (withPunct
-      ? chapters.reduce((s, c) => s + countWords(c.content || '', 'text-punct'), 0)
+      // 标点口径需要正文；正文只在开启时按需读一次，不常驻工作台状态（见下方 punctTotal）
+      ? (punctTotal ?? chapters.reduce((s, c) => s + c.wordCount, 0))
       : chapters.reduce((s, c) => s + c.wordCount, 0)),
-    [chapters, withPunct],
+    [chapters, withPunct, punctTotal],
   )
 
   /**
@@ -121,7 +121,9 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
   const load = useCallback(async () => {
     try {
       const [v, c, outlines, f, i, p, ds, ctxRaw] = await Promise.all([
-        db.getAllVolumes(), db.getAllChapters(),
+        // 🔴 工作台只消费章节元数据（标题 / 摘要 / 状态 / 序次 / 已存字数）——
+        //    读轻量摘要，避免把全书百万字正文搬进 React state；正文在开启含标点口径时按需补读。
+        db.getAllVolumes(), db.getChapterSummariesFor(projectId),
         db.getCardRecords('chapter-outline'),
         db.getTableRows('foreshadow'), db.getTableRows('ideas'), db.getTableRows('progress'),
         db.getDailyStats(),
@@ -139,6 +141,21 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
   }, [projectId])
 
   useEffect(() => { load() }, [load, refreshKey])
+
+  // 开启「文字＋标点」口径时才补读整章正文，算完即丢（只保留总数）——
+  // 这样默认工作台不会常驻全书正文，切口径也仍能拿到真实含标点字数。
+  useEffect(() => {
+    setPunctTotal(null)
+    if (!withPunct) return
+    let alive = true
+    void db.getChaptersFor(projectId)
+      .then(list => {
+        if (!alive) return
+        setPunctTotal(list.reduce((s, c) => s + countWords(c.content || '', 'text-punct'), 0))
+      })
+      .catch(() => { if (alive) setPunctTotal(null) })
+    return () => { alive = false }
+  }, [withPunct, projectId, refreshKey])
 
   // 模板选择的单一来源在 creativeSession（幂等，重复调用无害）——
   // 本页可能在「创意写作」从未打开过时进入，那就先 hydrate 一次。
@@ -170,46 +187,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
   // 按日期索引的当日字数（年度网格与「近 7 日」共用）；包 useMemo 让 yearGrid 的依赖稳定，
   // 否则每次渲染都新建 Map ⇒ 年度网格 useMemo 形同虚设（react-hooks/exhaustive-deps 告警的实质）
   const statMap = useMemo(() => new Map(dailyStats.map(s => [s.date, s.words])), [dailyStats])
-
-  // ---- 年度网格（码字日历）----
-  const [calYear, setCalYear] = useState(() => new Date().getFullYear())
-  const thisYear = new Date().getFullYear()
-  const yearGrid = useMemo(() => {
-    const jan1 = new Date(calYear, 0, 1)
-    const dec31 = new Date(calYear, 11, 31)
-    const lead = (jan1.getDay() + 6) % 7            // 周一 = 0：1 月 1 日前面补几天
-    const tail = 6 - ((dec31.getDay() + 6) % 7)     // 12 月 31 日后面补几天
-    const cells: { date: string; words: number; inYear: boolean; month: number; dom: number }[] = []
-    const cur = new Date(calYear, 0, 1 - lead)
-    const end = new Date(calYear, 11, 31 + tail)
-    while (cur <= end) {
-      const key = todayKey(cur)
-      cells.push({
-        date: key,
-        words: statMap.get(key) ?? 0,
-        inYear: cur.getFullYear() === calYear,
-        month: cur.getMonth() + 1,
-        dom: cur.getDate(),
-      })
-      cur.setDate(cur.getDate() + 1)
-    }
-    const weeks = Math.ceil(cells.length / 7)
-    // 月标签：每月 1 日所在的那一列（周）打一个标签
-    const months: { col: number; label: string }[] = []
-    cells.forEach((c, i) => {
-      if (c.inYear && c.dom === 1) months.push({ col: Math.floor(i / 7), label: `${c.month} 月` })
-    })
-    const inYear = cells.filter(c => c.inYear)
-    const total = inYear.reduce((s, c) => s + c.words, 0)
-    const wroteDays = inYear.filter(c => c.words > 0).length
-    const best = inYear.reduce((a, c) => (c.words > a.words ? c : a), { date: '', words: 0 } as { date: string; words: number })
-    // 年内最长连续产出天数
-    let longest = 0, run = 0
-    for (const c of inYear) {
-      if (c.words > 0) { run++; if (run > longest) longest = run } else run = 0
-    }
-    return { cells, weeks, months, total, wroteDays, best, longest }
-  }, [calYear, statMap])
+  const review = useMemo(() => buildWritingReview(dailyStats), [dailyStats])
 
   if (!loaded) {
     if (loadError) {
@@ -248,53 +226,22 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
     }
   }
 
-  // 最近 7 天写作记录（**手工登记**视图 —— 「写作进度」表里自己填的实际字数）
-  // ⚠️ 2.9.1 起这组数字只服务下方柱状图；统计卡上的「近 7 日产量」改走自动统计（见 statMap 之后）。
-  const today = new Date()
-  const days: { date: string; words: number }[] = []
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(today)
-    d.setDate(d.getDate() - i)
-    const ds = todayKey(d)
-    const rec = progress.find(r => r.data['日期'] === ds)
-    const w = rec ? parseInt(rec.data['实际字数'] || '0', 10) || 0 : 0
-    days.push({ date: ds, words: w })
-  }
-  const maxDay = Math.max(...days.map(d => d.words), 1)
-  /** 近 7 日**手工登记**字数（只给下方柱状图用） */
-  const weekTotal = days.reduce((s, d) => s + d.words, 0)
-
   // ---- 码字日历（自动记录）----
   /**
    * 🔴 2.9.1 产量口径统一：统计卡的「近 7 日产量」改走**自动统计**（保存章节时记录的净增量），
    * 与码字日历同源即为权威口径；「写作进度」的手工登记降为参考视图（下方柱状图）。
    * 此前同一面板存在两个不同的「近 7 日」数字（一个手工、一个自动），作者无从判断该信哪个。
    */
-  const autoWeekTotal = days.reduce((s, d) => s + (statMap.get(d.date) ?? 0), 0)
-  const todayStr = todayKey(new Date())
-  const todayWords = statMap.get(todayStr) ?? 0
-  // 连续打卡：从今天（或昨天）往前数有产出的连续天数
-  let streak = 0
-  {
-    const cur = new Date()
-    if ((statMap.get(todayStr) ?? 0) === 0) cur.setDate(cur.getDate() - 1) // 今天还没写不打断打卡，从昨天起算
-    for (;;) {
-      const w = statMap.get(todayKey(cur)) ?? 0
-      if (w > 0) { streak++; cur.setDate(cur.getDate() - 1) } else break
+  const autoWeekTotal = (() => {
+    let sum = 0
+    for (let i = 0; i < 7; i++) {
+      const d = new Date()
+      d.setDate(d.getDate() - i)
+      sum += statMap.get(todayKey(d)) ?? 0
     }
-  }
-  // 热力图：从「近 26 周」改为**按年**（v3.1.2 · 主人拍板 C 方案：年度热力图撑满 + 右栏年度数字）。
-  // 色阶最低档从 /20 提到 /40：浅色主题（护眼/羊皮卷）下 amber 低透明度与近白背景对比度不足 1.6:1，
-  // 有产出的格子看起来和空格子一样，热力图等于失效。四档仍保留递进关系。
-  //
-  // 🔴 档位是**单一判据**，色阶与「纯黑白」下的线型标记都由它派生（2026-10-16 全量审计）：
-  //    mono 主题会把 `bg-amber/N` 与 `bg-ink-800` 一起回收成纯白 ⇒ 四档底色塌成一档、
-  //    热力图彻底失效。故除颜色外再输出 `data-heat`，由 `index.css` 的 mono 段用
-  //    **线型 / 粗细 / 填充**区分（P0-D 验收第 4 条：图表用线型、符号或文字区分信息）。
-  const heatLevel = (w: number) => (w === 0 ? 0 : w < 500 ? 1 : w < 1500 ? 2 : w < 3000 ? 3 : 4)
-  const heatColor = (w: number) =>
-    ['bg-ink-800', 'bg-amber/40', 'bg-amber/60', 'bg-amber/80', 'bg-amber'][heatLevel(w)]
-
+    return sum
+  })()
+  const todayWords = statMap.get(todayKey(new Date())) ?? 0
 
   const statCards = [
     {
@@ -589,148 +536,14 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
         </h2>
         <div id={statisticsId + '-content'} hidden={!statisticsOpen}>
           {statisticsOpen && <div className="mt-4">
-      {/* 码字日历 · 年度热力图 + 年度数字卡（v3.1.2 · 主人拍板 C 混合方案） */}
-      <Panel className="mb-6">
-        <div className="flex flex-wrap items-center gap-6 mb-4">
-          <h2 className="text-13 font-semibold text-ink-100 flex items-center gap-2">
-            <CalendarDays size={14} className="text-amber" /> 码字日历
-            <HelpPopover title="码字日历怎么看" width="21rem">
-              {'完全自动记录：只要在正文编辑器里写字并保存，当天产出就会计入（删字也算变动量）。\n\n· 今日 xx 字：今天的净产出；\n· 连续码字：从今天（今天还没写则从昨天）往前数连续有产出的天数，断一天归零；\n· 年度热力图：一整年每天一格（周一开头、列＝周），颜色越亮当天写得越多（<500 / <1500 / <3000 / 3000+ 四档），鼠标悬停看具体字数；\n· 「‹ 2026 ›」切换年份；\n· 右侧年度指标：全年总产量 / 打卡天数与打卡率 / 年内最长连续 / 最佳单日。\n\n用它盯「手感」和断更风险，比看总字数更有用。'}
-            </HelpPopover>
-          </h2>
-          {/* 今日产出 */}
-          <div className="flex items-center gap-3">
-            <div>
-              <div className="text-12 text-ink-100 font-semibold">
-                今日 {todayWords.toLocaleString()} 字
-              </div>
-              
-            </div>
-          </div>
-          {/* 连续打卡 */}
-          <div className="flex items-center gap-2 ml-auto">
-            <Zap size={15} className={streak > 0 ? 'text-amber' : 'text-ink-600'} />
-            <div>
-              <div className="text-15 font-bold text-ink-50 leading-none">{streak} <span className="text-11 font-normal text-ink-400">天连续码字</span></div>
-              <div className="text-10 text-ink-500 mt-0.5">{todayWords > 0 ? '今日已打卡 ✓' : '今天还没动笔，去写两章？'}</div>
-            </div>
-          </div>
-        </div>
-
-        {/* 主人二次调整：四个年度统计**横向一行**（不再竖排右栏）——
-            区块高度改由热力图决定，右侧不再撑高、热力图下方也不再留大片空白 */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-2">
-              {/* 年份切换用 bare（非定宽图标变体）：带中文 title/aria-label 不会挤成竖排，
-                  闸 uiUxGuards 只约束 icon-amber/danger/muted 三个定宽变体 */}
-              <Button variant="bare" onClick={() => setCalYear(y => y - 1)} title="上一年" aria-label="上一年" className="px-1.5 py-1 rounded border border-ink-700 text-ink-300 hover:text-amber hover:border-amber/40">
-                <ChevronLeft size={14} />
-              </Button>
-              <span className="text-13 font-semibold text-ink-100 tabular-nums">{calYear} 年</span>
-              <Button variant="bare" onClick={() => setCalYear(y => Math.min(thisYear, y + 1))} disabled={calYear >= thisYear} title="下一年" aria-label="下一年" className="px-1.5 py-1 rounded border border-ink-700 text-ink-300 hover:text-amber hover:border-amber/40 disabled:opacity-40">
-                <ChevronRight size={14} />
-              </Button>
-              {calYear !== thisYear && (
-                <Button variant="bare" className="ml-1 text-10 text-amber" onClick={() => setCalYear(thisYear)}>回到今年</Button>
-              )}
-              {/* 年度统计：横向一行，label + 值 + 备注并列；窄窗口自动换行 */}
-              <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-1">
-                {[
-                  { k: '全年产量', v: fmtWords(yearGrid.total), s: `${calYear} 年累计` },
-                  { k: '打卡天数', v: `${yearGrid.wroteDays} 天`, s: `打卡率 ${Math.round(yearGrid.wroteDays / (isLeapYear(calYear) ? 366 : 365) * 100)}%` },
-                  { k: '最长连续', v: `${yearGrid.longest} 天`, s: '年内最长' },
-                  { k: '最佳单日', v: `${yearGrid.best.words.toLocaleString()} 字`, s: yearGrid.best.date || '暂无记录' },
-                ].map(c => (
-                  <div key={c.k} className="flex items-baseline gap-1.5" title={c.k + '：' + c.s}>
-                    <span className="text-10 text-ink-500">{c.k}</span>
-                    <span className="text-13 font-bold text-ink-50 tabular-nums">{c.v}</span>
-                    <span className="text-9 text-ink-600 hidden sm:inline">{c.s}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            {/* 月标签行：与热力网格同列宽，每月 1 日所在列打标 */}
-            <div className="grid pb-1" style={{ gridTemplateColumns: `repeat(${yearGrid.weeks}, minmax(0, 1fr))` }}>
-              {Array.from({ length: yearGrid.weeks }, (_, w) => {
-                const lab = yearGrid.months.find(m => m.col === w)
-                return <div key={w} className="text-9 text-ink-600 leading-none truncate">{lab ? lab.label : ''}</div>
-              })}
-            </div>
-            {/* 热力网格：列＝周（周一→周日），格子 aspect-square ⇒ 随容器宽度等比方，天然撑满 */}
-            <div
-              className="grid gap-[3px]"
-              style={{
-                gridTemplateColumns: `repeat(${yearGrid.weeks}, minmax(0, 1fr))`,
-                gridTemplateRows: 'repeat(7, auto)',
-                gridAutoFlow: 'column',
-              }}
-            >
-              {yearGrid.cells.map(c => (
-                <div
-                  key={c.date}
-                  data-heat={c.inYear ? heatLevel(c.words) : -1}
-                  title={c.inYear ? `${c.date}：${c.words} 字` : c.date}
-                  className={`aspect-square w-full rounded-[2px] transition-colors ${c.inYear ? heatColor(c.words) : 'bg-transparent'} ${c.date === todayStr ? 'ring-1 ring-amber/70' : ''} hover:ring-1 hover:ring-amber/60`}
-                />
-              ))}
-            </div>
-            <div className="flex items-center gap-1.5 mt-2 text-9 text-ink-500">
-              <span>少</span>
-              <span data-heat={0} className="w-2.5 h-2.5 rounded-[2px] bg-ink-800 inline-block" />
-              <span data-heat={1} className="w-2.5 h-2.5 rounded-[2px] bg-amber/40 inline-block" />
-              <span data-heat={2} className="w-2.5 h-2.5 rounded-[2px] bg-amber/60 inline-block" />
-              <span data-heat={3} className="w-2.5 h-2.5 rounded-[2px] bg-amber/80 inline-block" />
-              <span data-heat={4} className="w-2.5 h-2.5 rounded-[2px] bg-amber inline-block" />
-              <span>多</span>
-        </div>
-      </Panel>
+      <DashboardWritingCalendar statMap={statMap} todayWords={todayWords} />
 
         {/* 近7日字数 */}
-        <Panel className="mt-6">
-          <h2 className="text-13 font-semibold text-ink-100 mb-4 flex items-center gap-2">
-            <TrendingUp size={14} className="text-amber" /> 近 7 日写作字数（手工登记）
-            <HelpPopover title="近 7 日写作字数（手工登记）" width="20rem">
-              {'柱子高度 = 「写作进度」里当天登记的实际字数，需要手工登记（可写目标字数与实际字数做对比复盘）。\n\n· 这是「参考视图」：上方统计卡与「码字日历」走的是编辑器自动记录（权威口径），本图是你自己登记的计划完成情况 —— 两者口径不同，不必强求一致；\n· 点下方「去登记今日字数」直接跳到进度表。'}
-            </HelpPopover>
-          </h2>
-          {weekTotal === 0 ? (
-            <div className="py-12 text-center text-12 text-ink-500">
-              在「写作进度」登记每日字数后，这里会出现柱状图
-            </div>
-          ) : (
-            <div className="flex items-end gap-2 h-32">
-              {days.map(d => (
-                // 整列撑满 h-32：列本身若靠内容撑高，柱子的百分比高度就没有可参照的确定高度 → 塌成 0
-                <div key={d.date} className="flex-1 h-full flex flex-col items-center gap-1.5 group">
-                  {/* 字数常显：原先 opacity-0 要悬停才出现，配合柱子塌陷会被误判为"没数据" */}
-                  <span className="text-9 text-ink-400 group-hover:text-amber transition-colors">{d.words}</span>
-                  {/* 图表区撑满剩余高度，给柱子的百分比高度一个确定的参照父级 */}
-                  <div className="w-full flex-1 flex items-end">
-                    {/* 柱子用实心 amber：amber/40 在浅色主题（护眼/羊皮卷）下对比度仅约 1.5:1 */}
-                    <div
-                      className="w-full rounded-t bg-amber group-hover:bg-amber-soft transition-all duration-300"
-                      style={{ height: `${Math.max((d.words / maxDay) * 100, 2)}%` }}
-                    />
-                  </div>
-                  <span className="text-9 text-ink-500">{d.date.slice(5)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          {/* 🔴 用 bare + 显式 h-8（2026-10-12 主人反馈「去…按钮被压成竖排」）：
-              `icon-amber` 是**定宽图标键**（ICON_SIZE.sm = h-8 w-8 = 32px），
-              里面塞「去写作 + 箭头」时宽度不够 ⇒ 文字被挤成一行一个字。
-              文字型导航键必须走 bare + 显式 h-8（同 NovelEditorChapterTree 的导出键口径）。 */}
-          {/* 🔴 「写作进度」在自定义项目里可能没启用 ⇒ 此时**不渲染**这个入口（2026-10-16 全量审计）。
-              原先无条件渲染，而 `onNavigate` 在 App 层被 `tabVisible` 静默 return ——
-              按钮摆在那儿、点了毫无反应，正是「绝不静默」要禁的形态。
-              过滤口径与下方 quickLinks 的 `hiddenTabIds` 完全一致。 */}
-          {!hiddenTabIds.has('progress') && (
-            <Button variant="bare" onClick={() => onNavigate('progress')}
-              className="mt-4 flex items-center gap-1 h-8 px-2.5 rounded-lg text-11 text-ink-400 hover:text-amber transition-colors">
-              去登记今日字数 <ChevronRight size={11} />
-            </Button>
-          )}
-        </Panel>
+        <DashboardWeekChart
+          progress={progress}
+          showProgressLink={!hiddenTabIds.has('progress')}
+          onNavigate={onNavigate}
+        />
 
       {/* 角色出场分布 */}
       {!isLite && (
@@ -748,86 +561,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
       {/* 创作复盘（B1 · 2.4.1）
           ⚠️ 刻意**不做**第三个字数图表：上方热力图与近 7 日柱状图回答的是"现在怎么样"，
           这里回答的是"**跟之前比**怎么样" —— 全是对比与记录类指标，重复画图只会更挤。 */}
-      <Panel className="mt-6">
-        <h2 className="text-13 font-semibold text-ink-100 mb-4 flex items-center gap-2">
-          <TrendingUp size={14} className="text-amber" /> 创作复盘
-          <HelpPopover title="创作复盘怎么看" width="23rem">
-            {'回顾「跟之前比」的情况，与上方热力图 / 近 7 日柱状图（看「当前状态」）互补：\n\n· 本周 vs 上周：近 7 天与前 7 天的净字数对比（上周为 0 时不编造增幅，只标「上周还没开始」）；\n· 连续写作：历史最长与当前连续天数 —— 今天还没动笔不算断，不用凌晨赶工；\n· 最高产的一天 / 本月产量。\n\n数据来自软件本就记录的每日字数净增量（增删都记，所以删字那天会显示负数，是如实的）。纯本地计算，不联网。'}
-          </HelpPopover>
-        </h2>
-
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {/* 本周 vs 上周 */}
-          <div className="rounded-lg border border-ink-700 yfe-surface-3 px-3 py-2.5">
-            <div className="text-10 text-ink-500">本周（近 7 天）</div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-16 font-bold text-ink-100 tabular-nums">{review.thisWeek.toLocaleString('zh-CN')}</span>
-              <span className="text-10 text-ink-500">字</span>
-            </div>
-            <div className={`mt-0.5 text-10 ${
-              review.weekTrend === 'up' ? 'text-rose-400'
-              : review.weekTrend === 'down' ? 'text-success'
-              : 'text-ink-500'
-            }`}>
-              {review.weekTrend === 'new' ? '上周还没开始'
-                : review.weekTrend === 'none' ? '暂无对比数据'
-                : review.weekDeltaPct === null ? '—'
-                : `较上周 ${review.weekDeltaPct > 0 ? '+' : ''}${review.weekDeltaPct}%`}
-            </div>
-          </div>
-
-          {/* 连续写作 */}
-          <div className="rounded-lg border border-ink-700 yfe-surface-3 px-3 py-2.5">
-            <div className="text-10 text-ink-500">连续写作</div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-16 font-bold text-ink-100 tabular-nums">{review.currentStreak}</span>
-              <span className="text-10 text-ink-500">天</span>
-            </div>
-            <div className="mt-0.5 text-10 text-ink-500">
-              历史最长 {review.longestStreak} 天
-              {review.longestStreakRange ? `（${review.longestStreakRange.from.slice(5)}–${review.longestStreakRange.to.slice(5)}）` : ''}
-            </div>
-          </div>
-
-          {/* 最高产的一天 */}
-          <div className="rounded-lg border border-ink-700 yfe-surface-3 px-3 py-2.5">
-            <div className="text-10 text-ink-500">最高产的一天</div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-16 font-bold text-ink-100 tabular-nums">
-                {review.bestDay ? review.bestDay.words.toLocaleString('zh-CN') : '—'}
-              </span>
-              {review.bestDay && <span className="text-10 text-ink-500">字</span>}
-            </div>
-            <div className="mt-0.5 text-10 text-ink-500">{review.bestDay ? review.bestDay.date : '还没有记录'}</div>
-          </div>
-
-          {/* 本月产量 */}
-          <div className="rounded-lg border border-ink-700 yfe-surface-3 px-3 py-2.5">
-            <div className="text-10 text-ink-500">本月产量</div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-16 font-bold text-ink-100 tabular-nums">{review.thisMonth.toLocaleString('zh-CN')}</span>
-              <span className="text-10 text-ink-500">字</span>
-            </div>
-            <div className="mt-0.5 text-10 text-ink-500">
-              {totalWords > 0 ? `占全书约 ${Math.round((review.thisMonth / totalWords) * 100)}%` : '—'}
-            </div>
-          </div>
-        </div>
-
-        {review.insights.length > 0 && (
-          <ul className="mt-3 space-y-1">
-            {review.insights.map((s, i) => (
-              <li key={i} className="text-11 leading-relaxed text-ink-400">· {s}</li>
-            ))}
-          </ul>
-        )}
-
-        <div className="mt-3 text-10 text-ink-500">
-          共动笔 {review.activeDays} 天
-          {review.firstDay ? ` · 首次 ${review.firstDay}` : ''}
-          {review.lastDay ? ` · 最近 ${review.lastDay}` : ''}
-        </div>
-      </Panel>
+      <DashboardReviewPanel review={review} totalWords={totalWords} />
           </div>}
         </div>
       </section>

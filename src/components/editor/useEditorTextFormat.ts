@@ -83,3 +83,25 @@ export function useEditorTextFormat({
 
   return { replaceAllText, applyIndent, insertNewlineWithIndent, handlePaste }
 }
+
+/** 经 execCommand('insertText') 差分写入控制态文本框，保留浏览器原生 Ctrl+Z 撤销栈 */
+export function applyControlledInsert(
+  ta: HTMLTextAreaElement,
+  nextValue: string,
+  onContentChange: (value: string) => void,
+) {
+  const cur = ta.value
+  let p0 = 0
+  while (p0 < cur.length && p0 < nextValue.length && cur[p0] === nextValue[p0]) p0++
+  let s0 = 0
+  while (
+    s0 < cur.length - p0
+    && s0 < nextValue.length - p0
+    && cur[cur.length - 1 - s0] === nextValue[nextValue.length - 1 - s0]
+  ) s0++
+  ta.focus()
+  ta.setSelectionRange(p0, cur.length - s0)
+  let inserted = false
+  try { inserted = document.execCommand('insertText', false, nextValue.slice(p0, nextValue.length - s0)) } catch { inserted = false }
+  onContentChange(inserted ? ta.value : nextValue)
+}

@@ -5,6 +5,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { launchWindowsAcpJob, verifyWindowsJobGone } from './acp-job.mjs'
+import { applySessionOptions, readSessionOptions } from './acp-options.mjs'
 
 const ID_RE = /^[a-z][a-z0-9-]{0,63}$/
 const RESERVED_IDS = new Set(['antigravity'])
@@ -16,6 +17,16 @@ const MAX_ENV_VALUE = 1024
 
 function isAbsolute(value) {
   return /^(?:[a-zA-Z]:[\\/]|\\\\|\/)/.test(value)
+}
+
+function windowsScriptCommand(command, args) {
+  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)) {
+    return {
+      command: process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe',
+      args: ['/d', '/c', command, ...args],
+    }
+  }
+  return { command, args }
 }
 
 function messageOf(error) {
@@ -98,6 +109,7 @@ export async function probeCliManifest(raw, { spawnImpl = spawn, timeoutMs = 400
 
 async function readVersion(manifest, spawnImpl, timeoutMs) {
   const args = manifest.diagnosticArgs.length ? manifest.diagnosticArgs : ['--version']
+  const spec = windowsScriptCommand(manifest.command, args)
   return await new Promise(resolve => {
     let child
     let settled = false
@@ -111,7 +123,7 @@ async function readVersion(manifest, spawnImpl, timeoutMs) {
     }
     const timer = setTimeout(() => finish({ error: '探测超时（未响应 --version），仍可尝试连接。' }), timeoutMs)
     try {
-      child = spawnImpl(manifest.command, args, {
+      child = spawnImpl(spec.command, spec.args, {
         env: { ...process.env, ...manifest.env },
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -138,7 +150,8 @@ async function readVersion(manifest, spawnImpl, timeoutMs) {
  */
 export function createCliAcpAdapter(raw, { launcher = launchWindowsAcpJob, verifyRun = verifyWindowsJobGone } = {}) {
   const manifest = normalizeCliManifest(raw)
-  const childArguments = cliChildArguments(manifest.args)
+  const spec = windowsScriptCommand(manifest.command, manifest.args)
+  const childArguments = cliChildArguments(spec.args)
   const adapter = {
     id: manifest.id,
     name: manifest.name,
@@ -161,7 +174,22 @@ export function createCliAcpAdapter(raw, { launcher = launchWindowsAcpJob, verif
       }
     },
     launch({ runId, cwd, prepared }) {
-      return launcher({ runId, binary: prepared.binary, cwd, env: prepared.env, childArguments })
+      const target = windowsScriptCommand(prepared.binary, manifest.args)
+      return launcher({ runId, binary: target.command, cwd, env: prepared.env, childArguments })
+    },
+    async configureSession({ client, session, config, signal }) {
+      const hasConfigModel = !!readSessionOptions(session).model
+      const desiredModel = config?.model
+      const availableModels = session?.models?.availableModels
+      if (desiredModel && !hasConfigModel && Array.isArray(availableModels)) {
+        const matched = availableModels.some(item => (item?.modelId ?? item?.id ?? item) === desiredModel)
+        if (!matched) throw new Error('所选模型已不可用，请刷新 ACP 选项。')
+        if (session?.models?.currentModelId !== desiredModel) {
+          await client.request('session/set_model', { sessionId: session.sessionId, modelId: desiredModel }, undefined, signal)
+        }
+        return applySessionOptions(client, session, { ...config, model: '' }, signal)
+      }
+      return applySessionOptions(client, session, config, signal)
     },
   }
   if (manifest.authMethodId) {

@@ -262,6 +262,34 @@ try {
   const rootProjects = toolJson(await callTool(s6, 'yfe_list_projects'))
   ok('--portable-root 按约定定位数据文件', rootProjects.length === 2)
   await s6.close()
+
+  // ============ ⑧ 3.8.4：data-v3 分域库（无老库 data.json 时直接从 shards + wal 只读装配） ============
+  const v3Portable = path.join(root, 'portable-v3')
+  const v3Dir = path.join(v3Portable, 'data', 'data-v3')
+  await fs.mkdir(path.join(v3Dir, 'shards', 'chapters'), { recursive: true })
+  await fs.mkdir(path.join(v3Dir, 'wal'), { recursive: true })
+  await fs.writeFile(path.join(v3Dir, 'manifest.json'), JSON.stringify({
+    version: 1,
+    meta: { app: 'youth-fantasy-engine', kind: 'portable-data', fileVersion: 2 },
+    savedAt: 999,
+    stores: { projects: { count: 1 }, chapters: { count: 1 } },
+  }))
+  await fs.writeFile(path.join(v3Dir, 'shards', 'projects.json'), JSON.stringify({
+    rows: [{ id: 'p-v3', name: '分域测试书', genre: '科幻', intro: 'v3', createdAt: 1, updatedAt: 2 }],
+  }))
+  await fs.writeFile(path.join(v3Dir, 'shards', 'chapters', 'p-v3.json'), JSON.stringify({
+    rows: [{ id: 'c-v3', projectId: 'p-v3', volumeId: 'v1', order: 0, title: '旧标题', content: '旧正文', summary: '', status: '草稿', wordCount: 3, createdAt: 1, updatedAt: 2 }],
+  }))
+  await fs.writeFile(path.join(v3Dir, 'wal', '1.ndjson'), JSON.stringify({
+    t: 'put', s: 'chapters', k: 'c-v3',
+    v: { id: 'c-v3', projectId: 'p-v3', volumeId: 'v1', order: 0, title: 'WAL新标题', content: 'WAL最新正文', summary: '', status: '草稿', wordCount: 7, createdAt: 1, updatedAt: 3 },
+  }) + '\n')
+  const s7 = startSession(['--portable-root', v3Portable])
+  await s7.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } })
+  const v3Projects = toolJson(await callTool(s7, 'yfe_list_projects'))
+  const v3Chapter = toolJson(await callTool(s7, 'yfe_read_chapter', { chapterId: 'c-v3' }))
+  ok('data-v3 分域库无 data.json 时仍可直接只读并回放 WAL', v3Projects.length === 1 && v3Projects[0].name === '分域测试书' && v3Chapter.title === 'WAL新标题' && v3Chapter.content === 'WAL最新正文')
+  await s7.close()
 } finally {
   await fs.rm(root, { recursive: true, force: true })
 }

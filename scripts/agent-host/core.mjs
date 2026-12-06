@@ -14,221 +14,32 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createServer } from 'node:http'
-import { createHash, randomBytes } from 'node:crypto'
-import { BRIDGE_TOOLS } from '../mcp/yfe-agent.mjs'
+import {
+  ACTIONS, HOST_VERSION, emptyScope, normalizeScope, actionAllowed,
+  loadConfig, saveConfig,
+} from './hostConfig.mjs'
+import { CALL_TIMEOUT_MS, createLedger } from './requestLedger.mjs'
+import { PAGE_HEADER, isLocalHost, readBody, sameOriginPage, sendJson } from './hostHttp.mjs'
+import { MCP_PROTOCOLS, MCP_MAX_AUDIT, createMcpLayer } from './mcpStreamable.mjs'
+
+export { ACTIONS, HOST_VERSION, emptyScope, normalizeScope, actionAllowed, loadConfig, saveConfig }
+export { createLedger }
+export { PAGE_HEADER, isLocalHost, readBody, sameOriginPage, sendJson }
+export { MCP_PROTOCOLS }
 
 export const HOST_FILE_NAME = 'agent-host.json'
 export const LEDGER_FILE_NAME = 'agent-host-requests.json'
-export const HOST_VERSION = 1
-/** 浏览器页面请求必须带这个头：跨源页面带自定义头会触发 CORS 预检并被拒绝 */
-export const PAGE_HEADER = 'x-yfe-agent-page'
-const CALL_TIMEOUT_MS = 45_000
-// MCP Streamable HTTP（3.8.0 · M2）：与 stdio 桥共用同一份工具表，避免两套定义漂移。
-export const MCP_PROTOCOLS = ['2025-06-18', '2025-03-26']
-const MCP_DEFAULT_PROTOCOL = MCP_PROTOCOLS[0]
-const MCP_MAX_SESSIONS = 32
-const MCP_SESSION_TTL_MS = 30 * 60_000
-const MCP_MAX_AUDIT = 100
-const MCP_REQUEST_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/
-const MCP_TOOL_MAP = new Map(BRIDGE_TOOLS.map(tool => [tool.name, tool]))
+
+const DEFAULT_PREFERRED_PORTS = Array.from({ length: 21 }, (_, i) => 18765 + i)
+const PKG_VERSION = (() => {
+  try {
+    const raw = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+    return typeof raw?.version === 'string' && raw.version ? raw.version : '3.8.4'
+  } catch { return '3.8.4' }
+})()
 // 只读请求不需要幂等账本，也不能把作品正文或设定保存在账本中。
 const READ_TOOLS = new Set(['yfe_list_projects', 'yfe_get_project', 'yfe_list_chapters', 'yfe_read_chapter', 'yfe_check_chapter_words', 'yfe_check_chapter_typos', 'yfe_list_setting_tabs', 'yfe_list_setting_cards', 'yfe_read_setting_card', 'yfe_list_data_tabs', 'yfe_read_form', 'yfe_list_table_rows', 'yfe_list_tavern_reports', 'yfe_read_tavern_report', 'yfe_list_chapter_snapshots', 'yfe_read_chapter_snapshot', 'yfe_list_world_sets', 'yfe_list_world_packs', 'yfe_read_world_pack_table', 'yfe_list_project_backups', 'yfe_list_maps', 'yfe_list_map_places', 'yfe_search_project', 'yfe_read_plot_canvas', 'yfe_preview_world_import', 'yfe_preview_backup_restore', 'yfe_list_chapter_trash', 'yfe_list_check_reports', 'yfe_read_check_report', 'yfe_list_agent_tasks', 'yfe_get_agent_task'])
 READ_TOOLS.add('yfe_list_inspirations')
-
-export const ACTIONS = ['setting:create', 'setting:write', 'form:write', 'table:create', 'table:write', 'volume:create', 'volume:write', 'chapter:create', 'chapter:write', 'chapter:delete', 'inspiration:write', 'map:create', 'map:write', 'map:delete', 'canvas:write', 'world:read', 'world:write', 'backup:restore', 'chapter:restore', 'report:write', 'task:write']
-const MAX_GRANTED_PROJECTS = 200
-
-export function emptyScope() {
-  return { projects: [] }
-}
-
-/** 与 `src/lib/agentHost/contract.ts::normalizeAgentScope` 同口径（失败关闭） */
-export function normalizeScope(raw) {
-  const list = raw && typeof raw === 'object' ? raw.projects : null
-  if (!Array.isArray(list)) return emptyScope()
-  const seen = new Set()
-  const projects = []
-  for (const item of list) {
-    if (projects.length >= MAX_GRANTED_PROJECTS) break
-    const projectId = item && typeof item.projectId === 'string' ? item.projectId.trim() : ''
-    if (!projectId || seen.has(projectId)) continue
-    const actions = Array.isArray(item.actions)
-      ? Array.from(new Set(item.actions.filter(a => typeof a === 'string' && ACTIONS.includes(a))))
-      : []
-    if (!actions.length) continue
-    seen.add(projectId)
-    projects.push({ projectId, actions })
-  }
-  return { projects }
-}
-
-export function actionAllowed(scope, projectId, action) {
-  if (!projectId) return false
-  const grant = (scope.projects || []).find(p => p.projectId === projectId)
-  return !!grant && grant.actions.includes(action)
-}
-
-// ---------- 原子写 ----------
-
-function writeAtomicSync(file, text) {
-  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(tmp, text, 'utf8')
-  try { renameWithRetrySync(tmp, file) } catch (error) {
-    try { fs.unlinkSync(tmp) } catch { /* 清理失败不影响主流程 */ }
-    throw error
-  }
-}
-
-/**
- * Windows 上 rename 可能被杀软 / 文件监视**瞬时占用**而报 EPERM / EACCES / EBUSY
- * （2026-11-26 全量审计：agent.host 证据生产者 15 个用例因此连带失败，单独复跑全绿）。
- * 账本写是同步路径，用 Atomics.wait 做很短的阻塞退避；非占用类错误立即抛出。
- */
-function renameWithRetrySync(from, to) {
-  const delays = [10, 20, 50, 100, 200]
-  for (let attempt = 0; ; attempt++) {
-    try {
-      fs.renameSync(from, to)
-      return
-    } catch (error) {
-      const code = error && error.code
-      if ((code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') || attempt >= delays.length) throw error
-      try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delays[attempt]) } catch { /* 环境不支持就立即重试 */ }
-    }
-  }
-}
-
-function readJson(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
-}
-
-// ---------- 配置 ----------
-
-export function loadConfig(file, tokenOverride = '') {
-  const raw = readJson(file)
-  // 3.8.0 · S1-2：主密钥在凭证仓，配置文件里只写每次启动派生的会话 token
-  const derived = typeof tokenOverride === 'string' && tokenOverride.length >= 32 ? tokenOverride : ''
-  return {
-    version: HOST_VERSION,
-    enabled: raw && raw.enabled === true,
-    scope: normalizeScope(raw && raw.scope),
-    port: raw && Number.isInteger(raw.port) ? raw.port : 0,
-    token: derived || (raw && typeof raw.token === 'string' && raw.token.length >= 32 ? raw.token : randomBytes(32).toString('hex')),
-    updatedAt: raw && typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
-  }
-}
-
-export function saveConfig(file, config) {
-  const out = {
-    version: HOST_VERSION,
-    enabled: config.enabled === true,
-    scope: normalizeScope(config.scope),
-    port: Number.isInteger(config.port) ? config.port : 0,
-    token: config.token,
-    updatedAt: Date.now(),
-  }
-  writeAtomicSync(file, JSON.stringify(out, null, 2) + '\n')
-  try { fs.chmodSync(file, 0o600) } catch { /* Windows / 某些文件系统不支持，忽略 */ }
-  return out
-}
-
-// ---------- 请求账本 ----------
-
-function canonicalJson(value) {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
-  if (value && typeof value === 'object') {
-    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`
-  }
-  return JSON.stringify(value) ?? 'null'
-}
-
-function requestDigest(meta) {
-  return createHash('sha256').update(canonicalJson({ tool: meta.tool || '', projectId: meta.projectId || '', args: meta.args ?? null })).digest('hex')
-}
-
-export function createLedger(file) {
-  let state = readJson(file)
-  if (!state && !fs.existsSync(file)) {
-    state = { version: 1, requests: {} }
-  }
-  if (!state || typeof state !== 'object' || !state.requests || typeof state.requests !== 'object' || Array.isArray(state.requests)) {
-    throw new Error('Agent 请求账本无法读取或格式损坏；为避免重复写入，已拒绝启动，请保留账本并排查。')
-  }
-  state.requests = Object.assign(Object.create(null), state.requests)
-  // 不自动清除账本：遗忘一次已完成或结果不明的写入会让同一 ID 再次执行。
-  const save = () => {
-    writeAtomicSync(file, JSON.stringify({ version: 1, requests: state.requests }, null, 2) + '\n')
-  }
-  const expire = rec => {
-    if (rec && rec.state === 'pending' && Date.now() - (rec.updatedAt || 0) >= CALL_TIMEOUT_MS) {
-      rec.state = 'unknown'
-      rec.code = 'OUTCOME_UNKNOWN'
-      rec.error = '请求超时或宿主重启，无法确认是否已写入。'
-      rec.updatedAt = Date.now()
-      save()
-    }
-    return rec
-  }
-  return {
-    get(requestId) { return expire(state.requests[requestId]) || null },
-    list() { return Object.values(state.requests).map(expire) },
-    begin(requestId, meta) {
-      const digest = requestDigest(meta)
-      const prev = state.requests[requestId]
-      if (prev) {
-        // 旧版记录没有摘要，无法证明参数相同，必须人工核对。
-        if (!prev.digest) return { kind: 'unknown', record: prev }
-        if (prev.digest !== digest) return { kind: 'conflict', record: prev }
-        if (prev.state === 'success') return { kind: 'replay', record: prev }
-        if (prev.state === 'unknown') return { kind: 'unknown', record: prev }
-        if (prev.state === 'pending') {
-          expire(prev)
-          return { kind: prev.state === 'unknown' ? 'unknown' : 'in-flight', record: prev }
-        }
-        // 仅确定未写入的 failed 允许重试。
-      }
-      const now = Date.now()
-      state.requests[requestId] = {
-        requestId, tool: String(meta.tool || ''), projectId: String(meta.args?.projectId || meta.projectId || ''),
-        sessionId: String(meta.sessionId || ''), digest, state: 'pending', createdAt: now, updatedAt: now,
-      }
-      save()
-      return { kind: 'started' }
-    },
-    finish(requestId, result) {
-      const rec = state.requests[requestId]
-      if (!rec) return
-      const unknown = !result || result.ok === false && (
-        result.code === 'SAVE_FAILED' || result.code === 'OUTCOME_UNKNOWN' || result.code === 'INTERNAL'
-      )
-      rec.state = result && result.ok === true ? 'success' : unknown ? 'unknown' : 'failed'
-      rec.code = result && result.ok === false ? result.code : undefined
-      rec.error = result && result.ok === false ? result.error : undefined
-      rec.result = result && result.ok === true ? truncate(result.value) : undefined
-      rec.updatedAt = Date.now()
-      save()
-    },
-    markUnknown(requestId, error) {
-      const rec = state.requests[requestId]
-      if (!rec) return
-      rec.state = 'unknown'
-      rec.code = 'OUTCOME_UNKNOWN'
-      rec.error = String(error || '结果不明')
-      rec.updatedAt = Date.now()
-      save()
-    },
-  }
-}
-
-/** 账本里只留精简后的返回值：正文不进账本（主数据才是真源） */
-function truncate(value) {
-  try {
-    const text = JSON.stringify(value)
-    if (text && text.length > 4000) return { truncated: true, note: '返回值过大已截断，请以引擎内数据为准' }
-    return JSON.parse(text)
-  } catch { return undefined }
-}
 
 // ---------- 便携页面队列 ----------
 
@@ -299,44 +110,6 @@ export function createPageQueue({ timeoutMs = CALL_TIMEOUT_MS } = {}) {
 
 // ---------- HTTP 服务 ----------
 
-function isLocalHost(req) {
-  const host = (req.headers.host || '').trim().toLowerCase()
-  if (!host) return false
-  const name = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0]
-  return name === '127.0.0.1' || name === 'localhost' || name === '[::1]' || name === '::1'
-}
-
-function readBody(req, limit = 16 * 1024 * 1024) {
-  return new Promise((resolve, reject) => {
-    const chunks = []
-    let len = 0
-    req.on('data', chunk => {
-      len += chunk.length
-      if (len > limit) { reject(new Error('请求体过大')); return }
-      chunks.push(chunk)
-    })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-    req.on('error', reject)
-  })
-}
-
-function sameOriginPage(req) {
-  if (req.headers[PAGE_HEADER] !== '1') return false
-  const site = req.headers['sec-fetch-site']
-  if (site && site !== 'same-origin' && site !== 'none') return false
-  const referer = req.headers.referer
-  if (!referer) return site === 'same-origin' || site === 'none'
-  try {
-    return new URL(referer).host === req.headers.host
-  } catch { return false }
-}
-
-function sendJson(res, code, obj, extra = {}) {
-  const body = JSON.stringify(obj)
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra })
-  res.end(body)
-}
-
 /**
  * 创建宿主服务。
  * @param {object} opts
@@ -344,7 +117,7 @@ function sendJson(res, code, obj, extra = {}) {
  * @param {(payload:object)=>Promise<object>} opts.callPage  把调用交给页面执行
  * @param {()=>number} [opts.clientCount]
  */
-export function createAgentHost({ configFile, callPage, clientCount = () => 0, modeGate = null, callReadonly, tokenOverride = '' }) {
+export function createAgentHost({ configFile, callPage, clientCount = () => 0, modeGate = null, callReadonly, tokenOverride = '', serverVersion = PKG_VERSION }) {
   const configPending = `${configFile}.pending`
   try {
     fs.lstatSync(configPending)
@@ -358,32 +131,23 @@ export function createAgentHost({ configFile, callPage, clientCount = () => 0, m
   let server = null
   let port = 0
   let configBlocked = false
-  // 3.8.0 · M2：MCP Streamable HTTP 会话与调用审计（内存环形，不落盘、不含正文）
-  const mcpSessions = new Map()
-  const mcpAudit = []
-  let mcpLastHandshake = null
 
-  function mcpSessionsAlive(now = Date.now()) {
-    for (const [id, sess] of mcpSessions) {
-      if (now - sess.lastSeen > MCP_SESSION_TTL_MS) mcpSessions.delete(id)
-    }
-    return mcpSessions.size
-  }
-
-  function mcpInfo() {
-    mcpSessionsAlive()
-    return {
-      protocols: MCP_PROTOCOLS,
-      sessions: mcpSessions.size,
-      lastHandshake: mcpLastHandshake ? { ...mcpLastHandshake } : null,
-      recent: mcpAudit.slice(0, 12).map(entry => ({ ...entry })),
-    }
-  }
-
-  function pushMcpAudit(entry) {
-    mcpAudit.unshift(entry)
-    if (mcpAudit.length > MCP_MAX_AUDIT) mcpAudit.length = MCP_MAX_AUDIT
-  }
+  const mcp = createMcpLayer({
+    ledger,
+    handleCall: (body, opts) => handleCall(body, opts),
+    authorized: req => authorized(req),
+    getHostSnapshot: () => {
+      const mode = modeGate ? modeGate.snapshot() : null
+      return {
+        available: !!server,
+        port: port || null,
+        enabled: config.enabled === true,
+        scope: config.scope,
+        connectionMode: mode ? { phase: mode.phase, mode: mode.mode ?? null, busy: mode.busy === true, reason: typeof mode.reason === 'string' ? mode.reason : '' } : null,
+      }
+    },
+    serverVersion,
+  })
 
   function status() {
     // 运行模式真源摘要（ISSUE-01）：enabled 只表示配置开关，不代表当前模式允许调用。
@@ -398,7 +162,7 @@ export function createAgentHost({ configFile, callPage, clientCount = () => 0, m
       lastError: configBlocked ? 'Agent 配置更新未确认，连接已停用；请先检查并恢复配置。' : '',
       tokenConfigured: !!config.token,
       connectionMode: mode ? { phase: mode.phase, mode: mode.mode ?? null, busy: mode.busy === true, reason: typeof mode.reason === 'string' ? mode.reason : '' } : null,
-      mcp: mcpInfo(),
+      mcp: mcp.info(),
     }
   }
 
@@ -485,222 +249,32 @@ export function createAgentHost({ configFile, callPage, clientCount = () => 0, m
 
   // 可注入的宿主租约接线。调用方必须提供与 API 请求共用的唯一 modeGate；
   // 未传入时保留旧行为，不得将该兼容路径称为已实现互斥。
-  async function handleCall(body) {
-    if (!modeGate) return handleCallInner(body)
+  async function handleCall(body, { skipAudit = false } = {}) {
+    const started = Date.now()
+    const record = payload => {
+      if (!skipAudit && body?.call && typeof body.call.tool === 'string') {
+        mcp.recordToolAudit({
+          protocol: 'stdio',
+          sessionId: String(body.call.sessionId || ''),
+          tool: body.call.tool,
+          args: body.call.args,
+          started,
+          payload,
+        })
+      }
+      return payload
+    }
+    if (!modeGate) return record(await handleCallInner(body))
     const owner = 'agent-host'
     let lease
     try { lease = modeGate.acquire('agent', owner) }
-    catch { return { ok: false, code: 'MODE_BLOCKED', error: '请切换到 MCP 模式后再调用工具。' } }
+    catch { return record({ ok: false, code: 'MODE_BLOCKED', error: '请切换到 MCP 模式后再调用工具。' }) }
     // 超时、异常可能仍有页面写入在途，保留租约使模式切换失败关闭；
     // 不凭超时自动释放，直至将来由可信宿主确认任务终止并人工恢复。
     const result = await handleCallInner(body)
-    if (result?.code === 'OUTCOME_UNKNOWN' || result?.result?.code === 'OUTCOME_UNKNOWN') return result
+    if (result?.code === 'OUTCOME_UNKNOWN' || result?.result?.code === 'OUTCOME_UNKNOWN') return record(result)
     if (!modeGate.release(lease, owner)) throw new Error('Agent 任务租约释放未确认，请核对任务状态')
-    return result
-  }
-
-  // ---------- MCP Streamable HTTP（3.8.0 · M2）----------
-  // 复用同一端口 / 同一 token / 同一 modeGate；stdio 桥（yfe-agent.mjs）不受影响。
-  function mcpOriginOk(req) {
-    const origin = String(req.headers.origin || '').trim()
-    if (!origin) return true
-    try {
-      const u = new URL(origin)
-      const local = ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(u.hostname)
-      return local && (!port || u.port === String(port))
-    } catch { return false }
-  }
-
-  const MCP_TARGET_KEYS = ['chapterId', 'tabId', 'cardId', 'rowId', 'mapId', 'placeId', 'volumeId', 'taskId', 'reportId', 'backupId', 'worldId', 'inspirationId', 'snapshotId']
-  function mcpTargetOf(args) {
-    if (!args || typeof args !== 'object') return ''
-    for (const key of MCP_TARGET_KEYS) {
-      if (typeof args[key] === 'string' && args[key].trim()) return `${key}=${args[key].trim().slice(0, 120)}`
-    }
-    return ''
-  }
-
-  function mcpCreateSession(protocolVersion, client) {
-    mcpSessionsAlive()
-    if (mcpSessions.size >= MCP_MAX_SESSIONS) {
-      let oldest = null
-      for (const sess of mcpSessions.values()) if (!oldest || sess.lastSeen < oldest.lastSeen) oldest = sess
-      if (oldest) mcpSessions.delete(oldest.id)
-    }
-    const sess = {
-      id: 'mcp-sess-' + randomBytes(12).toString('hex'),
-      createdAt: Date.now(), lastSeen: Date.now(), protocolVersion, client: client || null,
-    }
-    mcpSessions.set(sess.id, sess)
-    return sess
-  }
-
-  /** 执行一个 MCP 工具调用；返回与 /api/agent/call 相同的宿主信封。 */
-  async function mcpInvoke(name, args, sess) {
-    const started = Date.now()
-    const tool = MCP_TOOL_MAP.get(name)
-    const projectId = typeof args?.projectId === 'string' ? args.projectId : ''
-    const finish = payload => {
-      const inner = payload && payload.ok === true ? payload.result : null
-      const failed = !payload || payload.ok !== true || (inner && inner.ok === false)
-      pushMcpAudit({
-        id: `mcp-${started.toString(36)}-${randomBytes(3).toString('hex')}`,
-        at: started,
-        protocol: 'mcp',
-        sessionId: sess?.id || '',
-        tool: name,
-        projectId,
-        chapterId: typeof args?.chapterId === 'string' ? args.chapterId : '',
-        target: mcpTargetOf(args),
-        ok: !failed,
-        code: failed ? String(payload?.code || inner?.code || '') : '',
-        durationMs: Date.now() - started,
-        snapshotId: String(inner?.value?.snapshotId || payload?.value?.snapshotId || ''),
-        wordCount: Number(inner?.value?.wordCount) || 0,
-        previousWordCount: Number(inner?.value?.previousWordCount) || 0,
-      })
-      return payload
-    }
-    if (!tool) return finish({ ok: false, code: 'UNKNOWN_TOOL', error: `未知工具：${name}` })
-    if (name === 'yfe_host_info') {
-      const snapshot = status()
-      return finish({
-        ok: true,
-        value: {
-          available: !!server, port: port || null, enabled: config.enabled === true,
-          scope: normalizeScope(config.scope), connectionMode: snapshot.connectionMode,
-          note: config.enabled ? '' : '引擎中尚未开启 Agent 写入连接（调用会被拒绝）。',
-        },
-      })
-    }
-    if (name === 'yfe_request_status') {
-      const requestId = String(args?.requestId ?? '')
-      if (!MCP_REQUEST_ID_RE.test(requestId)) return finish({ ok: false, code: 'INVALID_ARGUMENT', error: '参数 requestId 不合法（8~64 位字母 / 数字 / 下划线 / 短横线）' })
-      const record = ledger.get(requestId)
-      if (!record) return finish({ ok: false, code: 'NOT_FOUND', error: `没有该 requestId 的记录：${requestId}` })
-      return finish({ ok: true, request: record, value: record })
-    }
-    let requestId = ''
-    if (tool.action) {
-      requestId = String(args?.requestId ?? '')
-      if (!MCP_REQUEST_ID_RE.test(requestId)) {
-        return finish({ ok: false, code: 'INVALID_ARGUMENT', error: '写工具必须提供合法 requestId（8~64 位字母 / 数字 / 下划线 / 短横线）。' })
-      }
-    } else {
-      requestId = 'mcp-' + randomBytes(12).toString('hex')
-    }
-    const cleaned = { ...(args || {}) }
-    if (tool.action) delete cleaned.requestId
-    return finish(await handleCall({ call: { sessionId: sess?.id || 'mcp', requestId, tool: name, args: cleaned } }))
-  }
-
-  async function handleMcpMessage(msg, sess) {
-    if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
-      return { reply: msg && msg.id != null ? { jsonrpc: '2.0', id: msg.id, error: { code: -32600, message: 'Invalid Request' } } : undefined }
-    }
-    const { id, method, params } = msg
-    const isNotification = id === undefined || id === null
-    if (method === 'initialize') {
-      const wanted = params?.protocolVersion
-      const protocolVersion = MCP_PROTOCOLS.includes(wanted) ? wanted : MCP_DEFAULT_PROTOCOL
-      const client = params?.clientInfo && typeof params.clientInfo === 'object'
-        ? { name: String(params.clientInfo.name || '').slice(0, 100), version: String(params.clientInfo.version || '').slice(0, 50) }
-        : null
-      const created = mcpCreateSession(protocolVersion, client)
-      mcpLastHandshake = { at: Date.now(), client, protocolVersion }
-      return {
-        session: created,
-        reply: {
-          jsonrpc: '2.0', id,
-          result: {
-            protocolVersion,
-            capabilities: { tools: {} },
-            serverInfo: { name: 'yfe-engine', version: '3.8.0' },
-            instructions: '先列出项目并确认目标项目。读取反映已保存数据；写入需要引擎内对应项目与动作的授权。每次新写入使用唯一 requestId；结果不明时先查询 yfe_request_status 并在引擎中核对，不要盲目重试。修改章节前先读取最新 updatedAt。',
-          },
-        },
-      }
-    }
-    if (isNotification) return {}
-    if (method === 'ping') return { reply: { jsonrpc: '2.0', id, result: {} } }
-    if (method === 'tools/list') {
-      return {
-        reply: {
-          jsonrpc: '2.0', id,
-          result: {
-            tools: BRIDGE_TOOLS.map(({ name: toolName, description, inputSchema, annotations }) => ({
-              name: toolName, description, inputSchema, ...(annotations ? { annotations } : {}),
-            })),
-          },
-        },
-      }
-    }
-    if (method === 'tools/call') {
-      const name = String(params?.name || '')
-      const args = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}
-      try {
-        const payload = await mcpInvoke(name, args, sess)
-        const inner = payload && payload.ok === true ? payload.result : payload
-        const failed = !payload || payload.ok !== true || (inner && inner.ok === false)
-        const text = JSON.stringify(inner, null, 2)
-        return { reply: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }], ...(failed ? { isError: true } : {}) } } }
-      } catch (error) {
-        return { reply: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: String(error?.message || error) }], isError: true } } }
-      }
-    }
-    return { reply: { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } } }
-  }
-
-  async function handleMcp(req, res) {
-    if (!mcpOriginOk(req)) return sendJson(res, 403, { ok: false, code: 'FORBIDDEN_ORIGIN', error: 'Origin 必须是本机地址（127.0.0.1 / localhost）。' })
-    if (!authorized(req)) return sendJson(res, 401, { ok: false, code: 'UNAUTHORIZED', error: '缺少或错误的 Bearer token。' })
-    if (req.method === 'GET') {
-      res.writeHead(405, { Allow: 'POST, DELETE', 'Cache-Control': 'no-store' })
-      return res.end()
-    }
-    if (req.method === 'DELETE') {
-      const sid = String(req.headers['mcp-session-id'] || '').trim()
-      if (!sid || !mcpSessions.has(sid)) return sendJson(res, 404, { ok: false, code: 'SESSION_NOT_FOUND', error: 'MCP 会话不存在或已过期。' })
-      mcpSessions.delete(sid)
-      return sendJson(res, 200, { ok: true })
-    }
-    if (req.method !== 'POST') {
-      res.writeHead(405, { Allow: 'POST, DELETE', 'Cache-Control': 'no-store' })
-      return res.end()
-    }
-    const version = String(req.headers['mcp-protocol-version'] || '').trim()
-    if (version && !MCP_PROTOCOLS.includes(version)) {
-      return sendJson(res, 400, { ok: false, code: 'UNSUPPORTED_PROTOCOL_VERSION', error: `不支持的 MCP 协议版本：${version}（支持 ${MCP_PROTOCOLS.join(' / ')}）` })
-    }
-    const sid = String(req.headers['mcp-session-id'] || '').trim()
-    let sess = sid ? mcpSessions.get(sid) : null
-    if (sid && !sess) return sendJson(res, 404, { ok: false, code: 'SESSION_NOT_FOUND', error: 'MCP 会话不存在或已过期，请重新 initialize。' })
-    if (sess) sess.lastSeen = Date.now()
-    let body
-    try { body = JSON.parse(await readBody(req)) } catch { return sendJson(res, 400, { ok: false, error: '请求体不是有效 JSON' }) }
-    const batch = Array.isArray(body)
-    const messages = batch ? body : [body]
-    const replies = []
-    let created = null
-    for (const msg of messages) {
-      const result = await handleMcpMessage(msg, sess)
-      if (result.session) { sess = result.session; created = result.session }
-      if (result.reply !== undefined) replies.push(result.reply)
-    }
-    const headers = {}
-    if (created) headers['Mcp-Session-Id'] = created.id
-    if (sess) headers['Mcp-Protocol-Version'] = sess.protocolVersion
-    if (!replies.length) {
-      res.writeHead(202, { 'Cache-Control': 'no-store', ...headers })
-      return res.end()
-    }
-    const payload = batch ? replies : replies[0]
-    const wantsSse = String(req.headers.accept || '').includes('text/event-stream')
-    if (wantsSse && !batch) {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', ...headers })
-      return res.end(`event: message\ndata: ${JSON.stringify(payload)}\n\n`)
-    }
-    return sendJson(res, 200, payload, headers)
+    return record(result)
   }
 
   const serverImpl = createServer(async (req, res) => {
@@ -754,18 +328,20 @@ export function createAgentHost({ configFile, callPage, clientCount = () => 0, m
         return sendJson(res, 200, { ok: true, status: setConfig(body) })
       }
 
-      if (route === '/mcp') return handleMcp(req, res)
+      if (route === '/mcp' || route === '/mcp/') return mcp.handleMcp(req, res)
+      if (route === '/sse' || route === '/sse/') return mcp.handleMcpSse(req, res)
+      if (route === '/messages' || route === '/messages/') return mcp.handleMcpMessages(req, res, url)
 
       if (route === '/api/agent/audit' && req.method === 'GET') {
         if (!authorized(req) && !sameOriginPage(req)) return sendJson(res, 401, { ok: false, error: 'unauthorized' })
         const rawLimit = Number(url.searchParams.get('limit'))
         const limit = Number.isFinite(rawLimit) ? Math.min(MCP_MAX_AUDIT, Math.max(1, Math.trunc(rawLimit))) : 30
-        return sendJson(res, 200, { ok: true, entries: mcpAudit.slice(0, limit) })
+        return sendJson(res, 200, { ok: true, entries: mcp.auditSlice(limit) })
       }
 
       if (route === '/api/agent/mcp/probe' && req.method === 'GET') {
         if (!authorized(req) && !sameOriginPage(req)) return sendJson(res, 401, { ok: false, error: 'unauthorized' })
-        return sendJson(res, 200, { ok: true, ...mcpInfo(), running: !!server, enabled: config.enabled === true, port: port || null })
+        return sendJson(res, 200, { ok: true, ...mcp.info(), running: !!server, enabled: config.enabled === true, port: port || null })
       }
 
       return sendJson(res, 404, { ok: false, error: 'unknown api' })
@@ -774,23 +350,68 @@ export function createAgentHost({ configFile, callPage, clientCount = () => 0, m
     }
   })
 
+  const openSockets = new Set()
+  serverImpl.on('connection', socket => {
+    openSockets.add(socket)
+    socket.once('close', () => openSockets.delete(socket))
+  })
+
+  function setToken(nextToken) {
+    if (configBlocked) throw new Error('Agent 配置更新未确认，请先检查并恢复配置')
+    if (typeof nextToken !== 'string' || nextToken.length < 32) throw new Error('连接令牌格式不合法')
+    config = saveConfig(configFile, { ...config, token: nextToken, port: port || config.port })
+    mcp.closeAll()
+    return status()
+  }
+
+  function listenOn(candidatePort) {
+    return new Promise((resolve, reject) => {
+      const onError = err => {
+        serverImpl.off('listening', onListening)
+        reject(err)
+      }
+      const onListening = () => {
+        serverImpl.off('error', onError)
+        resolve(serverImpl.address().port)
+      }
+      serverImpl.once('error', onError)
+      serverImpl.once('listening', onListening)
+      serverImpl.listen(candidatePort, '127.0.0.1')
+    })
+  }
+
   return {
     status,
     setConfig,
+    setToken,
+    getToken: () => config.token,
     ledger,
     configFile,
-    mcpInfo,
-    mcpAudit: () => mcpAudit.slice(),
+    mcpInfo: mcp.info,
+    mcpAudit: mcp.audit,
     async start() {
       if (server) return port
-      await new Promise((resolve, reject) => {
-        serverImpl.once('error', reject)
-        serverImpl.listen(0, '127.0.0.1', resolve)
-      })
+      const candidates = []
+      if (config.lastPort > 0) candidates.push(config.lastPort)
+      for (const candidate of DEFAULT_PREFERRED_PORTS) {
+        if (!candidates.includes(candidate)) candidates.push(candidate)
+      }
+      candidates.push(0)
+      let boundPort = 0
+      for (const candidate of candidates) {
+        try {
+          boundPort = await listenOn(candidate)
+          break
+        } catch (error) {
+          const code = error && error.code
+          if (candidate !== 0 && (code === 'EADDRINUSE' || code === 'EACCES')) continue
+          throw error
+        }
+      }
       server = serverImpl
-      port = serverImpl.address().port
+      port = boundPort
       try {
-        config = saveConfig(configFile, { ...config, port })
+        config = saveConfig(configFile, { ...config, port, lastPort: port })
       } catch (error) {
         // 配置落盘失败时不能留下监听器：调用方可能随即释放唯一宿主锁。
         await new Promise((resolve, reject) => serverImpl.close(closeError => closeError ? reject(closeError) : resolve()))
@@ -803,17 +424,28 @@ export function createAgentHost({ configFile, callPage, clientCount = () => 0, m
     async stop() {
       if (!server) return
       const current = server
+      const prevPort = port || config.lastPort
+      const hadSockets = openSockets.size > 0
+      mcp.closeAll()
+      for (const socket of openSockets) {
+        try { socket.end() } catch { /* 忽略已关闭套接字 */ }
+      }
       // 只有确认监听器关闭后才能让模式服务释放宿主锁。
-      await new Promise((resolve, reject) => current.close(error => error ? reject(error) : resolve()))
+      await new Promise((resolve, reject) => {
+        current.close(error => error ? reject(error) : resolve())
+        current.closeIdleConnections?.()
+      })
+      current.closeAllConnections?.()
+      if (hadSockets) {
+        // 让同机回环连接池消费完 TCP FIN，避免立刻复用 lastPort 重启时撞上已关闭句柄（ECONNRESET）。
+        await new Promise(resolve => setTimeout(resolve, 15))
+      }
       server = null
       port = 0
       // 配置结果不明时保留磁盘原状，不能用退出时的内存快照覆盖待核对的证据。
       if (!configBlocked) {
-        try { config = saveConfig(configFile, { ...config, port: 0 }) } catch { /* 退出阶段写不进去不阻断 */ }
+        try { config = saveConfig(configFile, { ...config, port: 0, lastPort: prevPort }) } catch { /* 退出阶段写不进去不阻断 */ }
       }
     },
   }
 }
-
-/** 页面端点共用的同源头校验（供便携服务复用） */
-export { isLocalHost, sameOriginPage, sendJson, readBody }

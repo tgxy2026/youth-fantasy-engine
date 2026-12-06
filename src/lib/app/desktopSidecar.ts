@@ -1,9 +1,10 @@
 /**
  * 桌面外置大块数据的 IPC 通道（从 `desktop.ts` 拆出的，2026-11-28 · 3.8.0 拆分收尾）。
  *
- * 🔴 桌面版**只外置 backupPayloads**，与便携版（还外置向量 / 知识库）**不同**，这是刻意的：
- *    桌面端的语义向量与参考资料本来就在**两个独立 IndexedDB 库**里（`-vec` / `-kb`），
- *    刻意不入整库 JSON（见 storage/portableVecKb.ts 头部的红线说明）⇒ 桌面端没有这个包袱。
+ * 🔴 桌面端外置 backupPayloads + snapshots + revisionPayloads（3.8.4 第 16 批起）：
+ *    三者都是 cold-cas 不可变载荷，留在整库 JSON 里会让每次写作都重写几十 MB 历史。
+ *    与便携版的差异只剩向量 / 知识库 —— 桌面端那两块本来就在独立 IndexedDB 库，
+ *    刻意不入整库 JSON（见 storage/portableVecKb.ts 头部的红线说明）。
  *
  * 🔴 代理必须是**懒转发**：`withSidecar` 只在模块级调用一次，直接传实现会把测试注入固化掉。
  */
@@ -12,6 +13,8 @@ import { desktopIpcApi } from './desktopIpc'
 
 export const DESKTOP_SIDECAR: SidecarSpec = {
   backupPayloads: { layout: 'per-id', keyField: 'id' },
+  snapshots: { layout: 'per-id', keyField: 'id' },
+  revisionPayloads: { layout: 'per-id', keyField: 'id' },
 }
 
 /** 外置通道的 IPC 实现（对应 main.cjs 的 `payload:*`） */

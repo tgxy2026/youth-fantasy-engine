@@ -158,8 +158,25 @@ function createCasStore({ root }) {
     return run
   }
 
-  function readManifest(store, id) {
-    try { return JSON.parse(fs.readFileSync(manifestPath(store, id), 'utf-8')) } catch { return null }
+  /**
+   * 读清单并区分「不存在 / 损坏 / 正常」。
+   * 🔴 不能把「清单文件在但读不出来」当成不存在：调用方会据此当作空记录覆盖，
+   *    或让 GC 把这份清单引用的块全判成孤儿 —— 两者都不可逆。
+   */
+  function loadManifest(store, id) {
+    const file = manifestPath(store, id)
+    let raw
+    try { raw = fs.readFileSync(file, 'utf-8') } catch (e) {
+      if (e && e.code === 'ENOENT') return { missing: true }
+      return { invalid: true, error: String(e?.message ?? e) }
+    }
+    let m
+    try { m = JSON.parse(raw) } catch { return { invalid: true, error: '清单 JSON 损坏' } }
+    if (!m || typeof m !== 'object' || !Array.isArray(m.chunks)
+      || m.chunks.some((h) => typeof h !== 'string' || !/^[a-f0-9]{64}$/.test(h))) {
+      return { invalid: true, error: '清单结构损坏' }
+    }
+    return { manifest: m }
   }
 
   /** 写一条载荷（text 必须是合法 JSON）。块已存在则复用，不重复落盘。 */
@@ -209,7 +226,11 @@ function createCasStore({ root }) {
    */
   async function read(store, id) {
     if (!validPath(store, id)) return { ok: false, error: 'store / id 不合法' }
-    const manifest = readManifest(store, id)
+    const loaded = loadManifest(store, id)
+    if (loaded.invalid) {
+      return { ok: false, error: `载荷清单已损坏（${loaded.error}）：${store}/${id}`, corruptManifest: true }
+    }
+    const manifest = loaded.manifest
     if (!manifest) {
       // 老位置兼容：S2 及以前一条一个 JSON 文件
       try {
@@ -246,7 +267,10 @@ function createCasStore({ root }) {
   }
 
   async function migrateLegacyUnlocked(store, id) {
-    if (readManifest(store, id)) return { ok: true, migrated: false } // 已迁过（或有更新的写入）
+    const loaded = loadManifest(store, id)
+    // 已迁过（或有更新的写入）就跳过；清单损坏时更不能拿老内容覆盖它
+    if (loaded.manifest) return { ok: true, migrated: false }
+    if (loaded.invalid) return { ok: false, migrated: false, error: `清单损坏，未迁移：${loaded.error}` }
     let text
     try { text = await fsp.readFile(legacyPath(store, id), 'utf-8') } catch {
       return { ok: true, migrated: false } // 本来就没有
@@ -298,7 +322,11 @@ function createCasStore({ root }) {
    */
   function verify(store, id) {
     if (!validPath(store, id)) return { ok: false, error: 'store / id 不合法' }
-    const manifest = readManifest(store, id)
+    const loaded = loadManifest(store, id)
+    if (loaded.invalid) {
+      return { ok: false, chunks: 0, missing: 0, corruptManifest: true, error: `清单损坏：${loaded.error}` }
+    }
+    const manifest = loaded.manifest
     if (!manifest) {
       if (fs.existsSync(legacyPath(store, id))) return { ok: true, legacy: true, chunks: 0, missing: 0 }
       return { ok: false, missing: true, error: '载荷不存在' }
@@ -335,21 +363,29 @@ function createCasStore({ root }) {
     return out
   }
 
-  /** 全部清单里引用到的块（标记阶段） */
-  function referencedChunks() {
+  /**
+   * 全部清单里引用到的块（标记阶段）。
+   * 🔴 同时报告损坏清单：坏清单读不出引用集，GC 若照常清扫就会把它的在用块当孤儿删掉。
+   */
+  function scanManifests() {
     const refs = new Set()
+    const corrupt = []
+    let total = 0
     let stores = []
-    try { stores = fs.readdirSync(manifestRoot) } catch { return refs }
+    try { stores = fs.readdirSync(manifestRoot) } catch { return { refs, corrupt, total } }
     for (const store of stores) {
       let files = []
       try { files = fs.readdirSync(path.join(manifestRoot, store)) } catch { continue }
       for (const f of files) {
         if (!f.endsWith('.json')) continue
-        const m = readManifest(store, f.slice(0, -5))
-        for (const h of m?.chunks || []) refs.add(h)
+        total++
+        const id = f.slice(0, -5)
+        const loaded = loadManifest(store, id)
+        if (loaded.manifest) for (const h of loaded.manifest.chunks) refs.add(h)
+        else if (loaded.invalid) corrupt.push({ store, id, error: loaded.error })
       }
     }
-    return refs
+    return { refs, corrupt, total }
   }
 
   /**
@@ -359,7 +395,7 @@ function createCasStore({ root }) {
   function gcPlan(opts = {}) {
     const now = Number(opts.now) || Date.now()
     const graceMs = Number.isFinite(opts.graceMs) ? Number(opts.graceMs) : DEFAULT_GRACE_MS
-    const refs = referencedChunks()
+    const { refs, corrupt, total } = scanManifests()
     const all = scanChunks()
     const orphans = []
     const releasable = []
@@ -375,12 +411,19 @@ function createCasStore({ root }) {
       // 🔴 宽限期内的孤儿块不列进可回收清单：它很可能是「块刚写完、清单还没落盘」的在用块
       if (ageMs >= graceMs) { releasable.push(hash); releasableBytes += info.size }
     }
+    /**
+     * 🔴 有损坏清单时进入安全模式：只出报告，不给可回收清单。
+     *    坏清单读不出引用集，此时任何「孤儿」都可能是它在用的块。
+     */
+    const safe = corrupt.length === 0
     return {
-      ok: true,
+      ok: true, safe,
       now, graceMs,
-      chunks: all.size, referenced: refs.size,
-      totalBytes, orphanBytes, releasableBytes,
-      orphans, releasable,
+      chunks: all.size, referenced: refs.size, manifests: total,
+      corruptManifests: corrupt,
+      totalBytes, orphanBytes,
+      releasableBytes: safe ? releasableBytes : 0,
+      orphans, releasable: safe ? releasable : [],
     }
   }
 
@@ -394,7 +437,15 @@ function createCasStore({ root }) {
     const graceMs = Number.isFinite(opts.graceMs) ? Number(opts.graceMs) : DEFAULT_GRACE_MS
     const list = Array.isArray(hashes) ? hashes.filter(h => /^[a-f0-9]{64}$/.test(String(h))) : []
     if (!list.length) return { ok: true, deleted: 0, freed: 0, blocked: 0, skipped: 0 }
-    const refs = referencedChunks() // 重新标记
+    const { refs, corrupt } = scanManifests() // 重新标记
+    if (corrupt.length) {
+      // 坏清单无法参与标记；宁可这次一份不删，也不能删到它在用的块
+      return {
+        ok: false, deleted: 0, freed: 0, blocked: 0, skipped: list.length,
+        corruptManifests: corrupt,
+        error: `发现 ${corrupt.length} 份损坏清单，已停止清扫（避免误删在用块）`,
+      }
+    }
     const all = scanChunks()
     let deleted = 0
     let freed = 0

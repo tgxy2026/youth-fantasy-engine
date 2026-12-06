@@ -177,7 +177,10 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
     setLoadedContext('')
     setIndexError('')
     ;(async () => {
-      const { tableRows, cardRecords } = await db.loadAllData()
+      const [tableRows, cardRecords] = await Promise.all([
+        db.getAllProjectTableRows(),
+        db.getAllProjectCards(),
+      ])
       if (cancelled || !current()) return
       // 显示名：与 AI 上下文同一口径（采用模板 > 轻量定义 > 别名 > 原名），
       // 一次并发读齐本页用得到的页签，供下面逐字段取名字。

@@ -174,7 +174,7 @@ export default function TavernWorld() {
       ) : (
         <div data-tavern-world-layout className="flex flex-1 min-h-0 gap-3 pt-3">
           {/* 左：编辑区 */}
-          <div data-tavern-world-editor className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto pr-1">
+          <div data-tavern-world-editor data-guide="tavern-world-editor" className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto pr-1">
             <div className="rounded-lg border border-ink-700 bg-ink-850/30 p-3">
               <div className="text-12 text-ink-200">一句话总纲</div>
               <p className="mt-0.5 mb-2 text-11 text-ink-500 leading-relaxed">
@@ -348,7 +348,7 @@ export default function TavernWorld() {
           </div>
 
           {/* 右：一键录入 + 状态 */}
-          <aside data-tavern-world-tools className="w-72 shrink-0 space-y-3 overflow-y-auto">
+          <aside data-tavern-world-tools data-guide="tavern-world-tools" className="w-72 shrink-0 space-y-3 overflow-y-auto">
             <div className="rounded-lg border border-amber/25 bg-amber/5 p-3">
               <div className="text-12 text-amber">从项目资料提炼</div>
               <p className="mt-1 text-11 text-ink-400 leading-relaxed">

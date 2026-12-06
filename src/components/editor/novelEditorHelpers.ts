@@ -29,6 +29,11 @@ function escapeRe(s: string): string {
 /** 超长正文降级阈值：超过则只读纯文本（仍转义），避免逐千字 + 数百引用名的扫描拖垮输入 */
 const HIGHLIGHT_MAX_LEN = 60_000
 
+/** 高亮降级判据（编辑器据此给出「为什么开着高亮却不显示」的轻提示） */
+export function isRefHighlightTooLong(text: string): boolean {
+  return text.length > HIGHLIGHT_MAX_LEN
+}
+
 export interface RefScan { html: string; hits: Set<string> }
 
 /**
@@ -44,7 +49,7 @@ export interface RefScan { html: string; hits: Set<string> }
  */
 export function scanRefHighlight(text: string, names: string[]): RefScan {
   const dict = [...new Set(names)].filter(n => n && n.length >= 2).sort((a, b) => b.length - a.length)
-  if (dict.length === 0 || text.length > HIGHLIGHT_MAX_LEN) return { html: escapeHtml(text), hits: new Set() }
+  if (dict.length === 0 || isRefHighlightTooLong(text)) return { html: escapeHtml(text), hits: new Set() }
   const re = new RegExp(`(${dict.map(escapeRe).join('|')})`, 'g')
   const hits = new Set<string>()
   let html = ''

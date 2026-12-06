@@ -185,6 +185,92 @@ async function main() {
       `实际=${seen.length} 期望=${SYNC_STORES.length - LOCAL_ONLY_STORES.length}`)
   }
 
+  // ---------- 6) StoreOps v2 可选能力（分页 / 索引计数 / FTS5）条件透传 ----------
+  // 包装层原先只包七个基础方法 ⇒ 开着云同步时 ops.queryPage 恒为 undefined，
+  // indexFallback 会**静默**退回全表扫描。这里逐条钉住选边与判空口径。
+  {
+    type Side = { ops: StoreOps; calls: string[] }
+    const makeSide = (tag: string, withV2: boolean): Side => {
+      const calls: string[] = []
+      const base = {
+        getAll: async () => [],
+        get: async () => undefined,
+        put: async () => {},
+        del: async () => {},
+        getAllByIndex: async () => [],
+        bulkPut: async () => {},
+        bulkDel: async () => {},
+      }
+      if (!withV2) return { ops: base as unknown as StoreOps, calls }
+      const ops = {
+        ...base,
+        queryPage: async (store: string, query: { limit: number }) => {
+          calls.push(`${tag}:queryPage:${store}:${query.limit}`)
+          return { items: [tag], total: 1, nextCursor: null, hasMore: false }
+        },
+        countByIndex: async (store: string, indexName: string, value: unknown) => {
+          calls.push(`${tag}:countByIndex:${store}:${indexName}:${String(value)}`)
+          return tag === 'cloud' ? 7 : 3
+        },
+        searchFts: async (query: { query: string; projectId: string }) => {
+          calls.push(`${tag}:searchFts:${query.query}`)
+          return [{ store: 'chapters', pk: tag, projectId: query.projectId, tabId: '', title: tag, snippet: '' }]
+        },
+      }
+      return { ops: ops as unknown as StoreOps, calls }
+    }
+
+    // ① 两侧都实现：可用态走云端
+    const cloud = makeSide('cloud', true)
+    const local = makeSide('local', true)
+    const up = db.makeCloudStoreWrapper(cloud.ops, local.ops, () => false)
+    const page = await up.queryPage!<string>('aiRuns', { limit: 50 })
+    const counted = await up.countByIndex!('aiRuns', 'projectId', 'p1')
+    const hits = await up.searchFts!({ projectId: 'p1', query: '剑鸣' })
+    ok('queryPage 可用态走云端', page.items[0] === 'cloud' && cloud.calls.includes('cloud:queryPage:aiRuns:50'))
+    ok('countByIndex 可用态走云端', counted === 7 && cloud.calls.includes('cloud:countByIndex:aiRuns:projectId:p1'))
+    ok('searchFts 可用态走云端', hits[0].pk === 'cloud' && cloud.calls.includes('cloud:searchFts:剑鸣'))
+    ok('可用态三个可选能力都不误落本地', local.calls.length === 0, local.calls.join(',') || '(无)')
+
+    // ② 本地专属 store 短路（backups 不参与同步 ⇒ 只能读本地那份）
+    await up.queryPage!('backups', { limit: 10 })
+    await up.countByIndex!('backupPayloads', 'projectId', 'p1')
+    ok('本地专属 store 的分页 / 计数走本地', local.calls.includes('local:queryPage:backups:10')
+      && local.calls.includes('local:countByIndex:backupPayloads:projectId:p1'))
+    ok('本地专属 store 不碰云端', !cloud.calls.some(c => c.includes('backups') || c.includes('backupPayloads')),
+      cloud.calls.join(','))
+
+    // ③ 云端不可用 ⇒ 全部回退本地
+    const down = db.makeCloudStoreWrapper(cloud.ops, local.ops, () => true)
+    const downPage = await down.queryPage!<string>('aiRuns', { limit: 20 })
+    const downCount = await down.countByIndex!('aiRuns', 'projectId', 'p1')
+    const downHits = await down.searchFts!({ projectId: 'p1', query: '风起' })
+    ok('云端不可用时可选能力回退本地', downPage.items[0] === 'local' && downCount === 3 && downHits[0].pk === 'local')
+    ok('云端不可用时不碰云端', !cloud.calls.some(c => c.endsWith(':aiRuns:20') || c.endsWith(':风起')), cloud.calls.join(','))
+
+    // ④ 云端可用但**没有**实现可选能力：如实抛错（由 indexFallback 回落），绝不拿本地索引冒充云端结果
+    const cloudNoV2 = makeSide('cloud', false)
+    const localOnlyV2 = makeSide('local', true)
+    const mixed = db.makeCloudStoreWrapper(cloudNoV2.ops, localOnlyV2.ops, () => false)
+    let rejected = ''
+    try { await mixed.queryPage!('aiRuns', { limit: 5 }) } catch (e) { rejected = e instanceof Error ? e.message : String(e) }
+    ok('云端未实现 queryPage 时抛错而不静默读本地索引', rejected.includes('云端存储未实现 queryPage'), rejected)
+    ok('云端未实现时本地索引没有被调用', localOnlyV2.calls.length === 0, localOnlyV2.calls.join(',') || '(无)')
+    const mixedDown = db.makeCloudStoreWrapper(cloudNoV2.ops, localOnlyV2.ops, () => true)
+    ok('云端不可用且只有本地实现时回退本地', (await mixedDown.countByIndex!('aiRuns', 'projectId', 'p1')) === 3)
+
+    // ⑤ 两侧都没实现 ⇒ 不挂键（不伪造能力）
+    const bare = db.makeCloudStoreWrapper(makeSide('cloud', false).ops, makeSide('local', false).ops, () => false)
+    ok('两侧都未实现时不伪造 queryPage / countByIndex / searchFts',
+      bare.queryPage === undefined && bare.countByIndex === undefined && bare.searchFts === undefined)
+
+    // ⑥ 云端查询期间变为不可用 ⇒ 与 cloudOrLocal 同口径地改走本地
+    let flips = 0
+    const flipping = db.makeCloudStoreWrapper(cloud.ops, local.ops, () => ++flips > 1)
+    const flipped = await flipping.queryPage!<string>('aiRuns', { limit: 8 })
+    ok('云端查询期间变为不可用时改走本地', flipped.items[0] === 'local' && local.calls.includes('local:queryPage:aiRuns:8'))
+  }
+
   console.log(`\ncloudStoreWrapper: ${pass} passed, ${fail} failed`)
   if (fail > 0) process.exitCode = 1
 }

@@ -20,24 +20,19 @@ import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pag
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import AITemplateFill from '@/components/ai/AITemplateFill'
 import AIOrganize from '@/components/ai/AIOrganize'
-import TableImportDialog from '@/components/sheets/TableImportDialog'
 // 3.3.1 · P2：首次进入的分步引导（空态样板走这张表）
 import { usePageGuide } from '@/components/help/usePageGuide'
 import GuideOverlay from '@/components/help/GuideOverlay'
 import { registerSelfGuide } from '@/lib/help/selfGuideRegistry'
 import { SELF_MANAGED_GUIDE_TABS } from '@/lib/help/guides'
-import FeedbackAIPanel from '@/components/ai/FeedbackAIPanel'
-import TermDedupPanel from '@/components/tools/TermDedupPanel'
-import CalendarRuleModal from '@/components/common/CalendarRuleModal'
 import FieldAliasButton, { tableAliasTargets } from '@/components/sheets/FieldAliasButton'
 import { useFieldRenames } from '@/lib/templates/useFieldRenames'
 import { showToast } from '@/components/dialogs/dialogs'
-import MentionPanel from '@/components/app/MentionPanel'
 import { Button } from '@/components/common/Button'
 import { SaveFab } from '@/components/common/SaveFab'
 import { LoadingState } from '@/components/common/LoadingState'
 import TableSheetRow from '@/components/sheets/TableSheetRow'
-import IdeaConvertDialog, { type IdeaSource } from '@/components/sheets/IdeaConvertDialog'
+import type { IdeaSource } from '@/components/sheets/IdeaConvertDialog'
 import { findIdeaDuplicates } from '@/lib/forms/ideasConvert'
 import type { IdeaDupHint } from '@/lib/forms/ideasConvert'
 import TableRelationGroups from '@/components/sheets/TableRelationGroups'
@@ -46,9 +41,8 @@ import { useTableSheetIO } from '@/components/sheets/useTableSheetIO'
 import { useTableGridNav } from '@/components/sheets/useTableGridNav'
 import TableSheetViewModes from '@/components/sheets/TableSheetViewModes'
 import TableMoreMenu from '@/components/sheets/TableMoreMenu'
+import TableSheetModals from '@/components/sheets/TableSheetModals'
 import AtlasView from '@/components/atlas/AtlasView'
-import AtlasFieldManager from '@/components/atlas/AtlasFieldManager'
-import TemplateManagerDialog from '@/components/templates/TemplateManagerDialog'
 import { isTemplateTab } from '@/lib/templates/eligible'
 import type { AtlasColumn } from '@/lib/atlas/columns'
 import { usePanScroll } from '@/lib/app/usePanScroll'
@@ -57,6 +51,7 @@ import { captureWorkspaceView } from '@/lib/settings/workspaceRuntime'
 import DraftSaveFeedback from '@/components/common/DraftSaveFeedback'
 import PageInfoNotes from '@/components/common/PageInfoNotes'
 import { useTableWorkspaceScroll } from './useTableWorkspaceScroll'
+import { columnWindowOf, columnIsLive, type ColumnWindow } from '@/lib/sheets/columnWindow'
 
 interface Props {
   tab: TabDef
@@ -121,15 +116,15 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
     // 视图与高亮
     viewMode, setViewMode: storeViewMode, isTimelineCapable, isGraphCapable, isStorylineCapable, isAtlasCapable, isMaster, aiCap, writingReady, blockedHint,
     // 图鉴字段配置（3.1.3）
-    effectiveColumns, atlasConfig, atlasNewerFormat, saveAtlasConfig, syncAtlasConfig, saveRowImage, atlasImageUsage, atlasImageLimit, importAtlasPackage, createAtlasFields,
+    effectiveColumns, atlasConfig, saveRowImage, atlasImageUsage, atlasImageLimit, importAtlasPackage,
     // 采用模板（3.2.0）
     templateDef,
     // 人物关系分组
-    relationGroups, 
+    relationGroups,
     // 历法
-    calendars, saveCalendars, calendarRule, setCalendarRule,
+    calendars, calendarRule,
     // AI 入口
-    tableFields, showFill, setShowFill, showOrganize, setShowOrganize, showImport, setShowImport, fillRow, setFillRow, showFeedbackAI, setShowFeedbackAI, showDedupAI, setShowDedupAI, handleFill, handleFillRow, handleOrganize, handleImport,
+    tableFields, showFill, setShowFill, showOrganize, setShowOrganize, setShowImport, fillRow, setFillRow, setShowFeedbackAI, setShowDedupAI, handleFill, handleFillRow, handleOrganize,
   } = model
   const setViewMode: typeof storeViewMode = next => { captureWorkspaceView(); storeViewMode(next) }
   /** 导入 / 导出 / 清空（见 useTableSheetIO） */
@@ -155,10 +150,15 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
     })))
   }, [tab.id, sortedRows, cellVal])
 
-  const openIdeaConvert = (row: (typeof rows)[number]) => {
-    const data: Record<string, string> = { ...row.data, ...(drafts[row.id] ?? {}) }
+  const draftsRef = useRef(drafts)
+  draftsRef.current = drafts
+  const openMentions = useCallback((name: string, aliases: string[]) => {
+    setMention({ name, aliases })
+  }, [])
+  const openIdeaConvert = useCallback((row: (typeof rows)[number]) => {
+    const data: Record<string, string> = { ...row.data, ...(draftsRef.current[row.id] ?? {}) }
     setIdeaConvert({ row, code: String(data['编号'] ?? ''), text: String(data['内容'] ?? ''), data })
-  }
+  }, [])
 
   /**
    * 目标行已建成后的来源标记：先写库，再同步界面（删掉这条草稿，避免"已保存"与草稿打架）。
@@ -225,6 +225,46 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
   const revealRow = rowWindow.revealId
   useTableWorkspaceScroll({ tabId: tab.id, ready: loaded && viewMode === 'table' && tab.id !== 'relations',
     ids: rowIds, filters: colFilters, scrollRef: pan.ref, revealId: revealRow, focusRowId, pinRestore })
+
+  /**
+   * 横向列窗口（3.8.4 · 批 17）：自定义字段很多时只给视口附近的列挂真实编辑控件。
+   * 🔴 行窗口、表格总宽、列锚点恢复都不变：占位 td/th 仍保留原列宽与 data-workspace-column，
+   *    因此 `useTableWorkspaceScroll` 仍能按列节点恢复横向位置。
+   */
+  const columnWidthsKey = effectiveColumns.map(col => widthOf(col.name)).join(',')
+  const columnWidths = useMemo(() => (columnWidthsKey ? columnWidthsKey.split(',').map(Number) : []), [columnWidthsKey])
+  const columnWidthsRef = useRef<number[]>([])
+  columnWidthsRef.current = columnWidths
+  const [measuredColumnWindow, setMeasuredColumnWindow] = useState<ColumnWindow | null>(null)
+  /**
+   * 首帧回退：还没量到滚动容器时，先用窗口宽度估一个窗口。
+   * 🔴 否则宽表第一次提交仍会把几十列 × 所有窗口行的重控件全部挂进 DOM，
+   *    布局 effect 虽能在绘制前改回来，但那次插入本身的成本已经付掉了。
+   */
+  const fallbackViewport = typeof window === 'undefined' ? 1280 : Math.max(640, window.innerWidth - 360)
+  const columnWindow = useMemo(
+    () => measuredColumnWindow ?? columnWindowOf(columnWidths, 40 + ROW_ACTION_COL_W, fallbackViewport, 0),
+    [measuredColumnWindow, columnWidths, fallbackViewport],
+  )
+  const syncColumnWindow = useCallback(() => {
+    const el = pan.ref.current
+    if (!el) return
+    const next = columnWindowOf(columnWidthsRef.current, 40 + ROW_ACTION_COL_W, el.clientWidth, el.scrollLeft)
+    setMeasuredColumnWindow(prev => (prev && prev.start === next.start && prev.end === next.end && prev.enabled === next.enabled ? prev : next))
+  }, [pan.ref])
+  useLayoutEffect(() => {
+    if (loaded && viewMode === 'table') syncColumnWindow()
+  }, [syncColumnWindow, loaded, viewMode, columnWidthsKey])
+  useEffect(() => {
+    const el = pan.ref.current
+    if (!el || !loaded || viewMode !== 'table') return
+    let raf = 0
+    const onScroll = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(syncColumnWindow) }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onScroll) : null
+    ro?.observe(el)
+    return () => { cancelAnimationFrame(raf); el.removeEventListener('scroll', onScroll); ro?.disconnect() }
+  }, [syncColumnWindow, loaded, viewMode, pan.ref])
 
   const handleAddRow = async () => {
     const newId = await addRow()
@@ -295,14 +335,15 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
   }, [pan.ref])
   useEffect(() => {
     syncScrollHint()
+    syncColumnWindow()
     const el = pan.ref.current
     if (!el || typeof ResizeObserver === 'undefined') return
     // 容器尺寸变了（窗口缩放 / 界面缩放 / 列宽拖拽）也要重算，否则提示会僵在旧状态
-    const ro = new ResizeObserver(syncScrollHint)
+    const ro = new ResizeObserver(() => { syncScrollHint(); syncColumnWindow() })
     ro.observe(el)
     return () => ro.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- rows/totalWidth 变化会改变 scrollWidth，需重算
-  }, [syncScrollHint, rows.length, totalWidth, tab.id])
+  }, [syncScrollHint, syncColumnWindow, rows.length, totalWidth, tab.id])
 
   /** 设定表方向键（见 useTableGridNav） */
   const onGridKeyDown = useTableGridNav()
@@ -558,7 +599,13 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
               <tr className="sticky top-0 z-10 bg-ink-800 border-b border-ink-700">
                 <th className="bg-ink-800 border-r border-ink-700/35 w-10 px-2 py-2.5 align-middle text-ink-500 text-10 font-medium">#</th>
                 <th className="bg-ink-800 px-1 py-2.5 align-middle" style={{ width: ROW_ACTION_COL_W }} />
-                {effectiveColumns.map(col => (
+                {effectiveColumns.map((col, colIndex) => !columnIsLive(colIndex, columnWindow) ? (
+                  /* 横向窗口外的列：保留同宽表头（含筛选行的占位高度），不挂筛选框 / 拖拽手柄 */
+                  <th key={col.name} data-workspace-column={col.name} aria-hidden className="bg-ink-800 border-r border-ink-700/35 last:border-r-0 px-2.5 py-2 align-middle text-left text-ink-200 text-12 font-semibold whitespace-nowrap relative" style={{ width: widthOf(col.name) }}>
+                    <div className="truncate opacity-60" title={colTitleOf(col)}>{colLabelOf(col)}</div>
+                    <div className="mt-1.5 h-7" />
+                  </th>
+                ) : (
                   <th key={col.name} data-workspace-column={col.name} className="bg-ink-800 border-r border-ink-700/35 last:border-r-0 px-2.5 py-2 align-middle text-left text-ink-200 text-12 font-semibold whitespace-nowrap relative" style={{ width: widthOf(col.name) }}>
                     <div className="truncate" title={colTitleOf(col)}>{colLabelOf(col)}</div>
                     {col.type === 'select' && col.options ? (
@@ -616,9 +663,14 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
                   entry={entry}
                   index={rowWindow.start + i}
                   onNavigate={onNavigate}
-                  onOpenMentions={(name, aliases) => setMention({ name, aliases })}
+                  onOpenMentions={openMentions}
                   dupHint={ideaDup.get(entry.row.id)}
-                  onConvert={tab.id === 'ideas' ? () => openIdeaConvert(entry.row) : undefined}
+                  onConvert={tab.id === 'ideas' ? openIdeaConvert : undefined}
+                  rowDraft={model.drafts[entry.row.id]}
+                  isHighlighted={model.hlRowId === entry.row.id}
+                  isCollapsed={model.collapsed.has(entry.row.id)}
+                  isCodeInvalid={model.isInvalidCode(entry.row)}
+                  liveColumns={columnWindow}
                   ctx={ctx}
                 />
               ))}
@@ -671,22 +723,6 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
         />
       )}
 
-      {showImport && (
-        <TableImportDialog
-          tab={tab}
-          existing={sortedRows}
-          calendars={calendars}
-          visCtx={ctx}
-          extraColumns={effectiveColumns
-            .filter(c => c.atlasField)
-            .map(c => ({ name: c.name, label: c.atlasField!.label }))}
-          // 🔴 R09：类型信息一起传，导出的"显示值"才能还原成库里的"存储值"
-          fieldTypes={atlasFieldTypes}
-          onCreateFields={isAtlasCapable ? createAtlasFields : undefined}
-          onAdd={handleImport}
-          onClose={() => setShowImport(false)}
-        />
-      )}
       {showOrganize && (
         <AIOrganize
           tab={tab}
@@ -697,64 +733,27 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
           onClose={() => setShowOrganize(false)}
         />
       )}
-      {showFeedbackAI && (
-        <FeedbackAIPanel rows={rows.map(r => r.data)} onClose={() => setShowFeedbackAI(false)} />
-      )}
-      {showDedupAI && (
-        <TermDedupPanel rows={rows.map(r => r.data)} onClose={() => setShowDedupAI(false)} />
-      )}
-      {/* 3.3.3 · B4：灵感转目标条目 —— 先预览，确认后才建行；取消零写入 */}
-      {tab.id === 'ideas' && (
-        <IdeaConvertDialog
-          open={!!ideaConvert}
-          source={ideaConvert}
-          onClose={() => setIdeaConvert(null)}
-          onConverted={info => { void handleIdeaConverted(info) }}
-        />
-      )}
-      {isAtlasCapable && showFieldMgr && atlasConfig && (
-        <AtlasFieldManager
-          tab={tab}
-          config={atlasConfig}
-          readOnly={atlasNewerFormat}
-          hasUnsavedChanges={dirtyKeys.length > 0 || saving}
-          aliasKeys={aliasCols}
-          aliases={aliasRenamed}
-          onSaveAliases={next => saveRenames(next, {})}
-          onSave={saveAtlasConfig}
-          onConfigChanged={syncAtlasConfig}
-          onClose={() => setShowFieldMgr(false)}
-        />
-      )}
-      {isTemplateTab(tab.id) && showTemplate && (
-        <TemplateManagerDialog
-          tab={tab}
-          atlasConfig={atlasConfig}
-          onClose={() => setShowTemplate(false)}
-        />
-      )}
-      {showCalRule && (
-        <CalendarRuleModal
-          open
-          rule={calendarRule}
-          calendars={calendars}
-          onSave={({ rule: nextRule, calendars: nextCalendars, renames }) => {
-            setCalendarRule(nextRule)
-            // 改名要连带更新已引用旧名的行（历史事件 / 时间脉络），见 saveCalendars 的注释
-            void saveCalendars(nextCalendars, renames)
-            setShowCalRule(false)
-          }}
-          onClose={() => setShowCalRule(false)}
-        />
-      )}
-      {mention && (
-        <MentionPanel
-          name={mention.name}
-          aliases={mention.aliases}
-          onClose={() => setMention(null)}
-          onNavigate={onNavigate ?? (() => {})}
-        />
-      )}
+      <TableSheetModals
+        tab={tab}
+        ctx={ctx}
+        model={model}
+        atlasFieldTypes={atlasFieldTypes}
+        aliasCols={aliasCols}
+        aliasRenamed={aliasRenamed}
+        onSaveAliases={next => saveRenames(next, {})}
+        showFieldMgr={showFieldMgr}
+        onCloseFieldMgr={() => setShowFieldMgr(false)}
+        showTemplate={showTemplate}
+        onCloseTemplate={() => setShowTemplate(false)}
+        showCalRule={showCalRule}
+        onCloseCalRule={() => setShowCalRule(false)}
+        mention={mention}
+        onCloseMention={() => setMention(null)}
+        onNavigate={onNavigate}
+        ideaConvert={ideaConvert}
+        onCloseIdeaConvert={() => setIdeaConvert(null)}
+        onIdeaConverted={handleIdeaConverted}
+      />
       {/* 3.3.1 · P2：本页分步引导层（空态样板：先讲「空表不是出错」，再指到「新增一行」） */}
       {pageGuide.running && pageGuide.guide && (
         <GuideOverlay

@@ -23,7 +23,7 @@ function ok(name: string, cond: boolean) {
   else { fail++; console.log(`FAIL ${name}`) }
 }
 
-const main = read('electron/main.cjs')
+const main = read('electron/main.cjs') + read('electron/payloadIpc.cjs')
 const preload = read('electron/preload.cjs')
 const bridges = read('src/lib/app/desktopBridges.ts')
 const drill = read('src/lib/db/backupDrill.ts')
@@ -66,13 +66,15 @@ ok('⑥ 回收走两阶段（先 plan 再 run）', /gcPlan[\s\S]{0,400}gcRun/.te
 ok('⑥ 通道没有回收能力时如实返回 unsupported', /supported: false, deleted: 0/.test(backups))
 
 // ---------- ⑦ 便携端同构 ----------
-const portable = read('scripts/portable-server.mjs')
+// 3.8.4：/api/blob 路由拆到同目录模块，静态文本检查须同时读两份
+const portable = read('scripts/portable-server.mjs') + read('scripts/portable-blob-routes.mjs')
 const casRoutes = read('scripts/storage/casRoutes.mjs')
 ok('⑦ 便携服务用同一份引擎', /createCasStore\(\{ root: CAS_ROOT \}\)/.test(portable))
-ok('⑦ 便携 /api/blob 的 CAS 表交给独立模块', /CAS_ROUTES\.handleBlob\(req, res, store, id\)/.test(portable))
+ok('⑦ 便携 /api/blob 的 CAS 表交给独立模块', /casRoutes\.handleBlob\(req, res, store, id\)/.test(portable))
 ok('⑦ 便携有 /api/cas/verify 与 gc 两阶段', /handleCas/.test(casRoutes) && /gc\/plan/.test(casRoutes) && /gc\/run/.test(casRoutes))
 ok('⑦ 便携清扫持写锁', /withWriteLock\(async \(\) => \{\s*sendJson\(res, 200, await cas\.gcRun/.test(casRoutes))
-ok('⑦ 便携 CAS 表清单只含按条读写的表', /BLOB_CAS_STORES = new Set\(\['backupPayloads'\]\)/.test(portable))
+ok('⑦ 便携 CAS 表清单只含按条读写的 cold-cas 表',
+  /BLOB_CAS_STORES = new Set\(\['backupPayloads', 'snapshots', 'revisionPayloads'\]\)/.test(portable))
 ok('⑦ 侧车类型声明了两阶段能力', /gcPlan\?/.test(sidecarTypes) && /gcRun\?/.test(sidecarTypes))
 
 console.log(`\n———— casWiring：${pass} 通过 / ${fail} 失败 ————`)

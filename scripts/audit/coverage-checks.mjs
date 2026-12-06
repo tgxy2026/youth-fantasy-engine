@@ -11,7 +11,7 @@ import path from 'node:path'
 import { walkCode } from './dead-exports.mjs'
 
 /** 与 legacy/audit-coverage.mjs 同源的 A 类（安全/数据/算法类）文件正则 */
-export const HOT_COVERAGE_RE = /(crypto|backup|sync|db|migrat|export|import|store|budget|parse|guard|lock|tombstone)/i
+export const HOT_COVERAGE_RE = /(crypto|backup|sync|db|migrat|export|import|store|budget|parse|guard|lock|tombstone|v3|cas|index|vault|worker|semantic)/i
 
 /** 收集仓库测试与闸文件（口径与 legacy/audit-coverage.mjs 一致） */
 export function collectCoverageTestFiles(root) {

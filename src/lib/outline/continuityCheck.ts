@@ -9,7 +9,7 @@
 // 🔴 2.9.1 这四节的共同原则：**只提示、绝不改动作者数据** —— 它们接的是此前
 //    「作者认真填了、程序却从不读」的字段（见 docs/2.9.0-功能全景与数据复用机会梳理）。
 import * as db from '@/lib/db'
-import type { Chapter, CardRecord } from '@/lib/types'
+import type { Chapter } from '@/lib/types'
 import { AuditIssue, splitCodes, splitNames, parseStoryDateKey, extractChapterNo, cnNumToArabic } from '@/lib/audit/audit'
 import { readAliases } from '@/lib/settings/aliases'
 import { flattenChapters, chapterSeqMap } from '@/lib/outline/chapterSeq'
@@ -18,14 +18,14 @@ import { detectHolderConflicts, readResourceTransfers } from '@/lib/settings/res
 const DEATH_KEYWORDS = ['死', '亡', '陨', '卒', '退场', '兵解', '逝', '诛', '殁']
 
 export async function auditContinuity(): Promise<AuditIssue[]> {
-  const [vols, chs, master, timeline, fores, terms, allData, progress, hookpoints, geography, secrets, itemRows, transfers] = await Promise.all([
+  const [vols, chs, master, timeline, fores, terms, cardRecs, progress, hookpoints, geography, secrets, itemRows, transfers] = await Promise.all([
     db.getAllVolumes(),
     db.getAllChapters(),
     db.getAllChapterLedgerRows(),
     db.getTableRows('timeline'),
     db.getTableRows('foreshadow'),
     db.getTableRows('terms'),
-    db.loadAllData(),
+    db.getAllProjectCards(),
     db.getTableRows('progress'),
     db.getTableRows('hookpoints'),
     // 2.9.1 新增两个只读源：「距离与行程时间」（行程对账）与「知情权限」（秘密生命周期）
@@ -35,7 +35,6 @@ export async function auditContinuity(): Promise<AuditIssue[]> {
     db.getTableRows('items'),
     readResourceTransfers(),
   ])
-  const cardRecs: CardRecord[] = allData.cardRecords
 
   const issues: AuditIssue[] = []
   let seq = 0

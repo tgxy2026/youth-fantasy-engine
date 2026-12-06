@@ -39,12 +39,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useFreeTurn } from '@/components/tavern/useFreeTurn'
+import { useTavernFreeCheckpoints } from '@/components/tavern/useTavernFreeCheckpoints'
+import { useTavernFreeVars } from '@/components/tavern/useTavernFreeVars'
+import { useTavernFreeSessionOps } from '@/components/tavern/useTavernFreeSessionOps'
+import { useTavernFreeSidebar } from '@/components/tavern/useTavernFreeSidebar'
 import { useFreeRoundEnd } from '@/components/tavern/useFreeRoundEnd'
 import { useFreeRevise } from '@/components/tavern/useFreeRevise'
 import { primaryAiCharId } from '@/lib/tavern/primaryChar'
 import { useTavernReady } from '@/components/tavern/useTavernReady'
 
-import { showToast, confirmDialog } from '@/components/dialogs/dialogs'
+import { showToast } from '@/components/dialogs/dialogs'
 import { type FreeDraft } from '@/components/tavern/TavernFreeSetup'
 import * as store from '@/lib/tavern/store'
 // T2：本场索引的自动更新（永不抛、不阻塞对话）
@@ -55,20 +59,20 @@ import { advanceDaily, shouldAdvanceDaily } from '@/lib/tavern/daily'
 import { uid } from '@/lib/app/id'
 import { acquireSummaryLock, assertSummaryLock, releaseSummaryLock } from '@/lib/tavern/memory'
 import {
-  type FreeCharacter, type FreeMemory, type FreeSession, type TavernMessage, type TavernDirectorNote,
+  type FreeCharacter, type FreeMemory, type FreeSession, type TavernMessage,
   type FreeSessionIndexItem, type TavernCharIndexItem, type DailyState,
-  type VarKey, type TavernStoryIndexItem, sessionStoryId, 
+  type TavernStoryIndexItem,
 } from '@/lib/tavern/types'
-import { varsOf, setVarManually, resetVarValues, recordVarChanges, turnSeqOf, migrateVarScale, VAR_SCALE, setCharNote, emptyVars } from '@/lib/tavern/vars'
+import { migrateVarScale, VAR_SCALE, emptyVars } from '@/lib/tavern/vars'
 // 3.0 · W2-4b（§13 F1）：卡上没有持久数值时，按卡文「进度锁」声称的阶段给非 0 起点
 import { paceLockStartValues } from '@/lib/tavern/paceLockBands'
 import { readCardField } from '@/lib/tavern/types'
 import { snapshotOf, openingToMessage } from '@/lib/tavern/script'
 import { getScript } from '@/lib/tavern/script'
 import { getTavernSettings, memoryLimitsOf, activeProfileOf, DEFAULT_TAVERN_SETTINGS, DEFAULT_TAVERN_PROFILE, type TavernSettings } from '@/lib/tavern/settings'
-import { listStories, storyDisplayName, getStory, snapshotStorySetting } from '@/lib/tavern/story'
+import { listStories, getStory, snapshotStorySetting } from '@/lib/tavern/story'
 import { type SpeakerInfo } from '@/lib/tavern/exportDoc'
-import { buildStatusModel, agoText } from '@/lib/tavern/status'
+import { buildStatusModel } from '@/lib/tavern/status'
 
 
 /**
@@ -136,8 +140,6 @@ export function useTavernFreeModel() {
    * 用了会话级 state（不落库）：它跟「作者此刻想看什么」有关，不是项目的持久设置。
    */
   const [statusTab, setStatusTab] = useState<'status' | 'vars' | 'cp'>('vars')
-  /** 「存检查点」的命名弹窗（null = 关着）—— F1 自由模式分支 */
-  const [cpNaming, setCpNaming] = useState(false)
   /** 用量明细弹窗（额度怎么分的） */
   const [usageOpen, setUsageOpen] = useState(false)
   /** 很久没来时Ta留着的一句话（§7.5），展示后清除 */
@@ -160,9 +162,6 @@ export function useTavernFreeModel() {
   //    依赖两项 id 而非整个对象：id 变了才需要重算，免得每次渲染都触发一次异步解析。
   //    ⚠️ 必须放在 `session` / `tavernSettings` 声明**之后**（JS 的 let/const 有 TDZ）。
   const tavernReady = useTavernReady(session?.model?.providerId, tavernSettings?.common.defaultProviderId)
-  /** 会话名内联编辑：列表里只显示标题，改不了就只能删了重开，所以给个直接改的入口 */
-  const [editingTitle, setEditingTitle] = useState(false)
-  const [titleDraft, setTitleDraft] = useState('')
 
   /** 当前会话 id 的 ref：判断「是不是真的换了会话」用 —— 点左栏里当前这一场不该把在途生成杀掉 */
   const sessionIdRef = useRef<string | null>(null)
@@ -433,26 +432,6 @@ export function useTavernFreeModel() {
 
 
 
-  /** 提交会话改名（Enter / 失焦保存，Esc 取消）。与原名相同则不写库、不提示。 */
-  const saveTitle = useCallback(async () => {
-    const cur = session
-    setEditingTitle(false)
-    if (!cur) return
-    const nextTitle = titleDraft.trim()
-    if (!nextTitle || nextTitle === cur.title) return
-    const updated: FreeSession = { ...cur, title: nextTitle, updatedAt: Date.now() }
-    try {
-      await store.saveFreeSession(updated) // store 会一并更新索引里的标题
-      setSession(s => (s && s.id === updated.id ? updated : s))
-      setSessions(prev => prev.map(x => (x.id === updated.id ? { ...x, title: nextTitle, updatedAt: updated.updatedAt } : x)))
-      showToast('已改名')
-    } catch (e) {
-      showToast(`改名失败：${e instanceof Error ? e.message : String(e)}`, 'error')
-    }
-  }, [session, titleDraft])
-
-
-
   // ---------- 消息级操作（与剧情推演同一套；自由模式多一条：重说时**保持原来的说话人**） ----------
 
   const commit = async (next: FreeSession) => {
@@ -463,206 +442,26 @@ export function useTavernFreeModel() {
     void autoIndexFreeSession(next)
   }
 
-  // ---------- 检查点 / 回滚（F1 自由模式分支，2026-10-05） ----------
-  //
-  // 🔴 与剧情模式的结构差异：剧情模式的记忆（`session.memory`）就在会话对象里，
-  //    `store.rollbackToCheckpoint` 是个纯改对象的动作；自由模式的记忆**按角色分条存在独立存储**
-  //    （`store.getMemory(charId)`）⇒ 存点要读齐 N 份、回滚要把 N 份**写回存储**。
-  //    纯函数在 `store.*FreeCheckpoint/rollbackFreeToCheckpoint`，这里只做编排与落盘。
+  const clearSessionContext = useCallback(() => {
+    setCastCards([]); setCharCard(null); setMems({}); setStatusCharId(''); setDaily(null)
+  }, [])
 
-  /** 读齐这一场所有在场角色的记忆（含用户扮演那位 —— Ta 也有自己的记忆条目） */
-  const readAllMemories = async (s: FreeSession) => {
-    const list = await Promise.all(s.charIds.map(id => store.getMemory(id).catch(() => null)))
-    return list.filter((m): m is NonNullable<typeof m> => !!m)
-  }
+  const {
+    editingTitle, setEditingTitle, titleDraft, setTitleDraft, saveTitle,
+    saveEdited, toggleHidden, removeMsg, applyDirectorNote, removeSession, applyDirection,
+  } = useTavernFreeSessionOps({ session, setSession, commit, refreshSessions, clearSessionContext })
 
-  /** 把一组记忆写回存储 —— 🔴 回滚链路上**必须先于会话落库**，理由见 rollbackToCp 的注释 */
-  const writeMemories = async (list: Awaited<ReturnType<typeof readAllMemories>>) => {
-    await Promise.all(list.map(m => store.saveMemory(m).catch(() => undefined)))
-  }
+  const {
+    cpNaming, setCpNaming, saveCheckpoint, commitCheckpoint, rollbackToCp, undoRollbackCp, dropCp,
+  } = useTavernFreeCheckpoints({ session, streaming, commit })
 
-  const saveCheckpoint = () => {
-    if (session) setCpNaming(true)
-  }
+  const {
+    setVar, setPrimaryNote, setOtherVar, setOtherNote, resetOtherVars, resetVars,
+  } = useTavernFreeVars({ session, varKeys, charCard, castCards, commit, persistCharVars })
 
-  const commitCheckpoint = (label: string) => {
-    setCpNaming(false)
-    if (!session) return
-    const s = session
-    void (async () => {
-      const memories = await readAllMemories(s)
-      await commit(store.addFreeCheckpoint(s, memories, label))
-      showToast(`已存检查点（第 ${s.messages.length} 条，含 ${memories.length} 位角色的记忆）`, 'info')
-    })()
-  }
-
-  const rollbackToCp = async (cpId: string) => {
-    if (!session || streaming) return
-    const s = session
-    const cp = (s.checkpoints ?? []).find(c => c.id === cpId)
-    if (!cp) return
-    const name = cp.label || `第 ${cp.messageCount} 条`
-    const okGo = await confirmDialog({
-      title: `回到「${name}」？`,
-      message: [
-        `消息会截回 ${cp.messageCount} 条；${cp.memories.length} 位角色的记忆与本场数值也一并还原到那一刻。`,
-        // 🔴 必须明说：自由模式的记忆是**角色级、跨会话共享**的 —— 回滚会连带改动其他对话里同一角色记得的事
-        '注意：角色记忆是跨会话共享的，这次回滚也会影响这位角色在别的对话里的记忆。',
-        '回滚前会自动留一份当前进度 —— 不满意可以点「撤销上次回滚」退回来。',
-      ].join('\n'),
-      confirmText: '回到这里',
-    })
-    if (!okGo) return
-    const cur = await readAllMemories(s)
-    const r = store.rollbackFreeToCheckpoint(s, cpId, cur)
-    if (!r) return
-    // 🔴 顺序有讲究：**先写记忆、再落会话**。反过来的话，中途失败会留下
-    //    「会话已退回去、记忆没退」——Ta 会记得那些已经不存在的事（比反过来更难发现）。
-    await writeMemories(r.restore)
-    await commit(r.session)
-    showToast(`已回到「${name}」（可撤销）`)
-  }
-
-  const undoRollbackCp = async () => {
-    if (!session?.undoSnapshot) return
-    const r = store.undoFreeRollback(session)
-    if (!r) return
-    await writeMemories(r.restore)
-    await commit(r.session)
-    showToast('已撤销这次回滚')
-  }
-
-  const dropCp = (cpId: string) => {
-    if (!session) return
-    void commit(store.dropFreeCheckpoint(session, cpId))
-  }
-
-  // ---------- 本场数值（C2 第二步）：作者手改 + 回写角色卡 ----------
-
-  /**
-   * 手改一个数值（主角色）。
-   * 🔴 走 `setVarManually`（与模型增量同一个写入关口）→ 夹取、去重、变更记录只有一套规则；
-   *    并标记来源 manual —— 重说时**不会**把作者刚改的数翻回去（那是作者的手，比模型准）。
-   * 同时把新值回写主角色卡（反馈 #4：跨会话累积）。
-   */
-  const setVar = (key: VarKey, raw: string) => {
-    if (!session) return
-    const cur = varsOf(session, varKeys)
-    const applied = setVarManually(cur.values, key, raw)
-    if (applied.changes.length === 0) return
-    const next = recordVarChanges({ ...cur, values: applied.values }, applied.changes, turnSeqOf(session.messages), 'manual')
-    void commit({ ...session, vars: next })
-    // 回写主角色卡：备注沿用卡上已有的（手改数值不动备注）
-    const id = primaryAiCharId(session)
-    if (id) void persistCharVars(id, { values: next.values ?? applied.values, notes: charCard?.vars?.notes ?? {} })
-    showToast(`已改为 ${applied.changes.map(c => `${c.label} ${String(c.to || '空')}`).join('、')}`)
-  }
-
-  /** 改主角色某项的备注（作者手改入口）；空串＝清掉这条备注 */
-  const setPrimaryNote = (key: VarKey, text: string) => {
-    if (!charCard) return
-    const cv = setCharNote(charCard.vars, key, text)
-    void persistCharVars(charCard.id, cv)
-  }
-
-  /** 手改非主角色的数值（多角色同场，右栏切到某位时） */
-  const setOtherVar = (charId: string, key: VarKey, raw: string) => {
-    const card = castCards.find(c => c.id === charId)
-    if (!card) return
-    const cur = card.vars?.values ?? {}
-    const applied = setVarManually(cur, key, raw)
-    if (applied.changes.length === 0) return
-    void persistCharVars(charId, { values: applied.values, notes: { ...(card.vars?.notes ?? {}) } })
-    showToast(`已改为 ${applied.changes.map(c => `${c.label} ${String(c.to || '空')}`).join('、')}`)
-  }
-
-  /** 改非主角色某项的备注 */
-  const setOtherNote = (charId: string, key: VarKey, text: string) => {
-    const card = castCards.find(c => c.id === charId)
-    if (!card) return
-    void persistCharVars(charId, setCharNote(card.vars, key, text))
-  }
-
-  /** 把某位非主角色的本卡数值归零（多角色同场，右栏切到该角色时可用） */
-  const resetOtherVars = (charId: string) => {
-    void persistCharVars(charId, { values: emptyVars(varKeys).values, notes: {} })
-    showToast('已将该角色本卡数值归零')
-  }
-
-  const resetVars = async () => {
-    if (!session || varKeys.length === 0) return
-    const cur = varsOf(session, varKeys)
-    const applied = resetVarValues(cur.values, varKeys)
-    if (applied.changes.length === 0) { showToast('数值已经在初始值上了', 'info'); return }
-    const okGo = await confirmDialog({
-      title: '重置本场数值？',
-      message: `${applied.changes.map(c => c.label).join('、')} 会回到初始值（数值归 0，心情与地点清空）。\n这一场的变动记录会保留，但数值本身回不去 —— 要恢复得再手改一遍。\n（重置只清这一场的数值，角色卡上累积的状态也会一并归零。）`,
-      confirmText: '重置',
-      danger: true,
-    })
-    if (!okGo) return
-    const next = recordVarChanges({ ...cur, values: applied.values }, applied.changes, turnSeqOf(session.messages), 'manual')
-    void commit({ ...session, vars: next })
-    // 角色卡上的持久状态一并归零
-    const id = primaryAiCharId(session)
-    if (id) void persistCharVars(id, { values: next.values ?? applied.values, notes: {} })
-  }
-
-  const saveEdited = (id: string, text: string) => {
-    if (!session) return
-    void commit(store.patchMessage(session, id, { content: text, edited: true }))
-  }
-
-  const toggleHidden = (id: string) => {
-    if (!session) return
-    const next = store.toggleMessageHidden(session, id)
-    void commit(next)
-    const m = next.messages.find(x => x.id === id)
-    showToast(m?.hidden ? '已隐藏：这条不再进上下文，界面仍留着' : '已恢复：这条重新参与上下文', 'info')
-  }
-
-  const removeMsg = async (id: string) => {
-    if (!session) return
-    const okGo = await confirmDialog({
-      title: '删掉这一条？',
-      message: '删除后不再参与上下文，也不再显示。\n这一步不可撤销（记忆是角色级的，已经整理进去的内容不受影响）。',
-      confirmText: '删除',
-      danger: true,
-    })
-    if (!okGo) return
-    void commit(store.dropMessage(session, id))
-  }
-
-
-  /** 临时导演指令（B2）：与剧情推演同一套；落库即生效，传 null 即清除 */
-  const applyDirectorNote = async (note: TavernDirectorNote | null) => {
-    if (!session) return
-    const next = store.setDirectorNote(session, note)
-    setSession(next)
-    await store.saveFreeSession(next).catch(() => undefined)
-  }
-
-
-
-  const removeSession = async () => {
-    if (!session) return
-    const okGo = await confirmDialog({
-      title: '删除这个会话？',
-      message: '对话记录会一并删除。\n注意：Ta的记忆是按角色存的，所以记忆不会跟着消失。',
-      confirmText: '删除',
-      danger: true,
-    })
-    if (!okGo) return
-    await store.deleteFreeSession(session.id)
-    setSession(null)
-    setCastCards([])
-    setCharCard(null)
-    setMems({})
-    setStatusCharId('')
-    setDaily(null)
-    await refreshSessions()
-    showToast('已删除会话')
-  }
+  const { tree, renderSessionRow } = useTavernFreeSidebar({ sessions, stories, chars, q, nameOf, session, openSession })
+  const toggleStory = (id: string) =>
+    setClosedStoryIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
 
   // ---------- 自动滚到底 + 「回到底部」按钮状态 ----------
   const [atBottom, setAtBottom] = useState(true)
@@ -689,64 +488,11 @@ export function useTavernFreeModel() {
     return session.messages.reduce((n, m) => n + m.content.length, 0)
   }, [session])
 
-  /**
-   * 左栏树：故事（父）→ 对话（子）。过滤词同时作用于故事名与对话（标题 / 在场角色）。
-   *
-   * 「未归属」抽屉必留：会话的归属是**推**出来的（自己存的 storyId，或按在场角色反推），
-   * 故事被删、卡被删之后就会推不出来 —— 那些对话必须有地方安身，
-   * 否则它们会从列表里凭空消失，而作者只会以为「对话丢了」。
-   */
-  const tree = useMemo(() => {
-    const kw = q.trim().toLowerCase()
-    const hit = (s: FreeSessionIndexItem) =>
-      !kw || `${s.title} ${s.charIds.map(nameOf).join(' ')}`.toLowerCase().includes(kw)
-    const kept = sessions.filter(hit)
-    const groups = stories
-      .map(st => ({ id: st.id, name: storyDisplayName(st), rows: kept.filter(s => sessionStoryId(s, chars) === st.id) }))
-      // 过滤时把空组隐掉（否则搜一个词会剩一排空标题）；不过滤时保留，让作者看见结构
-      .filter(g => !kw || g.rows.length > 0)
-    const orphan = kept.filter(s => {
-      const sid = sessionStoryId(s, chars)
-      return !sid || !stories.some(st => st.id === sid)
-    })
-    return { groups, orphan, total: kept.length }
-  }, [sessions, stories, chars, q, nameOf])
-
-  const toggleStory = (id: string) =>
-    setClosedStoryIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
-
-  /** 一场对话在左栏树里的样子（故事分组与「未归属」两处共用，抽出来免得走样） */
-  const renderSessionRow = (s: FreeSessionIndexItem) => {
-    const active = session?.id === s.id
-    const names = s.charIds.map(nameOf).filter(Boolean).join('、') || '（角色已删除）'
-    return (
-      <button
-        key={s.id}
-        type="button"
-        onClick={() => void openSession(s.id)}
-        className={`w-full rounded-md border px-2 py-1.5 text-left transition-colors ${
-          active ? 'border-amber/40 bg-amber/15' : 'border-transparent hover:bg-ink-800/60'
-        }`}
-      >
-        <div className={`truncate text-12 ${active ? 'text-amber' : 'text-ink-100'}`}>{s.title}</div>
-        <div className="mt-0.5 flex items-center justify-between gap-2">
-          <span className="truncate text-10 text-ink-500">{names}</span>
-          <span className="shrink-0 text-10 text-ink-600">{agoText(s.lastActiveAt)}</span>
-        </div>
-      </button>
-    )
-  }
-
   /** AI 演的角色（用户扮演的那个不算 AI 的位子：头像行、气泡归属都要摘掉他） */
   const aiCards = useMemo(
     () => castCards.filter(c => c.id !== session?.userCharId),
     [castCards, session],
   )
-  /** 在场调度（A6）：改的是这一场，落库即生效（下一轮组装就用新值） */
-  const applyDirection = async (next: FreeSession) => {
-    await store.saveFreeSession(next)
-    setSession(cur => (cur && cur.id === next.id ? next : cur))
-  }
   const directorRows = useMemo(
     () => aiCards.map(c => ({ id: c.id, name: c.name || '（未命名）', tag: 'AI 演', speakable: true })),
     [aiCards],

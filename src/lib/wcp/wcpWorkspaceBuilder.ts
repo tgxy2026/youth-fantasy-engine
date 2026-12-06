@@ -408,7 +408,7 @@ export function planWcpWorkspace(input: WcpWorkspaceBuildInput): WcpWorkspacePla
 
   const manifest: Record<string, unknown> = {
     schemaVersion: WCP_WORKSPACE_SCHEMA_VERSION,
-    engineVersion: input.engineVersion ?? '3.8.0',
+    engineVersion: input.engineVersion ?? '3.8.4',
     projectId: input.projectId,
     projectName: input.projectName,
     exportedAt,

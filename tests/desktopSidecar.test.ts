@@ -48,11 +48,14 @@ const memApi: SidecarApi = {
 }
 setDesktopSidecarApi(memApi)
 
-// ============ ① 配置：桌面版只外置备份载荷 ============
-ok('① 桌面版外置集合只含 backupPayloads',
-  JSON.stringify(Object.keys(DESKTOP_SIDECAR)) === '["backupPayloads"]', JSON.stringify(Object.keys(DESKTOP_SIDECAR)))
-ok('① 桌面版 backupPayloads 为 per-id 布局', DESKTOP_SIDECAR.backupPayloads.layout === 'per-id')
-ok('① 主键字段为 id', DESKTOP_SIDECAR.backupPayloads.keyField === 'id')
+// ============ ① 配置：桌面版外置三类 cold-cas 按条载荷 ============
+ok('① 桌面版外置集合为 backupPayloads / snapshots / revisionPayloads',
+  JSON.stringify(Object.keys(DESKTOP_SIDECAR)) === '["backupPayloads","snapshots","revisionPayloads"]',
+  JSON.stringify(Object.keys(DESKTOP_SIDECAR)))
+ok('① 三类载荷均为 per-id 布局', ['backupPayloads', 'snapshots', 'revisionPayloads']
+  .every((name) => DESKTOP_SIDECAR[name].layout === 'per-id'))
+ok('① 主键字段为 id', ['backupPayloads', 'snapshots', 'revisionPayloads']
+  .every((name) => DESKTOP_SIDECAR[name].keyField === 'id'))
 
 // 🔴 同构守卫：两端对「同一 store」的布局必须**逐字一致**，否则会出现
 //    「桌面版导出的备份，便携版读不到」这类跨端不一致，且极难排查。

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/common/Button'
 import EmphasisText from '@/components/common/EmphasisText'
-import { copyText, showToast } from '@/components/dialogs/dialogs'
+import { confirmDialog, copyText, showToast } from '@/components/dialogs/dialogs'
 import { DESKTOP, agentBridgeDataPath, agentBridgeScriptPath } from '@/lib/app/desktop'
 import { PORTABLE } from '@/lib/storage/fileBackend'
 import { makeAgentBridgeConfig, makeAgentConnectionPrompt, makeCodexAgentBridgeConfig, makeBridgeConfig, type BridgeDataSource } from '@/lib/aiCore/backend/bridgeConfig'
@@ -17,6 +17,7 @@ import {
 } from '@/lib/agentHost/host'
 import { AGENT_TASKS_KEY, type AgentTaskRecord } from '@/lib/agentHost/taskOps'
 import McpAgentPanel from '@/components/settings/McpAgentPanel'
+import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
 
 const field = 'mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1 text-12 text-ink-200'
 const labelCls = 'block text-11 text-ink-400'
@@ -162,6 +163,48 @@ function WriteConnection({ node, onNodeChange }: { node: string; onNodeChange(va
     const allOn = actions.every(a => current.includes(a))
     applyActions(projectId, allOn ? current.filter(a => !actions.includes(a)) : [...new Set([...current, ...actions])])
   }
+  async function applyPresetAndSave(projectId: string, actions: AgentAction[]) {
+    if (dirtyRef.current) {
+      const ok = await confirmDialog({
+        title: '覆盖未保存的权限勾选？',
+        message: '当前授权作用域存在未保存的手动勾选修改。套用预设将覆盖这些修改，是否继续？',
+        confirmText: '覆盖并套用',
+        danger: true,
+      })
+      if (!ok) return
+    }
+    const rest = scope.projects.filter(p => p.projectId !== projectId)
+    const nextScope = normalizeAgentScope({ projects: actions.length ? [...rest, { projectId, actions }] : rest })
+    const inAgentMode = status?.connectionMode?.phase === 'stable' && status.connectionMode.mode === 'agent'
+    if (!inAgentMode) {
+      dirtyRef.current = true
+      setDirty(true)
+      setScope(nextScope)
+      showToast('已选中授权预设；请先切换到 MCP 模式后再保存授权', 'info')
+      return
+    }
+    busyRef.current = true
+    setBusy(true)
+    try {
+      const result = await updateAgentHostConfig({ enabled: true, scope: nextScope })
+      if (!result.ok) { showToast(result.error ?? '保存失败', 'error'); return }
+      const next = result.status
+      if (next) {
+        setStatus(next)
+        setScope(normalizeAgentScope(next.scope))
+        setEnabled(next.enabled)
+      } else {
+        setScope(nextScope)
+        setEnabled(true)
+      }
+      dirtyRef.current = false
+      setDirty(false)
+      showToast('已应用授权预设并开启 MCP 连接', 'success')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
   async function save() {
     busyRef.current = true
     setBusy(true)
@@ -204,9 +247,10 @@ function WriteConnection({ node, onNodeChange }: { node: string; onNodeChange(va
     await copyText(connectionPrompt, '连接提示词已复制')
   }
 
+  const saveScope = useSaveHotkey(() => void save(), dirty && !busy)
   const unavailable = status?.mode === 'web'
   const currentProject = projects.find(p => p.id === currentProjectId) ?? null
-  return <details open className="mt-2">
+  return <details open data-save-scope={saveScope} className="mt-2">
     <summary className="cursor-pointer text-13 font-medium text-ink-100">Agent 写入连接 <span className="ml-1 text-11 font-normal text-ink-500">可创建章节、设定与正文</span></summary>
     <div className="mt-2.5 space-y-4">
       <p className="max-w-3xl text-11 text-ink-400 leading-relaxed">
@@ -301,7 +345,12 @@ function WriteConnection({ node, onNodeChange }: { node: string; onNodeChange(va
         status={status}
         granted={currentProject ? actionsOf(currentProject.id) : []}
         hasProject={!!currentProject}
-        onApplyPreset={actions => { if (currentProject) applyActions(currentProject.id, actions) }}
+        stdio={{
+          node,
+          script: writeScript,
+          ...(PORTABLE ? { portableRoot } : { hostFile: status?.bridgeFile ?? '' }),
+        }}
+        onApplyPreset={actions => { if (currentProject) void applyPresetAndSave(currentProject.id, actions) }}
       />}
       <div className="space-y-2 border-t border-ink-700 pt-3">
         <div className="flex items-baseline justify-between gap-2">

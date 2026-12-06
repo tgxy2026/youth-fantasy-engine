@@ -23,6 +23,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import * as store from '@/lib/tavern/store'
 import * as db from '@/lib/db'
+import { downloadBlob } from '@/lib/storage/zip'
 import { normalizeStructMarkup, structSpecOf } from '@/lib/tavern/cardFields'
 import { listStories } from '@/lib/tavern/story'
 import {
@@ -477,12 +478,7 @@ export function useTavernCardModel() {
     if (!draft) return
     try {
       const blob = new Blob([toCardFile(draft)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = cardFileName(draft.name)
-      a.click()
-      URL.revokeObjectURL(url)
+      downloadBlob(cardFileName(draft.name), blob)
       showToast('已导出角色卡文件')
     } catch (e) {
       showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error')
@@ -502,12 +498,7 @@ export function useTavernCardModel() {
       }
       if (!cards.length) { showToast('还没有可导出的角色卡', 'info'); return }
       const blob = new Blob([toCardBundle(cards, `${cards.length} 张角色卡`)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `角色卡全集-${new Date().toISOString().slice(0, 10)}${CARD_BUNDLE_SUFFIX}`
-      a.click()
-      URL.revokeObjectURL(url)
+      downloadBlob(`角色卡全集-${new Date().toISOString().slice(0, 10)}${CARD_BUNDLE_SUFFIX}`, blob)
       showToast(`已导出 ${cards.length} 张角色卡到一个文件`)
     } catch (e) {
       showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error')

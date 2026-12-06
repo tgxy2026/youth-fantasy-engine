@@ -9,6 +9,7 @@ import { chunkChapter, hashOf, type Chunk } from '@/lib/semantic/chunk'
 import { chapterSeqMap, orphanChapters } from '@/lib/outline/chapterSeq'
 import type { AuditIssue, AuditLocation } from '@/lib/audit/audit'
 import type { VecKind } from '@/lib/semantic/store'
+import { splitNovelText, type SplitResult } from '@/lib/bookbreak/split'
 import type { Chapter, Volume } from '@/lib/types'
 
 // ============ 1. 全文检索建索引与查询 ============
@@ -238,6 +239,58 @@ export function scoreRecallVectorsKernel(input: ScoreVectorsInput): { idx: numbe
     }
   }
   return out
+}
+
+interface ScoreVectorsCachedInput {
+  cacheKey: string
+  queryVec: number[]
+  minScore: number
+  /** 在缓存向量表中的行号 */
+  indices: number[]
+  /** 仅首次（或缓存失效）时携带：行号 → 独立副本的向量 buffer */
+  rows?: { idx: number; vec: ArrayBuffer }[]
+}
+
+interface ScoreVectorsCachedResult {
+  hits: { idx: number; score: number }[]
+  cacheMiss: boolean
+}
+
+const VECTOR_SESSION_LIMIT = 3
+
+/** Worker（或直调调度器）会话内的向量表缓存；按 (projectId, cacheVersion) 复用。 */
+function scoreRecallVectorsCached(
+  input: ScoreVectorsCachedInput,
+  sessions: Map<string, Float32Array[]>,
+): ScoreVectorsCachedResult {
+  let table = sessions.get(input.cacheKey)
+  if (input.rows) {
+    // 任一 buffer 已 detach（byteLength=0）都视为不可用：宁可让主线程重发独立副本
+    if (input.rows.some(r => !r.vec || r.vec.byteLength === 0)) {
+      sessions.delete(input.cacheKey)
+      return { hits: [], cacheMiss: true }
+    }
+    const next: Float32Array[] = []
+    for (const r of input.rows) next[r.idx] = new Float32Array(r.vec)
+    table = next
+    sessions.delete(input.cacheKey)
+    sessions.set(input.cacheKey, table)
+    while (sessions.size > VECTOR_SESSION_LIMIT) {
+      const oldest = sessions.keys().next().value
+      if (oldest === undefined) break
+      sessions.delete(oldest)
+    }
+  }
+  if (!table) return { hits: [], cacheMiss: true }
+  if (input.indices.some(idx => idx < 0 || idx >= table!.length || !table![idx])) {
+    return { hits: [], cacheMiss: true }
+  }
+  const scored = scoreRecallVectorsKernel({
+    queryVec: input.queryVec,
+    minScore: input.minScore,
+    items: input.indices.map(idx => ({ idx, vec: table![idx].buffer as ArrayBuffer })),
+  })
+  return { hits: scored, cacheMiss: false }
 }
 
 // ============ 3. 数据体检表格确定性扫描 ============
@@ -514,6 +567,7 @@ export interface ComputeTaskPayloads {
   'search:dispose': { sessionId: string }
   'semantic:prepareChunks': PrepareChunksInput
   'semantic:scoreVectors': ScoreVectorsInput
+  'semantic:scoreVectorsCached': ScoreVectorsCachedInput
   'health:scanTables': HealthScanInput
   'export:renderBook': {
     format: 'txt' | 'md' | 'platform'
@@ -524,6 +578,7 @@ export interface ComputeTaskPayloads {
     platformOpts?: { chapterTitle?: 'as-is' | 'numbered' | 'none'; paragraphGap?: 'blank' | 'compact'; includeVolumeTitle?: boolean }
   }
   'world:fingerprint': { tables: unknown[]; activeSubs: Record<string, string[]> }
+  'bookbreak:previewSplit': { raw: string; maxChunks?: number }
 }
 
 export interface ComputeTaskResults {
@@ -532,15 +587,18 @@ export interface ComputeTaskResults {
   'search:dispose': boolean
   'semantic:prepareChunks': PrepareChunksResult
   'semantic:scoreVectors': { idx: number; score: number }[]
+  'semantic:scoreVectorsCached': ScoreVectorsCachedResult
   'health:scanTables': HealthIssueDraft[]
   'export:renderBook': string
   'world:fingerprint': string
+  'bookbreak:previewSplit': SplitResult
 }
 
 export type ComputeTaskName = keyof ComputeTaskPayloads
 
 export function createComputeDispatcher() {
   const searchSessions = new Map<string, SearchIndexData>()
+  const vectorSessions = new Map<string, Float32Array[]>()
 
   return function executeTask<K extends ComputeTaskName>(
     task: K,
@@ -565,6 +623,8 @@ export function createComputeDispatcher() {
         return prepareSemanticChunks(payload as ComputeTaskPayloads['semantic:prepareChunks']) as ComputeTaskResults[K]
       case 'semantic:scoreVectors':
         return scoreRecallVectorsKernel(payload as ComputeTaskPayloads['semantic:scoreVectors']) as ComputeTaskResults[K]
+      case 'semantic:scoreVectorsCached':
+        return scoreRecallVectorsCached(payload as ComputeTaskPayloads['semantic:scoreVectorsCached'], vectorSessions) as ComputeTaskResults[K]
       case 'health:scanTables':
         return scanTableHealthKernel(payload as ComputeTaskPayloads['health:scanTables']) as ComputeTaskResults[K]
       case 'export:renderBook': {
@@ -575,6 +635,10 @@ export function createComputeDispatcher() {
       }
       case 'world:fingerprint':
         return stableWorldFingerprint(payload as ComputeTaskPayloads['world:fingerprint']) as ComputeTaskResults[K]
+      case 'bookbreak:previewSplit': {
+        const p = payload as ComputeTaskPayloads['bookbreak:previewSplit']
+        return splitNovelText(p.raw, { maxChunks: p.maxChunks }) as ComputeTaskResults[K]
+      }
       default:
         throw new Error(`Unknown compute task: ${String(task)}`)
     }

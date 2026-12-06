@@ -8,7 +8,7 @@
  * 🔴 装入清单如实展示「完整 / 裁剪 / 省略」与原因（来自 `packWcpDocument` 的 TOC），
  *    不把「预算不够」藏成一个总数。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Copy, Download, FileText, FileUp, FolderSync, RefreshCw } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
@@ -22,6 +22,7 @@ import { packWcpDocument, type WcpPackResult } from '@/lib/wcp/wcpPacker'
 import { getWcpScenario } from '@/lib/wcp/wcpTemplates'
 import { loadWcpGlobalConfig, loadWcpProjectState } from '@/lib/wcp/wcpSettings'
 import { hasWcpWorkspaceBridge } from '@/lib/wcp/wcpWorkspaceClient'
+import { estimateTokens } from '@/lib/ai/requestBudget'
 import { syncWcpWorkspace } from '@/lib/wcp/wcpWorkspaceSync'
 import {
   WCP_PREV_CHAPTER_MAX,
@@ -173,6 +174,8 @@ export default function WcpExportModal({
   }
 
   const showChapterWindow = scene === 'chapter-continue' || scene === 'chapter-polish' || scene === 'continuity-audit'
+  // 打包结果出来后按保守规则估算词元（中文 1 字≈1 token，其余 4 字符≈1 token）
+  const packTokens = useMemo(() => (pack ? estimateTokens(pack.text) : null), [pack])
 
   const footer = (
     <>
@@ -264,6 +267,12 @@ export default function WcpExportModal({
             <Button variant="primary" size="sm" onClick={() => void build()} disabled={busy}>
               <RefreshCw size={12} className={busy ? 'animate-spin' : ''} /> {pack ? '重新生成' : '生成资料包'}
             </Button>
+            {draft.length > 0 && (
+              <span className="text-11 text-ink-500">本章草稿 {draft.length.toLocaleString('zh-CN')} 字符</span>
+            )}
+            {selectedText.length > 0 && (
+              <span className="text-11 text-ink-500">选中片段 {selectedText.length.toLocaleString('zh-CN')} 字符</span>
+            )}
             {notes.length > 0 && <span className="text-11 text-ink-500">{notes.join('　·　')}</span>}
           </div>
 
@@ -273,6 +282,9 @@ export default function WcpExportModal({
                 <FileText size={12} className="text-amber" />
                 {pack.filename}
                 <span className="text-ink-500">· {pack.chars} 字符 / 预算 {pack.budgetChars}</span>
+                <span className="text-ink-500" title="保守估算：中文按 1 字≈1 token，其余按 4 字符≈1 token，不是厂商真实 tokenizer 结果">
+                  · 预估 {packTokens?.tokens.toLocaleString('zh-CN') ?? 0} tokens
+                </span>
                 <span className="text-ink-500">· 完整 {pack.fullCount} / 裁剪 {pack.trimmedCount} / 省略 {pack.droppedCount}</span>
               </p>
               <ul className="mt-1.5 max-h-40 overflow-auto space-y-0.5 text-11 text-ink-300">

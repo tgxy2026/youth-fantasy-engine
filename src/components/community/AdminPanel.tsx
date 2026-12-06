@@ -27,6 +27,7 @@ export default function AdminPanel({ onTitle }: { onTitle?: (n: number) => void 
   const [items, setItems] = useState<Array<AdminQueuePost | AdminQueueComment | AdminQueueReport>>([])
   const [cursor, setCursor] = useState('')
   const cursorRef = useRef('')
+  const queueSeqRef = useRef(0)
   const [openItem, setOpenItem] = useState<AdminPostItem | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -44,13 +45,19 @@ export default function AdminPanel({ onTitle }: { onTitle?: (n: number) => void 
   }, [onTitle])
 
   const loadQueue = useCallback(async (type: QueueType, append = false) => {
+    const seq = ++queueSeqRef.current
     setError('')
+    if (!append) setItems([])
     try {
       const r = await adminQueue(type, { cursor: append ? cursorRef.current : '' })
+      if (seq !== queueSeqRef.current) return
       setItems(append ? (prev) => [...prev, ...r.items] : r.items)
       setCursor(r.nextCursor)
       cursorRef.current = r.nextCursor
-    } catch (e) { setError(errorText(e)) }
+    } catch (e) {
+      if (seq !== queueSeqRef.current) return
+      setError(errorText(e))
+    }
   }, [])
 
   useEffect(() => { void loadOverview() }, [loadOverview])
@@ -58,17 +65,25 @@ export default function AdminPanel({ onTitle }: { onTitle?: (n: number) => void 
     void loadQueue(tab)
   }, [tab, loadQueue])
 
-  async function run(key: string, fn: () => Promise<unknown>, message: string) {
+  /**
+   * 执行一次管理动作。
+   * 🔴 返回值是「这次动作**本身**成没成」的唯一判据：`decide()` 只在 `true` 时才关抽屉、清理由。
+   *    失败一律 `false` + 错误上屏 —— 审核理由是管理员刚写的，失败时把它清掉等于逼人重写一遍
+   *    （STALE_VERSION 时还要靠它重新领取后再提交）。
+   */
+  async function run(key: string, fn: () => Promise<unknown>, message: string): Promise<boolean> {
     setBusy(key); setError(''); setNotice('')
     try {
       await fn()
       setNotice(message)
       await loadOverview()
       await loadQueue(tab)
+      return true
     } catch (e) {
       setError(e instanceof CommunityError && e.code === 'STALE_VERSION'
         ? `${e.message}（当前队列已刷新，请重新领取）`
         : errorText(e))
+      return false
     } finally { setBusy('') }
   }
 
@@ -78,8 +93,10 @@ export default function AdminPanel({ onTitle }: { onTitle?: (n: number) => void 
       const r = await adminItem('post', id)
       // 🔴 只有「从待审队列点进来」才比对版本；从举报页查看内容时没有队列版本，不能误判为过期
       if (versionId && r.item.versionId !== versionId) {
-        setError('内容已更新，请刷新队列后重新领取。')
+        // 🔴 提示必须写在刷新**之后**：`loadQueue` 开头会 `setError('')`，
+        //    先写提示再刷新，管理员看到的是「抽屉没开、也没有任何说明」（提示被静默吞掉）。
         await loadQueue(tab)
+        setError('内容已更新，请刷新队列后重新领取。')
         return
       }
       setOpenItem(r.item)
@@ -124,13 +141,15 @@ export default function AdminPanel({ onTitle }: { onTitle?: (n: number) => void 
   async function decide(action: 'approve' | 'reject' | 'request_changes') {
     if (!openItem) return
     const isComment = openItem.id.startsWith('c_')
-    await run(`decide-${openItem.id}`, () => adminDecision({
+    const ok = await run(`decide-${openItem.id}`, () => adminDecision({
       targetType: isComment ? 'comment' : 'post',
       id: openItem.id,
       versionId: openItem.versionId,
       action,
       reason: reason.trim(),
     }), action === 'approve' ? '已通过并发布' : action === 'reject' ? '已拒绝' : '已要求修改')
+    // 🔴 只有服务端确认成功才收抽屉、清理由；失败保留现场（错误已在 run 里上屏）
+    if (!ok) return
     setOpenItem(null)
     setReason('')
   }

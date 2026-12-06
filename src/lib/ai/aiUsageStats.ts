@@ -17,6 +17,10 @@ export interface UsageModelRow {
   tokensPerSec?: number
   /** 该模型的调用中，由备用链切换而来的次数（3.8.0 · M1） */
   fallbackCalls?: number
+  /** 该模型的失败调用数（端点报错 / 超时 / 被拒；老账本未记录失败标志的不计） */
+  failedCalls?: number
+  /** 该模型的错误率（failedCalls / calls；无失败时不写，避免面板噪音） */
+  errorRate?: number
 }
 
 export interface UsageDayRow {
@@ -42,6 +46,12 @@ export interface UsageSummary {
   refusalCalls: number
   /** 由备用链切换而来的调用数（3.8.0 · M1） */
   fallbackCalls: number
+  /** 失败调用数（端点报错 / 超时 / 被拒；用户主动取消不算） */
+  failedCalls: number
+  /** 总体错误率（failedCalls / calls；无调用时为 0） */
+  errorRate: number
+  /** 最近若干次调用中的错误率（按调用时间取最近 `RECENT_WINDOW` 次；无调用时 null） */
+  recentErrorRate: number | null
   /** 最近 20 次切换（按时间倒序；空数组＝没有发生过切换） */
   recentFallbacks: UsageFallbackRow[]
   /** 按模型聚合（调用数降序） */
@@ -53,6 +63,8 @@ export interface UsageSummary {
 }
 
 const RECENT_FALLBACK_LIMIT = 20
+/** 「近期错误率」的观察窗口（最近 N 次调用） */
+const RECENT_WINDOW = 20
 
 /** 本地时区的 `YYYY-MM-DD`（按自然日聚合用） */
 export function localDayOf(ts: number): string {
@@ -67,10 +79,13 @@ export function summarizeUsage(runs: readonly AiRun[]): UsageSummary {
   // 按模型的附加累加器：TTFT 均值 + 首字后 token 速率
   const extra = new Map<string, { ttftSum: number; ttftN: number; tokSum: number; streamMs: number }>()
   const recent: UsageFallbackRow[] = []
+  /** 全部调用的「时刻 + 是否失败」（最后只保留最近 RECENT_WINDOW 条用于近期错误率） */
+  const callTimes: { at: number; failed: boolean }[] = []
   let calls = 0
   let totalMs = 0
   let refusalCalls = 0
   let fallbackCalls = 0
+  let failedCalls = 0
   let runsWithCalls = 0
 
   for (const run of runs) {
@@ -83,11 +98,15 @@ export function summarizeUsage(runs: readonly AiRun[]): UsageSummary {
       calls++
       totalMs += ms
       if (c.finishReason === 'content_filter') refusalCalls++
+      const failed = c.failed === true
+      if (failed) failedCalls++
+      callTimes.push({ at: c.at, failed })
 
       const model = c.model || '（未记录模型）'
       const m = modelMap.get(model) ?? { model, calls: 0, ms: 0 }
       m.calls++
       m.ms += ms
+      if (failed) m.failedCalls = (m.failedCalls ?? 0) + 1
       modelMap.set(model, m)
 
       const acc = extra.get(model) ?? { ttftSum: 0, ttftN: 0, tokSum: 0, streamMs: 0 }
@@ -124,14 +143,23 @@ export function summarizeUsage(runs: readonly AiRun[]): UsageSummary {
     if (acc.ttftN > 0) row.ttftMs = Math.round(acc.ttftSum / acc.ttftN)
     if (acc.streamMs > 0) row.tokensPerSec = Math.round((acc.tokSum / (acc.streamMs / 1000)) * 10) / 10
   }
+  for (const row of modelMap.values()) {
+    const failed = row.failedCalls ?? 0
+    if (failed > 0) row.errorRate = failed / row.calls
+  }
 
   recent.sort((a, b) => b.at - a.at)
+  const recentWindow = callTimes.sort((a, b) => b.at - a.at).slice(0, RECENT_WINDOW)
+  const recentFailed = recentWindow.filter(c => c.failed).length
 
   return {
     calls,
     totalMs,
     refusalCalls,
     fallbackCalls,
+    failedCalls,
+    errorRate: calls > 0 ? failedCalls / calls : 0,
+    recentErrorRate: recentWindow.length > 0 ? recentFailed / recentWindow.length : null,
     recentFallbacks: recent.slice(0, RECENT_FALLBACK_LIMIT),
     runsWithCalls,
     byModel: [...modelMap.values()].sort((a, b) => b.calls - a.calls || a.model.localeCompare(b.model)),

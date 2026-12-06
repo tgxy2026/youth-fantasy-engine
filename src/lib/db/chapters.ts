@@ -10,6 +10,7 @@ import { countWordsWithPunct } from '@/lib/community/limits'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 import { emitDbChange } from '@/lib/db/changeBus'
 import { searchStoreFts } from '@/lib/storage/indexFallback'
+import type { FtsSearchHit } from '@/lib/storage/storeOps'
 
 // ============ 章 ============
 export async function getAllChapters(owner?: OwnedOperation): Promise<Chapter[]> {
@@ -34,6 +35,23 @@ export async function getChaptersFor(projectId: string): Promise<Chapter[]> {
   return all
     .filter(c => c.projectId === projectId)
     .sort((a, b) => (a.volumeId ?? '').localeCompare(b.volumeId ?? '') || a.order - b.order)
+}
+
+/**
+ * 轻量章节摘要（工作台 / 规划板等只看元数据的场景）。
+ *
+ * 🔴 返回对象的 `content` 恒为空串，真实正文有无通过 `hasContent` 交代 —— 渲染层因此
+ *    不会常驻全书百万字正文。需要正文（含标点字数统计、打开章节）时走
+ *    `getChaptersFor` / `getChapter` 按需读取。
+ * 🔴 读取原记录时正文只在本次调用内存在，不随返回值泄漏到 React state。
+ */
+export async function getChapterSummariesFor(projectId: string): Promise<Chapter[]> {
+  if (!projectId) return []
+  const all = await ops.getAll<Chapter>('chapters')
+  return all
+    .filter(c => c.projectId === projectId)
+    .sort((a, b) => (a.volumeId ?? '').localeCompare(b.volumeId ?? '') || a.order - b.order)
+    .map(c => ({ ...c, content: '', hasContent: (c.content ?? '').trim().length > 0 }))
 }
 
 /** Explicit-owner lookup for navigation. Capture the project before the asynchronous read. */
@@ -358,4 +376,27 @@ export async function searchChaptersByFts(
     if (ch) out.push({ chapter: ch, snippet: hit.snippet })
   }
   return out
+}
+
+/** 当前后端是否真的提供 FTS5（桌面/便携的 SQLite 索引；Web 的 IDB 没有）。 */
+export function hasNativeFtsSearch(): boolean {
+  return typeof ops.searchFts === 'function'
+}
+
+/**
+ * 直连原生 FTS5 全表检索（桌面/便携）。返回 null = 本后端没有该能力或索引暂不可用，
+ * 调用方据此回落到共享 Worker 倒排索引 —— 不在这里假装「搜过了、没结果」。
+ */
+export async function searchAllByNativeFts(
+  projectId: string,
+  query: string,
+  limit = 60,
+): Promise<FtsSearchHit[] | null> {
+  const fn = ops.searchFts
+  if (typeof fn !== 'function') return null
+  try {
+    return await fn.call(ops, { projectId, query, stores: ['chapters', 'cardRecords', 'tableRows'], limit })
+  } catch {
+    return null
+  }
 }

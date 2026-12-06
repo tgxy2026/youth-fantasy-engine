@@ -21,6 +21,12 @@ interface CliAdapterApi {
 
 const field = 'w-full rounded-lg border border-ink-700 bg-ink-900 px-2.5 h-8 text-12 text-ink-100 disabled:opacity-50'
 
+const CLI_TEMPLATES = [
+  { id: 'gemini-cli', name: 'Gemini CLI', args: '--experimental-acp', authMethodId: '' },
+  { id: 'qwen-code', name: 'Qwen Code', args: '--acp', authMethodId: '' },
+  { id: 'opencode-acp', name: 'OpenCode ACP', args: 'acp', authMethodId: '' },
+] as const
+
 /**
  * 3.8.0 · M3：标准外部 ACP CLI 适配器（声明式清单）。
  * 只登记本机可执行文件与参数；进程仍由宿主 Job Object 启动 / 回收，不经过页面。
@@ -96,9 +102,21 @@ export default function AcpCliAdapters({ status, api, disabled, onChanged }: {
     </summary>
     <div className="space-y-3 border-t border-ink-700 px-3 py-2.5">
       <p className="text-11 leading-relaxed text-ink-500">
-        填写本机可执行文件的完整路径与启动参数；程序须通过 stdin/stdout 讲 ACP（换行 JSON-RPC）。
+        填写本机可执行文件（支持 <code className="font-mono">.exe / .cmd / .bat</code>）的完整路径与启动参数；程序须通过 stdin/stdout 讲 ACP（换行 JSON-RPC）。
         进程由宿主启动并随应用回收，与内置 Antigravity 一样受模式互斥约束。只登记**可信**程序。
       </p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-11 text-ink-500">常用参数模板：</span>
+        {CLI_TEMPLATES.map(tpl => (
+          <Button key={tpl.id} size="sm" variant="secondary" disabled={disabled || busy !== ''}
+            onClick={() => {
+              setDraft(d => ({ ...d, id: tpl.id, name: tpl.name, args: tpl.args, authMethodId: tpl.authMethodId }))
+              setProbe(null)
+            }}>
+            {tpl.name}
+          </Button>
+        ))}
+      </div>
       {custom.length > 0 && <div className="space-y-1.5">
         {custom.map(adapter => <div key={adapter.id} className="flex flex-wrap items-center gap-2 rounded border border-ink-700/70 px-2.5 py-1.5 text-11">
           <span className="text-ink-200">{adapter.name}</span>
@@ -121,7 +139,7 @@ export default function AcpCliAdapters({ status, api, disabled, onChanged }: {
         </label>
       </div>
       <label className="grid gap-1 text-11 text-ink-400">可执行文件完整路径
-        <input className={field} value={draft.command} disabled={disabled || busy !== ''} placeholder="C:\\Tools\\agent.exe"
+        <input className={field} value={draft.command} disabled={disabled || busy !== ''} placeholder="C:\\Tools\\agent.exe 或 .cmd"
           onChange={event => { setDraft({ ...draft, command: event.target.value }); setProbe(null) }} />
       </label>
       <label className="grid gap-1 text-11 text-ink-400">启动参数（每行一个）

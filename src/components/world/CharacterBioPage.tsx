@@ -38,6 +38,7 @@ import MentionPanel from '@/components/app/MentionPanel'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import WcpExportModal from '@/components/wcp/WcpExportModal'
 import WcpImportModal from '@/components/wcp/WcpImportModal'
+import { useWcpInboxOpenRequest } from '@/components/wcp/useWcpInboxWatch'
 import {
   AddBioCharacterModal, BatchScanPanel, BioNodeForm, ComposePreviewPanel, StatePromotePanel, type ScanCandidate,
 } from '@/components/world/CharacterBioPanels'
@@ -91,6 +92,7 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
   /** 3.7.3 · WCP 小传资料包：导出 / 回流（回流 Part 1 可填入小传草稿，Part 2 里程碑勾选追加） */
   const [wcpExportOpen, setWcpExportOpen] = useState(false)
   const [wcpImportOpen, setWcpImportOpen] = useState(false)
+  useWcpInboxOpenRequest(setWcpImportOpen)
 
   const abortRef = useRef<AbortController | null>(null)
   useEffect(() => () => { abortRef.current?.abort() }, [])

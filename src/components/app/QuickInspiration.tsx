@@ -4,6 +4,7 @@ import { Button } from '@/components/common/Button'
 import VoiceInputButton from '@/components/creative/VoiceInputButton'
 import { addItem, INSPIRATION_MAX } from '@/lib/creative/inspirationBox'
 import { registerAuxiliaryLeaveGuard } from '@/lib/editor/leaveBarrier'
+import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
 import type { Chapter } from '@/lib/types'
 
 /** 快速记录复用灵感夹；每个项目的未提交输入在当前挂载期间独立保留。 */
@@ -43,11 +44,12 @@ export default function QuickInspiration({ projectId, onOpen, chapters }: { proj
     } finally { busyRef.current = false; setBusy(false) }
   }
   saveRef.current = save
+  const saveScope = useSaveHotkey(() => void save(), !busy && !!text.trim())
   useEffect(() => registerAuxiliaryLeaveGuard({
     isDirty: () => !!draftRef.current.trim() || busyRef.current,
     flush: async () => await saveRef.current() ? { ok: true } : { ok: false, scope: 'record', error: '灵感尚未保存，请处理后重试。' },
   }), [])
-  return <section aria-label="随手记灵感" className="space-y-2">
+  return <section aria-label="随手记灵感" data-save-scope={saveScope} className="space-y-2">
     <h2 className="text-13 font-semibold text-ink-100 flex items-center gap-2"><Lightbulb size={14} className="text-amber" />随手记灵感</h2>
     <textarea aria-label="灵感内容" value={text} rows={2} className="w-full rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-12 text-ink-100" placeholder="记下一个点子、一句台词或一个画面" onChange={e => { draftRef.current = e.target.value; setDrafts(current => ({ ...current, [projectId]: e.target.value })) }} />
     <label className="flex items-center gap-2 text-11 text-ink-300">关联章节（可选）

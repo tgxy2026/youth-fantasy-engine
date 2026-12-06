@@ -157,6 +157,7 @@ function toRunCall(u: ChatUsage, via: 'task-id' | 'legacy-single-run'): AiRunCal
     ...(u.tokensEstimated ? { tokensEstimated: true } : {}),
     ...(u.firstByteMs !== undefined ? { firstByteMs: u.firstByteMs } : {}),
     ...(u.finishReason ? { finishReason: u.finishReason } : {}),
+    ...(u.failed ? { failed: true } : {}),
     ...(u.attempts !== undefined ? { attempts: u.attempts } : {}),
     ...(u.fallback ? { fallback: u.fallback } : {}),
     ...(u.request ? { request: pickRequest(u.request) } : {}),

@@ -26,62 +26,63 @@ const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8')
 console.log('—— writingCalendar：码字日历年度化闸（3.1.2）——')
 
 const dash = read('src/components/app/Dashboard.tsx')
+const calendar = read('src/components/app/DashboardWritingCalendar.tsx')
 
 // ---------- ① 年度网格：按年生成、周一开头、补齐首尾整周 ----------
 {
   ok('① 网格按「年」构建（1 月 1 日 / 12 月 31 日为界）',
-    dash.includes('const jan1 = new Date(calYear, 0, 1)') && dash.includes('const dec31 = new Date(calYear, 11, 31)'))
+    calendar.includes('const jan1 = new Date(calYear, 0, 1)') && calendar.includes('const dec31 = new Date(calYear, 11, 31)'))
   ok('① 周一开头（(getDay() + 6) % 7 的偏移换算）',
-    dash.includes('const lead = (jan1.getDay() + 6) % 7') && dash.includes('const tail = 6 - ((dec31.getDay() + 6) % 7)'))
+    calendar.includes('const lead = (jan1.getDay() + 6) % 7') && calendar.includes('const tail = 6 - ((dec31.getDay() + 6) % 7)'))
   ok('① 列＝周、行＝周一→周日（gridAutoFlow: column + repeat(7, auto)）',
-    dash.includes("gridAutoFlow: 'column'") && dash.includes("gridTemplateRows: 'repeat(7, auto)'"))
+    calendar.includes("gridAutoFlow: 'column'") && calendar.includes("gridTemplateRows: 'repeat(7, auto)'"))
   ok('① 月标签按「每月 1 日所在列」打标',
-    dash.includes('c.inYear && c.dom === 1') && dash.includes('months.push'))
+    calendar.includes('c.inYear && c.dom === 1') && calendar.includes('months.push'))
 }
 
 // ---------- ② 撑满宽度：1fr 列 + aspect-square（替代旧的 11px 固定格） ----------
 {
   ok('② 网格列宽 1fr 自适应（repeat(${weeks}, minmax(0, 1fr))）',
-    dash.includes('repeat(${yearGrid.weeks}, minmax(0, 1fr))'))
+    calendar.includes('repeat(${yearGrid.weeks}, minmax(0, 1fr))'))
   ok('② 格子 aspect-square（宽度随容器、高度等比 ⇒ 天然撑满且不变形）',
-    dash.includes('aspect-square') && dash.includes('heatColor(c.words)'))
+    calendar.includes('aspect-square') && calendar.includes('heatColor(c.words)'))
   ok('② 负向：旧「26 周固定小格」已拆除（无 heatDays / 26 * 7 / w-11px 网格）',
-    !dash.includes('heatDays') && !dash.includes('26 * 7') && !dash.includes('w-11px h-11px rounded-2 '))
+    !calendar.includes('heatDays') && !calendar.includes('26 * 7') && !calendar.includes('w-11px h-11px rounded-2 '))
 }
 
 // ---------- ③ 年份切换 ----------
 {
   ok('③ 年份状态 + 上一年/下一年按钮（下一年不得越过今年）',
-    dash.includes("const [calYear, setCalYear] = useState(() => new Date().getFullYear())")
-    && dash.includes('setCalYear(y => y - 1)')
-    && dash.includes('disabled={calYear >= thisYear}'))
+    calendar.includes("const [calYear, setCalYear] = useState(() => new Date().getFullYear())")
+    && calendar.includes('setCalYear(y => y - 1)')
+    && calendar.includes('disabled={calYear >= thisYear}'))
   ok('③ 非今年时提供「回到今年」（切远之后一键回位）',
-    dash.includes('回到今年') && dash.includes('onClick={() => setCalYear(thisYear)}'))
+    calendar.includes('回到今年') && calendar.includes('onClick={() => setCalYear(thisYear)}'))
 }
 
 // ---------- ④ 年度数字卡四项 ----------
 {
   const cards = ['全年产量', '打卡天数', '最长连续', '最佳单日']
-  const missing = cards.filter(c => !dash.includes(`'${c}'`))
+  const missing = cards.filter(c => !calendar.includes(`'${c}'`))
   ok('④ 右栏四张年度卡齐全（全年产量 / 打卡天数 / 最长连续 / 最佳单日）',
     missing.length === 0, `缺：${missing.join('、')}`)
-  ok('④ 打卡率按闰年取分母（365 / 366）', dash.includes('isLeapYear(calYear) ? 366 : 365'))
+  ok('④ 打卡率按闰年取分母（365 / 366）', calendar.includes('isLeapYear(calYear) ? 366 : 365'))
   // 🔴 主人二次调整（2026-10-17 晚）：四个统计项改**横向一行** —— 竖排右栏会把区块撑高，
   //    热力图下方留一片没用的空白。现在高度由热力图决定。
   ok('④ 四个统计项横向一行（ml-auto flex flex-wrap + gap-x，label/值/备注并列）',
-    dash.includes('ml-auto flex flex-wrap items-center gap-x-5 gap-y-1'))
+    calendar.includes('ml-auto flex flex-wrap items-center gap-x-5 gap-y-1'))
   ok('🔴 负向：已无竖排右栏（xl:w-48 / xl:grid-cols-1 一律不得回潮）',
-    !dash.includes('xl:w-48') && !dash.includes('xl:grid-cols-1'))
+    !calendar.includes('xl:w-48') && !calendar.includes('xl:grid-cols-1'))
   ok('④ 年内最长连续由逐日扫描得出（run/longest）',
-    dash.includes('let longest = 0, run = 0') && dash.includes('if (run > longest) longest = run'))
+    calendar.includes('let longest = 0, run = 0') && calendar.includes('if (run > longest) longest = run'))
 }
 
 // ---------- ⑤ 色阶单一真源保留（mono 线型兜底的锚点） ----------
 {
   ok('⑤ 色阶仍是单一判据 heatLevel 四档（<500/<1500/<3000/3000+）',
-    dash.includes('const heatLevel = (w: number) => (w === 0 ? 0 : w < 500 ? 1 : w < 1500 ? 2 : w < 3000 ? 3 : 4)'))
+    calendar.includes('const heatLevel = (w: number) => (w === 0 ? 0 : w < 500 ? 1 : w < 1500 ? 2 : w < 3000 ? 3 : 4)'))
   ok('⑤ 每格仍输出 data-heat（纯黑白主题靠它做线型/填充区分）',
-    dash.includes('data-heat={c.inYear ? heatLevel(c.words) : -1}'))
+    calendar.includes('data-heat={c.inYear ? heatLevel(c.words) : -1}'))
 }
 
 // ---------- ⑥ 统计口径按项目（OPT-005 核实结论） ----------

@@ -32,6 +32,8 @@ export interface ModeServiceLike {
   acquire(mode: ConnectionModeName, owner: string): string
   release(id: string, owner: string): boolean
   setAgentConfig(patch: { enabled?: boolean; scope?: unknown }): Record<string, unknown>
+  getAgentToken(): string
+  setAgentToken(nextToken: string): Record<string, unknown>
   switchTo(to: ConnectionModeName, transitionId: string, signal?: AbortSignal): Promise<ModeStatusLike>
   canCancelSwitch(id: string): boolean
   switchAcpAgent(id: string, prepare: () => Promise<() => Promise<void>>, signal?: AbortSignal): Promise<ModeStatusLike>
@@ -45,4 +47,6 @@ export function createModeService(options: {
   clientCount?: () => number
   acp?: { stop(): Promise<void>; verifyQuiescent(): Promise<void> }
   callReadonly?: (body: unknown, scope: { projects: { projectId: string }[] }) => unknown
+  tokenOverride?: string
+  serverVersion?: string
 }): Promise<ModeServiceLike>

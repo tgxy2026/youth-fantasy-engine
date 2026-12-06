@@ -127,8 +127,15 @@ export async function desktopStreamFetch(
       try { controller.error(new Error(meta.error || '流式请求启动失败')) } catch { /* 忽略 */ }
       throw new Error(meta.error || '流式请求启动失败')
     }
-    return new Response(stream, {
-      status: meta.status ?? 200,
+    const status = meta.status ?? 200
+    const nullBody = status === 204 || status === 205 || status === 304
+    if (nullBody) {
+      settled = true
+      cleanup()
+      try { void stream.cancel() } catch { /* 忽略 */ }
+    }
+    return new Response(nullBody ? null : stream, {
+      status,
       statusText: meta.statusText ?? '',
       headers: meta.headers ?? {},
     })

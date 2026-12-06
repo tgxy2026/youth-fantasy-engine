@@ -19,6 +19,7 @@ export interface HostConfigLike {
   enabled: boolean
   scope: AgentScopeLike
   port: number
+  lastPort?: number
   token: string
   updatedAt: number
 }
@@ -71,6 +72,8 @@ export interface McpInfoLike {
 export interface AgentHostLike {
   status(): Record<string, unknown>
   setConfig(patch: { enabled?: boolean; scope?: unknown }): Record<string, unknown>
+  setToken(nextToken: string): Record<string, unknown>
+  getToken(): string
   ledger: LedgerLike
   configFile: string
   mcpInfo(): McpInfoLike
@@ -83,6 +86,9 @@ export function createAgentHost(options: {
   callPage: (payload: unknown) => Promise<unknown>
   clientCount?: () => number
   modeGate?: ModeGateLike | null
+  callReadonly?: (body: unknown, scope: AgentScopeLike) => Promise<unknown>
+  tokenOverride?: string
+  serverVersion?: string
 }): AgentHostLike
 
 export function isLocalHost(req: { headers: Record<string, string | string[] | undefined> }): boolean

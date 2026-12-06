@@ -75,7 +75,7 @@ export default function TavernControl() {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
 
         {/* ========== 左列 ========== */}
-        <div ref={leftColRef} className="space-y-4 xl:flex xl:min-h-0 xl:flex-col">
+        <div ref={leftColRef} data-guide="tavern-control-global" className="space-y-4 xl:flex xl:min-h-0 xl:flex-col">
 
         <TavernControlBasics m={m} />
         <TavernControlAdvanced m={m} />
@@ -85,7 +85,7 @@ export default function TavernControl() {
         {/* ========== 右列（它的高度是协议窗高度的基准） ==========
             下标 div 必须留在**本组件**：协议窗高度同步量的是它的**直接子节点**。
             子组件返回 Fragment，DOM 里这层的子节点仍是三个 <section>（与拆分前一致）。 */}
-        <div ref={rightColRef} className="space-y-4">
+        <div ref={rightColRef} data-guide="tavern-control-modes" className="space-y-4">
           <TavernControlModes
             plot={pl}
             free={fr}

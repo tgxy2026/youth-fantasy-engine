@@ -89,7 +89,7 @@ export default function RelationGraph({ rows }: Props) {
           for (const [k, v] of Object.entries(rec.data)) {
             const val = (v || '').trim()
             if (k.endsWith('所属势力') && !faction) faction = val
-            else if (k === '人物状态' && !status) status = val
+            else if ((k === '人物状态' || k.endsWith('::人物状态')) && !status) status = val
             else if ((k.endsWith('身份定位') || k === '身份') && !identity) identity = val
           }
           m.set(name, { faction, status, identity })
@@ -115,7 +115,7 @@ export default function RelationGraph({ rows }: Props) {
   const { view, dragged, svgRef, onPointerDown, onPointerMove, onPointerUp, zoomBy, resetView } =
     useSvgPanZoom({ world: { w: W, h: H, pad: 30 }, reattachKey: rows, onNodeClick: toggleCollapse })
 
-  const { nodes, edges, init, edgeCurve } = useMemo(() => {
+  const { nodes, edges, totalPeople, init, edgeCurve } = useMemo(() => {
     const adj = new Map<string, { neighbors: Set<string>; edges: Edge[] }>()
     const ensure = (n: string) => {
       if (!adj.has(n)) adj.set(n, { neighbors: new Set(), edges: [] })
@@ -139,6 +139,7 @@ export default function RelationGraph({ rows }: Props) {
       }
     }
     // 取度数最高的前 80 个节点（度数 = **不同邻居数**：同一对多条关系不再虚增权重）
+    const totalPeople = adj.size
     let names = [...adj.keys()].sort((x, y) => adj.get(y)!.neighbors.size - adj.get(x)!.neighbors.size)
     if (names.length > 80) names = names.slice(0, 80)
     const subAdj = new Map(names.map(n => [n, adj.get(n)!]))
@@ -169,7 +170,7 @@ export default function RelationGraph({ rows }: Props) {
       status: '',
       identity: '',
     }))
-    return { nodes: nodeList, edges: visibleEdges, init: pos, edgeCurve }
+    return { nodes: nodeList, edges: visibleEdges, totalPeople, init: pos, edgeCurve }
   }, [rows])
 
   // 类型 → 颜色（内置精调色 + 自定义哈希取色 + 同图撞色兜底）。用**全部边**算，收起节点时颜色不跳。
@@ -271,7 +272,10 @@ export default function RelationGraph({ rows }: Props) {
               <RotateCcw size={11} /> 展开全部（{collapsed.size}）
             </Button>
           )}
-          <span>{visibleNodes.length} 位人物 · {visibleEdges.length} 条关系</span>
+          <span>
+            {visibleNodes.length} 位人物 · {visibleEdges.length} 条关系
+            {totalPeople > nodes.length && <span className="text-amber ml-1">（共 {totalPeople} 位，仅显示前 {nodes.length} 位）</span>}
+          </span>
           <span className="flex items-center gap-0.5 border border-ink-700 rounded-md px-1 py-0.5">
             <Button variant="icon-amber" onClick={() => zoomBy(1.25)} className="p-0.5" title="放大">
               <ZoomIn size={11} />

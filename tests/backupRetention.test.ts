@@ -72,12 +72,13 @@ function mk(id: string, createdAt: number) { return { id, createdAt } }
   const root = [process.cwd(), path.join(process.cwd(), '..')]
     .find(c => fs.existsSync(path.join(c, 'package.json'))) ?? ''
   const src = fs.readFileSync(path.join(root, 'src/lib/db/backups.ts'), 'utf8')
+  const plan = fs.readFileSync(path.join(root, 'src/lib/db/backupPlan.ts'), 'utf8')
   ok('🔴 6a 淘汰走 planBackupRetention（而不是就地 slice）', src.includes('planBackupRetention('))
   // 只拦「老写法」那种就地截断：变量名是 all、直接切尾巴。纯函数内部的 sorted.slice 是合法的。
   ok('🔴 6b `backups.ts` 里不再出现「all 数组就地切尾巴」的老写法', !/\ball\.slice\(/.test(src),
     (src.match(/\w+\.slice\([^)]*\)/g) ?? []).join(' '))
   ok('6c 删除顺序是最旧优先（语义与注释一致）',
-    /\.slice\(limit\)\.map\([^)]*\)\.reverse\(\)/.test(src), '缺少 reverse() —— 顺序会变成"次新→最旧"')
+    /\.slice\(limit\)\.map\([^)]*\)\.reverse\(\)/.test(plan), '缺少 reverse() —— 顺序会变成"次新→最旧"')
 }
 
 console.log(`\nbackupRetention: ${pass} passed, ${fail} failed`)

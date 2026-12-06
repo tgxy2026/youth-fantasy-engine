@@ -19,11 +19,15 @@ import { loadTemplateDef } from '@/lib/templates/store'
 import { resolveTemplateForTab } from '@/lib/templates/resolve'
 import { atlasFieldOfTemplate } from '@/lib/templates/render'
 import { resolveRowTitle } from '@/lib/settings/rowTitle'
+import { onDbChange } from '@/lib/db/changeBus'
+import { subscribeStorageContext } from '@/lib/storage/contextEpoch'
 import { runComputeTask } from '@/lib/workers/computeBridge'
 import {
-  buildSearchIndexData, computeChapterHitOffsets, querySearchIndexData,
+  buildSearchIndexData, computeChapterHitOffsets, querySearchIndexData, makeSearchSnippet,
   type SearchIndexData,
 } from '@/lib/workers/computeKernel'
+import type { FtsSearchHit } from '@/lib/storage/storeOps'
+import type { CardRecord, Chapter, TableRow, Volume } from '@/lib/types'
 
 // 🔬 分词口径的**单一真源**已移到 `./tokenize`（纯函数，不 import db）——
 //    好让「知识库」的关键词降级召回也能用它而不与 db 成环。
@@ -185,9 +189,15 @@ export class SearchEngine {
   build(ctx: VisCtx = { type: 'full', features: [] }): Promise<void> {
     if (this._building) return this._building
     this._building = (async () => {
-      const docs = await buildDocs(ctx)
-      this.indexData = buildSearchIndexData(docs)
-      this._built = true
+      try {
+        const docs = await buildDocs(ctx)
+        this.indexData = buildSearchIndexData(docs)
+        this._built = true
+      } catch (err) {
+        this._building = null
+        this._built = false
+        throw err
+      }
     })()
     return this._building
   }
@@ -196,11 +206,17 @@ export class SearchEngine {
   buildInWorker(ctx: VisCtx = { type: 'full', features: [] }): Promise<void> {
     if (this._building) return this._building
     this._building = (async () => {
-      const docs = await buildDocs(ctx)
-      const sessionId = `search-${++nextSearchSessionSeq}`
-      this.workerSessionId = sessionId
-      await runComputeTask('search:build', { sessionId, docs })
-      this._built = true
+      try {
+        const docs = await buildDocs(ctx)
+        const sessionId = `search-${++nextSearchSessionSeq}`
+        this.workerSessionId = sessionId
+        await runComputeTask('search:build', { sessionId, docs })
+        this._built = true
+      } catch (err) {
+        this._building = null
+        this._built = false
+        throw err
+      }
     })()
     return this._building
   }
@@ -220,11 +236,95 @@ export class SearchEngine {
 
   /** 释放 Worker 内缓存的倒排索引 */
   dispose(): void {
+    this._built = false
+    this._building = null
     if (this.workerSessionId) {
       const sid = this.workerSessionId
       this.workerSessionId = null
       void runComputeTask('search:dispose', { sessionId: sid })
     }
+  }
+}
+
+interface SharedSearchEntry {
+  key: string
+  pid: string
+  engine: SearchEngine
+  activeRefs: number
+  stale: boolean
+  unsub: () => void
+}
+
+let sharedSearch: SharedSearchEntry | null = null
+
+function searchCacheKey(pid: string, ctx: VisCtx): string {
+  const features = [...(ctx.features ?? [])].sort().join(',')
+  return `${pid}\x00${ctx.type}\x00${features}`
+}
+
+function retireSharedEntry(entry: SharedSearchEntry): void {
+  entry.stale = true
+  entry.unsub()
+  if (sharedSearch === entry) sharedSearch = null
+  if (entry.activeRefs <= 0) {
+    entry.engine.dispose()
+  }
+}
+
+/** 主动使模块级共享索引失效；若面板已关闭则立即释放 Worker 会话 */
+export function invalidateSharedSearchEngine(): void {
+  if (sharedSearch) retireSharedEntry(sharedSearch)
+}
+
+/**
+ * 借用进程内复用的全量检索 Worker 会话（Ctrl/Cmd+K 多次开关免重建倒排）。
+ * 当所属项目发生写库变更（`onDbChange`）或存储上下文切换时自动失效并回收旧会话。
+ */
+export function acquireSharedSearchEngine(
+  ctx: VisCtx = { type: 'full', features: [] },
+): { engine: SearchEngine; release: () => void } {
+  const pid = db.getCurrentProjectId() ?? ''
+  const key = searchCacheKey(pid, ctx)
+  if (sharedSearch && (sharedSearch.stale || sharedSearch.key !== key)) {
+    retireSharedEntry(sharedSearch)
+  }
+  let entry = sharedSearch
+  if (!entry) {
+    const created: SharedSearchEntry = {
+      key,
+      pid,
+      engine: new SearchEngine(),
+      activeRefs: 0,
+      stale: false,
+      unsub: () => undefined,
+    }
+    const offDb = onDbChange(fact => {
+      if (!created.pid || fact.pid === created.pid) {
+        retireSharedEntry(created)
+      }
+    })
+    const offCtx = subscribeStorageContext(() => {
+      retireSharedEntry(created)
+    })
+    created.unsub = () => {
+      offDb()
+      offCtx()
+    }
+    sharedSearch = created
+    entry = created
+  }
+  entry.activeRefs += 1
+  let released = false
+  return {
+    engine: entry.engine,
+    release: () => {
+      if (released) return
+      released = true
+      entry.activeRefs = Math.max(0, entry.activeRefs - 1)
+      if (entry.stale && entry.activeRefs === 0) {
+        entry.engine.dispose()
+      }
+    },
   }
 }
 
@@ -262,6 +362,175 @@ export async function searchChaptersFtsQuick(raw: string, limit = 40): Promise<S
     })
   }
   return out
+}
+
+/** 原生 FTS5 命中还原成界面结果时要用的单条文档。 */
+export interface FtsResultRecord {
+  title: string
+  body: string
+  tabId: string
+  /** 结果徽标上的来源名，如「主要角色」「名词术语」「第一卷·章节台账」 */
+  source: string
+}
+
+export interface FtsResultLookup {
+  chapters: Map<string, SearchDoc>
+  cards: Map<string, FtsResultRecord>
+  rows: Map<string, FtsResultRecord>
+}
+
+/**
+ * 把 FTS5 命中还原成与 Worker 倒排同形状的结果（纯函数，便于单测）。
+ * 角色/设定按 `ctx` 过滤掉隐藏页签；章节偏移一律换算成正文坐标。
+ */
+export function ftsHitsToResults(
+  hits: FtsSearchHit[],
+  query: string,
+  ctx: VisCtx,
+  limit: number,
+  lookup: FtsResultLookup,
+): SearchResult[] {
+  const needle = query.trim()
+  if (!needle) return []
+  const out: SearchResult[] = []
+  for (const hit of hits) {
+    if (out.length >= limit) break
+    const score = hits.length - out.length
+    if (hit.store === 'chapters') {
+      const doc = lookup.chapters.get(hit.pk)
+      if (!doc) continue
+      const offsets = computeChapterHitOffsets(doc, needle)
+      if (offsets.length > 1) {
+        offsets.forEach((at, n) => {
+          if (out.length >= limit) return
+          out.push({
+            ...doc, id: `${doc.id}#${n + 1}`, score,
+            snippet: makeSearchSnippet(doc.body, needle, doc.contentStart! + at),
+            matchAt: at, matchLength: needle.length, hitIndex: n + 1, hitCount: offsets.length,
+          })
+        })
+        continue
+      }
+      out.push({
+        ...doc, score,
+        snippet: hit.snippet || makeSearchSnippet(doc.body, needle),
+        ...(offsets.length === 1 ? { matchAt: offsets[0], matchLength: needle.length } : {}),
+      })
+      continue
+    }
+    if (hit.store !== 'cardRecords' && hit.store !== 'tableRows') continue
+    if (!hit.tabId || !tabVisible(hit.tabId, ctx)) continue
+    const rec = (hit.store === 'cardRecords' ? lookup.cards : lookup.rows).get(hit.pk)
+    if (!rec) continue
+    out.push({
+      id: `${hit.store === 'cardRecords' ? 'card' : 'row'}-${hit.pk}`,
+      type: hit.store === 'cardRecords' ? 'character' : 'setting',
+      title: rec.title || hit.title,
+      body: rec.body,
+      tabId: rec.tabId,
+      source: rec.source,
+      score,
+      snippet: hit.snippet || makeSearchSnippet(rec.body, needle),
+    })
+  }
+  return out.slice(0, limit)
+}
+
+function chapterSearchDoc(c: Chapter): SearchDoc {
+  const title = c.title || '（未命名章节）'
+  const summary = c.summary || ''
+  const content = c.content || ''
+  return {
+    id: `ch-${c.id}`,
+    type: 'chapter',
+    title,
+    body: `${title}\n${summary}\n${content}`,
+    chapterId: c.id,
+    source: '章节正文',
+    contentStart: c.title.length + 1 + c.summary.length + 1,
+    contentRevision: contentRevision(content),
+  }
+}
+
+function filledValues(data: Record<string, unknown> | undefined): string {
+  return Object.values(data ?? {})
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join('\n')
+}
+
+/** 当前后端是否有原生 FTS5（桌面/便携）；Web 的 IDB 为 false，走共享 Worker。 */
+export function nativeFtsSearchAvailable(): boolean {
+  return db.hasNativeFtsSearch()
+}
+
+/**
+ * 桌面/便携端直连 SQLite FTS5 全表检索（章节 + 角色卡 + 设定表）。
+ * 返回 null = 后端没有原生索引或查询暂不可用，调用方继续走共享 Worker 倒排。
+ */
+export async function searchNativeFts(
+  ctx: VisCtx,
+  raw: string,
+  limit = 60,
+): Promise<SearchResult[] | null> {
+  const needle = raw.trim()
+  if (!needle) return []
+  const pid = db.getCurrentProjectId()
+  if (!pid || !db.hasNativeFtsSearch()) return null
+  const hits = await db.searchAllByNativeFts(pid, needle, Math.max(limit, 60))
+  if (hits === null) return null
+
+  const chapters = new Map<string, SearchDoc>()
+  const cards = new Map<string, FtsResultRecord>()
+  const rows = new Map<string, FtsResultRecord>()
+  const cardTabs = new Map<string, Map<string, CardRecord>>()
+  const rowTabs = new Map<string, Map<string, TableRow>>()
+  let volumes: Volume[] | null = null
+
+  for (const hit of hits) {
+    if (hit.store === 'chapters') {
+      const ch = await db.getChapter(hit.pk)
+      if (ch && ch.projectId === pid) chapters.set(hit.pk, chapterSearchDoc(ch))
+      continue
+    }
+    if (hit.store === 'cardRecords') {
+      const tab = TABS.find(t => t.id === hit.tabId)
+      if (!tab || !tabVisible(tab.id, ctx)) continue
+      let byId = cardTabs.get(hit.tabId)
+      if (!byId) {
+        const recs = await db.getCardRecordsFor(pid, hit.tabId)
+        byId = new Map(recs.map(r => [r.id, r]))
+        cardTabs.set(hit.tabId, byId)
+      }
+      const rec = byId.get(hit.pk)
+      if (!rec) continue
+      cards.set(hit.pk, {
+        title: rec.name, body: filledValues(rec.data), tabId: hit.tabId, source: tab.name,
+      })
+      continue
+    }
+    if (hit.store !== 'tableRows' || !hit.tabId) continue
+    if (!tabVisible(hit.tabId, ctx)) continue
+    let source = ''
+    if (hit.tabId.startsWith('chapter-vol-')) {
+      volumes ??= await db.getVolumesFor(pid)
+      const v = volumes.find(x => x.id === hit.tabId.slice('chapter-vol-'.length))
+      source = `${v?.title || '未命名卷'}·章节台账`
+    } else {
+      const tab = TABS.find(t => t.id === hit.tabId)
+      if (!tab || tab.type !== 'table') continue
+      source = tab.name
+    }
+    let byId = rowTabs.get(hit.tabId)
+    if (!byId) {
+      const recs = await db.getTableRowsFor(pid, hit.tabId)
+      byId = new Map(recs.map(r => [r.id, r]))
+      rowTabs.set(hit.tabId, byId)
+    }
+    const row = byId.get(hit.pk)
+    if (!row) continue
+    rows.set(hit.pk, { title: hit.title, body: filledValues(row.data), tabId: hit.tabId, source })
+  }
+  return ftsHitsToResults(hits, needle, ctx, limit, { chapters, cards, rows })
 }
 
 export const SEARCH_TYPE_LABEL: Record<SearchDocType, string> = {

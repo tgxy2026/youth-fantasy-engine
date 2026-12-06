@@ -127,7 +127,8 @@ try {
 const executor = read('src/lib/agentHost/executor.ts')
 ok('执行器使用分段解析', executor.includes('parseChapterRange') && executor.includes('readChapterRange'))
 ok('执行器版本冲突用 CONFLICT', executor.includes('parseChapterRange') && /CONFLICT[\s\S]{0,80}重新读取本章/.test(executor))
-const agent = read('scripts/mcp/yfe-agent.mjs')
+// 3.8.4：工具元信息已下沉到 agent-host/bridgeTools.mjs（随包整目录分发）
+const agent = read('scripts/mcp/yfe-agent.mjs') + read('scripts/agent-host/bridgeTools.mjs')
 const chapterTool = agent.slice(agent.indexOf("name: 'yfe_read_chapter'"), agent.indexOf("name: 'yfe_check_chapter_words'"))
 ok('随包 MCP schema 含分段参数', ['offset', 'limit', 'expectedVersion'].every(key => chapterTool.includes(key)))
 ok('随包 MCP 说明游标', chapterTool.includes('nextOffset') && chapterTool.includes('hasMore'))

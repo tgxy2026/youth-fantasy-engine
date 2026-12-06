@@ -220,7 +220,7 @@ export default function RunPanel() {
 
       <div data-conversation-layout className="flex flex-1 min-h-0 gap-3 pt-3">
         {/* 左：局列表 */}
-        <aside className="w-72 shrink-0 space-y-1.5 overflow-y-auto">
+        <aside data-guide="run-sessions" className="w-72 shrink-0 space-y-1.5 overflow-y-auto">
           {list === null ? (
             <div className="flex items-center gap-2 py-6 text-ink-400"><Loader2 size={15} className="animate-spin text-amber" /><span className="text-13">读取中…</span></div>
           ) : list.length === 0 ? (
@@ -276,7 +276,7 @@ export default function RunPanel() {
           ) : (
             <div className="space-y-3">
               {/* 概览 + 存档 */}
-              <div className="rounded-lg border border-ink-700 bg-ink-850/40 px-3 py-2">
+              <div data-guide="run-overview" className="rounded-lg border border-ink-700 bg-ink-850/40 px-3 py-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-13 font-semibold text-ink-100">{session.title}</span>
                   {session.worldRef && (
@@ -304,7 +304,7 @@ export default function RunPanel() {
               </div>
 
               {/* 行动 */}
-              <div className="rounded-lg border border-ink-700 bg-ink-850/30 p-3">
+              <div data-guide="run-action" className="rounded-lg border border-ink-700 bg-ink-850/30 p-3">
                 <div className="mb-1.5 flex items-center gap-2">
                   <span className="text-12 font-semibold text-ink-200">你的行动</span>
                   <span className="text-10 text-ink-500">观察 / 交谈 / 取证…成败由系统掷定，KP 照结果演</span>
@@ -361,7 +361,7 @@ export default function RunPanel() {
               </div>
 
               {/* 线索板 */}
-              <div className="rounded-lg border border-ink-700 bg-ink-850/30 p-3">
+              <div data-guide="run-clues" className="rounded-lg border border-ink-700 bg-ink-850/30 p-3">
                 <div className="mb-1.5 text-12 font-semibold text-ink-200">线索板 <span className="text-10 text-ink-500">已获 {stats.acquired} / {stats.total}</span></div>
                 {session.clues.length === 0 && <div className="text-11 text-ink-500">还没有线索 —— 去「取证 / 观察 / 交谈」。</div>}
                 <div className="space-y-0.5">

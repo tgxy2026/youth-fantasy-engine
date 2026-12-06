@@ -7,6 +7,7 @@
 
 import * as db from '@/lib/db'
 import { stashSecret } from '@/lib/vault/storeSecret'
+import { vault } from '@/lib/vault'
 import { REF_AI } from '@/lib/vault/refs'
 import {
   precheck, setChatTimeoutMs, protocolOf,
@@ -153,6 +154,14 @@ export async function saveProviders(list: AIProvider[]): Promise<void> {
   }
   await store.put('meta', { key: K_PROVIDERS, value: list })
   if (!current()) throw new Error('存储空间或账号已切换，请回到原空间检查模型配置。')
+  // 3.8.4：清除或移除带 secretRef 的服务商时，持久化成功后再同步清理凭证仓。
+  for (const prev of prior) {
+    if (!prev.secretRef) continue
+    const nextItem = list.find(item => item.id === prev.id)
+    if (!nextItem || !nextItem.secretRef) {
+      void vault.delete(prev.secretRef).catch(() => {})
+    }
+  }
   await refreshAIReady()
 }
 export async function loadActiveId(): Promise<string | null> {

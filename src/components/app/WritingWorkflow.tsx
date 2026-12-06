@@ -9,7 +9,7 @@ import { tabVisible, getTab } from '@/lib/schema'
 import { readSetPref, readStringPref, writeSetPref, writeStringPref, usePersistedBool } from '@/lib/settings/uiPrefs'
 import { showToast } from '@/components/dialogs/dialogs'
 import { humanAgo } from '@/lib/outline/chapterAudit'
-import { chapterStatusMismatch } from '@/lib/app/chapterBoardView'
+import { chapterStatusMismatch, chapterHasContent } from '@/lib/app/chapterBoardView'
 import { describeChapterContext, type ChapterContextBrief } from '@/lib/app/chapterBoardContext'
 import ChapterSetsPanel from '@/components/app/ChapterSetsPanel'
 import QuickInspiration from '@/components/app/QuickInspiration'
@@ -386,7 +386,7 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
               return <Button key={c.id} variant="bare" data-board-card={c.id} className="min-w-0 rounded-lg border border-ink-700/75 bg-ink-800/45 p-3 text-left hover:border-amber/40 ws-control" onClick={() => openChapterFromBoard(c.id)}>
                 <span className="flex justify-between gap-2 text-12 text-ink-100"><span className="truncate">{c.title || '未命名章'}</span><span className="shrink-0 text-amber">{c.status}</span></span>
                 <span className="mt-1 block text-11 text-ink-400 line-clamp-2">{c.summary.trim() || '暂无章节摘要'}</span>
-                <span className="mt-2 flex items-center gap-1 text-10 text-ink-500"><History size={10} /> {c.wordCount} 字 · {c.content.trim() ? '已有正文' : '尚无正文'} · 更新于 {humanAgo(c.updatedAt)}</span>
+                <span className="mt-2 flex items-center gap-1 text-10 text-ink-500"><History size={10} /> {c.wordCount} 字 · {chapterHasContent(c) ? '已有正文' : '尚无正文'} · 更新于 {humanAgo(c.updatedAt)}</span>
                 {contextLine && <span
                   className={`mt-1 flex items-center gap-1 text-10 ${contextLine.kind === 'stale' ? 'text-amber' : contextLine.kind === 'unbound' ? 'text-ink-600' : 'text-ink-400'}`}
                   title={contextLine.title}

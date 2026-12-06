@@ -428,7 +428,7 @@ const multiPara = (n: number): string =>
     (withKb.knowledgeBase ?? []).every(d => !('id' in (d as object))))
 
   // ③ 自动备份恒定不带（源码断言 —— 走全链路太重，且这条是"口径"而非"行为"）
-  const bsrc = read('src/lib/db/backups.ts')
+  const bsrc = read('src/lib/db/backups.ts') + read('src/lib/db/backupRestore.ts')
   ok('🔴 自动备份显式传 includeKnowledgeBase: false（同快照口径）',
     /includeKnowledgeBase:\s*false/.test(bsrc))
   ok('🔴 恢复备份时只在包带了资料才动（否则会清空作者现有资料）',

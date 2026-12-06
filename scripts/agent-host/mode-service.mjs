@@ -159,7 +159,7 @@ export async function recoverConnectionFiles({ dataDir, confirm = false, confirm
  * @param {(payload:object)=>Promise<object>} opts.callPage 把 Agent 调用交给页面
  * @param {()=>number} [opts.clientCount]
  */
-export async function createModeService({ dataDir, callPage, clientCount = () => 0, acp = null, callReadonly, tokenOverride = '' }) {
+export async function createModeService({ dataDir, callPage, clientCount = () => 0, acp = null, callReadonly, tokenOverride = '', serverVersion = '' }) {
   if (!path.isAbsolute(dataDir)) throw new Error('模式数据目录必须为绝对路径')
   if (typeof callPage !== 'function') throw new Error('缺少页面调用依赖')
   const root = path.resolve(dataDir)
@@ -195,7 +195,7 @@ export async function createModeService({ dataDir, callPage, clientCount = () =>
       return true
     }
     try {
-      const nextHost = createAgentHost({ configFile, callPage, clientCount, modeGate: gate, callReadonly, tokenOverride })
+      const nextHost = createAgentHost({ configFile, callPage, clientCount, modeGate: gate, callReadonly, tokenOverride, ...(serverVersion ? { serverVersion } : {}) })
       await nextHost.start()
       host = nextHost
       startupError = ''
@@ -288,6 +288,16 @@ export async function createModeService({ dataDir, callPage, clientCount = () =>
     setAgentConfig(patch) {
       if (!host) throw new Error(`Agent 宿主未启动：${startupError || '未运行'}`)
       return host.setConfig(patch)
+    },
+
+    getAgentToken() {
+      if (!host) throw new Error(`Agent 宿主未启动：${startupError || '未运行'}`)
+      return host.getToken()
+    },
+
+    setAgentToken(nextToken) {
+      if (!host) throw new Error(`Agent 宿主未启动：${startupError || '未运行'}`)
+      return host.setToken(nextToken)
     },
 
     release(id, owner) {

@@ -300,7 +300,7 @@ export function createAcpRuntime({ root, adapters, appVersion = '', adapterDeps 
       let mark = Date.now()
       prepared = await adapter.prepareLaunch?.({ config, profile, cwd, signal, purpose: 'session' })
       timing.prepare = Date.now() - mark
-      signal.throwIfAborted()
+      signal?.throwIfAborted()
       await runFile.markPending({ version: 1, runId, adapter: adapter.id })
       mark = Date.now()
       launch = await adapter.launch({ runId, config, profile, cwd, prepared, signal })

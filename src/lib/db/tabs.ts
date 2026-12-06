@@ -103,11 +103,59 @@ export async function saveTableRow(row: TableRow, owner?: OwnedOperation) {
   })
   emitDbChange({ pid, kind: 'row', tabId: row.tabId, recordId: row.id, before, after: { data: { ...row.data } } })
 }
+
+/** 批量写入同一批表格行（单次 bulkPut + 按表串行加锁 + 逐行发送变更事件，供模板迁移等批量场景使用） */
+export async function saveTableRows(rows: TableRow[], owner?: OwnedOperation) {
+  if (rows.length === 0) return
+  const store = owner?.store ?? ops
+  owner?.assertCurrent()
+  const now = Date.now()
+  const byTab = new Map<string, TableRow[]>()
+  for (const row of rows) {
+    const pid = row.projectId || currentProjectId
+    if (owner && owner.projectId !== pid) throw new Error('表格行不属于当前操作项目。')
+    const key = `${pid}␁${row.tabId}`
+    const arr = byTab.get(key)
+    const normalized = { ...row, projectId: pid, updatedAt: now }
+    if (arr) arr.push(normalized)
+    else byTab.set(key, [normalized])
+  }
+  const events: Array<{ pid: string; tabId: string; id: string; before: DbChangePayload | undefined; data: Record<string, string> }> = []
+  for (const [, batch] of byTab) {
+    const pid = batch[0].projectId
+    const tabId = batch[0].tabId
+    await withFormSave(pid, tableLeaseKey(tabId), async () => {
+      owner?.assertCurrent()
+      const befores = await Promise.all(batch.map(r => readFieldPayload(store, 'tableRows', r.id)))
+      await store.bulkPut('tableRows', batch)
+      void touchProject(pid, store)
+      batch.forEach((r, idx) => events.push({ pid, tabId: r.tabId, id: r.id, before: befores[idx], data: { ...r.data } }))
+    })
+  }
+  for (const ev of events) {
+    emitDbChange({ pid: ev.pid, kind: 'row', tabId: ev.tabId, recordId: ev.id, before: ev.before, after: { data: ev.data } })
+  }
+}
+
 export async function deleteTableRow(id: string) {
   await ops.del('tableRows', id)
 }
 
 // ============ 卡片记录 ============
+export async function getAllProjectCards(owner?: OwnedOperation): Promise<CardRecord[]> {
+  const pid = owner?.projectId ?? currentProjectId
+  if (!pid) return []
+  const all = await (owner?.store ?? ops).getAll<CardRecord>('cardRecords')
+  return all.filter(r => r.projectId === pid)
+}
+
+export async function getAllProjectTableRows(owner?: OwnedOperation): Promise<TableRow[]> {
+  const pid = owner?.projectId ?? currentProjectId
+  if (!pid) return []
+  const all = await (owner?.store ?? ops).getAll<TableRow>('tableRows')
+  return all.filter(r => r.projectId === pid)
+}
+
 export async function getCardRecords(tabId: string): Promise<CardRecord[]> {
   const all = await ops.getAll<CardRecord>('cardRecords')
   return all.filter(r => r.projectId === currentProjectId && r.tabId === tabId).sort((a, b) => a.order - b.order)

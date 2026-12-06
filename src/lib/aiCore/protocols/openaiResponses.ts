@@ -152,7 +152,7 @@ async function responsesChat(config: AIProvider, messages: ChatMessage[], o: Dri
   if (!res.ok) {
     const txt = lastErrorText || await res.text().catch(() => '')
     if (res.status === 401 || res.status === 403) {
-      throw new Error(`Responses 鉴权失败（HTTP ${res.status}）：请检查 API 密钥与模型权限。`)
+      throw new AIHttpError(res.status, `Responses 鉴权失败（HTTP ${res.status}）：请检查 API 密钥与模型权限。`)
     }
     throw new AIHttpError(res.status, describeApiError(res.status, txt))
   }

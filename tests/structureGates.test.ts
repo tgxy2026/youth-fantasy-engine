@@ -176,6 +176,40 @@ if (!SRC) {
   ok('① 已冻结的大文件没有继续变大', grown.length === 0, grown.join(' ｜ '))
   if (soft.length) note(`① 软上限 ${SOFT}~${HARD} 区间（告警，不阻断）：${soft.join('、')}`)
   note(`① 豁免账本 ${Object.keys(SIZE_FROZEN).length} 个（只准降不准升）`)
+  // ①-host：宿主侧（Electron 主进程 / Agent 宿主 / 便携服务）也不许再长成巨石。
+  // 这些文件不进 src 扫描，但它们是「数据落盘与端口」的唯一通道，失控时同样难拆。
+  // 只冻结**当前已超标**的 main.cjs；其余同口径走 800 告警 / 1200 硬上限。
+  {
+    const hostFiles = [
+      ...fs.readdirSync('electron').filter(f => f.endsWith('.cjs')).map(f => `electron/${f}`),
+      ...fs.readdirSync('scripts/agent-host').filter(f => f.endsWith('.mjs')).map(f => `scripts/agent-host/${f}`),
+      ...fs.readdirSync('scripts').filter(f => /^portable.*\.mjs$/.test(f)).map(f => `scripts/${f}`),
+      ...fs.readdirSync('scripts/mcp').filter(f => f.endsWith('.mjs')).map(f => `scripts/mcp/${f}`),
+      ...fs.readdirSync('shared').filter(f => f.endsWith('.cjs')).map(f => `shared/${f}`),
+      ...fs.readdirSync('server').filter(f => f.endsWith('.mjs')).map(f => `server/${f}`),
+    ]
+    const HOST_FROZEN: Record<string, { max: number; why: string }> = {
+      'electron/main.cjs': { max: 650, why: '3.8.4 批 17 拆出 storeIpc / syncSelftestRun 后冻结（629 行），只准降不准升' },
+      'electron/syncSelftest.cjs': { max: 650, why: '3.8.4 批 17 拆出云端客户端与用例组 A/B 后冻结（276 行），只准降不准升' },
+      'server/index.mjs': { max: 965, why: '网页版服务入口（路由 + 静态 + 云存储装配），2026-12-06 纳入全仓体量追踪并冻结，只准降不准升' },
+    }
+    const hostOver: string[] = []
+    const hostSoft: string[] = []
+    const hostGrown: string[] = []
+    for (const relPath of hostFiles) {
+      const lines = fs.readFileSync(relPath, 'utf8').split('\n').length
+      const frozen = HOST_FROZEN[relPath]
+      if (frozen) {
+        if (lines > frozen.max) hostGrown.push(`${relPath} ${lines} > 冻结上限 ${frozen.max}`)
+        continue
+      }
+      if (lines > HARD) hostOver.push(`${relPath} ${lines} 行`)
+      else if (lines > SOFT) hostSoft.push(`${relPath} ${lines} 行`)
+    }
+    ok('①-host 宿主侧文件未超过硬上限', hostOver.length === 0, hostOver.join(' ｜ '))
+    ok('①-host 已冻结的宿主文件没有继续变大', hostGrown.length === 0, hostGrown.join(' ｜ '))
+    if (hostSoft.length) note(`①-host 软上限 ${SOFT}~${HARD} 区间（告警，不阻断）：${hostSoft.join('、')}`)
+  }
 
   // ============ ② 分层方向交叉自检 ============
   // 真正的规则在 tests/importCycles.test.ts（它已经建好了依赖图）。

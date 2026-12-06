@@ -208,5 +208,47 @@ try {
   fs.rmSync(tmpRoot, { recursive: true, force: true })
 }
 
+  // ---------- ⑥ 冷重建非阻塞治理（3.8.4 · 第 16 批） ----------
+  {
+    const asyncDb = path.join(tmpRoot, 'cache', 'index-async.sqlite')
+    const idx = createIndexStore({ dbFile: asyncDb, schema: STORE_SCHEMA })
+    const many = Array.from({ length: 900 }, (_, i) => ({
+      id: `ac_${i}`, projectId: 'pa', volumeId: 'va', title: `异步章 ${i}`, summary: '', content: `正文 ${i}`, order: i,
+    }))
+    const yielded = { value: false }
+    const marker = new Promise<void>(resolve => setImmediate(() => { yielded.value = true; resolve() }))
+    const p1 = idx.rebuildBatched({ sourceKey: path.join(tmpRoot, 'async-data.json'), revision: 'r1', stores: { chapters: many } })
+    ok('⑥ 重建一开始即标记 rebuilding（后续请求据此回退，不抢写）', idx.status().rebuilding === true)
+    const p2 = idx.rebuildBatched({ sourceKey: path.join(tmpRoot, 'async-data.json'), revision: 'r1', stores: { chapters: many } })
+    ok('🔴 并发重建防重入：两次调用共享同一个 Promise', p1 === p2)
+    await marker
+    ok('🔴 分批重建中途让出事件循环（大批量不再独占主线程）', yielded.value === true)
+    const done = await p1
+    ok('⑥ 分批重建最终成功且行数完整', done.ok === true && idx.countByIndex('chapters', 'projectId', 'pa') === 900)
+    ok('⑥ 成功后状态复位（rebuilding=false / failureCount=0 / 无退避）',
+      idx.status().rebuilding === false && idx.status().failureCount === 0 && idx.status().retryAfterMs === 0)
+
+    // 失败退避：用自引用记录让 JSON.stringify 抛错，模拟坏数据而非磁盘故障
+    const badDb = path.join(tmpRoot, 'cache', 'index-bad.sqlite')
+    const bad = createIndexStore({ dbFile: badDb, schema: STORE_SCHEMA })
+    const cyclic: Record<string, unknown> = { id: 'bad', projectId: 'px', title: '坏', summary: '', content: '' }
+    cyclic.self = cyclic
+    const first = await bad.ensureReadyAsync({
+      sourceKey: path.join(tmpRoot, 'bad-data.json'), revision: 'bad',
+      loadStores: () => ({ chapters: [cyclic] }),
+    })
+    ok('🔴 重建失败只记录状态，不抛给调用方', first.ok === false && bad.status().failureCount >= 1)
+    ok('🔴 失败后进入退避窗口（status 可查询 retryAfterMs）', bad.status().retryAfterMs > 0)
+    let retriedLoader = 0
+    const second = await bad.ensureReadyAsync({
+      sourceKey: path.join(tmpRoot, 'bad-data.json'), revision: 'bad',
+      loadStores: () => { retriedLoader++; return { chapters: [cyclic] } },
+    })
+    ok('🔴 退避期内不再重复触发全量重建',
+      second.ok === false && (second as { backoff?: boolean }).backoff === true && retriedLoader === 0,
+      JSON.stringify({ second, retriedLoader, status: bad.status() }))
+    bad.close(); idx.close()
+  }
+
 console.log(`\n———— indexStore：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

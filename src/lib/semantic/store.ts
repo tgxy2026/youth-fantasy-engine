@@ -238,6 +238,22 @@ export function summarize(rows: VecRow[]): VecStats | null {
 // ============ 后端注入 ============
 
 let backend: VecBackend = idbVecBackend
+const VEC_CACHE_MAX_PROJECTS = 3
+const vecRowCache = new Map<string, VecRow[]>()
+
+function touchVecCache(projectId: string, rows: VecRow[]): void {
+  if (vecRowCache.has(projectId)) vecRowCache.delete(projectId)
+  else if (vecRowCache.size >= VEC_CACHE_MAX_PROJECTS) {
+    const oldest = vecRowCache.keys().next().value
+    if (oldest !== undefined) vecRowCache.delete(oldest)
+  }
+  vecRowCache.set(projectId, rows)
+}
+
+function invalidateVecCache(projectId?: string): void {
+  if (!projectId) vecRowCache.clear()
+  else vecRowCache.delete(projectId)
+}
 
 /**
  * 替换存储后端。**仅供单测**（Node 无 `indexedDB`）与将来的「内存模式」复用。
@@ -248,6 +264,7 @@ let backend: VecBackend = idbVecBackend
  */
 export function setVecBackend(b: VecBackend | null): void {
   backend = b ?? idbVecBackend
+  invalidateVecCache()
 }
 
 // ============ 对外 API（薄封装，统一 try/catch 口径）============
@@ -257,8 +274,15 @@ export function setVecBackend(b: VecBackend | null): void {
 
 export async function loadVectors(projectId: string): Promise<VecRow[]> {
   if (!projectId) return []
+  const cached = vecRowCache.get(projectId)
+  if (cached) {
+    touchVecCache(projectId, cached)
+    return cached
+  }
   try {
-    return await backend.load(projectId)
+    const rows = await backend.load(projectId)
+    touchVecCache(projectId, rows)
+    return rows
   } catch {
     return []
   }
@@ -267,17 +291,20 @@ export async function loadVectors(projectId: string): Promise<VecRow[]> {
 export async function putVectors(rows: VecRow[]): Promise<void> {
   if (rows.length === 0) return
   await backend.bulkPut(rows)
+  for (const pid of new Set(rows.map(r => r.projectId))) invalidateVecCache(pid)
 }
 
 /** 删除某来源的全部块（章节改写 / 条目删除后调用） */
 export async function removeByRef(projectId: string, refId: string): Promise<void> {
   if (!projectId || !refId) return
   await backend.delByRef(projectId, refId)
+  invalidateVecCache(projectId)
 }
 
 export async function clearProjectVectors(projectId: string): Promise<void> {
   if (!projectId) return
   await backend.clearProject(projectId)
+  invalidateVecCache(projectId)
 }
 
 export async function vectorStats(projectId: string): Promise<VecStats | null> {

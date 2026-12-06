@@ -68,7 +68,7 @@ console.log('\n▶ settingDraftBox')
     'components/sheets/WorldSetSheet.tsx',
     'components/sheets/ParallelSetSheet.tsx',
     'components/sheets/FormSheet.tsx',       // 作品信息 / 全书总纲
-    'components/outline/OutlineSheet.tsx',   // 分卷大纲 / 章节细纲
+    'components/outline/OutlineWorkspace.tsx', // 分卷大纲 / 章节细纲（3.8.4 拆出详情区）
   ]
   for (const rel of panels) {
     const src = read(rel)
@@ -96,7 +96,7 @@ console.log('\n▶ settingDraftBox')
   // 编号引用扫描（删条目时的「有几处引用」）
   ok('编号引用扫描挡住内部字段', /isInternalFieldKey\(k\)/.test(read('lib/app/codeRefs.ts')))
   // 大纲列表摘要（界面上那一行小字）
-  ok('大纲目录摘要挡住内部字段', /isInternalFieldKey\(k\)/.test(read('components/outline/OutlineSheet.tsx')))
+  ok('大纲目录摘要挡住内部字段', /isInternalFieldKey\(k\)/.test(read('components/outline/OutlineWorkspace.tsx')))
   // 设定检索列表
   ok('设定检索列表挡住内部字段', /isInternalFieldKey\(k\)/.test(read('components/settings/SettingSearch.tsx')))
 }

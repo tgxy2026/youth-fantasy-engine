@@ -10,6 +10,7 @@
 // 并把差异显式写在这里，避免以后再分叉。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
+import { currentUiZoom } from '@/lib/settings/theme'
 
 export interface PanZoomView {
   x: number
@@ -70,7 +71,7 @@ export function useSvgPanZoom(opts: UseSvgPanZoomOptions = {}) {
       ev.preventDefault()
       // 🔴 view 坐标是 CSS 像素域，clientX 是视口像素 —— 不除界面缩放，缩放中心会偏离光标
       //    （越放越往一边滑）。与下面拖拽分支的处理保持一致。
-      const z = Number(document.documentElement.style.zoom) || 1
+      const z = currentUiZoom()
       const rect = svg.getBoundingClientRect()
       const px = (ev.clientX - rect.left) / z
       const py = (ev.clientY - rect.top) / z
@@ -121,7 +122,7 @@ export function useSvgPanZoom(opts: UseSvgPanZoomOptions = {}) {
     // ⚠️ 点击判定用**原始视口像素**，保持手感不变；实际位移才折算。
     if (!d.moved && Math.hypot(rawDx, rawDy) > CLICK_THRESHOLD) d.moved = true
     // 🔴 view 坐标是 CSS 像素域，而 clientX 是视口像素 —— 不除界面缩放，拖动会比光标快约 8%
-    const z = Number(document.documentElement.style.zoom) || 1
+    const z = currentUiZoom()
     const dx = rawDx / z
     const dy = rawDy / z
 

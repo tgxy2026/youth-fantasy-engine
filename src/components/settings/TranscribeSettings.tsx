@@ -24,15 +24,18 @@ export default function TranscribeSettings() {
   }, [])
   const ready = transcribeReady(cfg)
 
-  const save = async () => {
+  const save = async (override?: TranscribeConfig) => {
+    const target = override ?? cfg
     try {
-      await saveTranscribeConfig(cfg)
+      await saveTranscribeConfig(target)
     } catch {
       showToast('转写配置没写进去（存储失败），请重试', 'error')
       return
     }
-    setSaved(transcribeReady(cfg))
-    showToast(transcribeReady(cfg) ? '转写配置已保存' : '已保存，但还不能用（地址或 Key 为空）', transcribeReady(cfg) ? 'success' : 'info')
+    const fresh = await loadTranscribeConfig()
+    setCfg(fresh)
+    setSaved(transcribeReady(fresh))
+    showToast(transcribeReady(fresh) ? '转写配置已保存' : '已保存，但还不能用（地址或 Key 为空）', transcribeReady(fresh) ? 'success' : 'info')
   }
 
   return (
@@ -67,8 +70,21 @@ export default function TranscribeSettings() {
         <label className="text-11 text-ink-300 flex flex-col gap-1 sm:col-span-2">
           API Key
           <input value={cfg.apiKey} onChange={e => setCfg({ ...cfg, apiKey: e.target.value })}
-            type="password" autoComplete="off" spellCheck={false} placeholder="只存在本机配置里"
+            type="password" autoComplete="off" spellCheck={false}
+            placeholder={cfg.secretRef ? '已安全保存，留空保持不变（填新值可覆盖）' : '只存在本机配置里'}
             className="rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-11 text-ink-100" />
+          {cfg.secretRef && !cfg.apiKey && (
+            <span className="flex items-center justify-between gap-2 text-10 text-ink-400">
+              <span>已加密存入本机凭证仓{cfg.keyMask ? `（${cfg.keyMask}）` : ''}，留空保持不变</span>
+              <button
+                type="button"
+                className="text-red hover:underline cursor-pointer"
+                onClick={() => void save({ ...cfg, apiKey: '', secretRef: undefined, keyMask: undefined })}
+              >
+                清除已存密钥
+              </button>
+            </span>
+          )}
         </label>
       </div>
       <div className="mt-2 flex items-center gap-2">

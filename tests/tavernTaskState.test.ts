@@ -22,7 +22,8 @@ const read = (p: string) => fs.readFileSync(p, 'utf8')
  *  判「不得再出现某形态」时必须先剥掉，否则会被注释里的说明文字误伤。 */
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
 const roundEnd = read('src/components/tavern/useFreeRoundEnd.ts')
-const free = read('src/components/tavern/TavernFree.tsx')
+// 3.8.4 · C5/F5：页头 / 对话区已拆出，F3 徽标与「中止」入口随 TavernFreeHeader
+const free = read('src/components/tavern/TavernFree.tsx') + '\n' + read('src/components/tavern/TavernFreeHeader.tsx')
 const center = read('src/lib/ai/aiTaskCenter.ts')
 
 console.log('\n—— W2-5 用例开始 ——')

@@ -258,7 +258,7 @@ async function run() {
   // ---------------------------------------------------------------- 6. 主进程白名单与界面契约
   console.log('--- 6. 白名单与界面契约 ---')
   {
-    const main = read('electron/main.cjs')
+    const main = (['main','agentIpc','authIpc','fileIpc'].map(f => read('electron/'+f+'.cjs')).join('\n'))
     for (const task of ['tavern-reply', 'tavern-vars', 'tavern-summary', 'tavern-aux']) {
       ok(`主进程放行 ${task}`, main.includes(`'${task}'`))
     }
@@ -332,8 +332,9 @@ async function run() {
     __resetTavernAcpSnapshot()
 
     // 16 处注入点全部改成 pickTavernChat，且 task 分类正确
+    // 3.8.4 · C5/F5：engine.ts 拆为剧情/自由两个子模块，注入点总数不变（1 + 2）
     const EXPECT: Record<string, number> = {
-      engine: 3, summarize: 4, report: 1, daily: 1, draft: 1, script: 1,
+      enginePlot: 1, engineFree: 2, summarize: 4, report: 1, daily: 1, draft: 1, script: 1,
       story: 1, interview: 1, import: 1, revise: 1, world: 1,
     }
     let total = 0

@@ -123,6 +123,8 @@ const ok = (name: string, cond: boolean, extra = '') => {
 // ---------- A4 语义色归位 + 裸图标标签（3.5.1） ----------
 {
   const bookbreak = read('src/components/bookbreak/BookBreakPanel.tsx')
+    + read('src/components/bookbreak/BookBreakInputSections.tsx')
+    + read('src/components/bookbreak/BookBreakRunBar.tsx')
   ok('A4 导入建议用 ⓘ（信息提示不再借 ⚠️ 冒充危险）',
     bookbreak.includes("advice.level === 'ok' ? '✓ ' : 'ⓘ '"))
   ok('A4 截断提示用 ⓘ', bookbreak.includes('ⓘ 超出处理上限'))

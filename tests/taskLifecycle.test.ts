@@ -66,6 +66,7 @@ function walk(dir: string, out: string[] = []): string[] {
   // 3.6.0 · B3：作品分析弹窗里的「中止」也是作者显式点击（关闭不中止，见该文件 onClose）
   const allowed = new Set([
     'src/components/bookbreak/BookBreakPanel.tsx',
+    'src/components/bookbreak/BookBreakRunBar.tsx',
     'src/components/bookbreak/BookAnalysisDialog.tsx',
     'src/components/common/TaskIndicator.tsx',
   ])
@@ -88,7 +89,7 @@ function walk(dir: string, out: string[] = []): string[] {
   ok('🔴 ③ 高亮拼接逐段转义（普通文本）', /escapeHtml\(text\.slice\(/.test(helper))
   ok('🔴 ③ 高亮拼接逐段转义（命中词本身也转义）', /escapeHtml\(m\[0\]\)/.test(helper))
   ok('🔴 ③ 超长正文走整体转义分支（不拼裸 HTML）',
-    /text\.length > HIGHLIGHT_MAX_LEN\) return \{ html: escapeHtml\(text\)/.test(helper))
+    /isRefHighlightTooLong\(text\)\) return \{ html: escapeHtml\(text\)/.test(helper))
 
   // AI 结果渲染不许走 HTML：mdLite 的口径要留住
   const mdLite = code('src/lib/storage/mdLite.ts')

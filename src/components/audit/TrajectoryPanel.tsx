@@ -82,8 +82,9 @@ export default function TrajectoryPanel() {
    */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [snapshots, setSnapshots] = useState<Snapshot[]>([])
-  /** 全书快照（整书证据包用；一次全表读，别对每章再查一次） */
+  /** 全书快照（仅在打开导出证据包时按需读取，避免进入页签先扫全库快照） */
   const [allSnapshots, setAllSnapshots] = useState<Snapshot[]>([])
+  const [allSnapshotsLoaded, setAllSnapshotsLoaded] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   /** 🔴 B3：AI 使用情况申报说明弹窗 */
   const [aiDraftOpen, setAiDraftOpen] = useState(false)
@@ -97,21 +98,20 @@ export default function TrajectoryPanel() {
     setLoading(true)
     try {
       const pid = db.getCurrentProjectId()
-      const [pj, vols, chs, cs, ds, snaps] = await Promise.all([
+      const [pj, vols, chs, cs, ds] = await Promise.all([
         pid ? db.getProject(pid).catch(() => undefined) : Promise.resolve(undefined),
         db.getAllVolumes().catch(() => [] as Volume[]),
         db.getAllChapters().catch(() => [] as Chapter[]),
         db.getCardRecords(OUTLINE_TAB).catch(() => [] as CardRecord[]),
         db.getDailyStats().catch(() => [] as { date: string; words: number }[]),
-        // 整书证据包要按章统计版本数 —— 一次全表读，不比逐章查慢
-        db.getAllSnapshots().catch(() => [] as Snapshot[]),
       ])
       setProjectName(pj?.name ?? '')
       setVolumes(vols)
       setChapters(chs)
       setCards(cs)
       setDailyStats(ds)
-      setAllSnapshots(snaps)
+      setAllSnapshots([])
+      setAllSnapshotsLoaded(false)
       // 默认选中：优先"已有正文的第一章"（空项目则选第一章），都没有则不选
       setActiveId(prev => {
         if (prev && chs.some(c => c.id === prev)) return prev
@@ -152,13 +152,30 @@ export default function TrajectoryPanel() {
     [traj, projectName],
   )
 
-  /** 整书证据包（A4 遗留补全）：与本章包共用同一个导出弹窗，弹窗里切「范围」即可 */
+  useEffect(() => {
+    if (!exportOpen || allSnapshotsLoaded) return
+    let cancelled = false
+    void db.getAllSnapshots()
+      .then(snaps => {
+        if (cancelled) return
+        setAllSnapshots(snaps)
+        setAllSnapshotsLoaded(true)
+      })
+      .catch(() => {
+        if (!cancelled) setAllSnapshotsLoaded(true)
+      })
+    return () => { cancelled = true }
+  }, [exportOpen, allSnapshotsLoaded])
+
+  /** 整书证据包（A4 遗留补全）：与本章包共用同一个导出弹窗，仅在弹窗打开时构建 */
   const bookPack = useMemo(
-    () => buildBookEvidencePack({
-      projectName, chapters, volumes, snapshots: allSnapshots,
-      outlineCards: cards, dailyStats,
-    }),
-    [projectName, chapters, volumes, allSnapshots, cards, dailyStats],
+    () => (exportOpen
+      ? buildBookEvidencePack({
+        projectName, chapters, volumes, snapshots: allSnapshots,
+        outlineCards: cards, dailyStats,
+      })
+      : undefined),
+    [exportOpen, projectName, chapters, volumes, allSnapshots, cards, dailyStats],
   )
 
   // 章列表按卷分组（卷顺序即列表顺序）

@@ -21,40 +21,27 @@ import { normalizePortableData, isPortableDataFile, describeFileVersionProblem }
 // keyOfRecord / PORTABLE_KEY_FIELDS 的真源已上移到 storeOps（3.2.2 · D2），本文件下方 re-export
 import { keyOfRecord } from '@/lib/storage/storeOps'
 import type { SidecarExportIssue, SidecarStoreOps } from '@/lib/storage/sidecar'
-import { withSidecar, migrateSidecar, collectSidecarForExport, registerSidecarApi } from '@/lib/storage/sidecar'
-import { PORTABLE_FILE_VERSION, describeDataFileReject } from '@/lib/storage/storeOps'
+import { withSidecar, registerSidecarApi } from '@/lib/storage/sidecar'
+import { PORTABLE_FILE_VERSION } from '@/lib/storage/storeOps'
 import { SAVE_DEBOUNCE_MS } from '@/lib/constants'
-// 导出数据文件前剥敏感 meta（AI 密钥 / 检索密钥）—— 与桌面版 exportDesktopData 同口径
-import { stripLocalTaskStores, stripSensitiveMeta } from '@/lib/storage/sensitiveMeta'
-import { WEB_CLOUD } from '@/lib/app/platform'
 // 3.8.0 · S2：分域存储（脏域追踪 → 增量 WAL → 空闲 Checkpoint）
 import { createV3Glue } from '@/lib/storage/v3Glue'
 import { portableV3Endpoint } from '@/lib/storage/v3Endpoint'
 // 3.8.0 · S4-2：可重建本地索引 HTTP 通道
 import { createPortableIndexOps } from '@/lib/storage/portableIndexHttp'
 import { clearAllPortableVec } from '@/lib/storage/portableVecHttp'
+import { PORTABLE, apiBase, validRevision, conflictWhere } from '@/lib/storage/portableEnv'
+import { upsertRows, deleteRowsOf, filterByIndex } from '@/lib/storage/portableRows'
+import { loadFromServer } from '@/lib/storage/portableLoad'
+import {
+  portableDataJSONReportImpl, exportPortableDataImpl, importPortableDataImpl,
+  portableDataDirOf, portableDataPathOf,
+} from '@/lib/storage/portableDataFile'
+import { migratePortableSidecarWith } from '@/lib/storage/portableMigration'
+import type { PortableState } from '@/lib/storage/portableTypes'
+export type { PortableState } from '@/lib/storage/portableTypes'
 
-/** 服务注入到 window 的便携标记（见 portable-server.mjs 的注入注释） */
-declare global {
-  interface Window {
-    __YFE_PORTABLE__?: { apiBase?: string } | true
-  }
-}
-
-/**
- * 是否为便携版：由服务注入的标记决定。纯浏览器 dev（无注入）与桌面版都为 false。
- * ⚠️ 与 `desktop.ts` 的 `DESKTOP` 同口径：两个常量**互斥**，不会同时为 true
- * （桌面版 preload 不注入 __YFE_PORTABLE__；便携服务不注入 electronStore）。
- */
-export const PORTABLE: boolean =
-  typeof window !== 'undefined' && !!window.__YFE_PORTABLE__
-
-/** 数据 API 基址（默认同源；服务注入 apiBase 时用它，便于将来反代） */
-function apiBase(): string {
-  const m = typeof window !== 'undefined' ? window.__YFE_PORTABLE__ : null
-  if (m && typeof m === 'object' && typeof m.apiBase === 'string' && m.apiBase) return m.apiBase
-  return ''
-}
+export { PORTABLE } from '@/lib/storage/portableEnv'
 
 // ---------- 纯逻辑（可单测，不碰网络） ----------
 
@@ -66,34 +53,7 @@ function apiBase(): string {
  */
 export { PORTABLE_KEY_FIELDS, keyOfRecord } from '@/lib/storage/storeOps'
 
-/**
- * 把一批记录 upsert 进某 store 的行数组（**不改入参**，返回新数组）。
- * 与 `desktopStore` 的 put/bulkPut 语义一致：同主键则替换、否则追加。
- * 🔴 主键缺失（keyOfRecord === ''）的记录**一律跳过**：无法定位主键的记录写进去只会污染数据
- *    （桌面版的 bulkPut 也隐含依赖主键存在，但那边是 store 级 put 不查；便携版显式挡掉更好）。
- */
-export function upsertRows(store: string, rows: unknown[], incoming: unknown[]): unknown[] {
-  const out = rows.slice()
-  for (const rec of incoming) {
-    const k = keyOfRecord(store, rec)
-    if (!k) continue
-    const i = out.findIndex(r => keyOfRecord(store, r) === k)
-    if (i >= 0) out[i] = rec
-    else out.push(rec)
-  }
-  return out
-}
-
-/** 从某 store 的行数组里删掉一批主键（不改入参，返回新数组）—— 按 store 的主键字段过滤 */
-export function deleteRowsOf(store: string, rows: unknown[], keys: (string | number)[]): unknown[] {
-  const set = new Set(keys.map(String))
-  return rows.filter(r => !set.has(keyOfRecord(store, r)))
-}
-
-/** 按索引过滤（文件型后端退化为全量过滤，与 `StoreOps.getAllByIndex` 契约一致） */
-export function filterByIndex<T>(rows: T[], indexName: string, value: unknown): T[] {
-  return rows.filter(r => (r as Record<string, unknown>)?.[indexName] === value)
-}
+export { upsertRows, deleteRowsOf, filterByIndex } from '@/lib/storage/portableRows'
 
 // ---------- 存储引擎 ----------
 
@@ -143,10 +103,6 @@ const v3 = createV3Glue({
   onError: (msg) => { lastError = msg; emit() },
 })
 let uncertainText: string | null = null
-const validRevision = (value: string | null): value is string => !!value && /^"yfe-[a-f0-9]{64}"$/.test(value)
-const cloudOwnerId = () => (window as unknown as { __YFE_USER__?: { id?: string } }).__YFE_USER__?.id
-/** 冲突发生在谁身上：云端有账号概念，便携版只有"数据文件" */
-const conflictWhere = () => (WEB_CLOUD ? '云端' : '数据文件')
 function blockCloudSave(message = `${conflictWhere()}已在另一个窗口更新，已停止本窗口保存。草稿仍在本窗口，请先导出全部数据，再重新打开并合并；请勿直接刷新。`) {
   saveConflict = true
   dirty = true
@@ -161,19 +117,6 @@ export function subscribePortable(fn: () => void): () => void {
 }
 function emit() { listeners.forEach(fn => fn()) }
 
-export interface PortableState {
-  connected: boolean
-  fileName: string
-  dataPath: string
-  dirty: boolean
-  saving: boolean
-  lastSavedAt: number
-  lastError: string
-  writeLocked: boolean
-  writeLockReason: string
-  saveConflict: boolean
-}
-
 export function getPortableState(): PortableState {
   return {
     connected: inited, fileName: '便携数据文件', dataPath: dataFilePath, dirty, saving,
@@ -187,35 +130,6 @@ export function unlockPortableWrite(): void {
   writeLockReason = ''
   lastError = ''
   emit()
-}
-
-/** 读一次数据文件（GET /api/data）；返回形状与桌面版 `DataFileLoadResult` 对齐 */
-async function loadFromServer(): Promise<{ text?: string | null; error?: string | null; missing?: boolean; path?: string; needReauth?: boolean; revision?: string; incompatible?: boolean; v3?: boolean }> {
-  try {
-    const res = await fetch(apiBase() + '/api/data', { cache: 'no-store' })
-    // 404 也要走正常解析：服务端在 404 里同样给了 revision（首次使用的空库也要能带前置条件写入）
-    if (!res.ok && !(PORTABLE && res.status === 404)) {
-      // 404 = 数据文件尚不存在（首次使用），由服务显式返回，不是错误
-      if (res.status === 404) return { text: null, missing: true, error: null }
-      // 🔴 401 = 会话过期 / 未登录（WEB-08）。**绝不能**当成「读取失败」走 lock 分支：
-      //    那会弹出「数据文件读取失败」的红条，把「请重新登录」这件简单的事伪装成数据事故。
-      //    此时内存是空库，正确做法是回登录页 —— 重新登录后数据自然从服务端取回。
-      if (res.status === 401) return { text: null, error: null, needReauth: true }
-      return { text: null, error: `HTTP ${res.status}` }
-    }
-    const j = (await res.json()) as { text?: string | null; path?: string; missing?: boolean; revision?: string; ownerId?: string; v3?: boolean }
-    // 🔴 条件写对**便携与云端都成立**（PORTABLE 恒为真），但账号归属只有云端才有：
-    //    便携版没有 __YFE_USER__，若把 owner 校验也套上去，只会把正常页面判成"不兼容"。
-    if (PORTABLE && (!validRevision(j.revision ?? null) || res.headers.get('ETag') !== j.revision)) {
-      return { error: `${conflictWhere()}的版本信息缺失或与正文不符，请先保留草稿并重新打开页面；未授权覆盖`, incompatible: true }
-    }
-    if (WEB_CLOUD && (!cloudOwnerId() || j.ownerId !== cloudOwnerId())) {
-      return { error: '云端账号与当前页面不一致，请先保留草稿并重新打开页面；未授权覆盖云端数据', incompatible: true }
-    }
-    return { text: j.text ?? null, path: j.path, missing: j.missing === true, error: null, revision: j.revision, v3: j.v3 === true }
-  } catch (e) {
-    return { text: null, error: e instanceof Error ? e.message : String(e) }
-  }
 }
 
 /**
@@ -291,26 +205,15 @@ export async function initPortableStore(): Promise<void> {
  *    而老的主 JSON 随后会被覆盖 —— 那就是真丢稿，比不迁移糟得多。
  */
 export async function migratePortableSidecar(): Promise<void> {
-  if (writeLocked) return
-  try {
-    const r = await migrateSidecar(data, portableStore, PORTABLE_SIDECAR, async () => {
-      data.fileVersion = PORTABLE_FILE_VERSION
-      return flushPortable()
-    })
-    const total = Object.values(r.moved).reduce((a, b) => a + b, 0)
-    if (total > 0) {
-      console.log(`[portable] 已把 ${total} 条大块数据迁出为独立文件：`, r.moved)
-    }
-    if (r.failed.length) lastError = `部分大块数据迁移失败（下次启动会重试）：${r.failed.join('；')}`
-    /**
-     * 🔴 3.2.3 · R2 §6.3：`moved > 0` 但 `ok === false` ⇒ 外置写成功了，**主数据文件却没写下去**。
-     *    此时内存里已删掉这些 store，而磁盘上的老主 JSON 还留着它们：下次启动会再迁一遍（幂等，不会丢），
-     *    但这一轮必须如实说出来 —— 原先只写一条 console.log，作者看不到任何异常。
-     */
-    else if (total > 0 && !r.ok) lastError = '大块数据已迁出，但主数据文件未写成功（下次启动会自动重试，期间请勿关闭页面）'
-  } catch (e) {
-    lastError = '大块数据迁移失败：' + (e instanceof Error ? e.message : String(e))
-  }
+  await migratePortableSidecarWith({
+    isWriteLocked: () => writeLocked,
+    getData: () => data,
+    store: portableStore,
+    spec: PORTABLE_SIDECAR,
+    setFileVersion: () => { data.fileVersion = PORTABLE_FILE_VERSION },
+    flush: flushPortable,
+    setLastError: (msg) => { lastError = msg },
+  })
 }
 
 function scheduleSave() {
@@ -620,68 +523,40 @@ export function replacePortableData(parsed: unknown): void {
   void flushPortable()
 }
 
-/**
- * 当前内存数据的 JSON 串（导出用）。
- *
- * 🔴 不改动内存里的 `data.savedAt`（2026-10-11 审计）：原先这里直接 `data.savedAt = Date.now()`，
- *    于是**一次纯读操作把「最后保存时间」改掉了** —— 导出的文件声称"保存于此刻"，
- *    但磁盘上并没有发生这一刻的写入（既没 `dirty=true` 也没触发写盘）。作者据此误以为
- *    「已经存好了」，实际那份数据只在浏览器下载目录里。
- *    ⇒ 时间戳写进**导出副本**，内存状态保持真实（= 上次真正落盘的时间）。
- */
+/** 便携版数据文件的**目录**（拼给用户看；打不开就用它手动进） */
+export function portableDataDir(): string { return portableDataDirOf(dataFilePath) }
+
+/** 便携版数据文件完整路径 */
+export function portableDataPath(): string { return portableDataPathOf(dataFilePath) }
+
+/** 便携数据文件相关的动态状态包（供导入导出模块读取；避免反向 import 成环） */
+const dataFileDeps = {
+  getSnapshot: () => ({
+    portable: PORTABLE, inited, saveConflict, saving, writeLocked, lastError, data,
+    conflictWhere: conflictWhere(),
+  }),
+  sidecarKey: PORTABLE_SIDECAR,
+  sidecarStore: portableStore,
+  setLastError: (msg: string) => { lastError = msg },
+  emit,
+  replaceData: replacePortableData,
+  migrateSidecar: migratePortableSidecar,
+  flush: flushPortable,
+  clearVec: clearAllPortableVec,
+}
+
 export async function portableDataJSON(): Promise<string> {
   return (await portableDataJSONReport()).json
 }
 
-/**
- * 同 `portableDataJSON`，但**把缺了什么一并带回来**（3.2.2 · 审计 C1）。
- *
- * 🔴 为什么要多一个入口：导出的成功文案原先无条件写"这就是本机数据的完整副本"，
- *    而某份历史备份读不出来时那份数据根本没进包（审计实测：2 份坏 1 份 ⇒ 两份都没带走）。
- *    作者据"完整副本"把它当唯一保险，真出事才发现少了 —— 所以完整性必须回传，由界面改口径。
- */
+/** 同 `portableDataJSON`，但**把缺了什么一并带回来**（见 portableDataFile 的长注释） */
 export async function portableDataJSONReport(): Promise<{
   json: string
   missing: SidecarExportIssue[]
 }> {
-  // 🔴 外置数据必须**内联回来**：否则导出的文件会静默丢掉全部备份载荷
-  //    （列表还在、看起来正常，等要恢复时才说"载荷缺失"—— 最危险的失败形态）
-  const collected = await collectSidecarForExport(portableStore, PORTABLE_SIDECAR)
-  // 🔴 2026-10-13（社区反馈）：导出前剥掉敏感 meta（AI 密钥 / 检索密钥）——
-  //    这份 JSON 就是给作者拷走 / 丢云盘的，与桌面版 exportDesktopData 同一取舍。
-  //    ⚠️ stripSensitiveMeta 返回**新对象**，不会动内存里的 data。
-  const { stores } = stripSensitiveMeta({ ...data.stores, ...collected.data })
-  return {
-    json: JSON.stringify({ ...data, savedAt: Date.now(), stores: stripLocalTaskStores(stores) }),
-    missing: collected.issues,
-  }
+  return await portableDataJSONReportImpl(dataFileDeps)
 }
 
-// ---------- 便携版专属动作（导出 / 导入 / 打开数据文件夹） ----------
-//
-// 【为什么这些不能复用桌面版的同名函数】
-//   桌面版靠 preload 的 `window.electronStore` 调**主进程**弹原生「保存 / 打开」对话框；
-//   便携版跑在普通浏览器里，没有主进程 ⇒ 改用 Web 等价实现：
-//     · 导出 = Blob + <a download>（浏览器下载，落到用户下载目录）
-//     · 导入 = <input type="file">（浏览器选文件，读文本）
-//     · 打开文件夹 = 浏览器做不到 ⇒ 退化为「把路径显示给用户，让他自己开」
-//   🔴 这条正是 §9.5「依赖系统级安装的能力 → 便携版用 Web 等价实现或禁用」的落地。
-
-/** 便携版数据文件的**目录**（拼给用户看；打不开就用它手动进） */
-export function portableDataDir(): string {
-  return dataFilePath ? dataFilePath.replace(/[\\/][^\\/]*$/, '') : './data'
-}
-
-/** 便携版数据文件完整路径 */
-export function portableDataPath(): string {
-  return dataFilePath
-}
-
-/**
- * 导出全部数据为一个 `.json` 文件（走浏览器下载）。
- * 🔴 锁写盘期间不导出：内存里是空库/残缺数据，导出的会是**看起来正常**的空备份，
- *    用户拿它当保险反而把真数据的位置占了（与 `exportDesktopData` 同口径）。
- */
 export async function exportPortableData(): Promise<{
   ok: boolean
   fileName?: string
@@ -691,151 +566,12 @@ export async function exportPortableData(): Promise<{
   /** 没被带进导出包的外置数据（3.2.2 · 审计 C1）；有值 ⇒ 只能说"部分导出" */
   missingSidecar?: SidecarExportIssue[]
 }> {
-  if (!PORTABLE) return { ok: false, error: '当前版本不支持导出数据文件（仅便携版可用）' }
-  if (writeLocked) {
-    const msg = '数据文件读取失败期间不导出（内存里是空库/残缺数据）：请先按顶部红条提示备份原文件，或解除锁定后再导出'
-    lastError = msg
-    emit()
-    return { ok: false, error: msg }
-  }
-  try {
-    // await：外置数据要一份份读回来内联（见 portableDataJSON 的注释）
-    const { json: text, missing } = await portableDataJSONReport()
-    const d = new Date()
-    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
-    const fileName = `youth-fantasy-engine-data-${stamp}.json`
-    const blob = new Blob([text], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = fileName
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    // 稍后回收（立即 revoke 在部分浏览器会中断下载）
-    setTimeout(() => URL.revokeObjectURL(url), 10_000)
-    // 剥了哪些键：只读 `data.stores`（敏感 meta 全在这里，与 portableDataJSON 的剥离同源），
-    // 不重复读外置载荷 —— 只为给界面一句如实提示，不值当再跑一次全量收集。
-    const { removed } = stripSensitiveMeta(data.stores)
-    // 🔴 3.2.2（审计 C1）：有缺失就**不许**再被判成"完整导出"，由界面改说"部分导出"
-    return { ok: true, fileName, strippedSecrets: removed, ...(missing.length ? { missingSidecar: missing } : {}) }
-  } catch (e) {
-    const msg = '导出失败：' + (e instanceof Error ? e.message : String(e))
-    lastError = msg
-    emit()
-    return { ok: false, error: msg }
-  }
+  return await exportPortableDataImpl(dataFileDeps)
 }
 
-/**
- * 从用户选择的文件导入（替换本机全部数据）。成功后调用方应刷新页面。
- * 校验口径与 `importDesktopData` 一致：空文件 / JSON 损坏 / 缺格式标识 都要挡。
- */
-export async function importPortableData(
-  text: string,
-): Promise<{ ok: boolean; error?: string }> {
-  if (!PORTABLE || !inited) return { ok: false, error: '便携存储未就绪' }
-  if (saveConflict) return { ok: false, error: `请先导出本窗口草稿并重新打开${conflictWhere()}数据，再合并导入；当前保存冲突尚未处理` }
-  if (!text.trim()) return { ok: false, error: '所选文件是空文件' }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return { ok: false, error: '数据文件已损坏（JSON 解析失败）' }
-  }
-  if (!isPortableDataFile(parsed)) {
-    // OPT-011：同桌面口径 —— 拿错文件（单本书备份）时给指路
-    const guide = describeDataFileReject(parsed)
-    return { ok: false, error: guide ?? '这不是有效的小说工坊数据文件（请选择本软件导出的数据文件）' }
-  }
-  // 🔴 格式版本闸必须在 `replacePortableData` **之前**：一旦替换，内存已经是新文件的空壳，
-  //    再拒绝就晚了（旧数据在内存里也没了，下次写盘变真丢）。
-  const versionProblem = describeFileVersionProblem(parsed)
-  if (versionProblem) return { ok: false, error: `${versionProblem}；已取消导入，本机数据未改动。` }
-  // 旧数据文件可能包含别处的任务台账；不在本机激活，原文件不改动。
-  const imported = normalizePortableData(parsed)
-  // 🔴 3.8.2：空库不是可用的备份 —— 导入它会清空本机全部分片，并在旧逻辑里留下空索引，
-  //    让之后所有保存被静默丢弃。直接拒绝，本机数据不动。
-  if (!Object.keys(imported.stores || {}).length) {
-    return { ok: false, error: '所选数据文件是空库（没有任何项目与设定），已取消导入，本机数据未改动。' }
-  }
-  replacePortableData({ ...imported, stores: stripLocalTaskStores(imported.stores) })
-  // 导入的文件里外置数据是**内联**的 ⇒ 拆开落盘（与老库升级同一条路径，幂等）
-  await migratePortableSidecar()
-  const ok = await flushPortable()
-  if (ok) {
-    const vecInImport = imported.stores.vecRows
-    const hasVec = Array.isArray(vecInImport) ? vecInImport.length > 0 : (!!vecInImport && typeof vecInImport === 'object' && Object.keys(vecInImport).length > 0)
-    if (!hasVec) await clearAllPortableVec()
-    return { ok: true }
-  }
-  // 🔴 flushPortable 在「已有保存在途」时会**直接返回 false 且不设 lastError**
-  //    （它不排队、也不报错）。这里若照旧回 "写入便携数据文件失败"，作者会以为文件坏了；
-  //    真实原因只是「上一笔还在写」，等一下重试即可 —— 必须说准。
-  return { ok: false, error: lastError || (saving ? '上一个保存还在进行，请稍等片刻再导入' : '写入便携数据文件失败') }
+/** 从用户选择的文件导入（替换本机全部数据）。成功后调用方应刷新页面。 */
+export async function importPortableData(text: string): Promise<{ ok: boolean; error?: string }> {
+  return await importPortableDataImpl(dataFileDeps, text)
 }
 
-/**
- * 🔴 选文件对话框的**兜底超时**：超过这个时长仍无结果就按「取消」处理。
- *    它不是"正常路径"，而是防「Promise 永远不 resolve」的保险丝 —— 详见 `pickLocalFile`。
- *    取 10 分钟：足够作者翻遍文件夹找备份，又不至于让界面无限期卡着。
- */
-const PICK_FILE_TIMEOUT_MS = 10 * 60 * 1000
-
-/**
- * 弹原生「打开文件」对话框并读文本（浏览器版）；用户取消 / 读失败 / 超时都返回 null。
- *
- * 🔴 为什么必须显式处理「取消」（2026-10-11 审计修复）：
- *    原先只监听 `change` —— 用户**关掉**对话框不触发它，于是 Promise 永远 pending，
- *    `await pickLocalFile()` 永不返回。调用方 `Portable.tsx` 的 `doImport` 把 `setBusy(null)`
- *    写在 `finally` 里，await 不返回 ⇒ finally 永不执行 ⇒ 「导入」按钮**永久禁用**，
- *    作者只能刷新页面。原注释还写着「交给调用方按 null 处理（resolve 由 change 或超时兜底）」，
- *    但那份"超时兜底"根本不存在 —— 又是注释承诺 ≠ 实现。
- *
- *    修法两步：
- *    ① 监听 `cancel` 事件（现代浏览器在用户关闭文件对话框时触发，可靠且即时）；
- *    ② 加超时保险丝，覆盖「cancel 事件不支持 / 对话框被系统吞掉」的残余情况。
- *    两条都保证 `input.remove()`（不留隐藏 DOM）。
- */
-export function pickLocalFile(accept = '.json,application/json'): Promise<string | null> {
-  return new Promise((resolve) => {
-    let input: HTMLInputElement | null = null
-    let timer: ReturnType<typeof setTimeout> | null = null
-    let settled = false
-
-    // 所有出口都走这里：保证只 resolve 一次、且一定把隐藏 input 摘掉
-    const finish = (value: string | null) => {
-      if (settled) return
-      settled = true
-      if (timer != null) clearTimeout(timer)
-      input?.remove()
-      resolve(value)
-    }
-
-    try {
-      input = document.createElement('input')
-      input.type = 'file'
-      input.accept = accept
-      input.style.display = 'none'
-      document.body.appendChild(input)
-
-      input.addEventListener('change', () => {
-        const f = input?.files?.[0]
-        if (!f) { finish(null); return }
-        const fr = new FileReader()
-        fr.onload = () => finish(typeof fr.result === 'string' ? fr.result : null)
-        fr.onerror = () => finish(null)
-        fr.readAsText(f, 'utf-8')
-      })
-      // ① 用户关闭对话框：现代浏览器会发 cancel（不挂 change）
-      input.addEventListener('cancel', () => finish(null))
-
-      // ② 保险丝：任何原因导致上面两条都没触发时，也不能让 Promise 永远悬着
-      timer = setTimeout(() => finish(null), PICK_FILE_TIMEOUT_MS)
-
-      input.click()
-    } catch {
-      finish(null)
-    }
-  })
-}
+export { pickLocalFile } from '@/lib/storage/portableDataFile'

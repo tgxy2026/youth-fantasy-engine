@@ -102,12 +102,13 @@ export function capabilityKeyOf(input: CapabilityInput): string {
  */
 export function capabilityConfigFingerprint(p: {
   type?: string
+  protocol?: string
   structuredOutput?: string
   reasoningWithStructure?: boolean
   capabilityVersion?: string
 }): string {
   return JSON.stringify([
-    String(p.type ?? ''), String(p.structuredOutput ?? ''), p.reasoningWithStructure === true ? '1' : '0',
+    String(p.protocol || p.type || ''), String(p.structuredOutput ?? ''), p.reasoningWithStructure === true ? '1' : '0',
     String(p.capabilityVersion ?? ''),
   ])
 }

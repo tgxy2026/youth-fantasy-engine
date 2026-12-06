@@ -29,5 +29,6 @@ export function createCliAcpAdapter(raw: unknown, deps?: { launcher?: Function; 
   prepareLaunch(input: { cwd: string; signal?: AbortSignal }): Promise<{ binary: string; cwd: string; env: Record<string, string>; cleanup(): Promise<void> }>
   launch(input: { runId: string; cwd: string; prepared: { binary: string; env: Record<string, string> } }): unknown
   authenticate?(input: { client: { request(...args: unknown[]): Promise<unknown> }; signal?: AbortSignal }): Promise<unknown>
+  configureSession?(input: { client: { request(...args: unknown[]): Promise<unknown> }; session: Record<string, unknown>; config: Record<string, string>; signal?: AbortSignal }): Promise<unknown>
 }
 export function createCliAcpAdapters(list: unknown[], deps?: { launcher?: Function; verifyRun?: Function }): ReturnType<typeof createCliAcpAdapter>[]

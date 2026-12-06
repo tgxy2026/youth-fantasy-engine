@@ -23,6 +23,7 @@ import { getTavernSettings, saveTavernSettings, resetTavernSettings, DEFAULT_TAV
 import { COL_GAP, PROTO_MIN_HEIGHT } from '@/components/tavern/tavernControlParts'
 import { DYNAMIC_QUOTA_PCT } from '@/lib/tavern/quotas'
 import { usePersistedBool } from '@/lib/settings/uiPrefs'
+import { downloadBlob } from '@/lib/storage/zip'
 
 export function useTavernControlModel() {
   const [s, setS] = useState<TavernSettings | null>(null)
@@ -207,12 +208,7 @@ export function useTavernControlModel() {
   const exportPreset = (p: TavernPreset) => {
     try {
       const blob = new Blob([presets.presetFileText(p)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = presets.presetFileName(p.name)
-      a.click()
-      URL.revokeObjectURL(url)
+      downloadBlob(presets.presetFileName(p.name), blob)
       showToast('已导出预设文件')
     } catch (e) {
       showToast('导出失败：' + (e instanceof Error ? e.message : String(e)), 'error')

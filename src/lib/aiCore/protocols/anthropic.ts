@@ -70,6 +70,7 @@ async function listAnthropicModelsInner(config: Pick<AIProvider, 'baseUrl' | 'ap
         'anthropic-version': ANTHROPIC_VERSION,
         ...(WEB ? { 'anthropic-dangerous-direct-browser-access': 'true' } : {}),
       }, config.headers),
+      vault: vaultRequest(config.secretRef, 'x-api-key'),
     }, 10_000)
   } catch (e) {
     if (isAbortError(e)) throw new Error('获取 Anthropic 模型列表超时（10 秒）：请检查接口地址与网络。')
@@ -183,7 +184,7 @@ async function anthropicChat(config: AIProvider, messages: ChatMessage[], o: Dri
   if (!res.ok) {
     const txt = lastErrorText || await res.text().catch(() => '')
     if (res.status === 401 || res.status === 403) {
-      throw new Error(`Anthropic 鉴权失败（HTTP ${res.status}）：请检查 x-api-key 是否正确、是否有该模型权限。`)
+      throw new AIHttpError(res.status, `Anthropic 鉴权失败（HTTP ${res.status}）：请检查 x-api-key 是否正确、是否有该模型权限。`)
     }
     throw new AIHttpError(res.status, describeApiError(res.status, txt))
   }

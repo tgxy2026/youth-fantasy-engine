@@ -217,7 +217,7 @@ console.log('\n—— auditFixes2 用例开始 ——')
   }
 
   // ---- B4 · 源码：persistent 备注必须取**主角色卡**，不是 charIds[0] ----
-  const eng = read('src/lib/tavern/engine.ts')
+  const eng = read('src/lib/tavern/engineFree.ts')
   ok('🔴 engine 的备注按主角色卡取（found[0] 在作者演位置 1 时是用户卡，备注恒空）',
     /import \{ primaryAiCharId \} from '(?:\.\/primaryChar|@\/lib\/tavern\/primaryChar)'/.test(eng)
     && /found\.find\(c => c\.id === primaryAiCharId\(session\)\)\?\.vars\?\.notes/.test(eng))

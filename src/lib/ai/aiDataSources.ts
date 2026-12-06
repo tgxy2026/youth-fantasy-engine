@@ -18,22 +18,12 @@
  *  · `note` 写**边界**（按预算裁剪、可关、关键词命中才注入…）—— 作者最需要知道的往往是边界；
  *  · `excludes` 写"明确不读什么"，用于消除误解，不确定就不要写。
  */
-export interface SourceBlock {
-  /** 分组名（概括行用它），如「项目设定资料」 */
-  group: string
-  /** 展开明细时列出的具体条目；空数组表示这组无需展开 */
-  items: string[]
-  /** 该组的边界说明（可选），如「按预算裁剪，超出部分不发送」 */
-  note?: string
-}
+import type { AIFeatureSources, SourceBlock } from '@/lib/ai/aiDataSourcesTypes'
+import { CORE_TABLES, BY_BUDGET } from '@/lib/ai/aiDataSourcesConstants'
+import { JIWENJI_SOURCES } from '@/lib/ai/aiDataSourcesJiewenji'
+import { WORLD_SET_SOURCES } from '@/lib/ai/aiDataSourcesWorldSets'
 
-export interface AIFeatureSources {
-  /** 展示名，与界面上的入口名一致，便于按名字搜到 */
-  label: string
-  sources: SourceBlock[]
-  /** 明确**不读**的内容（可选） */
-  excludes?: string[]
-}
+export type { SourceBlock, AIFeatureSources }
 
 /**
  * 🔴 **全局生效的一条排除项**：保密等级 = D · 终结（弃用）的条目，**每个 AI 功能都不读**。
@@ -121,9 +111,7 @@ export function noOverviewFeatureIds(): string[] {
  * （2026-09-19 六维审计 P1-8：「世界观设定 / NPC 角色 / 术语表」都曾是别名）。
  */
 // 🔴 2.7.2：「作品定位」页签改名「作品信息」⇒ 这里必须同步（这是显示层，改名不改存储）。
-const CORE_TABLES = ['作品信息', '世界设定', '力量体系', '主要角色', '次要角色', 'NPC角色', '角色关系', '名词术语']
-/** 按预算裁剪的统一说明 */
-const BY_BUDGET = '按当前上下文预算裁剪，装不下的部分不发送（并在发送内容里注明被略过）'
+//     定义在 `aiDataSourcesConstants.ts`（颉文姬分域文件也用它）。
 
 /**
  * 「世界设定 / 力量体系」走**母子结构**（C10 · 2.4.2）时的一条口径说明。
@@ -176,60 +164,9 @@ export const AI_DATA_SOURCES: Record<string, AIFeatureSources> = {
     ],
     excludes: ['错别字 / 语病 / 标点 —— 那些归文字层，这一层只判「讲不讲得通、跟设定冲不冲突」'],
   },
-  // 🔴 2.4.4 六维审计 P2：worldbase / power 此前没登记 —— WorldSetSheet 里的
-  //    <AIDataSourceNote feature={tab.id}> 一直静默不渲染（sourcesOf 返回 null）。
-  //    「母级永远发、子世界只有活跃的才发」的口径从此在说明气泡里可见。
-  'worldbase': {
-    label: '世界设定（母子结构）',
-    sources: [
-      { group: '世界设定 · 母级（全书统一）', items: [], note: '表单全部字段整份发出' },
-      { group: '世界设定 · 子世界', items: [], note: '只有标为「活跃」的那个子世界会发（整份字段）；已完结 / 未激活的不发' },
-    ],
-    excludes: ['「设定草稿箱」—— 不发给 AI；只有点「AI 整理」整理进字段后才发'],
-  },
-  'power': {
-    label: '力量体系（母子结构 · 无超凡题材下补开时显示为能力资源 / 权谋实力 / 关系地位）',
-    sources: [
-      { group: '力量体系 · 母级（全书统一）', items: [], note: '表单全部字段整份发出' },
-      { group: '力量体系 · 子体系', items: [], note: '只有标为「活跃」的那个子体系会发（整份字段）；已完结 / 未激活的不发' },
-    ],
-    excludes: ['「设定草稿箱」—— 不发给 AI；只有点「AI 整理」整理进字段后才发'],
-  },
-  // 制度页签（2.7.1 建 · 2.7.2 改结构）：政治 / 经济 / 信仰 / 司法 ——
-  // **并列结构**（`PARALLEL_SET_TABS`）：没有「全书统一（母级）」那一层，直接一条条平铺
-  //（各政权 / 各邦国各自一条）。各题材包按矩阵决定是否显示本页签。
-  'politics': {
-    // 🔴 2.7.2 改**并列结构**：没有「全书统一（母级）」那一层，只有并列的条目。
-    label: '政治架构（并列结构）',
-    sources: [
-      { group: '政治架构 · 条目（各政权 / 邦国）', items: [], note: '只有标为「活跃」的条目会发（整份字段）；已完结 / 未激活的不发' },
-    ],
-    excludes: ['「设定草稿箱」—— 不发给 AI；只有点「AI 整理」整理进字段后才发'],
-  },
-  'economy': {
-    // 🔴 2.7.2 改**并列结构** + 改名「经济基础」（id 仍是 economy）。
-    label: '经济基础（并列结构）',
-    sources: [
-      { group: '经济基础 · 条目（各政权 / 地区）', items: [], note: '只有标为「活跃」的条目会发（整份字段）；已完结 / 未激活的不发' },
-    ],
-    excludes: ['「设定草稿箱」—— 不发给 AI；只有点「AI 整理」整理进字段后才发'],
-  },
-  'belief': {
-    // 🔴 2.7.2 改**并列结构**：没有「全书统一（母级）」那一层，只有并列的条目。
-    label: '宗教信仰（并列结构）',
-    sources: [
-      { group: '宗教信仰 · 条目（各教派 / 地区）', items: [], note: '只有标为「活跃」的条目会发（整份字段）；已完结 / 未激活的不发' },
-    ],
-    excludes: ['「设定草稿箱」—— 不发给 AI；只有点「AI 整理」整理进字段后才发'],
-  },
-  'justice': {
-    // 🔴 2.7.2 改**并列结构**：没有「全书统一（母级）」那一层，只有并列的条目。
-    label: '司法制度（并列结构）',
-    sources: [
-      { group: '司法制度 · 条目（各政权 / 地区）', items: [], note: '只有标为「活跃」的条目会发（整份字段）；已完结 / 未激活的不发' },
-    ],
-    excludes: ['「设定草稿箱」—— 不发给 AI；只有点「AI 整理」整理进字段后才发'],
-  },
+  // 设定页签（世界设定 / 力量体系 / 制度四页签）拆到 `aiDataSourcesWorldSets.ts`：
+  // 声明内容与顺序保持不变，这里按原位置展开。
+  ...WORLD_SET_SOURCES,
   'foreshadow-review': {
     label: '伏笔闭环 AI 审查',
     sources: [
@@ -280,116 +217,8 @@ export const AI_DATA_SOURCES: Record<string, AIFeatureSources> = {
   },
 
   // ==================== 颉文姬（编辑助手）各模式 ====================
-  'jiewenji-panel': {
-    label: '颉文姬（各模式总览）',
-    sources: [
-      { group: '本章正文', items: ['校对 / 诊断 / 编辑意见 / OOC / 续写方向 / 续写 / 爽点毒点 / 黄金三章 / 写作简报'], note: '诊断模式可改喂「本章压缩摘要」省 token；续写只带本章正文末尾约 3000 字做衔接' },
-      { group: '项目设定资料', items: CORE_TABLES, note: '各模式预算 6000~10000 字不等（OOC 读角色卡最全）；都带叙事锚点 —— 「只带到本章为止」' },
-      { group: '《写作规范》', items: ['文风体检全表（每字段截 200 字）', '选区改稿：全表', '续写：勾「写作规范」时读全表'], note: '只在「文风体检」「选区改稿」与续写（勾选时）读' },
-      { group: '设定补登模式（例外）', items: ['AI 只读本章正文'], note: '「是否已登记」由程序读全部设定表精确比对，「不把设定表发给 AI」，所以它不会编造' },
-    ],
-  },
-  'jiewenji-proofread': {
-    label: '颉文姬 · 校对（文字层 / 逻辑层）',
-    sources: [
-      { group: '本章正文', items: [], note: '两块都只读本章正文；文字层不注入设定资料（更快）' },
-      { group: '项目设定资料（仅逻辑层）', items: CORE_TABLES, note: '约 6000 字预算，带锚点（只到本章）' },
-    ],
-  },
-  'jiewenji-diagnosis': {
-    label: '颉文姬 · 综合诊断',
-    sources: [
-      { group: '本章正文（或本章压缩摘要）', items: [], note: '由你在面板上选"喂全文还是喂摘要"' },
-      { group: '项目设定资料', items: CORE_TABLES, note: '约 8000 字预算，带锚点（只到本章）' },
-    ],
-  },
-  'jiewenji-rewrite': {
-    label: '颉文姬 · 选区改稿',
-    sources: [
-      { group: '你选中的那一段', items: [] },
-      { group: '《写作规范》', items: ['各字段各截前 200 字'] },
-      { group: '你的改写指令', items: [] },
-    ],
-    excludes: ['设定表与其它章节 —— 改稿只看这一段 + 写作规范'],
-  },
-  'jiewenji-review': {
-    label: '颉文姬 · 章节编辑意见',
-    sources: [
-      { group: '本章正文', items: [] },
-      { group: '项目设定资料', items: CORE_TABLES, note: '约 8000 字预算，带锚点（只到本章）' },
-    ],
-  },
-  'jiewenji-ooc': {
-    label: '颉文姬 · OOC 人设检查',
-    sources: [
-      { group: '本章正文', items: [] },
-      { group: '角色卡与设定资料', items: ['主要角色', '次要角色', 'NPC角色', '角色关系', '世界设定', '名词术语'], note: '约 10000 字预算 —— 颉文姬各模式里「读角色卡最全」的一项' },
-    ],
-  },
-  'jiewenji-advice': {
-    label: '颉文姬 · 续写方向',
-    sources: [
-      { group: '本章正文', items: [] },
-      { group: '项目设定资料', items: CORE_TABLES, note: '约 8000 字预算，带锚点（只到本章）' },
-    ],
-  },
-  'jiewenji-continue': {
-    label: '颉文姬 · 续写',
-    sources: [
-      { group: '本章正文末尾', items: [], note: '接着往下写；只带末尾约 3000 字做衔接，不是整章' },
-      { group: '你勾选的章节素材', items: ['本章及前 N 章摘要', '前 N 章正文（取每章末尾，最吃预算）'], note: 'N 可调（正文最多 5 章）；勾得越多越可能超预算，超出的会在提示里注明' },
-      { group: '你勾选的设定资料', items: ['本章细纲', '主要角色', '写作规范', '世界设定', '分卷大纲', '全书总纲', '伏笔追踪', '写作文风', '爽点节奏'], note: '只带你勾的项；按上下文预算裁剪，装不下的不发送' },
-      // 🔴 3.0：原先写「书名 / 类型 / 简介 / 体量」—— 类型（题材）已默认不再注入，
-      //    与 AI_OVERVIEW_NOTE 同口径；这里再列一次会让人以为续写是例外。
-      { group: '作品概览', items: [], note: '书名 / 简介 / 体量（几乎不占预算，固定附带；题材默认不在其中）' },
-    ],
-    excludes: ['未勾选的设定表一律不读', '《写作进度》整表（纯码字流水，对生成正文无参考价值）'],
-  },
-  'jiewenji-pleasure': {
-    label: '颉文姬 · 爽点 / 毒点',
-    sources: [
-      { group: '本章正文', items: [] },
-      { group: '项目设定资料', items: CORE_TABLES, note: '约 8000 字预算，带锚点（只到本章）' },
-    ],
-  },
-  'jiewenji-opening': {
-    label: '颉文姬 · 黄金三章',
-    sources: [
-      { group: '开头三章正文', items: [] },
-      { group: '项目设定资料', items: CORE_TABLES, note: '约 8000 字预算，带锚点（只到本章）' },
-    ],
-  },
-  'jiewenji-brief': {
-    label: '颉文姬 · 本章写作简报',
-    sources: [
-      { group: '本章正文', items: [] },
-      { group: '项目设定资料', items: ['未回收伏笔', '出场角色状态（这两项是程序汇总的派生数据，不是某张表）', '世界设定', '名词术语'], note: '约 8000 字预算，带锚点（只到本章）' },
-    ],
-  },
-  'jiewenji-ledger': {
-    label: '颉文姬 · 设定补登',
-    sources: [
-      { group: '本章正文', items: [], note: 'AI 只负责"从正文里抽出专名实体"' },
-      { group: '已登记条目（程序比对，不发给 AI）', items: ['全部设定表的名称与别称'], note: '"是否已登记"由程序精确比对，AI 不会凭空编造' },
-    ],
-  },
-
-  /**
-   * 3.6.0 补登记（2026-11-18 审计 P7 抓到）：章后整理原先把本章正文发给模型，
-   * 却没有登记、界面上也没有「本次会读」—— 与其它 AI 入口的透明口径不一致。
-   * 🔴 这里只写**真的发出去**的东西：四类比对（伏笔表 / 关系表 / 角色卡）与「是否已登记」
-   *    都在本机库读，一个字段都不发给模型；两次调用都是「同一份本章正文 + 章节标题」。
-   */
-  'jiewenji-post': {
-    label: '颉文姬 · 章后整理（事实 / 伏笔 / 关系 / 人物状态）',
-    sources: [
-      { group: '本章正文', items: [], note: '只读当前章正文与章名；本章没有正文时整章跳过，不会调用模型' },
-    ],
-    excludes: [
-      '伏笔表 / 关系表 / 角色卡 / 设定表只在本机比对，不发给模型',
-      '同一份正文会调用两次（变化抽取 + 设定实体抽取），都只带本章',
-    ],
-  },
+  // 各模式声明拆到 `aiDataSourcesJiewenji.ts`；条目与顺序保持不变，这里按原位置展开。
+  ...JIWENJI_SOURCES,
 
   // ==================== 表格 / 卡片 ====================
   'organize-rows': {

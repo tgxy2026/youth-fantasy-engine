@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { TABS } from '../src/lib/schema'
 import { atlasColumnsOf } from '../src/lib/atlas/columns'
 import { parseMultiSelectValues } from '../src/lib/atlas/values'
 import { FIXTURE_NAMES, generateTableFixture, hash } from '../scripts/verify/fixtures/table-fixtures.mjs'
 import { summarize, validateSamples, comparisonKey, compareBaseline, SAMPLE_PLAN, MEASUREMENT_VERSION } from '../scripts/verify/table-metrics.mjs'
+import { columnWindowOf, columnIsLive, COLUMN_WINDOW_MIN_COLUMNS } from '../src/lib/sheets/columnWindow'
 
 let passed = 0
 function test(name: string, fn: () => void) { fn(); passed++; console.log('PASS ' + name) }
@@ -100,5 +103,42 @@ test('基线比较拒绝环境/夹具/工具漂移、smoke冒充以及篡改原�
   assert.throws(() => compareBaseline(current, { ...baseline, mode: 'smoke' }))
   assert.throws(() => compareBaseline(current, { ...baseline, metricsSamples: { ...metricsSamples, save: [1] } }))
   assert.throws(() => compareBaseline(current, { ...baseline, metricsSamples: { ...metricsSamples, filter: [] } }))
+})
+test('宽表横向列窗口：小表不启用，宽表只挂视口附近列且首列始终真实', () => {
+  const small = columnWindowOf(Array(10).fill(160), 104, 1400, 0)
+  assert.equal(small.enabled, false)
+  assert.equal(columnIsLive(9, small), true)
+  const widths = Array(60).fill(160)
+  const win = columnWindowOf(widths, 104, 1200, 0)
+  assert.equal(win.enabled, true)
+  assert.ok(win.end < 60, `窗口没有收敛：${JSON.stringify(win)}`)
+  assert.equal(columnIsLive(0, win), true)
+  assert.equal(columnIsLive(win.end, win), false)
+  // 滚到中段：窗口跟着右移，不再从第 0 列开始铺满（首列单独保留）
+  const mid = columnWindowOf(widths, 104, 1200, 160 * 30)
+  assert.ok(mid.start > 20 && mid.end < 45, `中段窗口不对：${JSON.stringify(mid)}`)
+  assert.equal(columnIsLive(0, mid), true)
+  assert.equal(columnIsLive(mid.start, mid), true)
+  assert.equal(columnIsLive(mid.start - 1, mid), false)
+  // 边界：零宽视口 / 空列表不启用、不抛错
+  assert.deepEqual(columnWindowOf([], 104, 1200, 0), { start: 0, end: 0, enabled: false })
+  assert.equal(columnWindowOf(widths, 104, 0, 0).enabled, false)
+  assert.ok(COLUMN_WINDOW_MIN_COLUMNS >= 8)
+})
+test('宽表列窗口已接线，且行窗口 / 横向锚点 / 键盘导航仍在', () => {
+  const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
+  const sheet = read('src/components/sheets/TableSheet.tsx')
+  const row = read('src/components/sheets/TableSheetRow.tsx')
+  assert.match(sheet, /columnWindowOf\(columnWidthsRef\.current/)
+  assert.match(sheet, /columnIsLive\(colIndex, columnWindow\)/)
+  assert.match(sheet, /liveColumns=\{columnWindow\}/)
+  assert.match(row, /columnIsLive\(colIndex, liveColumns\)/)
+  assert.match(row, /data-col-light/)
+  // 保留下来的既有机制：纵向窗口、横向锚点恢复、竖向键盘导航、前置固定列
+  assert.match(sheet, /useRowWindow\(\{/)
+  assert.match(sheet, /useTableWorkspaceScroll\(\{/)
+  assert.match(sheet, /onKeyDown=\{onGridKeyDown\}/)
+  assert.match(sheet, /w-10 px-2 py-2\.5[\s\S]{0,200}ROW_ACTION_COL_W/)
+  assert.doesNotMatch(row, /data-col-light[\s\S]{0,300}(CustomSelect|CharacterSelect|CalendarPicker)/)
 })
 console.log(`tablePerformance：${passed} 通过 / 0 失败`)

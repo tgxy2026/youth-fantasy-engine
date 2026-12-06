@@ -92,7 +92,7 @@ ok('读者审问按写作就绪判断', reader.includes('writingReady'))
 const bridge = read('src/lib/agentHost/acpBridge.ts')
 ok('任务标识登记 audit', bridge.includes("'audit'"))
 ok('任务标识登记 reader-probe', bridge.includes("'reader-probe'"))
-const main = read('electron/main.cjs')
+const main = (['main','agentIpc','authIpc','fileIpc'].map(f => read('electron/'+f+'.cjs')).join('\n'))
 ok('主进程放行 audit', main.includes("'audit'"))
 ok('主进程放行 reader-probe', main.includes("'reader-probe'"))
 

@@ -16,7 +16,7 @@ import { registerSelfGuide } from '@/lib/help/selfGuideRegistry'
 // 导出模块（zip/EPUB/DOCX 打包器较重）——改为按需动态导入，避免拖入首屏主包
 // 排版（含缩进单位设置）收进独立弹窗；缩进纯函数在 lib/indent.ts（有单测）
 import { INDENT_UNITS } from '@/lib/editor/indent'
-import { useEditorTextFormat } from '@/components/editor/useEditorTextFormat'
+import { useEditorTextFormat, applyControlledInsert } from '@/components/editor/useEditorTextFormat'
 // 3.2.0：中文标点自动配对（原先完全依赖输入法 ⇒ 微信有、搜狗没有，见 punctPair 文件头）
 import { planPunctPair, planPunctPairAtCaret, planPunctPairFromClose, planPunctPairFromCloseAtCaret } from '@/lib/editor/punctPair'
 import { nextVolumeNo } from '@/lib/outline/freeVolume'
@@ -94,7 +94,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     // 正文与保存（diskError/diskPending = 真实落盘状态）
     draftContent, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
     // 引用名高亮叠层（只走 scanRefHighlight，盒模型与 textarea 对齐）
-    highlightHTML, referenced, highlightRef, scheduleHighlightSync,
+    highlightHTML, highlightDegraded, referenced, highlightRef, scheduleHighlightSync,
     // 编辑区 refs 与光标同步
     scrollRef, taRef, mirrorRef, ghostRef, selRef, syncSel, getSelText, syncTypewriter,
     // AI 伴写（ghost 叠层 / 钢笔设置 / 采纳）
@@ -618,9 +618,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                     const plan = planPunctPair(next, ta.selectionStart, ev.data)
                       ?? planPunctPairFromClose(next, ta.selectionStart, ev.data)
                     if (!plan) { onContentChange(next); return }
-                    onContentChange(plan.value)
-                    // 光标要落在两个标点中间。必须等 React 把新 value 写进 DOM 之后再设，
-                    // 否则受控回写会把光标推到末尾（放在 rAF 里最稳）。
+                    applyControlledInsert(ta, plan.value, onContentChange)
                     requestAnimationFrame(() => {
                       const el = taRef.current
                       if (el) el.setSelectionRange(plan.caret, plan.caret)
@@ -634,7 +632,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                     const plan = planPunctPairAtCaret(ta.value, ta.selectionStart)
                       ?? planPunctPairFromCloseAtCaret(ta.value, ta.selectionStart)
                     if (!plan) return
-                    onContentChange(plan.value)
+                    applyControlledInsert(ta, plan.value, onContentChange)
                     requestAnimationFrame(() => {
                       const el = taRef.current
                       if (el) el.setSelectionRange(plan.caret, plan.caret)
@@ -654,6 +652,13 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                 />
               </div>
             </div>
+
+            {highlightDegraded && active && (
+              <div role="status" aria-live="polite"
+                className="shrink-0 px-6 md:px-8 py-1 text-10 leading-relaxed text-amber/90 bg-amber/5 border-t border-amber/20">
+                本章正文已超过 6 万字，引用名高亮与提及扫描已自动暂停（避免长文逐键扫描卡顿）；正文编辑与保存不受影响。
+              </div>
+            )}
 
             <NovelEditorStatusBar
               draftContent={draftContent}
