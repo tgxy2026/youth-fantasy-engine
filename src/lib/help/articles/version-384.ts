@@ -24,9 +24,9 @@ export const VERSION_384_ARTICLES: HelpArticle[] = [
       },
       {
         id: 'storage-fts-384',
-        heading: '历史载荷全量 CAS 外置与 SQLite 非阻塞冷重建',
+        heading: '历史载荷全量 CAS 外置、并发串行加固与 SQLite 非阻塞冷重建',
         body: [
-          'snapshots 与 revisionPayloads 纳入与备份载荷一致的 per-id 内容寻址外置存储（old-data 无损迁出），casStore 新增损坏清单守卫，遇到残损清单会中止误清扫与误覆盖，保障历史块安全。',
+          'snapshots 与 revisionPayloads 纳入与备份载荷一致的 per-id 内容寻址外置存储（old-data 无损迁出），casStore 新增损坏清单守卫，遇到残损清单会中止误清扫与误覆盖；同时严格串行化高频并发保存期间的 flush 与检查点写入，便携端服务重连按逻辑快照校验以消除 v2→v3 迁移后的误报 409 冲突，桌面/便携端出现写入异常时自动展开「界面与数据」浮层并亮红点提醒。',
           '本地 SQLite FTS5 索引的首次重建与修订追平改为按批让出事件循环，支持并发防重入与失败退避；Ctrl+K 全文检索在桌面端与便携端优先直连原生 FTS5（章节 / 设定卡 / 表格多表检索），Web 端自动平滑回退。',
         ],
       },
