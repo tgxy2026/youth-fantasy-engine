@@ -1,7 +1,7 @@
 // ============ 便携版 · 启动读取数据文件 ============
 //
 // 3.8.4 · 第 15 批 F1/F5：自 `storage/fileBackend.ts` 抽出（纯 HTTP 读取与响应判读）。
-import { PORTABLE, apiBase, cloudOwnerId, conflictWhere, validRevision } from '@/lib/storage/portableEnv'
+import { PORTABLE, apiBase, cloudOwnerId, conflictWhere, normalizeEtag, validRevision } from '@/lib/storage/portableEnv'
 import { WEB_CLOUD } from '@/lib/app/platform'
 
 /** 读一次数据文件（GET /api/data）；返回形状与桌面版 `DataFileLoadResult` 对齐 */
@@ -21,7 +21,10 @@ export async function loadFromServer(): Promise<{ text?: string | null; error?: 
     const j = (await res.json()) as { text?: string | null; path?: string; missing?: boolean; revision?: string; ownerId?: string; v3?: boolean }
     // 🔴 条件写对**便携与云端都成立**（PORTABLE 恒为真），但账号归属只有云端才有：
     //    便携版没有 __YFE_USER__，若把 owner 校验也套上去，只会把正常页面判成"不兼容"。
-    if (PORTABLE && (!validRevision(j.revision ?? null) || res.headers.get('ETag') !== j.revision)) {
+    // Caddy 的 encode 会把 ETag 改写成 "…-gzip"；不能与正文 revision 逐字比较。
+    // 正文 revision 才是写回时的 If-Match 凭据；ETag 存在时按归一化值再核一次。
+    const etag = normalizeEtag(res.headers.get('ETag'))
+    if (PORTABLE && (!validRevision(j.revision ?? null) || (etag !== null && etag !== j.revision))) {
       return { error: `${conflictWhere()}的版本信息缺失或与正文不符，请先保留草稿并重新打开页面；未授权覆盖`, incompatible: true }
     }
     if (WEB_CLOUD && (!cloudOwnerId() || j.ownerId !== cloudOwnerId())) {

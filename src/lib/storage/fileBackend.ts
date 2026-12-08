@@ -30,7 +30,7 @@ import { portableV3Endpoint } from '@/lib/storage/v3Endpoint'
 // 3.8.0 · S4-2：可重建本地索引 HTTP 通道
 import { createPortableIndexOps } from '@/lib/storage/portableIndexHttp'
 import { clearAllPortableVec } from '@/lib/storage/portableVecHttp'
-import { PORTABLE, apiBase, validRevision, conflictWhere } from '@/lib/storage/portableEnv'
+import { PORTABLE, apiBase, validRevision, conflictWhere, normalizeEtag } from '@/lib/storage/portableEnv'
 import { upsertRows, deleteRowsOf, filterByIndex } from '@/lib/storage/portableRows'
 import { loadFromServer } from '@/lib/storage/portableLoad'
 import {
@@ -338,7 +338,7 @@ export async function flushPortable(): Promise<boolean> {
       return false
     }
     if (PORTABLE) {
-      const revision = res.headers.get('ETag')
+      const revision = normalizeEtag(res.headers.get('ETag'))
       if (!validRevision(revision)) { blockCloudSave(`${conflictWhere()}未返回保存版本，暂不确认已保存；请先导出当前数据并重新打开页面`); return false }
       cloudRevision = revision
       lastConfirmedText = attemptedText
@@ -399,7 +399,7 @@ export function flushPortableBeacon(): boolean {
       xhr.setRequestHeader('If-Match', cloudRevision)
       xhr.send(text)
       if (xhr.status === 409 || xhr.status === 428) { blockCloudSave(); emit(); return false }
-      const revision = xhr.getResponseHeader('ETag')
+      const revision = normalizeEtag(xhr.getResponseHeader('ETag'))
       if (xhr.status >= 200 && xhr.status < 300 && validRevision(revision)) {
         cloudRevision = revision; savedSeq = writeSeq; dirty = false; lastError = ''; emit(); return true
       }
