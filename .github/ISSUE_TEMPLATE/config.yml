@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Gitee Issues
+    url: https://gitee.com/tgxy2026/youth-fantasy-engine/issues
+    about: 更习惯 Gitee 的话，也可以在那里反馈
+  - name: 网页版直接使用
+    url: https://youth-fantasy-engine.online
+    about: 免安装，浏览器打开即可
+  - name: 安全漏洞
+    url: https://github.com/tgxy2026/youth-fantasy-engine/blob/main/SECURITY.md
+    about: 请勿公开提交，按 SECURITY.md 私下联系
