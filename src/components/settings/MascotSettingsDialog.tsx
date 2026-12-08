@@ -2,7 +2,7 @@
  * 看板娘设置（2.6.1 · R1）—— 项目管理首页右下角那位（古风立绘）的开关与自定义图片。
  *
  * 【两套资源别搞混】
- *   本弹窗只管 ProjectHub 的首页看板娘（`src/assets/jiewenji-gufeng.png`）；
+ *   本弹窗只管 ProjectHub 的首页看板娘（`src/assets/jiewenji-gufeng.webp`）；
  *   正文页右侧的颉文姬 Q 版精灵是另一套（JieWenJiSprite.tsx，开关在颉文姬面板底部），
  *   2.6.1 拍板**不做**它的自定义。
  *

@@ -1,0 +1,34 @@
+name: 功能建议
+description: 提出新功能或改进建议
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        建议先说明「要解决什么问题」，再谈具体方案；也欢迎附上同类产品的参考。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决的问题
+      description: 当前流程哪里不顺手？在什么场景下会遇到？
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望的方案
+      description: 你希望软件怎么做？表单、交互或数据流都可以描述。
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他补充
+      description: 截图、参考产品链接、使用规模等

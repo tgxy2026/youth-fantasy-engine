@@ -1,0 +1,69 @@
+name: Bug 反馈
+description: 报告可复现的问题
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索现有 Issue。安全漏洞请勿公开提交，见 [SECURITY.md](https://github.com/tgxy2026/youth-fantasy-engine/blob/main/SECURITY.md)。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      description: 软件「关于」页显示的版本，如 3.8.5
+    validations:
+      required: true
+
+  - type: dropdown
+    id: form
+    attributes:
+      label: 使用形态
+      options:
+        - 桌面安装版（Windows）
+        - 便携版（Windows）
+        - 便携版（macOS / Linux）
+        - 网页版（游客）
+        - 网页版（云端）
+        - 从源码运行
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: 系统与版本
+      placeholder: Windows 11 23H2 / macOS 14.5 / Ubuntu 24.04
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 出现……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 有报错请粘贴完整报错文本；截图可直接拖入
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他补充
+      description: 项目数据规模、是否使用 AI / 云同步 / 便携版等
