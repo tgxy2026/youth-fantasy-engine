@@ -36,6 +36,8 @@ const within = (root, file) => {
 }
 
 export async function validateWebCloudEvidence(root, file, { expectedBuildHash, expectedSourceFingerprint }) {
+  // Windows CI 的 os.tmpdir() 可能是 8.3 短路径；产物 path 相对短根，realpath 后是长根。
+  const realRoot = await fs.realpath(root)
   const result = JSON.parse(await fs.readFile(file, 'utf8'))
   if (result.profile !== 'web-cloud' || result.failed !== 0 || result.error !== null
     || !Array.isArray(result.pageErrors) || result.pageErrors.length) throw new Error('Web-cloud runtime did not pass')
@@ -52,7 +54,7 @@ export async function validateWebCloudEvidence(root, file, { expectedBuildHash, 
   if (typeof result.scope !== 'string' || !/throwaway accounts/.test(result.scope)) {
     throw new Error('Web-cloud evidence does not declare throwaway accounts')
   }
-  const temporaryRoot = await fs.realpath(path.join(root, '.workbuddy/tmp'))
+  const temporaryRoot = await fs.realpath(path.join(realRoot, '.workbuddy/tmp'))
   const runRoot = await fs.realpath(result.runRoot)
   if (!within(temporaryRoot, runRoot) || !path.basename(runRoot).startsWith('web-cloud-save-')) throw new Error('Web-cloud data is not isolated')
   // 隔离数据目录必须落在本次临时目录里（否则可能写到了真实数据根）
@@ -60,12 +62,12 @@ export async function validateWebCloudEvidence(root, file, { expectedBuildHash, 
   await fs.access(dataDir)
   if (!Array.isArray(result.artifacts)) throw new Error('Web-cloud artifacts missing')
   for (const name of WEB_CLOUD_ARTIFACTS) {
-    if (result.artifacts.filter(item => path.resolve(root, item.path) === path.join(runRoot, name)).length !== 1) {
+    if (result.artifacts.filter(item => path.resolve(realRoot, item.path) === path.join(runRoot, name)).length !== 1) {
       throw new Error('Web-cloud artifact missing or duplicated: ' + name)
     }
   }
   for (const artifact of result.artifacts) {
-    const actual = await fs.realpath(path.resolve(root, artifact.path))
+    const actual = await fs.realpath(path.resolve(realRoot, artifact.path))
     if (!within(runRoot, actual)) throw new Error('Web-cloud artifact escapes run directory')
     if (createHash('sha256').update(await fs.readFile(actual)).digest('hex') !== artifact.sha256) {
       throw new Error('Web-cloud artifact hash mismatch')
