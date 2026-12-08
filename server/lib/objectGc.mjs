@@ -29,12 +29,17 @@ export const TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const objectsDir = (accountRoot) => path.join(accountRoot, 'objects')
 const projectsDir = (accountRoot) => path.join(accountRoot, 'projects')
 
-/** 列出对象库里的所有哈希（文件名即哈希） */
+/**
+ * 列出对象库里的所有对象文件。
+ * 🔴 生产写入的是 `<hash>.bin`（见 `projectStore.objectPath`），早期实现只认裸 `<hash>`，
+ *    导致 GC 在真实数据上扫描到 0 个对象、从未回收过任何东西。两种命名都接受，
+ *    调用方用去掉 `.bin` 的哈希去比对引用集合。
+ */
 function listObjectFiles(accountRoot) {
   const dir = objectsDir(accountRoot)
   let names = []
   try { names = fs.readdirSync(dir) } catch { return [] }
-  return names.filter((n) => /^[0-9a-f]{64}$/.test(n))
+  return names.filter((n) => /^[0-9a-f]{64}(?:\.bin)?$/.test(n))
 }
 
 /**
@@ -102,7 +107,9 @@ export function gcObjects(accountRoot, opts = {}) {
   let removed = 0, freedBytes = 0, keptRecent = 0
 
   for (const name of files) {
-    if (refs.has(name)) continue
+    // 生产文件是 `<hash>.bin`；引用集合里存的是裸哈希。
+    const hash = name.endsWith('.bin') ? name.slice(0, -4) : name
+    if (refs.has(hash)) continue
     const file = path.join(dir, name)
     let st
     try { st = fs.statSync(file) } catch { continue }

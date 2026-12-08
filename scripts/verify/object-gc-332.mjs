@@ -95,6 +95,26 @@ function main() {
     ok('被删的对象确实没了', !fs.existsSync(path.join(root, 'objects', H('b'))))
   }
 
+  // ---------- 2b. 生产对象命名 `<hash>.bin` 必须能被扫描与回收 ----------
+  {
+    const { root } = fresh()
+    const live = H('bin-live')
+    const dead = H('bin-dead')
+    putManifest(root, 'p1', 1, [live])
+    for (const [hash, size] of [[live, 100], [dead, 200]]) {
+      const file = path.join(root, 'objects', `${hash}.bin`)
+      fs.writeFileSync(file, Buffer.alloc(size, 1))
+      const t = new Date(T0 - GC_GRACE_MS * 2)
+      fs.utimesSync(file, t, t)
+    }
+    const r = gcObjects(root, { now: T0 })
+    ok('GC 扫描生产命名 <hash>.bin（不再漏扫）',
+      r.scanned === 2 && r.removed === 1 && r.freedBytes === 200, JSON.stringify(r))
+    ok('引用的 .bin 保留、孤儿的 .bin 删除',
+      fs.existsSync(path.join(root, 'objects', `${live}.bin`))
+      && !fs.existsSync(path.join(root, 'objects', `${dead}.bin`)))
+  }
+
   // ---------- 3. 历史版本引用要保护 ----------
   {
     const { root } = fresh()
