@@ -17,10 +17,12 @@ const success = item => item?.ok === true && item.exitCode === 0 && !item.signal
 const sameIds = (rows, expected, field = 'id') => Array.isArray(rows) && rows.length === expected.length && new Set(rows.map(row => row[field])).size === rows.length && expected.every(id => rows.some(row => row[field] === id))
 
 export async function validateAuditBundle(root, directory, expected) {
-  const dir = await fs.realpath(directory), temp = await fs.realpath(path.join(root, '.workbuddy/tmp'))
+  // Windows CI 的 os.tmpdir() 可能是 8.3 短路径；产物 path 相对短根，realpath 后是长根。
+  const realRoot = await fs.realpath(root)
+  const dir = await fs.realpath(directory), temp = await fs.realpath(path.join(realRoot, '.workbuddy/tmp'))
   if (!within(temp, dir) || dir === temp) throw new Error('Audit bundle is not isolated')
   const result = JSON.parse(await fs.readFile(path.join(dir, 'result.json'), 'utf8'))
-  const contractsBytes = await fs.readFile(path.join(root, 'scripts/audit/contracts.json'))
+  const contractsBytes = await fs.readFile(path.join(realRoot, 'scripts/audit/contracts.json'))
   const contracts = JSON.parse(contractsBytes)
   const ids = producerIds(contracts)
   if (result.kind !== 'audit-contracts' || result.status !== 'passed' || result.inputHash !== expected.inputHash || result.sourceFingerprint !== expected.sourceFingerprint || result.contractsHash !== hash(contractsBytes)) throw new Error('Audit bundle failed or is stale')
@@ -28,7 +30,7 @@ export async function validateAuditBundle(root, directory, expected) {
   if (!Array.isArray(result.artifacts) || !result.artifacts.length) throw new Error('Audit artifacts missing')
   const files = new Set()
   for (const artifact of result.artifacts) {
-    const file = await fs.realpath(path.resolve(root, artifact.path))
+    const file = await fs.realpath(path.resolve(realRoot, artifact.path))
     if (!within(dir, file) || files.has(file) || hash(await fs.readFile(file)) !== artifact.sha256) throw new Error('Audit artifact changed, duplicated, or escaped')
     files.add(file)
   }
@@ -44,7 +46,7 @@ export async function validateAuditBundle(root, directory, expected) {
   const cases = { 'preset.routes': ['new', 'edit'], 'io.roundtrip': ['legacy-name', 'duplicate', 'roundtrip'], 'draft.failure': ['save-failure', 'preserve-selection', 'preserve-storage'], 'mono.rendered': contracts.charts, ...Object.fromEntries(Object.entries(AGENT_AUDIT).map(([id, spec]) => [id, Object.keys(spec.cases)])) }
   for (const id of ids) {
     const check = evidence.checks.find(row => row.id === id)
-    if (check.status !== 'passed' || path.resolve(root, check.artifact) !== path.join(dir, id + '.json')) throw new Error('Producer artifact not bound to bundle')
+    if (check.status !== 'passed' || path.resolve(realRoot, check.artifact) !== path.join(dir, id + '.json')) throw new Error('Producer artifact not bound to bundle')
     const raw = JSON.parse(await fs.readFile(path.join(dir, id + '.json'), 'utf8'))
     if (AGENT_AUDIT[id]) {
       const logFile = path.join(dir, id + '.test.log')

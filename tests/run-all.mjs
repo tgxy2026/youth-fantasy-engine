@@ -10,6 +10,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export async function runTests({ root = ROOT, batches = ['all'], reportPath, signal } = {}) {
   if (reportPath && !reportPath.endsWith('.json')) throw new Error('Test report path must end with .json')
   const plan = readTestPlan(root, batches)
+  // 干净 checkout / CI 没有 .workbuddy/tmp；部分自检直接在该目录下 mkdtemp。
+  await fs.mkdir(path.join(root, '.workbuddy', 'tmp'), { recursive: true })
   const startedAt = new Date().toISOString()
   const results = []
   for (const job of plan.jobs) {
