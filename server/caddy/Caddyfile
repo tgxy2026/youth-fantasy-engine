@@ -1,0 +1,27 @@
+http://115.120.232.153 {
+	# 旧 IP 站点迁移临时开放已关闭；保留显式 http:// 块，
+	# 避免 Caddy 自动 HTTPS 把 IP 308 重定向到无证书的 https://IP。
+	respond "Closed. Please use https://youth-fantasy-engine.online" 410
+}
+
+www.youth-fantasy-engine.online {
+	redir https://youth-fantasy-engine.online{uri} permanent
+}
+
+youth-fantasy-engine.online {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+	log {
+		output file /var/log/caddy/yfe-access.log {
+			roll_size 50MiB
+			roll_keep 10
+		}
+		format json
+	}
+	reverse_proxy 127.0.0.1:8082
+}
