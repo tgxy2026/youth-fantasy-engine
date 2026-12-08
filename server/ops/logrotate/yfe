@@ -1,0 +1,9 @@
+/opt/yfe/logs/*.log {
+    weekly
+    rotate 8
+    compress
+    missingok
+    notifempty
+    copytruncate
+    su root root
+}

@@ -35,6 +35,7 @@
     "release": "node scripts/release.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests --max-warnings 0",
+    "check:syntax": "node scripts/verify/check-syntax.mjs",
     "verify": "npm run typecheck && npm run lint && npm test",
     "verify:reliability": "node scripts/verify/reliability.mjs --profile local",
     "accept:packaged": "node scripts/verify/packaged-acceptance.mjs --base http://127.0.0.1:8765",

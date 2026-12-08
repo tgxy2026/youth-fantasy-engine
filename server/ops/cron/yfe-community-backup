@@ -1,0 +1,7 @@
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+# 3.5.2 · 社区停写备份（每日 03:15，Asia/Shanghai）
+15 3 * * * root /opt/yfe/scripts/community-backup-daily.sh >> /opt/yfe/logs/community-backup-cron.log 2>&1
+# 3.5.2 · 社区监测（每小时第 5 分；备份新鲜度 >26h、磁盘 70%/85% 告警）
+5 * * * * root /opt/yfe/scripts/community-monitor.sh >> /opt/yfe/logs/community-monitor-cron.log 2>&1

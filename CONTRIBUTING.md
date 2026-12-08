@@ -29,20 +29,25 @@ npm run electron:dev   # 桌面壳调试（跨平台）
 | `npm run electron:dev` | 同时启动 Vite 与 Electron 桌面壳 |
 | `npm run typecheck` | TypeScript 类型检查 |
 | `npm run lint` | ESLint |
+| `npm run check:syntax` | `server` / `scripts` / `electron` 的 Node 脚本语法检查 |
 | `npm test` | 全量单测 |
 | `npm run test:fast` | 只跑 A/B/C 三组快速单测 |
+| `npm run test:server` | 服务端 / 协议自检（真实 HTTP 与临时目录） |
 | `npm run verify` | typecheck + lint + 全量单测（提交前必跑） |
+| `npm run build` | 前端生产构建 |
+| `npm run release-check -- --source-only` | 发布前源码侧检查（需先构建 `dist/`） |
 | `npm run build:desktop` | 打 Windows 安装包 |
 | `npm run build:portable-pkg` | 打 Windows / macOS-Linux 便携包 |
 
-提交前至少跑一次 `npm run verify`。全量单测目前依赖 Windows（含 PowerShell 文件锁用例）；在 macOS / Linux 上至少保证 `npm run typecheck` 与 `npm run lint` 通过，CI 也会在这两个平台分别检查。
+提交前至少跑一次 `npm run verify`。全量单测目前依赖 Windows（含 PowerShell 文件锁用例）；CI 在 Windows 上跑 `verify + test:server`，在 Linux 上跑 `typecheck + lint + check:syntax + test:server + build + release-check`。macOS 本地可跑 typecheck / lint，但不在 CI 覆盖范围内。
 
 ## 代码与测试约定
 
 - TypeScript + React，不要引入绕过类型检查的写法；
 - 存储、迁移、同步相关改动必须附带回归测试，并说明对旧 `data-v3` 数据的影响；
 - 不要提交用户数据、`data/`、`release/`、`.workbuddy/`、任何密钥或令牌；
-- 界面改动尽量附截图或录屏。
+- 界面改动尽量附截图或录屏；
+- `docs/归档/` 保留历史记录，其中指向临时产物或旧路径的链接不作为失效门禁；门禁以源码注释引用和发布检查的 `--inuse` 结果为准。
 
 ## 提交信息
 

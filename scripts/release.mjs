@@ -8,7 +8,8 @@
  *   3. portable     — npm run build:portable-pkg（Windows / macOS-Linux 双便携 zip）
  *   4. manifest     — release-version-manifest.mjs + version-manifest-check.mjs
  *   5. deploy-www   — bash server/deploy.sh www（YFE_SKIP_BUILD=1 保留 version.json）
- *   6. push         — 双端（gitee / origin）推送 main 与 tag v<version>
+ *   6. push         — 双端（gitee / github）推送 main 与 tag v<version>
+ *                      GitHub 远端名可用 YFE_GITHUB_REMOTE 覆盖，默认 github
  *   7. gitee-assets — Node 原生 fetch + FormData UTF-8 中文附件上传 + 保留近三版配额清理
  *   8. github-assets— uploads.github.com ASCII 英文附件上传
  *

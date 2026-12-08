@@ -1,0 +1,5 @@
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+# 每日 03:45（Asia/Shanghai）停写备份；与社区备份错开
+45 3 * * * root /opt/yfe/scripts/restic-daily.sh >> /opt/yfe/logs/restic-cron.log 2>&1

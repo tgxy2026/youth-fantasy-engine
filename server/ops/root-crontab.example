@@ -1,0 +1,6 @@
+# root 用户的 crontab（与 /etc/cron.d/yfe-* 分开管理）
+# 安装前先备份：crontab -l > /root/crontab.bak
+# 核对后安装：crontab server/ops/root-crontab.example
+*/5 * * * * /opt/yfe/scripts/healthcheck.sh
+0 9 * * * /opt/yfe/scripts/diskcheck.sh
+58 23 * * * /opt/yfe/scripts/statssummary.sh

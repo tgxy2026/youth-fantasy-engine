@@ -1,0 +1,12 @@
+# 生产环境如需放行管理员固定 IP，请在本机改成实际地址后安装；
+# 不要把具体地址提交到仓库。
+[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1
+bantime = 1h
+findtime = 10m
+maxretry = 3
+backend = systemd
+
+[sshd]
+mode = aggressive
+enabled = true

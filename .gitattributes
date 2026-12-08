@@ -2,7 +2,49 @@
 # 「bad interpreter」或 unit 解析失败。Windows 默认 core.autocrlf=true，
 # 不显式声明的话，新克隆签出这些文件会变成 CRLF——本机写时看不出问题，
 # 部署到服务器才炸。故强制 eol=lf（2026-10-18 三端专项审计后补）。
+#
+# 文本文件统一 LF；Windows 原生脚本（.bat/.cmd/.ps1）保持 CRLF。
 *.sh        text eol=lf
 *.mjs       text eol=lf
 *.cjs       text eol=lf
+*.js        text eol=lf
+*.ts        text eol=lf
+*.tsx       text eol=lf
+*.json      text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+*.md        text eol=lf
+*.css       text eol=lf
+*.html      text eol=lf
+*.txt       text eol=lf
 *.service   text eol=lf
+*.conf      text eol=lf
+*.env       text eol=lf
+*.example   text eol=lf
+Caddyfile   text eol=lf
+
+# 无扩展名的点文件与运维配置：CRLF 会让 cron / fail2ban / logrotate 解析异常
+.gitattributes text eol=lf
+.gitignore     text eol=lf
+.editorconfig  text eol=lf
+.nvmrc         text eol=lf
+server/ops/cron/*       text eol=lf
+server/ops/fail2ban/*   text eol=lf
+server/ops/logrotate/*  text eol=lf
+server/ops/systemd/*    text eol=lf
+
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+*.ps1       text eol=crlf
+
+# 二进制资产不做换行转换
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.webp      binary
+*.gif       binary
+*.ico       binary
+*.woff2     binary
+*.zip       binary
+*.tgz       binary
+*.bundle    binary

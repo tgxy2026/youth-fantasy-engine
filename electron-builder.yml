@@ -1,5 +1,7 @@
 # 桌面（Windows 安装版）打包配置 —— 用法：npm run build:desktop
-# 产物：release/desktop/青春幻想引擎-Setup-1.0.0.exe（NSIS 安装包）
+# 产物：release/桌面安装版/青春幻想引擎-Setup-<version>.exe（NSIS 安装包）
+# 注意：build-desktop.mjs 会用 -c.directories.output 覆盖下面的 output，
+#       中间产物落在 release/desktop-out-<version>-<timestamp>/，最终才复制到上面的交付目录。
 # 🔴 appId 改动（2.9.3 → 3.0）= 新旧成为**两个独立 Windows 产品**，安装器不会自动卸载旧版；
 #    老用户迁移走「卸载旧版 → 装新版 → 首启自动导入旧数据」（见 docs/3.0-开发方案.md §3 / §6）。
 appId: cn.youthfantasyengine.yfe
