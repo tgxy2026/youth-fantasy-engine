@@ -170,6 +170,28 @@ try {
   const over = await web.req('POST', `/api/v2/projects/${pid}/commit`, { opId: 'op-big', baseRevision: 1, manifest: bigManifest })
   ok('谎报字节数也逃不过配额（413）', upBig.status === 200 && over.status === 413 && over.json?.code === 'QUOTA_EXCEEDED', { up: upBig.status, over: over.json })
 
+  // 10b. 历史版本的对象也占配额：每版单独看没超，累计超过就必须拒绝
+  const histCreated = await web.req('POST', '/api/v2/projects', { name: '历史配额样本' })
+  const histPid = histCreated.json?.cloudProjectId
+  const histA = Buffer.alloc(3 * 1024 * 1024, 3)
+  const histB = Buffer.alloc(2 * 1024 * 1024, 4)
+  const histAH = sha(histA)
+  const histBH = sha(histB)
+  const histUpA = await web.req('PUT', `/api/v2/projects/${histPid}/objects/${histAH}`, undefined, histA)
+  const histC1 = await web.req('POST', `/api/v2/projects/${histPid}/commit`, {
+    opId: 'hist-1', baseRevision: 0,
+    manifest: { ...manifest1, objects: [{ kind: 'chapters', hash: histAH, bytes: histA.length }] },
+  })
+  const histUpB = await web.req('PUT', `/api/v2/projects/${histPid}/objects/${histBH}`, undefined, histB)
+  const histC2 = await web.req('POST', `/api/v2/projects/${histPid}/commit`, {
+    opId: 'hist-2', baseRevision: 1,
+    manifest: { ...manifest1, objects: [{ kind: 'chapters', hash: histBH, bytes: histB.length }] },
+  })
+  ok('历史版本对象累计进配额（单版未超、两版累计超 → 413）',
+    histUpA.status === 200 && histC1.status === 200 && histUpB.status === 200
+      && histC2.status === 413 && histC2.json?.code === 'QUOTA_EXCEEDED',
+    { upA: histUpA.status, c1: histC1.status, upB: histUpB.status, c2: histC2.json })
+
   // 11. 路径穿越
   const evil = await web.req('GET', '/api/v2/projects/..%2F..%2Fetc/manifest')
   ok('非法 pid（路径穿越）被拒', evil.status === 400 || evil.status === 404, evil.status)

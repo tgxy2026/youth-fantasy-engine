@@ -20,7 +20,9 @@ import {
 import {
   stageObject, commitProjectSnapshot, readManifest, getProjectState, effectiveTombstones,
   deleteProject, restoreProject, purgeProject, objectPath, hasObject, PROTOCOL_VERSION, listRevisions,
+  collectProjectObjects,
 } from './projectStore.mjs'
+import { setUsedBytes } from './users.mjs'
 
 const PID_RE = /^[A-Za-z0-9_-]{6,40}$/
 const HASH_RE = /^[0-9a-f]{64}$/
@@ -202,20 +204,22 @@ async function handleV2Request({ req, res, path: p, qs, user, v2Root }, preBody)
     //    记账必须看 statSync。同一哈希被多个 kind 引用时只算一次（内容寻址天然去重）。
     const seen = new Set()
     const objectList = []
-    let incoming = 0
     for (const entry of [...(manifest.objects || []), ...(manifest.assets || [])]) {
       const h = entry && entry.hash
       if (typeof h !== 'string' || seen.has(h)) continue
       seen.add(h)
       let size = 0
       try { size = fs.statSync(objectPath(storeRoot, h)).size } catch { /* 缺对象在校验阶段会拒 */ }
-      incoming += size
       // 记下这一版引用了哪些对象（配额按哈希去重、GC 靠它判"还被引用吗"）
       objectList.push({ hash: h, bytes: size })
     }
-    // 🔴 不能用「已用 - 本项目 + 新增」：本项目与他人共享的对象会被减两次
+    // 配额必须把「本项目仍保留的历史版本」算进去，不能只看当前快照。
+    // 🔴 不能写成「已用 - 本项目 + 新增」：本项目与他人共享的对象会被减两次
     //    （减的时候按项目总量算，加的时候按去重算），算出来偏小 = 悄悄放过超配额。
-    const projected = projectedUsedBytes(idx, pid, objectList)
+    const history = collectProjectObjects(storeRoot, pid)
+    const projectedObjects = new Map(history.objects.map((o) => [o.hash, o]))
+    for (const o of objectList) projectedObjects.set(o.hash, o)
+    const projected = projectedUsedBytes(idx, pid, [...projectedObjects.values()])
     if (projected > user.quotaBytes) {
       return sendJSON(res, 413, {
         ok: false, code: 'QUOTA_EXCEEDED',
@@ -235,18 +239,23 @@ async function handleV2Request({ req, res, path: p, qs, user, v2Root }, preBody)
     }
 
     // 成功后更新索引（配额与列表都读它）
+    // 🔴 写入的是**裁剪后所有保留版本**的对象并集，不是当前这一版；
+    //    否则历史对象继续占盘、配额却看不见，又回到 4.6GB 对 4MB 的老问题。
+    const retained = collectProjectObjects(storeRoot, pid)
     idx.projects[pid] = {
       ...(idx.projects[pid] || {}),
       name: idx.projects[pid]?.name || manifest.project?.name || '',
       revision: r.revision, snapshotId: r.snapshotId, updatedAt: Date.now(),
-      objectBytes: incoming, objects: objectList,
+      objectBytes: retained.bytes, objects: retained.objects,
       // 重新提交等于"复活"：清掉回收站标记，否则配额会一直把它当已删除
       deletedAt: 0,
     }
     writeIndex(v2Root, accountId, idx)
+    const used = accountUsedBytes(idx)
+    setUsedBytes(accountId, used)
     return sendJSON(res, 200, {
       ok: true, revision: r.revision, snapshotId: r.snapshotId, replayed: !!r.replayed,
-      usedBytes: accountUsedBytes(idx), quotaBytes: user.quotaBytes,
+      usedBytes: used, quotaBytes: user.quotaBytes,
     }), true
   }
 
@@ -271,11 +280,14 @@ async function handleV2Request({ req, res, path: p, qs, user, v2Root }, preBody)
           : r.code === 'NO_CONTENT_TO_RESTORE' ? 410 : 400
       return sendJSON(res, status, { ok: false, code: r.code, error: codeText(r.code), revision: r.revision }), true
     }
+    const retained = collectProjectObjects(storeRoot, pid)
     idx.projects[pid] = {
       ...idx.projects[pid], revision: r.revision, snapshotId: r.snapshotId,
+      objectBytes: retained.bytes, objects: retained.objects,
       deletedAt: 0, updatedAt: Date.now(),
     }
     writeIndex(v2Root, accountId, idx)
+    setUsedBytes(accountId, accountUsedBytes(idx))
     return sendJSON(res, 200, {
       ok: true, revision: r.revision, snapshotId: r.snapshotId,
       restoredFrom: r.restoredFrom, replayed: !!r.replayed,
@@ -300,6 +312,7 @@ async function handleV2Request({ req, res, path: p, qs, user, v2Root }, preBody)
           error: r.code === 'NOT_DELETED' ? '只有回收站里的作品才能彻底删除（请先删除它）' : codeText(r.code),
         }), true
       }
+      setUsedBytes(accountId, accountUsedBytes(idx))
       return sendJSON(res, 200, { ok: true, purged: true, removedBytes: r.removedBytes }), true
     }
 
@@ -307,6 +320,7 @@ async function handleV2Request({ req, res, path: p, qs, user, v2Root }, preBody)
     if (!r.ok) return sendJSON(res, r.code === 'FORBIDDEN' ? 403 : r.code === 'EPOCH_STALE' ? 409 : 400, { ok: false, code: r.code, error: codeText(r.code) }), true
     idx.projects[pid] = { ...idx.projects[pid], revision: r.revision, snapshotId: r.snapshotId, deletedAt: Date.now() }
     writeIndex(v2Root, accountId, idx)
+    setUsedBytes(accountId, accountUsedBytes(idx))
     return sendJSON(res, 200, { ok: true, revision: r.revision }), true
   }
 

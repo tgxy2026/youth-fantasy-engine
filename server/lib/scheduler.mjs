@@ -1,9 +1,10 @@
-// ============ 3.3.2 · P2 遗留 · 维护定时任务（回收站到期清理 + 对象回收）============
+// ============ 3.3.2 · P2 遗留 · 维护定时任务（回收站 + 历史裁剪 + 对象回收）============
 //
-// 【为什么必须有】两件事以前只能人工 `node admin.mjs gc <用户> --apply`：
+// 【为什么必须有】三件事以前只能人工 `node admin.mjs ... --apply`：
 //   ① 回收站里超过 30 天的项目：协议承诺"30 天内可恢复"，到期不清理的话
 //      这些项目会永久占着配额 —— 用户看不见它们，却一直在为它们付配额；
-//   ② 无人引用的对象：内容寻址只增不减，一本 40 MB 的书改十次，盘上可能躺 200 MB。
+//   ② 高频自动同步堆出的历史版本：只留最近 N 版 + 每天一版，否则 20 秒一版能堆出数 GB；
+//   ③ 无人引用的对象：内容寻址只增不减，一本 40 MB 的书改十次，盘上可能躺 200 MB。
 //   1.7 G 的机器 + 200 MB 默认配额，不回收撑不了几个月。
 //
 // 【为什么不放在请求路径里】清理是重 IO（扫所有 manifest、遍历对象目录），
@@ -20,8 +21,10 @@
 //    （便携版 / 测试脚本会 import 到本模块）。
 import fs from 'node:fs'
 import path from 'node:path'
-import { accountRoot, acquireAccountWriteLock } from './v2Index.mjs'
+import { accountRoot, acquireAccountWriteLock, readIndex, writeIndex, accountUsedBytes } from './v2Index.mjs'
 import { gcObjects, purgeDeletedProjects } from './objectGc.mjs'
+import { pruneAllRevisions, collectProjectObjects } from './projectStore.mjs'
+import { setUsedBytes } from './users.mjs'
 
 /** 默认 6 小时一轮：清理不是时效性任务，跑太勤只是白扫盘 */
 export const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000
@@ -45,6 +48,27 @@ export function listAccounts(v2Root) {
 }
 
 /**
+ * 把索引里的占用重算为「所有保留版本引用的对象并集」。
+ * 🔴 旧索引只记当前快照，配额因此看不见历史对象；裁剪完必须立即重算，
+ *    否则 GC 放掉的空间在配额里还是看不见。
+ */
+function refreshAccountUsage(v2Root, accountId, root) {
+  const idx = readIndex(v2Root, accountId)
+  let changed = false
+  for (const [pid, entry] of Object.entries(idx.projects || {})) {
+    if (!entry || entry.deletedAt) continue
+    const retained = collectProjectObjects(root, pid)
+    if (entry.objectBytes === retained.bytes && JSON.stringify(entry.objects || []) === JSON.stringify(retained.objects)) continue
+    idx.projects[pid] = { ...entry, objectBytes: retained.bytes, objects: retained.objects }
+    changed = true
+  }
+  if (changed) writeIndex(v2Root, accountId, idx)
+  const usedBytes = accountUsedBytes(idx)
+  setUsedBytes(accountId, usedBytes)
+  return { changed, usedBytes }
+}
+
+/**
  * 跑一轮维护（同步、可重复调用）。
  *
  * @param {object} o
@@ -52,7 +76,7 @@ export function listAccounts(v2Root) {
  * @param {(s:string)=>void} [o.log]
  * @param {number} [o.now]   注入时间（自检用）
  * @param {boolean} [o.dryRun] 只统计不删（自检/排障用）
- * @returns {{accounts:number, purged:string[], objectsRemoved:number, freedBytes:number, errors:{account:string,error:string}[]}}
+ * @returns {{accounts:number, purged:string[], revisionsRemoved:number, objectsRemoved:number, freedBytes:number, errors:{account:string,error:string}[]}}
  */
 export function runMaintenanceOnce(o) {
   const v2Root = o.v2Root
@@ -60,6 +84,7 @@ export function runMaintenanceOnce(o) {
   const dryRun = !!o.dryRun
   const accounts = listAccounts(v2Root)
   const purged = []
+  let revisionsRemoved = 0
   let objectsRemoved = 0
   let freedBytes = 0
   const errors = []
@@ -82,7 +107,21 @@ export function runMaintenanceOnce(o) {
       errors.push({ account: accountId, error: e && e.message ? String(e.message) : String(e) })
       continue
     }
-    // ② 对象回收（宽限期由 objectGc 的默认值兜底，这里不传更小的值）
+    // ② 历史版本裁剪：按条数封顶 + 每天留一版，不能只靠“提交后”触发
+    try {
+      const pr = pruneAllRevisions(root, { now, dryRun })
+      revisionsRemoved += pr.removed
+      for (const item of pr.errors) errors.push({ account: accountId, error: `${item.pid}: ${item.error}` })
+    } catch (e) {
+      errors.push({ account: accountId, error: e && e.message ? String(e.message) : String(e) })
+    }
+    // ③ 重算索引占用（历史裁剪后，配额必须立刻看到新的保留集合）
+    if (!dryRun) {
+      try { refreshAccountUsage(v2Root, accountId, root) } catch (e) {
+        errors.push({ account: accountId, error: e && e.message ? String(e.message) : String(e) })
+      }
+    }
+    // ④ 对象回收（宽限期由 objectGc 的默认值兜底，这里不传更小的值）
     try {
       const g = gcObjects(root, { now, dryRun })
       objectsRemoved += g.removed
@@ -93,7 +132,7 @@ export function runMaintenanceOnce(o) {
     } finally { accountLock.release() }
   }
 
-  return { accounts: accounts.length, purged, objectsRemoved, freedBytes, errors }
+  return { accounts: accounts.length, purged, revisionsRemoved, objectsRemoved, freedBytes, errors }
 }
 
 /**
@@ -128,7 +167,7 @@ export function createScheduler(o) {
       const r = runMaintenanceOnce({ v2Root: o.v2Root, now: now(), dryRun: !!o.dryRun })
       const mb = (r.freedBytes / 1048576).toFixed(2)
       const err = r.errors.length ? `，失败 ${r.errors.length} 个账号` : ''
-      log(`[maint] ${r.accounts} 个账号：清回收站 ${r.purged.length} 项、`
+      log(`[maint] ${r.accounts} 个账号：清回收站 ${r.purged.length} 项、裁历史 ${r.revisionsRemoved} 版、`
         + `回收对象 ${r.objectsRemoved} 个 / ${mb} MiB，用时 ${now() - t0}ms${err}`)
       for (const e of r.errors) log(`[maint]   ${e.account} 失败：${e.error}`)
       last = { at: now(), ...r }

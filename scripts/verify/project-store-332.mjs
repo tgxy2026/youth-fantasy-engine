@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import {
   PROTOCOL_VERSION, TOMBSTONE_TTL_MS, stageObject, commitProjectSnapshot, readManifest,
   getProjectState, effectiveTombstones, deleteProject, bumpEpoch, hasObject, objectPath,
-  listRevisions, pruneRevisions,
+  listRevisions, pruneRevisions, collectProjectObjects,
 } from '../../server/lib/projectStore.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -226,12 +226,42 @@ try {
 
   ok('清理历史永远保留最新版', () => {
     const before = listRevisions(root, 'prj_c').length
-    const r = pruneRevisions(root, 'prj_c', { keep: 0, now: Date.now() + 60 * DAY, ttlMs: 1 })
+    const r = pruneRevisions(root, 'prj_c', { keep: 0, dailyDays: 0, now: Date.now() + 60 * DAY })
     const after = listRevisions(root, 'prj_c')
     assert.equal(r.removed, before - 1)
     assert.equal(after.length, 1)
     assert.equal(after[0].revision, 2)
     assert.ok(readManifest(root, 'prj_c', 2) !== null)
+  })
+
+  // 14. 新保留策略：最近 N 版 + 每天一版，条数封顶独立于时间
+  ok('历史保留按条数封顶并保留每日节点', () => {
+    const pid = 'prj_d'
+    for (let i = 1; i <= 6; i++) {
+      const r = commitProjectSnapshot({
+        root, pid, accountId: 'acc_1', opId: `d-${i}`, baseRevision: i - 1,
+        manifest: baseManifest([{ kind: 'chapters', hash: o1.hash, bytes: o1.buf.length }]), now: T0 + i,
+      })
+      assert.equal(r.ok, true, JSON.stringify(r))
+    }
+    const dir = path.join(root, 'projects', pid, 'manifests')
+    const now = Date.UTC(2026, 10, 30, 12)
+    const when = {
+      1: now - 40 * DAY, 2: now - 40 * DAY, 3: now - 2 * DAY,
+      4: now - 2 * DAY, 5: now - 1 * DAY, 6: now,
+    }
+    for (const [rev, t] of Object.entries(when)) {
+      const d = new Date(t)
+      fs.utimesSync(path.join(dir, `${rev}.json`), d, d)
+    }
+    const collected = collectProjectObjects(root, pid)
+    assert.equal(collected.bytes, o1.buf.length)
+    const res = pruneRevisions(root, pid, { keep: 2, dailyDays: 30, now })
+    const left = listRevisions(root, pid).map((r) => r.revision).sort((a, b) => a - b)
+    // 最近 2 版 = 5,6；每日节点 = 4(2 天前)、5(1 天前)、6(今天)；1-3 超 30 天且不在最近 20 版 → 删
+    assert.deepEqual(left, [4, 5, 6])
+    assert.equal(res.removed, 3)
+    assert.equal(res.opsRemoved, 3)
   })
 } catch (e) {
   fails.push({ name: '未预期异常', message: e instanceof Error ? e.stack : String(e) })

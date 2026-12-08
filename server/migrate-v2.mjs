@@ -25,7 +25,7 @@ import { Readable } from 'node:stream'
 import { DATA_DIR } from './lib/config.mjs'
 import { findByName, listUsers } from './lib/users.mjs'
 import { readUserData } from './lib/userdata.mjs'
-import { stageObject, commitProjectSnapshot, PROTOCOL_VERSION } from './lib/projectStore.mjs'
+import { stageObject, commitProjectSnapshot, collectProjectObjects, PROTOCOL_VERSION } from './lib/projectStore.mjs'
 import { readIndex, setProjectMeta, initializeIndex, acquireAccountWriteLock } from './lib/v2Index.mjs'
 import { blockLegacyWrites } from './lib/legacyGate.mjs'
 
@@ -174,8 +174,10 @@ async function migrateProject({ uid, project, slices, dryRun }) {
     opId: `migrate:${uid}:${project.id}:${Date.now()}`, baseRevision: 0, manifest,
   })
   if (!r.ok) throw new Error(`提交失败：${r.code}`)
+  const retained = collectProjectObjects(join(V2_ROOT, 'accounts', uid), project.id)
   setProjectMeta(V2_ROOT, uid, project.id, {
-    name: project.name, revision: r.revision, snapshotId: r.snapshotId, objectBytes: totalBytes,
+    name: project.name, revision: r.revision, snapshotId: r.snapshotId,
+    objectBytes: retained.bytes, objects: retained.objects,
   })
   return { revision: r.revision, objects: objects.length, assets: assets.length, bytes: totalBytes }
 }
