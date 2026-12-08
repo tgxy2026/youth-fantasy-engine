@@ -22,7 +22,7 @@ import os from 'node:os'
 import {
   accountRoot, indexFile, writeIndex, acquireAccountWriteLock, readAccountLockInfo,
 } from './v2Index.mjs'
-import { getProjectState, readManifest, objectPath, readEpoch, PROTOCOL_VERSION } from './projectStore.mjs'
+import { getProjectState, readManifest, collectProjectObjects, readEpoch, PROTOCOL_VERSION } from './projectStore.mjs'
 
 const PID_RE = /^[A-Za-z0-9_-]{6,40}$/
 
@@ -224,21 +224,11 @@ function entryFromState(root, pid, state, existing, now) {
     }
   }
   const manifest = state.revision > 0 ? readManifest(root, pid, state.revision) : null
-  const objectList = []
-  let incoming = 0
-  const seen = new Set()
-  for (const o of [...(manifest?.objects || []), ...(manifest?.assets || [])]) {
-    if (!o || typeof o.hash !== 'string' || seen.has(o.hash)) continue
-    seen.add(o.hash)
-    let size = 0
-    try { size = fs.statSync(objectPath(root, o.hash)).size } catch { /* 缺对象按 0 记，配额偏保守 */ }
-    incoming += size
-    objectList.push({ hash: o.hash, bytes: size })
-  }
+  const retained = collectProjectObjects(root, pid)
   return {
     name: existing?.name || manifest?.project?.name || '',
     revision: state.revision, snapshotId: state.snapshotId,
-    updatedAt: now, objectBytes: incoming, objects: objectList, deletedAt: 0,
+    updatedAt: now, objectBytes: retained.bytes, objects: retained.objects, deletedAt: 0,
   }
 }
 

@@ -15,7 +15,8 @@ import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { runMaintenanceOnce, createScheduler, listAccounts } from '../../server/lib/scheduler.mjs'
-import { acquireAccountWriteLock } from '../../server/lib/v2Index.mjs'
+import { acquireAccountWriteLock, readIndex } from '../../server/lib/v2Index.mjs'
+import { listRevisions } from '../../server/lib/projectStore.mjs'
 
 let pass = 0, fail = 0
 function ok(name, cond, extra = '') {
@@ -171,6 +172,28 @@ putObject(D, hD, 2 * DAY)
 const r2 = runMaintenanceOnce({ v2Root: v2, now: NOW })
 ok('⑥ 坏账号不拖垮整轮：健康账号的对象照样回收',
   !fs.existsSync(path.join(D, 'objects', hD)) && fs.existsSync(path.join(C, 'objects', hC)) && r2.errors.some(e => e.account === 'u_testc'), 'D 的对象没被回收或 C 的对象未保护')
+
+// ---------------- ⑥b 定时裁剪历史版本并回收其对象 ----------------
+const E = makeAccount(v2, 'u_teste')
+const eHashes = []
+for (let i = 1; i <= 25; i++) {
+  const h = H(`E-history-${i}`)
+  eHashes.push(h)
+  putObject(E, h, 3 * DAY)
+  putManifest(E, 'prj_hist', i, [h])
+}
+putIndex(E, { prj_hist: { name: '历史', revision: 25, objectBytes: 25 * 64 } })
+const r3 = runMaintenanceOnce({ v2Root: v2, now: NOW })
+const leftE = listRevisions(E, 'prj_hist')
+const idxE = readIndex(v2, 'u_teste')
+ok('⑥b 定时任务裁剪历史：最近 20 版保留，旧 manifest 删除',
+  r3.revisionsRemoved >= 5 && leftE.length === 20 && !leftE.some((r) => r.revision <= 5),
+  `removed=${r3.revisionsRemoved} left=${leftE.length}`)
+ok('⑥b 被裁版本的独有对象随后被 GC 回收',
+  !fs.existsSync(path.join(E, 'objects', eHashes[0])) && fs.existsSync(path.join(E, 'objects', eHashes[24])))
+ok('⑥b 索引占用重算为保留版本的对象并集',
+  idxE.projects.prj_hist.objectBytes === 20 * 64 && idxE.projects.prj_hist.objects.length === 20,
+  JSON.stringify(idxE.projects.prj_hist))
 
 // ---------------- ⑦ 调度器：首轮延迟 / 不重入 / stop ----------------
 const logs = []

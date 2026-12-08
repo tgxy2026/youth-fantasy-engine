@@ -510,8 +510,14 @@ export function objectsBytes(root) {
 }
 
 // ---------- 历史版本（P2-5）----------
-/** 每个项目保留的历史版本数（含最新）。超出且超过 TTL 才清理 —— 两个条件同时满足才删。 */
+/**
+ * 每个项目**无条件保留**的最新版本数。
+ * 🔴 高频自动同步下不能只靠时间窗口：20 秒一版时，30 天能堆出几千版、数 GB 对象。
+ *    条数封顶负责兜底，按天保留负责给作者留可回看的节点。
+ */
 export const REVISION_KEEP = 20
+/** 在「最近 KEEP 版」之外，再按自然日保留每天最新一版，保留天数。 */
+export const REVISION_DAILY_KEEP_DAYS = 30
 
 /**
  * 列出该项目的版本（新→旧）。
@@ -537,28 +543,127 @@ export function listRevisions(root, pid) {
 }
 
 /**
- * 清理历史版本：**最新一版永远保留**；其余「既超出 KEEP 条、又超过 TTL」才删。
+ * 收集一个项目**所有保留版本**引用的对象（按哈希去重，按磁盘真实字节计）。
  *
- * 🔴 为什么两个条件都要：只看条数会把「30 天内只提交了 3 次」的账号历史删光；
- *    只看时间又会让高频保存的账号堆出上千个 manifest。
- * 🔴 只删 manifest，**不删对象**：对象是内容寻址的，可能仍被其他版本或该项目当前版本引用。
- *    真要回收对象得先有引用计数（P2-6），在没有计数的情况下删对象＝赌命。
+ * 🔴 配额必须看这里，而不是只看当前 revision：历史版本仍可被读取/恢复，
+ *    它们的对象也确实占着盘。只算当前快照会让 4 KB 的“已用”对应几 GB 的磁盘。
+ * 🔴 任何 manifest 读不出来就拒绝统计（抛错），不能静默少算后放行超配额提交。
  */
-export function pruneRevisions(root, pid, { keep = REVISION_KEEP, now = Date.now(), ttlMs = TOMBSTONE_TTL_MS } = {}) {
-  const all = listRevisions(root, pid)
-  if (all.length <= 1) return { removed: 0 }
-  const newest = all[0].revision
+export function collectProjectObjects(root, pid) {
+  const dir = p.manifests(root, pid)
+  let names = []
+  try { names = fs.readdirSync(dir) } catch (error) {
+    if (error?.code === 'ENOENT') return { objects: [], bytes: 0 }
+    throw Object.assign(new Error('PROJECT_DATA_READ_FAILED'), { code: 'PROJECT_DATA_READ_FAILED' })
+  }
+  const seen = new Map()
+  for (const name of names) {
+    const match = /^(\d+)\.json$/.exec(name)
+    if (!match) continue
+    const manifest = readManifest(root, pid, Number(match[1]))
+    if (!manifest) throw Object.assign(new Error('PROJECT_DATA_INVALID'), { code: 'PROJECT_DATA_INVALID' })
+    for (const o of [...(manifest.objects || []), ...(manifest.assets || [])]) {
+      if (!o || !okHash(o.hash)) throw Object.assign(new Error('PROJECT_DATA_INVALID'), { code: 'PROJECT_DATA_INVALID' })
+      if (seen.has(o.hash)) continue
+      let bytes = 0
+      try { bytes = fs.statSync(objectPath(root, o.hash)).size } catch { bytes = Number(o.bytes) || 0 }
+      seen.set(o.hash, bytes)
+    }
+  }
+  const objects = [...seen.entries()].map(([hash, bytes]) => ({ hash, bytes }))
+  return { objects, bytes: objects.reduce((n, o) => n + o.bytes, 0) }
+}
+
+/** 删掉指向已裁掉版本的幂等记录，避免重放一个 manifest 已不存在的 revision。 */
+function pruneOpsForMissingRevisions(root, pid) {
+  const state = readJSON(p.state(root, pid), null)
+  if (!state || !state.ops || typeof state.ops !== 'object') return 0
+  const remaining = new Set(listRevisions(root, pid).map((r) => r.revision))
   let removed = 0
-  for (let i = 0; i < all.length; i++) {
-    const r = all[i]
-    if (r.revision === newest) continue
-    const tooOld = r.at > 0 && now - r.at > ttlMs
-    const tooMany = i >= keep
-    if (!tooOld || !tooMany) continue
+  for (const [opId, value] of Object.entries(state.ops)) {
+    if (value && remaining.has(value.revision)) continue
+    delete state.ops[opId]
+    removed++
+  }
+  if (removed) writeAtomic(p.state(root, pid), JSON.stringify(state))
+  return removed
+}
+
+/**
+ * 清理历史版本。
+ *
+ * 保留规则：
+ *   1. **最新一版永远保留**；
+ *   2. 最近 `keep` 版无条件保留；
+ *   3. 最近 `dailyDays` 天内，每天保留最新一版。
+ *
+ * 🔴 旧实现要求「超出 KEEP 条 **且** 超过 30 天」才删：高频自动同步下，
+ *    30 天内就能堆出几千版、数 GB 对象，而 30 天后如果作者不再提交，
+ *    清理函数根本不会被调用（它只挂在提交之后）。所以条数封顶必须独立于时间。
+ * 🔴 只删 manifest，不删对象：对象可能仍被其他保留版本引用，交给 `objectGc` 扫完再回收。
+ */
+export function pruneRevisions(root, pid, {
+  keep = REVISION_KEEP, dailyDays = REVISION_DAILY_KEEP_DAYS, now = Date.now(), dryRun = false,
+} = {}) {
+  const all = listRevisions(root, pid)
+  if (all.length <= 1) return { removed: 0, kept: all.length, opsRemoved: 0 }
+  const keepSet = new Set()
+  for (let i = 0; i < all.length && i < Math.max(0, keep); i++) keepSet.add(all[i].revision)
+  const dailyMs = Math.max(0, dailyDays) * 24 * 60 * 60 * 1000
+  if (dailyMs > 0) {
+    const seenDays = new Set()
+    for (const r of all) {
+      if (!r.at || now - r.at > dailyMs) continue
+      const day = new Date(r.at).toISOString().slice(0, 10)
+      if (seenDays.has(day)) continue
+      seenDays.add(day)
+      keepSet.add(r.revision)
+    }
+  }
+  keepSet.add(all[0].revision)
+  let removed = 0
+  for (const r of all) {
+    if (keepSet.has(r.revision)) continue
+    if (dryRun) { removed++; continue }
     try {
       fs.unlinkSync(path.join(p.manifests(root, pid), `${r.revision}.json`))
       removed++
     } catch { /* 已被别的进程清掉 */ }
   }
-  return { removed }
+  const opsRemoved = dryRun || !removed ? 0 : pruneOpsForMissingRevisions(root, pid)
+  return { removed, kept: all.length - removed, opsRemoved }
+}
+
+/**
+ * 对账号下所有项目执行历史裁剪。调用方必须已经持有账号写锁。
+ * 单个项目失败只记录，不阻断其他项目；对象回收仍由 `objectGc` 单独负责。
+ */
+export function pruneAllRevisions(accountRoot, opts = {}) {
+  const dir = p.projects(accountRoot)
+  let entries = []
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch (error) {
+    if (error?.code === 'ENOENT') return { projects: 0, removed: 0, opsRemoved: 0, errors: [] }
+    throw Object.assign(new Error('PROJECT_DATA_READ_FAILED'), { code: 'PROJECT_DATA_READ_FAILED' })
+  }
+  let projects = 0, removed = 0, opsRemoved = 0
+  const errors = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^[A-Za-z0-9_-]+$/.test(entry.name)) continue
+    projects++
+    let lock
+    try { lock = acquireProjectLock(accountRoot, entry.name) } catch (error) {
+      errors.push({ pid: entry.name, error: error?.message ? String(error.message) : String(error) })
+      continue
+    }
+    try {
+      const result = pruneRevisions(accountRoot, entry.name, opts)
+      removed += result.removed
+      opsRemoved += result.opsRemoved
+    } catch (error) {
+      errors.push({ pid: entry.name, error: error?.message ? String(error.message) : String(error) })
+    } finally {
+      lock.release()
+    }
+  }
+  return { projects, removed, opsRemoved, errors }
 }

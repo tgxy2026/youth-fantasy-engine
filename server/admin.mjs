@@ -16,11 +16,12 @@ import { join } from 'node:path'
 import { DATA_DIR } from './lib/config.mjs'
 import { readLegacyGate, blockLegacyWrites, unblockLegacyWrites } from './lib/legacyGate.mjs'
 import { gcObjects, purgeDeletedProjects, listTrash } from './lib/objectGc.mjs'
-import { accountRoot, acquireAccountWriteLock } from './lib/v2Index.mjs'
+import { accountRoot, acquireAccountWriteLock, readIndex, writeIndex, accountUsedBytes } from './lib/v2Index.mjs'
+import { pruneAllRevisions, collectProjectObjects, REVISION_KEEP, REVISION_DAILY_KEEP_DAYS } from './lib/projectStore.mjs'
 import { auditAccount, recoverAccount } from './lib/projectRecovery.mjs'
 import {
 loadUsers, listUsers, findByName, createInvite, listInvites, deleteUser, saveUsers, markIssued,
-  setUserFlag, issueRecoveryCode, recoveryStatus,
+  setUserFlag, issueRecoveryCode, recoveryStatus, setUsedBytes,
 } from './lib/users.mjs'
 import { hashPassword, validatePassword } from './lib/auth.mjs'
 import { usageOf, userDir } from './lib/userdata.mjs'
@@ -216,10 +217,60 @@ function cmdGate(name, action, note) {
 }
 
 /**
+ * 裁剪云端作品历史 + 回收对象。
+ * 默认预演；--apply 才删。保留策略与运行时一致：最近 KEEP 版 + 每天最新一版。
+ */
+function cmdPrune(name) {
+  const u = name ? findByName(name) : null
+  if (name && !u) return console.error(`找不到用户：${name}`)
+  if (!u) return console.error('用法：node admin.mjs prune <用户名> [--keep 20] [--daily-days 30] [--apply]')
+  const apply = process.argv.includes('--apply')
+  const numFlag = (flag, fallback) => {
+    const at = process.argv.indexOf(flag)
+    if (at < 0) return fallback
+    const n = Number(process.argv[at + 1])
+    return Number.isFinite(n) && n >= 0 ? n : fallback
+  }
+  const keep = numFlag('--keep', REVISION_KEEP)
+  const dailyDays = numFlag('--daily-days', REVISION_DAILY_KEEP_DAYS)
+  const v2Root = join(DATA_DIR, 'v2')
+  const root = accountRoot(v2Root, u.id)
+  if (!existsSync(root)) return console.log(`${u.name} 还没有 v2 数据目录`)
+
+  const accountLock = acquireAccountWriteLock(v2Root, u.id)
+  if (!accountLock) return console.error('账号正在处理，请稍后重试')
+  try {
+    const pr = pruneAllRevisions(root, { keep, dailyDays, dryRun: !apply })
+    console.log(`历史裁剪${apply ? '' : '（预演）'}：项目 ${pr.projects} 个，删除 ${pr.removed} 版，`
+      + `清理幂等记录 ${pr.opsRemoved} 条`)
+    for (const item of pr.errors) console.error(`  ${item.pid} 失败：${item.error}`)
+    if (!apply) {
+      console.log('\n这只是预演。确认无误后加 --apply 真正执行；执行后会重算索引占用并回收对象。')
+      return
+    }
+
+    const idx = readIndex(v2Root, u.id)
+    for (const [pid, entry] of Object.entries(idx.projects || {})) {
+      if (!entry || entry.deletedAt) continue
+      const retained = collectProjectObjects(root, pid)
+      idx.projects[pid] = { ...entry, objectBytes: retained.bytes, objects: retained.objects }
+    }
+    writeIndex(v2Root, u.id, idx)
+    const used = accountUsedBytes(idx)
+    setUsedBytes(u.id, used)
+    console.log(`索引占用已重算：${(used / 1048576).toFixed(2)} MiB`)
+
+    const g = gcObjects(root, { dryRun: false })
+    console.log(`对象回收：删除 ${g.removed} 个 / ${(g.freedBytes / 1048576).toFixed(2)} MiB，`
+      + `宽限期保留 ${g.keptRecent} 个`)
+  } finally { accountLock.release() }
+}
+
+/**
  * 回收无人引用的对象 + 清理过期回收站。
  *
- * 🔴 只在**运维手动执行**时跑，不做定时任务：3.3.2 刚上，先让人看着输出跑几次，
- *    确认 `keptRecent`（宽限期保护住的）数量合理，再考虑上定时。
+ * 🔴 只在**运维手动执行**时跑，不做定时任务：先让人看着输出跑几次，
+ *    确认 `keptRecent`（宽限期保护住的）数量合理，再依赖定时维护。
  * 🔴 默认先 dry-run，`--apply` 才真删。清理空间是不可逆动作，不该一个手滑就执行。
  */
 function cmdGc(name) {
@@ -395,6 +446,7 @@ switch (cmd) {
   case 'passwd': cmdPasswd(a1, a2); break
   case 'delete': cmdDelete(a1); break
   case 'gate': cmdGate(a1, a2, process.argv.slice(5).join(' ')); break
+  case 'prune': cmdPrune(a1); break
   case 'gc': cmdGc(a1); break
   case 'audit': cmdAudit(a1); break
   case 'recover': cmdRecover(a1); break
@@ -419,6 +471,7 @@ case 'sync': cmdSync(a1, a2); break
   node admin.mjs sync-audit               只读盘点同步资格来源（缺字段/已授予/未授予）
   node admin.mjs recovery <用户名>         签发一次性找回码（人工核实后使用；明文只显示一次）
   node admin.mjs role <用户名> [角色]      查看或设置社区角色（user / moderator / admin）
+  node admin.mjs prune <用户名> [--keep 20] [--daily-days 30] [--apply]  裁剪历史版本并回收对象（默认预演）
   node admin.mjs gc <用户名> [--apply] [--purge-trash]  回收无人引用的对象 / 清理过期回收站（默认预演）
   node admin.mjs audit <用户名>           只读审计索引/状态/隔离区/账号锁的不一致（不写数据）
   node admin.mjs recover <用户名> [--apply] [--action <种类>[:<pid>]]  受控恢复（默认预览；破坏性动作须显式 --action）`)
