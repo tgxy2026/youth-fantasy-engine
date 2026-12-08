@@ -1,0 +1,5 @@
+Contact: https://github.com/tgxy2026/youth-fantasy-engine/security/advisories/new
+Expires: 2027-12-31T00:00:00.000Z
+Preferred-Languages: zh-CN, en
+Canonical: https://youth-fantasy-engine.online/.well-known/security.txt
+Policy: https://github.com/tgxy2026/youth-fantasy-engine/blob/main/SECURITY.md
