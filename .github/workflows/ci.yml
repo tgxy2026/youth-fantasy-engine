@@ -25,6 +25,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run verify
+      - run: npm run test:server
 
   typecheck-lint-linux:
     name: Typecheck + Lint (Linux / Node 22)
