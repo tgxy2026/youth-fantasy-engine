@@ -45,11 +45,11 @@ export const EDITOR_ARTICLES: HelpArticle[] = [
   },
   {
     id: 'editor-tools',
-    revision: 3,
+    revision: 4,
     title: '正文编辑：工具栏每个按钮做什么',
-    summary: '从排版、校对到时光机与小黑屋，一页说清正文页的全部工具与保存规则。',
-    aliases: ['工具栏', '编辑工具', '排版', '敏感词', '时光机', '回收站', '小黑屋'],
-    keywords: ['正文', '工具', '排版', '缩进', '敏感词', '校对', '版本', '回收站', '检索', '替换', '引用', '小黑屋'],
+    summary: '从排版、校对到实体补全、听书、时光机与小黑屋，一页说清正文页的全部工具与保存规则。',
+    aliases: ['工具栏', '编辑工具', '排版', '敏感词', '时光机', '回收站', '小黑屋', '@ 补全', '听书'],
+    keywords: ['正文', '工具', '排版', '缩进', '敏感词', '校对', '版本', '回收站', '检索', '替换', '引用', '小黑屋', '@', '[[', '实体补全', '听书', 'TTS'],
     group: '工作面板与正文',
     tabIds: ['editor'],
     featureIds: ['format', 'sensitive', 'proofread', 'history', 'trash', 'search', 'replace', 'lock'],
@@ -83,6 +83,22 @@ export const EDITOR_ARTICLES: HelpArticle[] = [
         ],
       },
       {
+        id: 'mention-complete',
+        heading: '快速插入角色 / 设定名：@ 与 [[',
+        body: [
+          '正文里输入 @ 或 [[ 会弹出角色与设定候选：继续输入会按名称、别名过滤，↑↓ 选择、Enter / Tab 插入、Esc 关闭，也可以直接用鼠标点。中文输入法选字期间不会弹出或抢键。',
+          '选中后插入的是实体标准名（选中别称会落正式名）；[[ 只是触发符号，不会留在正文里。插入走浏览器原生编辑命令，Ctrl+Z 能正常撤回，不会清掉之前的撤销历史。',
+        ],
+      },
+      {
+        id: 'tts-proofread',
+        heading: '听书校对：用本机系统语音朗读本章',
+        body: [
+          '状态栏右侧的「听书」会展开一条控制栏：朗读本章 / 从光标起读、暂停 / 继续 / 停止、0.8x–2x 倍速与本机音色选择，并显示当前读到第几段。',
+          '语音完全使用本机系统语音离线朗读，正文不会发往任何服务器；切章、关闭控制条或关闭页面都会立即停止。系统没有可用语音包或浏览器不支持语音合成时，界面会写明原因，不会假装播放。',
+        ],
+      },
+      {
         id: 'saving-rules',
         heading: '保存与离页',
         body: [
@@ -93,8 +109,8 @@ export const EDITOR_ARTICLES: HelpArticle[] = [
     ],
     related: ['jiewenji-modes', 'faq-proofread-actions', 'faq-save-state'],
     actions: [{ label: '去正文编辑', tabId: 'editor' }],
-    verifiedAgainst: '3.4.0',
-    reviewedAt: '2026-11-04',
+    verifiedAgainst: '3.9.0',
+    reviewedAt: '2026-12-09',
   },
   {
     id: 'jiewenji-modes',

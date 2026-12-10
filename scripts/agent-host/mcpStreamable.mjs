@@ -9,6 +9,8 @@ import { randomBytes } from 'node:crypto'
 import { BRIDGE_TOOLS } from '../mcp/yfe-agent.mjs'
 import { normalizeScope } from './hostConfig.mjs'
 import { readBody, sendJson } from './hostHttp.mjs'
+import { createResourcesLayer, resourceErrorReply, resourceFailure } from './mcpResources.mjs'
+import { getPrompt, listPrompts } from './mcpPrompts.mjs'
 
 // MCP Streamable HTTP（3.8.0 · M2）：与 stdio 桥共用同一份工具表，避免两套定义漂移。
 export const MCP_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05']
@@ -21,6 +23,9 @@ const MCP_TOOL_MAP = new Map(BRIDGE_TOOLS.map(tool => [tool.name, tool]))
 const MCP_TARGET_KEYS = ['chapterId', 'tabId', 'cardId', 'rowId', 'mapId', 'placeId', 'volumeId', 'taskId', 'reportId', 'backupId', 'worldId', 'inspirationId', 'snapshotId']
 
 const MCP_INSTRUCTIONS = '先列出项目并确认目标项目。读取反映已保存数据；写入需要引擎内对应项目与动作的授权。每次新写入使用唯一 requestId；结果不明时先查询 yfe_request_status 并在引擎中核对，不要盲目重试。修改章节前先读取最新 updatedAt。'
+// 3.9.0：resources/prompts 不推送变更（listChanged:false）。
+const MCP_CAPABILITIES = { tools: {}, resources: { listChanged: false }, prompts: { listChanged: false } }
+const MCP_CANCELLABLE = new Set(['tools/call', 'resources/list', 'resources/read', 'prompts/get'])
 
 /**
  * @param {object} deps
@@ -34,6 +39,20 @@ export function createMcpLayer({ ledger, handleCall, authorized, getHostSnapshot
   const mcpSessions = new Map()
   const mcpAudit = []
   let mcpLastHandshake = null
+  // notifications/cancelled 的等待句柄（按 JSON-RPC id，区别于业务 requestId）。
+  // 只停止等待与回包；页面 / 宿主里已在执行的写入仍会走完并记账，绝不伪造回滚。
+  const mcpInflight = new Map()
+
+  async function invokeResourceTool(name, args, sess) {
+    const requestId = 'mcp-res-' + randomBytes(12).toString('hex')
+    const res = await handleCall({ call: { sessionId: sess?.id || 'mcp', requestId, tool: name, args: args || {} } }, { skipAudit: true })
+    if (!res || res.ok !== true) throw resourceFailure(res?.code || 'INTERNAL', res?.error || '宿主拒绝了资源读取请求。')
+    const inner = res.result
+    if (!inner || inner.ok !== true) throw resourceFailure(inner?.code || 'INTERNAL', inner?.error || '资源读取失败。')
+    return inner.value
+  }
+
+  const resources = createResourcesLayer({ invokeInternal: (tool, args) => invokeResourceTool(tool, args, null) })
 
   function closeMcpSession(sess) {
     if (!sess) return
@@ -197,7 +216,7 @@ export function createMcpLayer({ ledger, handleCall, authorized, getHostSnapshot
     return finish(res)
   }
 
-  async function handleMcpMessage(msg, sess) {
+  async function dispatchMcpMessage(msg, sess) {
     if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
       return { reply: msg && msg.id != null ? { jsonrpc: '2.0', id: msg.id, error: { code: -32600, message: 'Invalid Request' } } : undefined }
     }
@@ -217,12 +236,21 @@ export function createMcpLayer({ ledger, handleCall, authorized, getHostSnapshot
           jsonrpc: '2.0', id,
           result: {
             protocolVersion,
-            capabilities: { tools: {} },
+            capabilities: MCP_CAPABILITIES,
             serverInfo: { name: 'yfe-engine', version: String(serverVersion) },
             instructions: MCP_INSTRUCTIONS,
           },
         },
       }
+    }
+    if (method === 'notifications/cancelled') {
+      const key = String(params?.requestId ?? '')
+      const controller = mcpInflight.get(key)
+      if (controller) {
+        mcpInflight.delete(key)
+        try { controller.abort() } catch { /* 已结束 */ }
+      }
+      return {}
     }
     if (isNotification) return {}
     if (method === 'ping') return { reply: { jsonrpc: '2.0', id, result: {} } }
@@ -237,6 +265,33 @@ export function createMcpLayer({ ledger, handleCall, authorized, getHostSnapshot
           },
         },
       }
+    }
+    if (method === 'resources/list') {
+      try {
+        return { reply: { jsonrpc: '2.0', id, result: { resources: await resources.list() } } }
+      } catch (error) {
+        return { reply: resourceErrorReply(id, error) }
+      }
+    }
+    if (method === 'resources/templates/list') {
+      return { reply: { jsonrpc: '2.0', id, result: { resourceTemplates: resources.templates() } } }
+    }
+    if (method === 'resources/read') {
+      try {
+        return { reply: { jsonrpc: '2.0', id, result: { contents: [await resources.read(params?.uri)] } } }
+      } catch (error) {
+        return { reply: resourceErrorReply(id, error) }
+      }
+    }
+    if (method === 'prompts/list') {
+      return { reply: { jsonrpc: '2.0', id, result: { prompts: listPrompts() } } }
+    }
+    if (method === 'prompts/get') {
+      const name = String(params?.name || '')
+      const args = params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {}
+      const prompt = getPrompt(name, args)
+      if (!prompt) return { reply: { jsonrpc: '2.0', id, error: { code: -32602, message: `未知提示词：${name}` } } }
+      return { reply: { jsonrpc: '2.0', id, result: prompt } }
     }
     if (method === 'tools/call') {
       const name = String(params?.name || '')
@@ -255,6 +310,22 @@ export function createMcpLayer({ ledger, handleCall, authorized, getHostSnapshot
       }
     }
     return { reply: { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } } }
+  }
+
+  async function handleMcpMessage(msg, sess) {
+    if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string' || msg.id === undefined || msg.id === null || !MCP_CANCELLABLE.has(msg.method)) {
+      return dispatchMcpMessage(msg, sess)
+    }
+    const key = String(msg.id)
+    const controller = new AbortController()
+    mcpInflight.set(key, controller)
+    try {
+      const out = await dispatchMcpMessage(msg, sess)
+      // 已取消：停止回包（客户端不再等待），但页面 / 账本里的执行结果保持真实。
+      return controller.signal.aborted ? { cancelled: true } : out
+    } finally {
+      if (mcpInflight.get(key) === controller) mcpInflight.delete(key)
+    }
   }
 
   async function handleMcp(req, res) {
@@ -396,7 +467,7 @@ export function createMcpLayer({ ledger, handleCall, authorized, getHostSnapshot
               jsonrpc: '2.0', id: msg.id,
               result: {
                 protocolVersion: '2024-11-05',
-                capabilities: { tools: {} },
+                capabilities: MCP_CAPABILITIES,
                 serverInfo: { name: 'yfe-engine', version: String(serverVersion) },
                 instructions: MCP_INSTRUCTIONS,
               },

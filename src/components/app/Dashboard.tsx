@@ -41,11 +41,13 @@ interface Props {
   projectName: string
   onExport: () => void | Promise<void>
   refreshKey: number
+  /** 3.9.0：渐进解锁启用模块后，通知 App 重读项目可见性 */
+  onModulesEnabled?: () => void
   /** 项目形态：自定义项目（未启用「伏笔追踪」时）隐藏「未回收伏笔」卡与「伏笔告警」；「角色出场分布」对自定义项目同样隐藏 */
   ctx: VisCtx
 }
 
-export default function Dashboard({ onNavigate, projectId, projectName, onExport, refreshKey, ctx }: Props) {
+export default function Dashboard({ onNavigate, projectId, projectName, onExport, refreshKey, onModulesEnabled, ctx }: Props) {
   /** 结构配比预警用的模板来源 —— `creativeSession.inputs.structureId` 是它的单一真源 */
   const cs = useCreativeSession()
   const [volumes, setVolumes] = useState<Volume[]>([])
@@ -356,7 +358,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
       </div>}
 
       <WritingWorkflow key={projectId} projectId={projectId} chapters={chapters} chapterOutlines={chapterOutlines} volumes={volumes} ideas={ideas}
-        foreshadows={foreshadows} ctx={ctx} chapterContexts={chapterContexts} onNavigate={onNavigate} onExport={onExport} summary={creationSummary} />
+        foreshadows={foreshadows} ctx={ctx} chapterContexts={chapterContexts} onNavigate={onNavigate} onExport={onExport} onModulesEnabled={onModulesEnabled} summary={creationSummary} />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* 快捷入口 */}

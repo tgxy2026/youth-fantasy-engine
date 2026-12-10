@@ -19,7 +19,7 @@ import { MIN_SANE_WINDOW, FALLBACK_WINDOW } from '@/lib/ai/modelCapacity'
 import type { CapabilityTestRecord } from '@/lib/ai/capabilityProfile'
 
 /** 词典版本：改动事实表时递增，让旧实测缓存（指纹含能力版本）自然失效 */
-export const CATALOG_VERSION = '2026-11-29.1'
+export const CATALOG_VERSION = '2026-12-09.1'
 
 export interface CatalogFacts {
   contextWindow?: number
@@ -64,8 +64,15 @@ const ENTRIES: readonly CatalogEntry[] = [
   { match: 'gpt-4.1*', label: 'GPT-4.1', facts: { contextWindow: 1048576, maxOutput: 32768, structuredOutput: 'json-schema' } },
   { match: 'glm-4.5*', label: 'GLM-4.5', facts: { contextWindow: 131072, maxOutput: 16384, structuredOutput: 'json-object' } },
   { match: 'glm-4.6*', label: 'GLM-4.6', facts: { contextWindow: 131072, maxOutput: 16384, structuredOutput: 'json-object' } },
+  { match: 'glm-4.7*', label: 'GLM-4.7', facts: { contextWindow: 131072, maxOutput: 16384, structuredOutput: 'json-object' } },
+  { match: 'glm-z1*', label: 'GLM-Z1', facts: { contextWindow: 131072, maxOutput: 32768, structuredOutput: 'json-object', note: '推理型变体：以服务商文档的采样限制为准。' } },
+  // 3.9.0：补近期公开口径；前缀条目必须排在泛化条目之前（先具体、后泛化）。
+  { match: 'qwen3.5*', label: 'Qwen3.5', facts: { contextWindow: 131072, maxOutput: 16384, structuredOutput: 'json-object', note: '混合思考变体：云端通道会自动关闭思考以保证正文可用。' } },
   { match: 'qwen3*', label: 'Qwen3', facts: { contextWindow: 32768, maxOutput: 8192, structuredOutput: 'json-object' } },
   { match: 'qwen2.5*', label: 'Qwen2.5', facts: { contextWindow: 32768, maxOutput: 8192, structuredOutput: 'json-object' } },
+  { match: 'gemma-3*', label: 'Gemma 3', facts: { contextWindow: 131072, maxOutput: 8192, structuredOutput: 'json-object' } },
+  { match: 'gemma-4*', label: 'Gemma 4', facts: { contextWindow: 131072, maxOutput: 8192, structuredOutput: 'json-object', note: '按公开口径填写；不同托管商的上下文 / 输出上限可能不同。' } },
+  { match: 'deepseek-v3*', label: 'DeepSeek V3', facts: { contextWindow: 65536, maxOutput: 8192, structuredOutput: 'json-object' } },
   { match: 'llama3.1*', label: 'Llama 3.1', facts: { contextWindow: 131072, maxOutput: 4096, structuredOutput: 'json-object' } },
   { match: 'llama3*', label: 'Llama 3', facts: { contextWindow: 8192, maxOutput: 2048, structuredOutput: 'json-object' } },
   { match: 'mistral*', label: 'Mistral', facts: { contextWindow: 32768, maxOutput: 4096, structuredOutput: 'json-object' } },

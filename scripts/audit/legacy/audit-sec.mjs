@@ -125,6 +125,7 @@ sec('S4 · 敏感信息边界（密钥/令牌不得出界）')
   //    而实际防护完好。改为：认真源清单 + 认「syncCore 引用了真源」这条引用关系。
   const sensitive = path.join(SRC, 'lib/storage/sensitiveMeta.ts')
   const syncCore = path.join(SRC, 'lib/sync/syncCore.ts')
+  const syncPayload = path.join(SRC, 'lib/sync/syncPayload.ts')
   if (!fs.existsSync(sensitive)) {
     out.push('  ⚠️ 未找到 src/lib/storage/sensitiveMeta.ts —— 敏感 meta 清单真源缺失')
   } else {
@@ -135,20 +136,30 @@ sec('S4 · 敏感信息边界（密钥/令牌不得出界）')
       : '  ⚠️ sensitiveMeta.ts 里没找到 SENSITIVE_META_KEYS 的数组字面量')
     if (!/aiProviders/.test(flat)) out.push('  ⚠️ 清单里没有 aiProviders —— AI 密钥可能出界')
   }
-  if (!fs.existsSync(syncCore)) {
+  const syncPayloadSrc = fs.existsSync(syncPayload) ? stripComments(read(syncPayload)) : ''
+  const syncCoreSrc = fs.existsSync(syncCore) ? stripComments(read(syncCore)) : ''
+  if (!syncCoreSrc) {
     out.push('  ⚠️ 未找到 src/lib/sync/syncCore.ts')
-  } else if (!/sensitiveMeta/.test(stripComments(read(syncCore)))) {
-    out.push('  ⚠️ syncCore 未引用 sensitiveMeta —— 云同步可能不再排除密钥')
+  } else if (!/sensitiveMeta/.test(syncCoreSrc) && !(/sensitiveMeta/.test(syncPayloadSrc) && /syncPayload/.test(syncCoreSrc))) {
+    out.push('  ⚠️ syncCore / syncPayload 未引用 sensitiveMeta —— 云同步可能不再排除密钥')
   } else {
     out.push('  ✅ 云同步排除表（EXCLUDED_META_KEYS）基于同一份清单')
   }
-  // ①b 三条**导出出口**都必须过滤（2026-10-13 社区反馈：导出数据文件把 apiKey 一起带走）
+  // ①b 三条**导出出口**都必须过滤（2026-10-13 社区反馈：导出数据文件把 apiKey 一起带走；便携导出逻辑位于 portableDataFile.ts）
+  const portableDataFile = path.join(SRC, 'lib/storage/portableDataFile.ts')
+  const fileBackend = path.join(SRC, 'lib/storage/fileBackend.ts')
+  const portableHasStrip = fs.existsSync(fileBackend)
+    && (
+      /stripSensitiveMeta/.test(stripComments(read(fileBackend)))
+      || (fs.existsSync(portableDataFile)
+        && /stripSensitiveMeta/.test(stripComments(read(portableDataFile)))
+        && /portableDataFile/.test(stripComments(read(fileBackend))))
+    )
   const exporters = [
     ['lib/app/desktop.ts', 'stripSensitiveMeta', '桌面版「导出数据文件」'],
-    ['lib/storage/fileBackend.ts', 'stripSensitiveMeta', '便携版「导出数据文件」'],
     ['lib/db/projects.ts', 'isSensitiveSettingKey', '项目包导出（备份 / 迁移包）'],
   ]
-  const miss = []
+  const miss = portableHasStrip ? [] : ['便携版「导出数据文件」']
   for (const [relPath, marker, label] of exporters) {
     const p = path.join(SRC, relPath)
     if (!fs.existsSync(p) || !new RegExp(marker).test(stripComments(read(p)))) miss.push(label)

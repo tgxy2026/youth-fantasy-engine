@@ -205,7 +205,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   // ---- 引用名内联高亮（D4-2 拆出，同名解构接回；下游代码一个字没改）----
   const {
     showRefs, setShowRefs, highlightOn, setHighlightOn, highlightRef, setDeferredContent,
-    highlightHTML, highlightDegraded, referenced, syncHighlightScroll, scheduleHighlightSync,
+    highlightHTML, highlightDegraded, referenced, syncHighlightScroll, scheduleHighlightSync, refNames,
   } = useNovelEditorHighlight({
     draftContent, activeId, fontSize, pageWide, focusMode, showSearch, taRef, ghostRef, scrollRef,
   })
@@ -766,7 +766,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     // 挂载捕获的存储归属：全文替换等编辑器内手动落库共用，迟到回执不得写进切换后的账号/存储
     storageOwner,
     // 引用名高亮叠层（只走 scanRefHighlight，盒模型与 textarea 对齐）
-    highlightHTML, highlightDegraded, referenced, highlightRef, scheduleHighlightSync,
+    highlightHTML, highlightDegraded, referenced, highlightRef, scheduleHighlightSync, refNames,
     // 编辑区 refs 与光标同步
     scrollRef, taRef, mirrorRef, ghostRef, selRef, syncSel, getSelText, syncTypewriter,
     // AI 伴写（ghost 叠层 / 钢笔设置 / 采纳）

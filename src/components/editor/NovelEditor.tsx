@@ -17,6 +17,8 @@ import { registerSelfGuide } from '@/lib/help/selfGuideRegistry'
 // 排版（含缩进单位设置）收进独立弹窗；缩进纯函数在 lib/indent.ts（有单测）
 import { INDENT_UNITS } from '@/lib/editor/indent'
 import { useEditorTextFormat, applyControlledInsert } from '@/components/editor/useEditorTextFormat'
+import { useEditorMention } from '@/components/editor/useEditorMention'
+import { EditorMentionPopup } from '@/components/editor/EditorMentionPopup'
 // 3.2.0：中文标点自动配对（原先完全依赖输入法 ⇒ 微信有、搜狗没有，见 punctPair 文件头）
 import { planPunctPair, planPunctPairAtCaret, planPunctPairFromClose, planPunctPairFromCloseAtCaret } from '@/lib/editor/punctPair'
 import { nextVolumeNo } from '@/lib/outline/freeVolume'
@@ -94,7 +96,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     // 正文与保存（diskError/diskPending = 真实落盘状态）
     draftContent, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
     // 引用名高亮叠层（只走 scanRefHighlight，盒模型与 textarea 对齐）
-    highlightHTML, highlightDegraded, referenced, highlightRef, scheduleHighlightSync,
+    highlightHTML, highlightDegraded, referenced, highlightRef, scheduleHighlightSync, refNames,
     // 编辑区 refs 与光标同步
     scrollRef, taRef, mirrorRef, ghostRef, selRef, syncSel, getSelText, syncTypewriter,
     // AI 伴写（ghost 叠层 / 钢笔设置 / 采纳）
@@ -241,6 +243,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
   const { replaceAllText, applyIndent, insertNewlineWithIndent, handlePaste } = useEditorTextFormat({
     taRef, selRef, indentUnit, pasteNormalize, updateContent, onContentChange,
   })
+  const mention = useEditorMention({ enabled: loaded, refNames, taRef, mirrorRef, selRef, onContentChange, chapterId: active?.id ?? null })
 
   if (!loaded) return <LoadingState />
 
@@ -250,6 +253,8 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
    */
   const handleEditorKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     onEditorKeyDown(e)
+    if (e.defaultPrevented) return
+    mention.onKeyDown(e)
     if (e.defaultPrevented) return
     // 输入法选字期间不抢键（中文写作的常态，抢了会打断候选词上屏）
     if (e.nativeEvent.isComposing) return
@@ -610,19 +615,21 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                     //    正解不是"组合态也补"，而是**等提交之后再补**：提交那个 `input` 事件的
                     //    `isComposing` 已经是 false，且 `data` 就是被提交的字符 ⇒ 走下面同一条判据即可。
                     //    （这同时修好了 T-13 想修的问题，且不破坏输入法。）
-                    if (ev.isComposing) { onContentChange(next); return }
-                    // 判据看**这次输入事件自带的 data**，不再用「prev/next 长度差」——
-                    // 长度差在组合态下从来对不上，是上一个 bug 的根源。
-                    // 先按「左标点 ⇒ 补右」判；不成立再走**右标点兜底**——
-                    // 搜狗在 `，` 之后会把引号上屏成 `”`（智能收尾规则），只认左标点就永远不配对。
-                    const plan = planPunctPair(next, ta.selectionStart, ev.data)
-                      ?? planPunctPairFromClose(next, ta.selectionStart, ev.data)
-                    if (!plan) { onContentChange(next); return }
-                    applyControlledInsert(ta, plan.value, onContentChange)
-                    requestAnimationFrame(() => {
-                      const el = taRef.current
-                      if (el) el.setSelectionRange(plan.caret, plan.caret)
-                    })
+                    try {
+                      if (ev.isComposing) { onContentChange(next); return }
+                      // 判据看**这次输入事件自带的 data**，不再用「prev/next 长度差」——
+                      // 长度差在组合态下从来对不上，是上一个 bug 的根源。
+                      // 先按「左标点 ⇒ 补右」判；不成立再走**右标点兜底**——
+                      // 搜狗在 `，` 之后会把引号上屏成 `”`（智能收尾规则），只认左标点就永远不配对。
+                      const plan = planPunctPair(next, ta.selectionStart, ev.data)
+                        ?? planPunctPairFromClose(next, ta.selectionStart, ev.data)
+                      if (!plan) { onContentChange(next); return }
+                      applyControlledInsert(ta, plan.value, onContentChange)
+                      requestAnimationFrame(() => {
+                        const el = taRef.current
+                        if (el) el.setSelectionRange(plan.caret, plan.caret)
+                      })
+                    } finally { mention.onInput(ev.isComposing) }
                   }}
                   onCompositionEnd={e => {
                     // 🔴 3.2.2：组合结束是**另一个合法时机**，必须也补 —— 有些输入法把字留在组合里
@@ -650,6 +657,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                   style={{ fontSize: `${fontSize}px`, lineHeight: 1.9, color: highlightOn ? 'transparent' : undefined, caretColor: highlightOn ? 'rgb(var(--amber))' : undefined, paddingBottom: chapterCompact ? '2rem' : foldVh('40vh') }}
                   spellCheck={false}
                 />
+                {mention.popup && <EditorMentionPopup view={mention.popup} onPick={mention.pick} onHover={mention.hover} />}
               </div>
             </div>
 
@@ -675,6 +683,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               setTypewriter={setTypewriter}
               fontSize={fontSize}
               changeFontSize={changeFontSize}
+              chapterId={active.id} taRef={taRef}
             />
 
             {/* A1 本章资料抽屉复用原右侧栏位置；层号走 zLayer，不遮挡弹窗层。 */}

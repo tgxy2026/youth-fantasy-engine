@@ -187,6 +187,6 @@ export function useNovelEditorHighlight({
 
   return {
     showRefs, setShowRefs, highlightOn, setHighlightOn, highlightRef, setDeferredContent,
-    highlightHTML, highlightDegraded, referenced, syncHighlightScroll, scheduleHighlightSync,
+    highlightHTML, highlightDegraded, referenced, syncHighlightScroll, scheduleHighlightSync, refNames,
   }
 }

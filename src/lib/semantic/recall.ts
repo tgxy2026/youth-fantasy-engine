@@ -318,7 +318,7 @@ export async function recallRelevant(query: string, opts: RecallOptions): Promis
 }
 
 /** 同一来源限流：按 refId 计数，超出的丢掉（本章/本条目已有块入选，让位给别的来源）。 */
-function takeByRefCap(scored: RecallHit[], topK: number, perRefCap: number): RecallHit[] {
+export function takeByRefCap(scored: RecallHit[], topK: number, perRefCap: number): RecallHit[] {
   const used = new Map<string, number>()
   const out: RecallHit[] = []
   for (const h of scored) {

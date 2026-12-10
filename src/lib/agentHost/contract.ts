@@ -167,6 +167,18 @@ export const AGENT_TOOL_NAMES = {
 } as const
 
 /**
+ * MCP `Resources` 内部读工具（3.9.0）。
+ *
+ * 🔴 只走宿主 → 页面读取通道，**不进入 `BRIDGE_TOOLS`（tools/list）**：
+ *    · 外部 Agent 通过 `resources/read` 使用，不应看到这两个内部名；
+ *    · 宿主把它们登记在 `READ_TOOLS`，不进入写入幂等账本。
+ */
+export const AGENT_RESOURCE_TOOLS = {
+  list: 'yfe_mcp_list_resources',
+  read: 'yfe_mcp_read_resource',
+} as const
+
+/**
  * 失败代码。**失败关闭**：未知代码不得被当成成功。
  *
  * `retryable` 的语义（宿主账本据此决定是否允许同 requestId 重试）：

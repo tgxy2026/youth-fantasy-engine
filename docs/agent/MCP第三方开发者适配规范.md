@@ -2,7 +2,7 @@
 
 维护入口：本文为固定路径的当前文档，历史版本快照见 `docs/归档/`；维护方式见 [说明](README.md)。下列验证状态是标明日期的记录，不代表对未来未验证客户端的兼容性承诺。
 
-状态：3.8.4 接口与协议说明，2026-12-05。本文描述当前实现及适配要求，不代表全部第三方客户端已逐一真机认证。正式工具与参数定义以正在连接的 `/mcp`、`/sse` 宿主或 stdio 桥返回的 `tools/list` 为准；版本或能力变化时客户端应重新发现，不要只依赖静态文档。
+状态：3.9.0 接口与协议说明，2026-12-09。本文描述当前实现及适配要求，不代表全部第三方客户端已逐一真机认证。正式工具与参数定义以正在连接的 `/mcp`、`/sse` 宿主或 stdio 桥返回的 `tools/list` 为准；资源与提示词以 `resources/list`、`resources/templates/list`、`prompts/list` 的实时返回为准；版本或能力变化时客户端应重新发现，不要只依赖静态文档。
 
 ## 1. 定位与边界
 
@@ -10,11 +10,11 @@
 
 1. **Streamable HTTP（推荐，3.8.0 起、3.8.4 兼容加固）**：在 `http://127.0.0.1:<port>/mcp`（兼容末尾斜杠 `/mcp/`）挂载标准 MCP 端点。支持协议版本 `2025-06-18`、`2025-03-26`、`2024-11-05` 协商（未知请求版本优先按 `2025-06-18` 响应，客户端自行判断兼容性）、`Mcp-Session-Id` 会话维护（`initialize` 阶段容忍客户端携带过期/失效会话头并重建新会话）、JSON-RPC Batch、`OPTIONS` 预检及本机环回 `Origin`（`127.0.0.1` / `localhost` / `[::1]` 任意端口）CORS 放行；请求需携带 `Authorization: Bearer <token>`。
 2. **遗留 HTTP+SSE（3.8.4 新增，兼容国内桌面 AI 工具与仅支持 SSE 的客户端）**：客户端以 `GET http://127.0.0.1:<port>/sse`（携带 `Authorization: Bearer <token>`）建立事件流，服务端立即推送 `event: endpoint\ndata: /messages?sessionId=<id>` 并每 25 秒发送 `: ping` 保活；后续 JSON-RPC 消息通过 `POST /messages?sessionId=<id>` 提交，HTTP 立即返回 `202`，真实应答通过 SSE `event: message` 推送。
-3. **stdio JSON-RPC 桥（`resources/scripts/mcp/yfe-agent.mjs` / `scripts/mcp/yfe-agent.mjs`，当前桥版本 `0.1.3`）**：适用于仅支持本地子进程接入的客户端（如 Claude Desktop、旧版 CLI 封装等）。客户端以子进程启动桥完成 `initialize`、`notifications/initialized`、`tools/list` 和 `tools/call`，桥读取本机宿主配置后转发给运行中的引擎；桥支持 JSON-RPC Batch、Windows 大小写路径判断及 `stdin` 关闭前排空在途请求。版本号以 `initialize` 返回的 `serverInfo.version` 为准。
+3. **stdio JSON-RPC 桥（`resources/scripts/mcp/yfe-agent.mjs` / `scripts/mcp/yfe-agent.mjs`，当前桥版本 `0.1.4`）**：适用于仅支持本地子进程接入的客户端（如 Claude Desktop、旧版 CLI 封装等）。客户端以子进程启动桥完成 `initialize`、`notifications/initialized`、`tools/list`、`tools/call`，以及 `resources/*` 与 `prompts/*`，桥读取本机宿主配置后转发给运行中的引擎；桥支持 JSON-RPC Batch、`notifications/cancelled`、Windows 大小写路径判断及 `stdin` 关闭前排空在途请求。版本号以 `initialize` 返回的 `serverInfo.version` 为准。
 
 另随包提供只读桥 `yfe-readonly.mjs`（同样支持 `data-v3` 分域目录 `manifest.json` + `shards/` + `wal/*.ndjson` 的原生只读拼装，不依赖旧版单文件 `youth-fantasy-engine-data.json`）：桌面随包只读桥可经宿主鉴权在 MCP 模式且已授权项目下读取实时库；便携/离线只读桥支持 `--portable-root` 或 `--data-file` 按保存快照读取。
 
-当前 MCP 服务与桥仅实现 **`ping`、`tools/list`、`tools/call`**（以及兼容声明的 `notifications/initialized`）；**未实现** MCP `Resources`、`Prompts`、`Sampling`、服务端工具变更通知或协议层任务取消推送，客户端不要假定这些能力可用。参考：[MCP 传输规范（2025-06-18）](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)、[MCP 工具规范（2025-06-18）](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)。本项目尚未完成外部客户端全量官方认证。
+3.9.0 起，MCP 服务与桥实现 **`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/templates/list`、`resources/read`、`prompts/list`、`prompts/get`**，并接受 **`notifications/cancelled`**（以及兼容声明的 `notifications/initialized`）。`initialize` 的 `capabilities` 声明 `tools`、`resources: { listChanged: false }`、`prompts: { listChanged: false }`；**未实现** `Sampling`、`logging`、服务端工具 / 资源变更推送或协议层任务进度推送，客户端不要假定这些能力可用。参考：[MCP 传输规范（2025-06-18）](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)、[MCP 工具规范（2025-06-18）](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)、[MCP 资源规范](https://modelcontextprotocol.io/specification/2025-06-18/server/resources)。本项目尚未完成外部客户端全量官方认证。
 
 ## 2. 部署、端口与配置
 
@@ -72,6 +72,22 @@ stdio 协议要求：每条 JSON-RPC 消息 UTF-8 编码、单行换行分隔；
 | 回收站、预览 | `yfe_list_chapter_trash`、`yfe_preview_world_import`、`yfe_preview_backup_restore` |
 | 状态 | `yfe_request_status`，按写入 `requestId` 查询账本状态 |
 
+### MCP 资源与提示词（3.9.0）
+
+资源只读，与工具共享同一套宿主开关、模式闸与项目授权；未开启连接返回 `HOST_DISABLED`，API 模式返回 `MODE_BLOCKED`，未授权项目返回 `SCOPE_DENIED`。只返回**当前打开且已授权**项目的数据，并排除 D 级（终结 / 弃用）、`__` 内部字段与疑似密钥字段；不返回宿主配置、令牌或本机路径。
+
+| 资源 URI | 内容 |
+| --- | --- |
+| `yfe://projects` | 项目列表：概览、当前打开状态、已授权状态 |
+| `yfe://project/{projectId}/bible` | 设定圣经：作品信息、分卷、世界 / 力量等表单、设定卡概览 |
+| `yfe://project/{projectId}/characters` | 角色档案：角色卡字段与可见关系列 |
+| `yfe://project/{projectId}/foreshadows` | 伏笔追踪：可见列与状态 |
+| `yfe://project/{projectId}/chapter/{chapterId}` | 单个章节的已保存正文（过长时明确截断，并提示用 `yfe_read_chapter` 分段读取） |
+
+`resources/read` 成功返回 `contents: [{ uri, mimeType: "text/markdown", text }]`。未知 URI 返回 JSON-RPC `-32002`；其它资源失败返回 `-32000`，`error.data.code` 保留 `HOST_DISABLED` / `MODE_BLOCKED` / `SCOPE_DENIED` / `NOT_FOUND` 等业务码。资源列表只枚举静态 URI，模板见 `resources/templates/list`。
+
+`prompts/list` 提供四个提示词：`yfe_polish_deai`（去 AI 味润色）、`yfe_outline_deduce`（大纲推演）、`yfe_logic_audit`（逻辑审计）、`yfe_char_bio_extract`（角色小传提取）。`prompts/get` 接受可选 `projectId` / `chapterId`，只把它们拼进调用上下文，不读取或回传作品内容；未知提示词返回 JSON-RPC `-32602`。
+
 ### 长章节的分段读取
 
 `yfe_read_chapter` 默认返回整章（旧客户端零改动）。长章节可传 `offset` / `limit`（字符位置与字符数，`limit` 上限 20000）分段读取；返回的 `value.range` 给出 `offset`、`returnedChars`、`totalChars`、`nextOffset`、`hasMore` 与 `version`。
@@ -124,15 +140,17 @@ stdio 协议要求：每条 JSON-RPC 消息 UTF-8 编码、单行换行分隔；
 
 每个写入请求必须传 `requestId`（8–64 位字母、数字、下划线或短横线）。相同工具与参数重试会重放成功结果并标记 `replayed: true`，同 `requestId` 改参复用会被拒绝。`yfe_request_status` **刻意豁免模式闸**：即使引擎切回 API 模式、其余业务工具返回 `MODE_BLOCKED`，仍可凭 `requestId` 核对上一笔写入结果。
 
+**协议级取消（3.9.0）**：`notifications/cancelled` 的 `params.requestId` 指该请求的 JSON-RPC `id`（**不是**业务 `requestId`）。宿主收到后停止等待并**不再回包**；但已经进入页面 / 账本的写入仍会执行完毕并记录真实结果，**不会伪造回滚**。若客户端不确定写入是否已发生，仍应使用原业务 `requestId` 重试（幂等重放）或调用 `yfe_request_status` 核对。
+
 修改章节前须先 `yfe_read_chapter` 并传入 `expectedUpdatedAt`；修改表单/表格/设定字段或分卷描述需带预期旧值；冲突或页面草稿保护拒写（`DRAFT_DIRTY`）时应重新读取并征求作者确认，不得盲目覆盖。
 
 ## 5. 最小验证与适配验收
 
 在独立数据目录与合成项目上执行：
 
-1. 启动引擎，分别验证 Streamable HTTP（`/mcp`）、遗留 HTTP+SSE（`/sse` + `/messages`）或 stdio 桥的 `initialize`、协议版本协商、`tools/list`、`yfe_host_info`、`yfe_list_projects`。
+1. 启动引擎，分别验证 Streamable HTTP（`/mcp`）、遗留 HTTP+SSE（`/sse` + `/messages`）或 stdio 桥的 `initialize`（能力声明）、协议版本协商、`tools/list`、`resources/list`、`resources/read`、`prompts/get`、`yfe_host_info`、`yfe_list_projects`。
 2. 校验未开启连接、未授权项目/动作、错误 Bearer 令牌与切回 API 模式（`MODE_BLOCKED`）时拒绝业务写入，同时验证切回 API 后 `yfe_request_status` 仍可核对账本。
 3. 验证建章、写前快照、`replayed: true` 幂等重放、旧版本 `CONFLICT`、`confirm: true` 预览确认及 `data-v3` 分域只读读取。
-4. 核对相关自动化测试集合：`tests/mcpStreamable.test.ts`（Streamable HTTP 与 HTTP+SSE 传输）、`tests/agentHostServer.test.ts`（宿主状态、模式闸与故障注入）、`tests/agentHostEndToEnd.test.ts`（可写端到端链路）、`tests/mcpReadonlyBridge.test.ts`（只读桥含 `data-v3` 分域快照）及 `tests/agentBridgeConfig.test.ts`（12 类客户端模板与双端点校验）。真实第三方桌面客户端接入前，仍需按具体客户端版本做一次实机联调与日志留痕（注意脱敏令牌与作品正文）。
+4. 核对相关自动化测试集合：`tests/mcpStreamable.test.ts`（Streamable HTTP 与 HTTP+SSE 传输）、`tests/mcpResourcesPrompts.test.ts`（Resources / Prompts / 取消，三种传输）、`tests/agentHostServer.test.ts`（宿主状态、模式闸与故障注入）、`tests/agentHostEndToEnd.test.ts`（可写端到端链路）、`tests/mcpReadonlyBridge.test.ts`（只读桥含 `data-v3` 分域快照）及 `tests/agentBridgeConfig.test.ts`（12 类客户端模板与双端点校验）。真实第三方桌面客户端接入前，仍需按具体客户端版本做一次实机联调与日志留痕（注意脱敏令牌与作品正文）。
 
 排查兼容问题时优先核查：引擎是否在运行且处于 MCP 模式、目标项目是否打开并已保存授权、传输协议是否选对（`/mcp` vs `/sse`）、Bearer 令牌是否与当前宿主一致（是否执行过轮换）、以及 `stdio` 下的 Node 可执行路径与宿主文件路径是否正确。核心实现与契约参见 `scripts/agent-host/core.mjs`、`scripts/mcp/yfe-agent.mjs`、`scripts/agent-host/readonly-tools.mjs`、`src/lib/agentHost/contract.ts` 与 `src/lib/agentHost/mcpClient.ts`。

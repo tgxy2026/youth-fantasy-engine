@@ -24,12 +24,19 @@ import readline from 'node:readline'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 import { BRIDGE_TOOLS, BRIDGE_TOOL_NAMES } from '../agent-host/bridgeTools.mjs'
+import { getPrompt, listPrompts } from '../agent-host/mcpPrompts.mjs'
 
 export { BRIDGE_TOOLS, BRIDGE_TOOL_NAMES }
 
-export const BRIDGE_VERSION = '0.1.3'
+export const BRIDGE_VERSION = '0.1.4'
 export const HOST_FILE_NAME = 'agent-host.json'
 const SUPPORTED_PROTOCOLS = ['2024-11-05', '2025-03-26', '2025-06-18']
+// 3.9.0：与 /mcp 宿主保持同一能力声明。
+const MCP_CAPABILITIES = { tools: {}, resources: { listChanged: false }, prompts: { listChanged: false } }
+// 仅内部 resources/* 使用，不出现在 tools/list。
+const INTERNAL_READ_TOOLS = new Set(['yfe_mcp_list_resources', 'yfe_mcp_read_resource'])
+const CANCELLABLE_METHODS = new Set(['tools/call', 'resources/list', 'resources/read', 'prompts/get'])
+const cancels = new Map()
 // 未识别客户端版本时返回本服务支持的最新版本，由客户端决定是否接受。
 const DEFAULT_PROTOCOL = '2025-06-18'
 const DATA_FILE_NAME = 'youth-fantasy-engine-data.json'
@@ -96,14 +103,15 @@ function generatedRequestId() {
 
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
 
-async function callHost(host, tool, args, requestId) {
+async function callHost(host, tool, args, requestId, signal) {
   let res
   try {
     res = await fetch(`http://127.0.0.1:${host.port}/api/agent/call`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${host.token}` },
       body: JSON.stringify({ call: { sessionId: SESSION_ID, requestId, tool, args } }),
-      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      // 取消只停止等待；宿主里已进入页面的执行不受影响，账本仍记录真实结果。
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]) : AbortSignal.timeout(CALL_TIMEOUT_MS),
     })
   } catch (error) {
     throw hostFailure('HOST_UNREACHABLE', `连不上引擎宿主（127.0.0.1:${host.port}）：${error && error.message ? error.message : String(error)}。请确认青春幻想引擎正在运行且已开启 Agent 连接。`)
@@ -172,7 +180,7 @@ function send(msg) {
 const reply = (id, result) => send({ jsonrpc: '2.0', id, result })
 const replyError = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } })
 
-async function invoke(name, args, hostFile = HOST_FILE) {
+async function invoke(name, args, hostFile = HOST_FILE, signal = null) {
   const host = loadHost(hostFile)
   if (name === 'yfe_host_info') {
     const snapshotScope = host.scope ?? { projects: [] }
@@ -218,6 +226,14 @@ async function invoke(name, args, hostFile = HOST_FILE) {
     if (body && body.ok === true) return { ...body, value: body.request ?? null }
     return body
   }
+  if (INTERNAL_READ_TOOLS.has(name)) {
+    const body = await callHost(host, name, args, generatedRequestId(), signal)
+    if (body && body.ok === false) {
+      const { ok, ...rest } = body
+      throw hostFailure(body.code || 'HOST_ERROR', body.error || body.code || '宿主拒绝了本次资源读取', rest)
+    }
+    return body?.result ?? body
+  }
   const tool = BRIDGE_TOOLS.find(t => t.name === name)
   if (!tool) throw hostFailure('UNKNOWN_TOOL', `未知工具：${name}`)
   let requestId = typeof args?.requestId === 'string' ? args.requestId : ''
@@ -239,48 +255,111 @@ async function invoke(name, args, hostFile = HOST_FILE) {
   return body?.result ?? body
 }
 
+function bridgeResourceError(id, error) {
+  const failure = error && error.failure
+  const code = failure?.code
+  const rpcCode = code === 'NOT_FOUND' ? -32002 : -32000
+  const message = failure?.error || (error && error.message) || String(error)
+  return { jsonrpc: '2.0', id, error: { code: rpcCode, message, ...(failure ? { data: failure } : {}) } }
+}
+
 async function handleOne(msg) {
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
     return msg && msg.id != null ? { jsonrpc: '2.0', id: msg.id, error: { code: -32600, message: 'Invalid Request' } } : null
   }
   const { id, method, params } = msg
+  if (method === 'notifications/cancelled') {
+    const key = String(params?.requestId ?? '')
+    const controller = cancels.get(key)
+    if (controller) {
+      cancels.delete(key)
+      try { controller.abort() } catch { /* 已结束 */ }
+    }
+    return null
+  }
   if (id == null) return null
-  if (method === 'initialize') {
-    const wanted = params?.protocolVersion
-    return {
-      jsonrpc: '2.0', id,
-      result: {
-        protocolVersion: SUPPORTED_PROTOCOLS.includes(wanted) ? wanted : DEFAULT_PROTOCOL,
-        capabilities: { tools: {} },
-        serverInfo: { name: 'yfe-agent-bridge', version: BRIDGE_VERSION },
-        instructions: '先列出项目并确认当前打开的目标项目。读取反映已保存的数据；写入需要引擎内对应项目与动作的授权。每次新写入使用唯一 requestId；重试同一请求使用原 requestId，结果不明时先查询状态并在引擎中核对。修改章节前先读取最新 updatedAt；不要覆盖未保存草稿。',
-      },
+  const controller = CANCELLABLE_METHODS.has(method) ? new AbortController() : null
+  if (controller) cancels.set(String(id), controller)
+  try {
+    if (method === 'initialize') {
+      const wanted = params?.protocolVersion
+      return {
+        jsonrpc: '2.0', id,
+        result: {
+          protocolVersion: SUPPORTED_PROTOCOLS.includes(wanted) ? wanted : DEFAULT_PROTOCOL,
+          capabilities: MCP_CAPABILITIES,
+          serverInfo: { name: 'yfe-agent-bridge', version: BRIDGE_VERSION },
+          instructions: '先列出项目并确认当前打开的目标项目。读取反映已保存的数据；写入需要引擎内对应项目与动作的授权。每次新写入使用唯一 requestId；重试同一请求使用原 requestId，结果不明时先查询状态并在引擎中核对。修改章节前先读取最新 updatedAt；不要覆盖未保存草稿。',
+        },
+      }
     }
-  }
-  if (method === 'ping') return { jsonrpc: '2.0', id, result: {} }
-  if (method === 'tools/list') {
-    return {
-      jsonrpc: '2.0', id,
-      result: { tools: BRIDGE_TOOLS.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, ...(annotations ? { annotations } : {}) })) },
+    if (method === 'ping') return { jsonrpc: '2.0', id, result: {} }
+    if (method === 'tools/list') {
+      return {
+        jsonrpc: '2.0', id,
+        result: { tools: BRIDGE_TOOLS.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, ...(annotations ? { annotations } : {}) })) },
+      }
     }
-  }
-  if (method === 'tools/call') {
-    const name = params?.name
-    const tool = BRIDGE_TOOLS.find(t => t.name === name)
-    if (!tool) {
-      return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify({ ok: false, code: 'UNKNOWN_TOOL', error: `未知工具：${name}` }, null, 2) }], isError: true } }
+    if (method === 'resources/list') {
+      try {
+        const payload = await invoke('yfe_mcp_list_resources', {}, HOST_FILE, controller?.signal)
+        if (!payload || payload.ok !== true) throw hostFailure(payload?.code || 'HOST_ERROR', payload?.error || '资源列表读取失败')
+        return { jsonrpc: '2.0', id, result: { resources: Array.isArray(payload.value?.resources) ? payload.value.resources : [] } }
+      } catch (error) {
+        if (controller?.signal.aborted) return null
+        return bridgeResourceError(id, error)
+      }
     }
-    const rawArgs = params?.arguments
-    const toolArgs = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {}
-    try {
-      const result = await invoke(name, toolArgs)
-      return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], ...(result?.ok === false ? { isError: true } : {}) } }
-    } catch (error) {
-      const text = error && error.failure ? JSON.stringify(error.failure, null, 2) : ((error && error.message) || String(error))
-      return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }], isError: true } }
+    if (method === 'resources/templates/list') {
+      const { RESOURCE_TEMPLATES } = await import('../agent-host/mcpResources.mjs')
+      return { jsonrpc: '2.0', id, result: { resourceTemplates: RESOURCE_TEMPLATES } }
     }
+    if (method === 'resources/read') {
+      try {
+        const payload = await invoke('yfe_mcp_read_resource', { uri: params?.uri }, HOST_FILE, controller?.signal)
+        if (!payload || payload.ok !== true) throw hostFailure(payload?.code || 'HOST_ERROR', payload?.error || '资源读取失败')
+        const value = payload.value
+        if (!value || typeof value.text !== 'string') throw hostFailure('INTERNAL', '资源内容为空')
+        return {
+          jsonrpc: '2.0', id,
+          result: { contents: [{ uri: typeof value.uri === 'string' && value.uri ? value.uri : params?.uri, mimeType: typeof value.mimeType === 'string' && value.mimeType ? value.mimeType : 'text/markdown', text: value.text }] },
+        }
+      } catch (error) {
+        if (controller?.signal.aborted) return null
+        return bridgeResourceError(id, error)
+      }
+    }
+    if (method === 'prompts/list') {
+      return { jsonrpc: '2.0', id, result: { prompts: listPrompts() } }
+    }
+    if (method === 'prompts/get') {
+      const name = String(params?.name || '')
+      const args = params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {}
+      const prompt = getPrompt(name, args)
+      if (!prompt) return { jsonrpc: '2.0', id, error: { code: -32602, message: `未知提示词：${name}` } }
+      return { jsonrpc: '2.0', id, result: prompt }
+    }
+    if (method === 'tools/call') {
+      const name = params?.name
+      const tool = BRIDGE_TOOLS.find(t => t.name === name)
+      if (!tool) {
+        return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify({ ok: false, code: 'UNKNOWN_TOOL', error: `未知工具：${name}` }, null, 2) }], isError: true } }
+      }
+      const rawArgs = params?.arguments
+      const toolArgs = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {}
+      try {
+        const result = await invoke(name, toolArgs, HOST_FILE, controller?.signal)
+        return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], ...(result?.ok === false ? { isError: true } : {}) } }
+      } catch (error) {
+        if (controller?.signal.aborted) return null
+        const text = error && error.failure ? JSON.stringify(error.failure, null, 2) : ((error && error.message) || String(error))
+        return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }], isError: true } }
+      }
   }
   return { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } }
+  } finally {
+    if (controller && cancels.get(String(id)) === controller) cancels.delete(String(id))
+  }
 }
 
 async function handlePayload(payload) {

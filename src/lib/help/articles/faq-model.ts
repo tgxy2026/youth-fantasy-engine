@@ -129,4 +129,39 @@ export const FAQ_MODEL_ARTICLES: HelpArticle[] = [
     verifiedAgainst: '3.4.2',
     reviewedAt: '2026-11-07',
   },
+  {
+    id: 'faq-model-smoke',
+    revision: 1,
+    title: '模型实战体检会花钱吗？结果能代表什么',
+    summary: '体检用 2 个轻量用例真实调用模型，消耗真实 Token；指标只辅助选型，不做检测或降率承诺。',
+    aliases: ['模型体检', '实战体检', 'TTFT', '吐字速度', '选模型'],
+    keywords: ['模型', '体检', 'TTFT', 'Token', '费用', 'JSON', '套话', '选型'],
+    group: '常见问题与任务教程',
+    tabIds: ['model-settings'],
+    availability: 'all',
+    aiRequirement: 'model',
+    prerequisites: ['至少在「模型设置」里配置一个可用模型'],
+    sections: [
+      {
+        id: 'what-it-runs',
+        heading: '它实际跑什么',
+        body: [
+          '在「模型设置 → 实战体检」里点开始，会用 2 个轻量开发集用例各调用一次模型：一段短续写与一次 JSON 结构化抽取。面板会显示首字延迟（TTFT）、总耗时、吐字速度、JSON 是否通过、设定关键词是否命中，以及套话词密度。',
+          '这是真实模型调用，会消耗真实 Token，按你所用服务商的计费规则可能产生费用；每次开始前都会先说明。取消、超时或调用失败不会写入缓存，只有成功结果才会按端点与模型配置记下来，方便下次直接对比。',
+        ],
+      },
+      {
+        id: 'how-to-read',
+        heading: '指标怎么用',
+        body: [
+          '这些数字只帮你判断「哪个模型适合续写、校对或结构化任务」，不是作品质量评分，也不承诺任何检测结果。模型、端点或关键参数变了，旧缓存不会复用。',
+          '体检只读取内置开发集，不读取保留集；结果保存在本机，不上传。',
+        ],
+      },
+    ],
+    related: ['faq-multi-protocol', 'whats-new-390'],
+    actions: [{ label: '打开模型设置', tabId: 'model-settings' }],
+    verifiedAgainst: '3.9.0',
+    reviewedAt: '2026-12-09',
+  },
 ]

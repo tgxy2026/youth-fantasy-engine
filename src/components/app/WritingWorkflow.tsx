@@ -14,6 +14,10 @@ import { describeChapterContext, type ChapterContextBrief } from '@/lib/app/chap
 import ChapterSetsPanel from '@/components/app/ChapterSetsPanel'
 import QuickInspiration from '@/components/app/QuickInspiration'
 import { flattenAll } from '@/lib/outline/chapterSeq'
+import * as db from '@/lib/db'
+import {
+  mergeFeaturesForUpgrade, needsProgressiveUnlock, recommendUpgrades, upgradeDismissKey,
+} from '@/lib/app/projectPresets'
 import {
   loadBoardState, saveBoardState, limitCovering, locateBoardAnchor,
   BOARD_STATUSES, type BoardStatus, type BoardView, type ChapterBoardState,
@@ -34,6 +38,8 @@ interface Props {
   chapterContexts?: Record<string, ChapterContextBrief>
   onNavigate: (id: string, chapterId?: string) => void
   onExport: () => void | Promise<void>
+  /** 3.9.0：启用新模块后刷新项目可见性（App 重读 project / visCtx） */
+  onModulesEnabled?: () => void
   /** The dashboard owns its metrics; this slot places them ahead of optional planning panels. */
   summary?: ReactNode
 }
@@ -65,8 +71,15 @@ interface BoardRestorePlan {
   limitBump: number | null
 }
 
-export default function WritingWorkflow({ projectId, chapters, chapterOutlines, volumes, ideas, foreshadows, ctx, chapterContexts = {}, onNavigate, onExport, summary }: Props) {
+export default function WritingWorkflow({ projectId, chapters, chapterOutlines, volumes, ideas, foreshadows, ctx, chapterContexts = {}, onNavigate, onExport, onModulesEnabled, summary }: Props) {
   const [guideHidden, setGuideHidden] = usePersistedBool(`writing-guide-hidden:${projectId}`, chapters.length > 0)
+  /** 3.9.0 · 渐进解锁：达到字数 / 章数里程碑后建议开启的高阶模块（可一键启用或永久忽略） */
+  const [upgradeDismissed, setUpgradeDismissed] = useState(() => readStringPref(upgradeDismissKey(projectId)) === '1')
+  const upgradeCandidates = useMemo(() => {
+    if (!needsProgressiveUnlock(ctx) || upgradeDismissed) return []
+    const words = chapters.reduce((sum, chapter) => sum + (Number(chapter.wordCount) || 0), 0)
+    return recommendUpgrades(ctx.features, { words, chapters: chapters.length })
+  }, [ctx, chapters, upgradeDismissed])
   const [ignored, setIgnored] = useState<Set<string>>(() => new Set(readSetPref(`writing-next-ignored:${projectId}`) ?? []))
   const [snoozed, setSnoozed] = useState<Record<string, number>>(() => {
     try {
@@ -155,6 +168,23 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
   const exportBackup = async () => {
     try { await onExport(); showToast('项目备份已导出', 'success') }
     catch (e) { showToast(`导出备份失败：${e instanceof Error ? e.message : String(e)}`, 'error') }
+  }
+  const dismissUpgrade = () => {
+    writeStringPref(upgradeDismissKey(projectId), '1')
+    setUpgradeDismissed(true)
+  }
+  const enableUpgradeModules = async () => {
+    if (!upgradeCandidates.length) return
+    try {
+      const project = await db.getProject(projectId)
+      // 🔴 只增不减：在作者现有 features 上合并，不关闭任何已开模块。
+      const features = mergeFeaturesForUpgrade(project?.features ?? ctx.features, upgradeCandidates.map(item => item.id))
+      await db.updateProject({ id: projectId, projectType: 'custom', features })
+      onModulesEnabled?.()
+      showToast(`已开启：${upgradeCandidates.map(item => item.name).join('、')}`, 'success')
+    } catch (e) {
+      showToast(`开启失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    }
   }
 
   const filtered = useMemo(() => chapters.filter(c => {
@@ -304,6 +334,24 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
       </Panel>
 
       {summary}
+
+      {upgradeCandidates.length > 0 && (
+        <Panel className="border-amber/25 ws-surface">
+          <div className="flex flex-wrap items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-13 font-semibold text-content-primary">写到一定规模了，要不要补上这些模块？</h2>
+              <p className="mt-1 text-11 leading-relaxed text-content-muted">
+                {upgradeCandidates.map(item => `${item.name}：${item.reason}`).join(' ')}
+                <br />只会在现有功能上增量开启，不会关掉你已经勾选的模块。
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={dismissUpgrade}>暂不提示</Button>
+              <Button variant="primary" solid size="sm" onClick={() => void enableUpgradeModules()}>一键启用</Button>
+            </div>
+          </div>
+        </Panel>
+      )}
 
       {visible('inspire-tools') && <Panel><QuickInspiration projectId={projectId} chapters={flattenAll(volumes, chapters)} onOpen={() => onNavigate('inspire-tools')} /></Panel>}
 

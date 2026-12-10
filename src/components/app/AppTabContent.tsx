@@ -52,20 +52,21 @@ interface Props {
   navigateToReference: (jump: ReferenceJump) => void
   onOpenSearch: () => void
   onExport: () => Promise<void>
+  onModulesEnabled?: () => void
 }
 
 /** 工作台主内容区按 activeTab 路由到各功能面板 */
 export function AppTabContent({
   activeTab, projectId, projectName, visCtx, refreshKey,
   editorTarget, editorRequestId, editorOffset, focusRowId, clearFocusRow,
-  onStatsChange, navigate, navigateToReference, onOpenSearch, onExport,
+  onStatsChange, navigate, navigateToReference, onOpenSearch, onExport, onModulesEnabled,
 }: Props) {
   if (activeTab === 'dashboard') {
-    return <Dashboard key={projectId} onNavigate={navigate} projectId={projectId} projectName={projectName} onExport={onExport} refreshKey={refreshKey} ctx={visCtx} />
+    return <Dashboard key={projectId} onNavigate={navigate} projectId={projectId} projectName={projectName} onExport={onExport} refreshKey={refreshKey} ctx={visCtx} onModulesEnabled={onModulesEnabled} />
   }
   const guardTab = getTab(activeTab)
   if (guardTab && !tabVisible(guardTab.id, visCtx)) {
-    return <Dashboard key={projectId} onNavigate={navigate} projectId={projectId} projectName={projectName} onExport={onExport} refreshKey={refreshKey} ctx={visCtx} />
+    return <Dashboard key={projectId} onNavigate={navigate} projectId={projectId} projectName={projectName} onExport={onExport} refreshKey={refreshKey} ctx={visCtx} onModulesEnabled={onModulesEnabled} />
   }
   if (activeTab === 'editor') {
     return <NovelEditor onStatsChange={onStatsChange} onNavigate={navigate} onOpenSearch={onOpenSearch} projectName={projectName} openChapterId={editorTarget} openRequestId={editorRequestId} openOffset={editorOffset} ctx={visCtx} />

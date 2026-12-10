@@ -32,6 +32,7 @@ import workbenchBg from '@/assets/workbench-bg.png'
 import WelcomeAISetup from '@/components/app/WelcomeAISetup'
 import { GenrePackSelect } from '@/components/creative/GenrePackSelect'
 import { DEFAULT_PACK, type GenrePack } from '@/lib/schemaTemplates/index'
+import { PROJECT_PRESETS, presetOf, presetProjectSpec, type PresetId } from '@/lib/app/projectPresets'
 
 type Choice = 'new' | 'demo' | 'import'
 
@@ -71,6 +72,8 @@ export default function WelcomeWizard({ onDone }: Props) {
   const [bookName, setBookName] = useState('')
   /** 作品题材（2.7.1）：决定开书定位那几个页签用哪套模板 */
   const [genre, setGenre] = useState<GenrePack>(DEFAULT_PACK)
+  /** 3.9.0 · 三档开书预设（默认「标准网文连载」，老用户仍可一键选完整世界引擎） */
+  const [preset, setPreset] = useState<PresetId>('standard')
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -84,9 +87,10 @@ export default function WelcomeWizard({ onDone }: Props) {
   const createAndOpen = async () => {
     setBusy(true)
     try {
+      const spec = presetProjectSpec(preset)
       const id = choice === 'demo'
         ? await (await import('@/lib/app/seedData')).createDemoProject()
-        : (await db.createProject(bookName.trim() || '未命名作品', genre)).id
+        : (await db.createProject(bookName.trim() || '未命名作品', genre, '', '', spec.projectType, spec.features)).id
       await finish(id)
     } catch (e) {
       showToast('创建失败：' + (e instanceof Error ? e.message : String(e)), 'error')
@@ -192,6 +196,27 @@ export default function WelcomeWizard({ onDone }: Props) {
                     <br />
                     🔴 它<b className="text-ink-400">默认不会告诉 AI</b>：想让模型知道你的题材，
                     建好项目后在「编辑项目」里打开「把作品题材告诉 AI」，或填《作品信息》页的「类型赛道」。
+                  </div>
+                </div>
+                <div className="mt-4">
+                  <label className="block text-11 text-ink-400 mb-1">开书模式</label>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {PROJECT_PRESETS.map(item => (
+                      <Button
+                        key={item.id}
+                        variant="toggle"
+                        selected={preset === item.id}
+                        onClick={() => setPreset(item.id)}
+                        className="h-auto flex-col !items-start gap-1 px-3 py-2 text-left rounded-lg"
+                        title={item.description}
+                      >
+                        <span className="text-12 font-medium text-ink-50">{item.name}</span>
+                        <span className="text-10 text-ink-400">{item.tagline}</span>
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="mt-1 text-10 leading-relaxed text-ink-500">
+                    {presetOf(preset).description} 建好后都能在「编辑项目」里增减模块，不会锁死。
                   </div>
                 </div>
               </div>

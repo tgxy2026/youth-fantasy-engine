@@ -13,6 +13,7 @@ import { DropOverlay, type ImageDropApi } from '@/components/common/ImageDropZon
 import { GenrePackSelect } from '@/components/creative/GenrePackSelect'
 import { DEFAULT_IDS, LOCKED_IDS } from '@/lib/schema'
 import type { GenrePack } from '@/lib/schemaTemplates/index'
+import { PROJECT_PRESETS } from '@/lib/app/projectPresets'
 
 export type ProjectKind = 'full' | 'custom'
 
@@ -125,6 +126,22 @@ export default function ProjectCreateForm({
                   </Button>
                 )
               })}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-10 text-ink-500">快捷预设：</span>
+              {PROJECT_PRESETS.filter(preset => preset.projectType === 'custom').map(preset => (
+                <Button
+                  key={preset.id}
+                  variant="secondary"
+                  size="xs"
+                  type="button"
+                  title={preset.description}
+                  onClick={() => setForm(f => ({ ...f, projectType: 'custom', features: [...preset.features] }))}
+                >
+                  {preset.name}
+                </Button>
+              ))}
+              <span className="text-10 text-ink-600">套用后仍可点「选择功能模块」微调</span>
             </div>
             {form.projectType === 'custom' && (
               <div className="mt-2 flex items-center gap-2 flex-wrap">

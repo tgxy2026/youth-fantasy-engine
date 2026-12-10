@@ -14,6 +14,7 @@ import { TABS } from '@/lib/schema'
 import { clipText } from '@/lib/editor/textClip'
 import { todayKey } from '@/lib/app/date'
 import { buildSemanticRecallBlock } from '@/lib/semantic/inject'
+import { buildEntitySubgraphBlock } from '@/lib/ai/entitySubgraph'
 import { buildKbBlock } from '@/lib/search/kbInject'
 import { getTempDocs, renderTempDocs } from '@/lib/ai/tempDocs'
 import { buildProjectLevelHint } from '@/lib/ai/projectLevelHint'
@@ -80,6 +81,12 @@ export interface ProjectContextOptions {
   focusChapterId?: string
   /** 相关章节召回条数上限，默认 8 */
   relatedChapterLimit?: number
+  /**
+   * 3.9.0 · Phase A2：焦点章「关联实体图谱」子图（relations / 未回收伏笔 / 物品持有）。
+   * 默认在有焦点章且非 `skeletonOnly` 时开启；显式 `false` 关闭（如伴写这类极轻量档）。
+   * 子图独立封顶（≤ 预算 14%），内容确定（同库态逐字可复现），真实计入 MaterialManifest。
+   */
+  entitySubgraph?: boolean
   /**
    * #013 语义召回：在「相关章节召回」之后**再补一段**〖语义召回〗。
    * 需要作者配好嵌入模型、且已建过索引；任一条件不满足 ⇒ 静默跳过（零副作用）。
@@ -548,6 +555,27 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
     push(tab.name, body)
   }
 
+  // 3.9.0 · Phase A2：焦点章「关联实体图谱」—— 在相关章节召回之前注入，
+  // 把"这一章要写的人"的关系边 / 未回收伏笔 / 物品持有做成一张小切片。
+  // 🔴 默认开启（有焦点章且非骨架），显式 false 关闭；函数自身永不抛，失败就整段跳过。
+  // 🔴 全程本地确定性扫描：同库态下逐字可复现（续写快照可安全逐字比对）。
+  const wantEntitySubgraph = opts.entitySubgraph ?? (!!opts.focusChapterId && !opts.skeletonOnly)
+  if (wantEntitySubgraph && opts.focusChapterId && !opts.skeletonOnly) {
+    try {
+      const subgraph = await buildEntitySubgraphBlock({
+        projectId: db.getCurrentProjectId(),
+        focusChapterId: opts.focusChapterId,
+        budget,
+        viewMode: opts.viewMode,
+        knowerName: opts.knowerName,
+        allowChapterIds: anchorAllow,
+      })
+      if (subgraph) push('关联实体图谱', subgraph)
+    } catch {
+      /* 子图失败不阻断主流程，少带一段即可 */
+    }
+  }
+
   // #015：若指定焦点章节，优先召回与之相关的章节（人物共现 + 叙事邻接），
   // 取代"从头截断"——长篇时模型看到的"前文"不再只有开头几章，诊断更准。
   // 该段在「章节清单」之前注入，预算紧张时优先于通用清单占位。
@@ -584,6 +612,8 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
       focusChapterId: opts.focusChapterId,
       hideSecretRows: opts.viewMode === 'character-view',
       allowChapterIds: anchorAllow,
+      // 角色视角：FTS5 路同样要剔除作者侧未来向页签（与 sectionOf 的页签排除同口径）
+      denyTabIds: opts.viewMode === 'character-view' ? new Set(AUTHOR_SIDE_TABS) : null,
       limit: opts.semanticLimit,
     })
     if (semanticBlock) push('语义召回', semanticBlock)
@@ -669,6 +699,8 @@ export async function buildInlineBriefing(
       focusChapterId: opts.focusChapterId,
       relatedChapterLimit: 0,
       semantic: false,
+      // 伴写是最轻的一档：不额外跑实体子图（省一次多表读取，端到端延迟优先）
+      entitySubgraph: false,
       // 伴写是"最轻的一档"：参考资料只取 1 条、段长限 400，别把设定挤出去
       kbLimit: 1,
       kbMaxChars: 400,

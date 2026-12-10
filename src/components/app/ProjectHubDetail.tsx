@@ -48,6 +48,7 @@ interface Props {
   onEdit: (project: ProjectHubRow) => void
   onExport: (project: ProjectHubRow) => void
   onExportCompendium: (project: ProjectHubRow) => void
+  onExportHtmlBible: (project: ProjectHubRow) => void
   onOpenBackup: (project: ProjectHubRow) => void
   onDelete: (project: ProjectHubRow) => void
 }
@@ -63,6 +64,7 @@ export default function ProjectHubDetail({
   onEdit,
   onExport,
   onExportCompendium,
+  onExportHtmlBible,
   onOpenBackup,
   onDelete,
 }: Props) {
@@ -295,6 +297,22 @@ export default function ProjectHubDetail({
                     <span className="inline-flex items-center gap-1.5 min-w-0">
                       <BookText size={13} className="text-amber shrink-0" />
                       <span className="truncate">导出设定集</span>
+                    </span>
+                    <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
+                  </Button>
+                </Tooltip>
+                <Tooltip label="导出单文件 HTML 设定百科（可离线分享 / 打印）" className="w-full">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full !justify-between group"
+                    onClick={() => onExportHtmlBible(selected)}
+                    title="导出 HTML 设定百科"
+                    aria-label="导出 HTML 设定百科"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <BookText size={13} className="text-amber shrink-0" />
+                      <span className="truncate">导出 HTML 百科</span>
                     </span>
                     <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
                   </Button>

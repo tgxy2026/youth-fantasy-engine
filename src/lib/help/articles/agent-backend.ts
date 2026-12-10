@@ -1,11 +1,11 @@
 import type { HelpArticle } from '@/lib/help/types'
 
 export const AGENT_BACKEND_ARTICLES: HelpArticle[] = [{
-  id: 'agent-backend', revision: 12,
-  title: '外部 Agent 协作：MCP 服务、只读桥与桌面 ACP',
-  summary: '配置外部 MCP 客户端的 Streamable HTTP / HTTP+SSE 与 stdio 桥连接，了解 API、MCP、ACP 和 WCP 的使用范围。',
-  aliases: ['Agent 后端', '只读数据桥', 'MCP', 'SSE', 'Streamable HTTP', 'Agent 写作', '创建设定', '录入正文', '互斥模式'],
-  keywords: ['Agent', 'MCP', 'SSE', 'ACP', 'Antigravity', 'Trae', 'Cherry Studio', 'CodeBuddy', '通义灵码', '文心快码', 'LobeChat', 'ChatBox', 'Dify', '只读', '写入', '授权', '桌面版', '便携版', '数据桥', '互斥', 'API 模式', '检查报告', '任务台账'],
+  id: 'agent-backend', revision: 13,
+  title: '外部 Agent 协作：MCP 服务、只读资源 / 提示词与桌面 ACP',
+  summary: '配置外部 MCP 客户端的 Streamable HTTP / HTTP+SSE 与 stdio 桥连接，读取标准只读资源与内置提示词，了解 API、MCP、ACP 和 WCP 的使用范围。',
+  aliases: ['Agent 后端', '只读数据桥', 'MCP', 'SSE', 'Streamable HTTP', 'MCP 资源', 'Prompts', 'Agent 写作', '创建设定', '录入正文', '互斥模式'],
+  keywords: ['Agent', 'MCP', 'SSE', 'ACP', 'Resources', 'Prompts', 'yfe://', '取消', 'Antigravity', 'Trae', 'Cherry Studio', 'CodeBuddy', '通义灵码', '文心快码', 'LobeChat', 'ChatBox', 'Dify', '只读', '写入', '授权', '桌面版', '便携版', '数据桥', '互斥', 'API 模式', '检查报告', '任务台账'],
   group: '模型与 AI', tabIds: ['model-settings'], availability: 'all', aiRequirement: 'none',
   sections: [
     { id: 'status', heading: '当前可用范围', body: [
@@ -17,6 +17,11 @@ export const AGENT_BACKEND_ARTICLES: HelpArticle[] = [{
       '3.8.4 起推荐直接通过本地 HTTP 端点连接运行中的引擎（支持桌面版与便携版）：宿主在本机回环地址优先复用稳定端口（默认区间 18765~18785），在同一端口同时挂载标准 **Streamable HTTP**（`/mcp`）与兼容旧版 / 国内客户端的 **HTTP+SSE**（`/sse` + `/messages`）。',
       '在「模型设置 → 运行模式 → MCP 模式」里，先对当前项目选择 4 档授权预设之一（或自定义勾选具体权限，在 MCP 模式下点预设会自动开启连接并保存），再点「自动填入令牌」把本机 Bearer 令牌填入模板；如曾泄露过配置，随时点「轮换令牌」可立即作废旧令牌与现存会话。',
       '面板支持切换 **Streamable HTTP（/mcp）** 与 **HTTP+SSE（/sse）**，内置 Trae IDE、Cherry Studio、CodeBuddy / WorkBuddy、通义灵码 / Qoder、百度文心快码 Comate、LobeChat、ChatBox、Dify、Cursor、Cline、Claude Desktop 与 Codex CLI 配置模板。复制配置前可先点「连通自检」，确认 `/mcp` 与 `/sse` 均已就绪。',
+    ] },
+    { id: 'resources', heading: '标准只读资源与内置提示词（Resources / Prompts）', body: [
+      'MCP 客户端除工具外还可直接读取标准资源：`yfe://projects`、`yfe://project/{id}/bible`（设定百科）、`yfe://project/{id}/characters`、`yfe://project/{id}/foreshadows` 与 `yfe://project/{id}/chapter/{cid}`。资源与工具走同一套运行模式与项目授权校验，并强制过滤 D 级（终结 / 弃用）与 `__` 内部草稿字段；单章正文过长时会提示用 `yfe_read_chapter` 分段读取。',
+      '内置提示词面板提供 `yfe_polish_deai`（去 AI 味润色）、`yfe_outline_deduce`（细纲因果推演）、`yfe_logic_audit`（逻辑找茬）与 `yfe_char_bio_extract`（人物小传里程碑提取）。提示词本身只给工作流约束、不直接读取作品数据，由 Agent 再用 `yfe_*` 工具读取已保存内容。',
+      '在途请求支持 MCP 协议级取消（`notifications/cancelled`），取消后不会把迟到的结果写回项目。',
     ] },
     { id: 'stdio', heading: '方式二：stdio 命令行桥（写入桥与只读文件桥）', body: [
       '对于不支持直连 HTTP 端点、只能通过本地命令行子进程接入的客户端（如 Claude Desktop），可继续使用随包提供的 Node.js stdio 桥。',
@@ -43,5 +48,5 @@ export const AGENT_BACKEND_ARTICLES: HelpArticle[] = [{
     ] },
   ],
   related: ['faq-multi-protocol', 'jiewenji-modes'], actions: [{ label: '打开模型设置', tabId: 'model-settings' }],
-  verifiedAgainst: '3.8.4', reviewedAt: '2026-12-05',
+  verifiedAgainst: '3.9.0', reviewedAt: '2026-12-09',
 }]

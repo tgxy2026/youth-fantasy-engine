@@ -205,7 +205,7 @@ async function main() {
     const fresh = await rpc({ jsonrpc: '2.0', id: 12, method: 'initialize', params: { protocolVersion: '2025-06-18', clientInfo: { name: 'n2', version: '1' } } })
     const freshSid = fresh.headers.get('mcp-session-id') || ''
     await fresh.text()
-    const unknownMethod = await rpc({ jsonrpc: '2.0', id: 13, method: 'resources/list' }, {}, freshSid)
+    const unknownMethod = await rpc({ jsonrpc: '2.0', id: 13, method: 'sampling/createMessage' }, {}, freshSid)
     const unknownBody = await unknownMethod.json() as RpcReply
     ok('未知方法 → JSON-RPC -32601', unknownMethod.status === 200 && unknownBody.error?.code === -32601, JSON.stringify(unknownBody))
     await fetch(base, { method: 'DELETE', headers: { ...auth, 'Mcp-Session-Id': freshSid } })

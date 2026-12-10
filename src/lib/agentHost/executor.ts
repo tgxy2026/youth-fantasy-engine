@@ -47,11 +47,13 @@ import { setWorldSetActive } from '@/lib/agentHost/setWorldSetActive'
 import { loadProjectIntroTexts } from '@/lib/app/projectIntroForm'
 import { createExecutorReadOps } from '@/lib/agentHost/executorReadOps'
 import { createExecutorWriteOps } from '@/lib/agentHost/executorWriteOps'
+import { createExecutorResourceOps } from '@/lib/agentHost/resourceOps'
 import { AgentInputError, num, str } from '@/lib/agentHost/executorArgs'
 import { AUTONUM_GROUPS } from '@/lib/ai/autoCode'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 import type { CardRecord, Chapter, FormData, Project, TabDef, TableRow, Volume } from '@/lib/types'
 import {
+  AGENT_RESOURCE_TOOLS,
   AGENT_TOOL_NAMES,
   MAX_CONTENT_CHARS, MAX_FIELD_CHARS, MAX_NAME_CHARS,
   agentActionAllowed, chapterSummary, fail, projectSummary,
@@ -451,6 +453,8 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
     createSettingCard, createWorldSet, updateForm, createTableRow, createVolume,
   } = createExecutorWriteOps({ deps, projectOf, requireAction, storageBlocked, confirmWrite })
 
+  const { listMcpResources, readMcpResource } = createExecutorResourceOps({ deps, projectOf })
+
   async function createChapter(args: Record<string, unknown>, scope: AgentScope): Promise<AgentToolResult> {
     const projectId = str(args, 'projectId', 200)
     const denied = requireAction(scope, projectId, 'chapter:create')
@@ -674,6 +678,8 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
             case AGENT_TOOL_NAMES.importWorldPack: return await importWorldPack(call.args, scope, deps)
             case AGENT_TOOL_NAMES.previewBackupRestore: return await previewBackupRestore(call.args, scope, deps)
             case AGENT_TOOL_NAMES.restoreProjectBackup: return await restoreProjectBackup(call.args, scope, deps)
+            case AGENT_RESOURCE_TOOLS.list: return await listMcpResources(scope)
+            case AGENT_RESOURCE_TOOLS.read: return await readMcpResource(call.args, scope)
             default: return fail('UNKNOWN_TOOL', `未知工具：${call.tool}`)
           }
         } catch (error) {

@@ -8,7 +8,7 @@
     {"id":"web-guest","label":"网页游客","window":{"__YFE_WEB__":1,"__YFE_GUEST__":1},"expected":{"DESKTOP":false,"PORTABLE":false,"WEB":true,"WEB_GUEST":true,"WEB_CLOUD":false},"store":"idbOps","persistence":"当前origin的IndexedDB / 事务确认","identity":"当前浏览器origin","updates":"刷新网页","vectors":"当前浏览器数据库"},
     {"id":"dev","label":"开发预览（不计入正式交付）","window":{},"expected":{"DESKTOP":false,"PORTABLE":false,"WEB":false,"WEB_GUEST":false,"WEB_CLOUD":false},"store":"idbOps","persistence":"预览origin的IndexedDB","identity":"开发环境","updates":"开发服务","vectors":"浏览器数据库"}
   ],
-  "flagSources": {"DESKTOP":"src/lib/app/desktop.ts","PORTABLE":"src/lib/storage/fileBackend.ts","WEB":"src/lib/app/platform.ts","WEB_GUEST":"src/lib/app/platform.ts","WEB_ACCOUNT_LOCAL":"src/lib/app/platform.ts","WEB_CLOUD":"src/lib/app/platform.ts"},
+  "flagSources": {"DESKTOP":"src/lib/app/desktop.ts","PORTABLE":"src/lib/storage/portableEnv.ts","WEB":"src/lib/app/platform.ts","WEB_GUEST":"src/lib/app/platform.ts","WEB_ACCOUNT_LOCAL":"src/lib/app/platform.ts","WEB_CLOUD":"src/lib/app/platform.ts"},
   "bridgeAdapters": ["src/lib/app/desktop.ts"],
   "rawFlagAdapters": ["src/lib/app/desktop.ts","src/lib/app/platform.ts","src/lib/storage/fileBackend.ts","src/lib/storage/portableEnv.ts"],
   "httpStoreAdapters": ["src/lib/storage/fileBackend.ts", "src/lib/storage/portableSidecarHttp.ts", "src/lib/storage/portableLoad.ts"],

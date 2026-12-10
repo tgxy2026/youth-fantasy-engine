@@ -492,7 +492,8 @@ if (!SRC) {
    *   ① `src/lib/settings/palette.ts`                —— 真源本体；
    *   ② `src/components/settings/CustomThemeDialog.tsx` —— 自定义主题预设（作者要自定义的就是色值本身）；
    *   ③ `src/lib/settings/theme.ts`                  —— 内置主题注册表 + 换肤预览色块；
-   *   ④ `src/lib/tavern/exportDoc.ts`       —— 导出文档自带的内联 CSS（必须自洽，不随 App 主题）。
+   *   ④ `src/lib/tavern/exportDoc.ts`       —— 导出文档自带的内联 CSS（必须自洽，不随 App 主题）；
+   *   ⑤ `src/lib/storage/htmlBibleExporter.ts` —— 设定的单文件 HTML 导出，内联 CSS 必须离线自洽。
    * 其余任何 `.ts` / `.tsx` 里出现 `#rgb` / `#rrggbb` 一律失败 —— 请从 `lib/palette.ts` 取。
    */
   {
@@ -501,6 +502,7 @@ if (!SRC) {
       'src/components/settings/CustomThemeDialog.tsx',
       'src/lib/settings/theme.ts',
       'src/lib/tavern/exportDoc.ts',
+      'src/lib/storage/htmlBibleExporter.ts',
     ])
     // 3 / 4 / 6 / 8 位十六进制；后瞻避免把 `#A1B2C3D4` 这类长串切碎
     const HEX = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![0-9a-fA-F])/g

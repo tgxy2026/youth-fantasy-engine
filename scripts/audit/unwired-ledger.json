@@ -1,6 +1,6 @@
 {
-  "note": "未接线模块台账。判据见 scripts/audit/unwired-modules.mjs：src 下没有生产代码 import、且不是入口的文件。每条必须写清性质与理由（≥20 字），否则自检失败。status：gap=按下方案实现但产品没接入口（能力缺口，删了等于扔方案）；retained=已判定按需求保留不挂载；harness=评测集/基准脚本等度量夹具（本来就不该被产品 import）；entry=入口文件。新增未接线文件不登记，审计直接失败。2026-11-18 3.6.1：changeEvents（证据层）与 semanticView（图鉴只读投影）已接线后移出本条，gap 归零；generationInvalidation 的「基准过期」半边已在 3.7.0 · W2 接线（candidateExpiry 从真实库取摘要 → isBaselineStale / expireCandidate），移出台账；未接的只剩跨窗口同批租约。2026-11-26 3.7.5：ProjectAutoCover 已重新接入首页目录与详情封面，移出台账。",
-  "updatedAt": "2026-11-26",
+  "note": "未接线模块台账。判据见 scripts/audit/unwired-modules.mjs：src 下没有生产代码 import、且不是入口的文件。每条必须写清性质与理由（≥20 字），否则自检失败。status：gap=按下方案实现但产品没接入口（能力缺口，删了等于扔方案）；retained=已判定按需求保留不挂载；harness=评测集/基准脚本等度量夹具（本来就不该被产品 import）；entry=入口文件。新增未接线文件不登记，审计直接失败。2026-11-18 3.6.1：changeEvents（证据层）与 semanticView（图鉴只读投影）已接线后移出本条，gap 归零；generationInvalidation 的「基准过期」半边已在 3.7.0 · W2 接线（candidateExpiry 从真实库取摘要 → isBaselineStale / expireCandidate），移出台账；未接的只剩跨窗口同批租约。2026-11-26 3.7.5：ProjectAutoCover 已重新接入首页目录与详情封面，移出台账。2026-12-09 3.9.0：evalDatasets335 已被「模型实战体检」接入生产链路（只读 dev 集），移出台账。",
+  "updatedAt": "2026-12-09",
   "entries": [
     {
       "file": "src/components/settings/MascotSettingsDialog.tsx",
@@ -21,11 +21,6 @@
       "file": "src/lib/retrieval/bench.ts",
       "status": "harness",
       "reason": "检索策略基准：给 tests/retrievalBench.test.ts 与 retrieval-bench.ts 量化召回与串味，是度量工具，本来就不该被产品 import"
-    },
-    {
-      "file": "src/lib/ai/evalDatasets335.ts",
-      "status": "harness",
-      "reason": "3.3.5 评测数据集：被 evalRunner335 / evalDatasets335 两个测试消费，用于回归对比，属度量夹具"
     },
     {
       "file": "src/lib/ai/factSamples.ts",

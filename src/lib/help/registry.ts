@@ -45,10 +45,12 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 44（2026-12-05 · 3.8.4）：更新 agent-backend，补全 Streamable HTTP（/mcp）、HTTP+SSE（/sse）、国内 Agent 客户端模板、稳定端口/可轮换令牌及 data-v3 分域只读桥说明。
 // 45（2026-12-06 · 3.8.4）：新增 whats-new-384（MCP 双传输兼容加固、cold-cas 外置、SQLite 非阻塞冷重建、宽表与画布强化及全仓结构收口），接入 version-index。
 // 46（2026-12-06 · 3.8.5）：新增 whats-new-385（修复 3.8.3 升级后 snapshots 分片装配误判锁写盘及外置迁出退役闭环），接入 version-index。
-export const CONTENT_VERSION = 46
+// 47（2026-12-09 · 3.9.0）：新增 whats-new-390（三档预设 / @·[[ 补全 / 候选初检 / 听书 / 实战体检 / HTML 百科 / RRF 与 MCP Resources·Prompts），
+//   同步快速开始、正文编辑、模型 FAQ 与外部 Agent 手册口径。
+export const CONTENT_VERSION = 47
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '3.8.5'
+export const SUPPORTED_APP_VERSION = '3.9.0'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [

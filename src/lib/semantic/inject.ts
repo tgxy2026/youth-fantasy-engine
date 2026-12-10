@@ -17,6 +17,18 @@ import { filterRecallHitsByPermission } from '@/lib/semantic/gate'
 import type { VecKind } from '@/lib/semantic/store'
 import { resolveEmbedConfig } from '@/lib/semantic/settings'
 import { semanticCapability, type SemanticCapability } from '@/lib/semantic/capability'
+import {
+  extractQueryTerms, gatherKnownNames, hitKey, hybridRecallRelevant,
+  type HybridRecallDeps,
+} from '@/lib/semantic/hybridRecall'
+import type { FtsSearchHit } from '@/lib/storage/storeOps'
+import type { CardRecord, Chapter, Project, TableRow } from '@/lib/types'
+
+/** 混合召回段表头：区分「语义 + 全文」「仅 FTS5」—— 不给错误的置信暗示 */
+const HYBRID_HEADER =
+  '（结合**语义向量**与**本地全文 FTS5** 两路检索、按融合排名从全书捞出的片段，供判断前文与设定是否一致）'
+const FTS_HEADER =
+  '（按**本地全文 FTS5** 匹配到的片段 —— 命中的是字面出现过的专名/关键词，供判断前文与设定是否一致）'
 
 /** 命中类别的显示名（渲染召回段时标「这条来自哪儿」） */
 const RECALL_KIND_LABEL: Record<VecKind, string> = {
@@ -33,6 +45,11 @@ export interface SemanticInjectOptions {
   hideSecretRows?: boolean
   /** 叙事锚点白名单（只对章节类命中生效） */
   allowChapterIds?: Set<string> | null
+  /**
+   * 角色视角：从 FTS5 路剔除的作者侧页签（伏笔 / 爽点等未来向资料）。
+   * 向量/关键词路的页签隔离在索引阶段已完成，这里只补 FTS 这一路。
+   */
+  denyTabIds?: Set<string> | null
   /** 最多注入几条，默认 6 */
   limit?: number
   signal?: AbortSignal
@@ -45,6 +62,14 @@ export interface SemanticInjectOptions {
     recall?: typeof recallRelevant
     keywordRecall?: typeof keywordRecallRelevant
     filterHits?: typeof filterRecallHitsByPermission
+    /** 3.9.0：原生 FTS5 路（未传则按 db.hasNativeFtsSearch 判断） */
+    hasNativeFts?: () => boolean
+    searchFts?: (projectId: string, query: string, limit: number) => Promise<FtsSearchHit[] | null>
+    knownNames?: () => Promise<string[]>
+    getChapter?: (id: string) => Promise<Chapter | undefined>
+    getTableRows?: (pid: string, tabId: string) => Promise<TableRow[]>
+    getCardRecords?: (pid: string, tabId: string) => Promise<CardRecord[]>
+    getProject?: (pid: string) => Promise<Project | undefined>
   }
 }
 
@@ -103,16 +128,19 @@ export const KEYWORD_RECALL_HEADER =
 export async function buildSemanticRecallBlock(opts: SemanticInjectOptions): Promise<string> {
   try {
     const cap = await (opts.deps?.capability ?? semanticCapability)()
-    if (cap.mode === 'off') return ''
+    // 🔴 3.9.0：桌面 / 便携端即便没配嵌入模型，只要有原生 FTS5 就仍能召回。
+    const hasFts = (opts.deps?.hasNativeFts ?? db.hasNativeFtsSearch)()
     const byKeyword = cap.mode === 'keyword'
 
-    // 🔴 只有真语义路径才要求嵌入配置；降级路径本来就不发嵌入请求，
-    //    这里若还拿 cfg 做门禁，ACP 用户即便有索引也永远拿不到召回段。
+    // 语义模式下才需要嵌入配置（关键词 / 仅 FTS 路都不发嵌入请求）
     let cfg = null as Awaited<ReturnType<typeof resolveEmbedConfig>>
-    if (!byKeyword) {
+    if (cap.mode === 'semantic') {
       cfg = await (opts.deps?.resolveConfig ?? resolveEmbedConfig)()
-      if (!cfg) return ''
     }
+
+    // 既无嵌入、又无原生 FTS5、也不是关键词降级 ⇒ 才真的没有召回手段
+    if (cap.mode === 'off' && !hasFts) return ''
+    if (cap.mode === 'semantic' && !cfg && !hasFts) return ''
 
     const loadChapters = opts.deps?.loadChapters ?? db.getAllChapters
     const chapters = await loadChapters().catch(() => [])
@@ -120,27 +148,70 @@ export async function buildSemanticRecallBlock(opts: SemanticInjectOptions): Pro
     const query = focusQueryOf(focus)
     if (!query) return ''
 
-    const shared = {
+    // FTS5 路的关键词：已知专名（全项目）命中焦点文本 + 标题实词
+    let terms: string[] = []
+    if (hasFts) {
+      try {
+        const knownNames = await (opts.deps?.knownNames ?? (() => gatherKnownNames(opts.projectId)))()
+        terms = extractQueryTerms({
+          title: focus?.title,
+          summary: focus?.summary,
+          tail: (focus?.content ?? '').slice(-900),
+          knownNames,
+        })
+      } catch {
+        terms = []
+      }
+    }
+
+    const hybridDeps: HybridRecallDeps = {
+      hasNativeFts: opts.deps?.hasNativeFts,
+      searchFts: opts.deps?.searchFts,
+      getChapter: opts.deps?.getChapter,
+      getTableRows: opts.deps?.getTableRows,
+      getCardRecords: opts.deps?.getCardRecords,
+      getProject: opts.deps?.getProject,
+      recallVector: opts.deps?.recall,
+      recallKeyword: opts.deps?.keywordRecall,
+    }
+
+    const hybrid = await hybridRecallRelevant({
       projectId: opts.projectId,
+      queryText: query,
+      terms,
       topK: opts.limit,
       hideSecretRows: opts.hideSecretRows === true,
       allowChapterIds: opts.allowChapterIds ?? null,
-      // 🔴 焦点章自己不进召回：它的正文（或摘要）此刻正在提示里，再塞一遍既占预算又会让
-      //    模型以为那是"别的章节"的描述。
+      // 🔴 焦点章自己不进召回：它的正文此刻正在提示里。
       excludeRefIds: new Set([opts.focusChapterId]),
+      mode: cap.mode,
+      vectorCfg: cfg,
+      denyTabIds: opts.denyTabIds ?? null,
       signal: opts.signal,
-    }
-    const hits = byKeyword
-      ? await (opts.deps?.keywordRecall ?? keywordRecallRelevant)(query, shared)
-      : await (opts.deps?.recall ?? recallRelevant)(query, { ...shared, cfg: cfg! })
-    // 🔴🔴 Q2-3：注入前按**当前**权限与来源状态再复核一遍。
-    //    召回只按索引里的元数据筛过；作者可能在建索引之后关了字段参考 / 归档 / 删了行。
-    //    这一步失败（读库 / 读配置异常）时，含模板资料的块会被丢弃 —— 宁可不给，也不越权。
-    const allowed = await (opts.deps?.filterHits ?? filterRecallHitsByPermission)(hits, {
+    }, hybridDeps)
+
+    const filterHits = opts.deps?.filterHits ?? filterRecallHitsByPermission
+    const gateOpts = {
       projectId: opts.projectId,
       hideSecretRows: opts.hideSecretRows === true,
       chapterIds: new Set(chapters.map(c => c.id)),
-    })
+    }
+
+    // 有 FTS 命中：向量 / 关键词块仍需过权限闸；FTS 命中已在实时校验中复核（无需再 gate）
+    if (hybrid.ftsHits.length > 0) {
+      const gatedBase = await filterHits(hybrid.baseHits, gateOpts)
+      const allowed = new Set<string>([
+        ...hybrid.ftsHits.map(hitKey),
+        ...gatedBase.map(hitKey),
+      ])
+      const finalHits = hybrid.hits.filter(h => allowed.has(hitKey(h)))
+      if (finalHits.length === 0) return ''
+      if (hybrid.usedVector) return renderRecallHits(finalHits, HYBRID_HEADER, '综合相关度')
+      return renderRecallHits(finalHits, FTS_HEADER, '全文匹配')
+    }
+
+    // 无 FTS：原有两路（语义 / 关键词降级），权限闸与渲染口径保持一字不差
+    const allowed = await filterHits(hybrid.baseHits, gateOpts)
     return byKeyword
       ? renderRecallHits(allowed, KEYWORD_RECALL_HEADER, '匹配度')
       : renderRecallHits(allowed)

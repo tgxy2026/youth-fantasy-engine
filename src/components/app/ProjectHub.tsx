@@ -558,6 +558,11 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
                   const { exportSettingCompendium } = await import('@/lib/storage/exporter')
                   void exportSettingCompendium(p.name)
                 }}
+                onExportHtmlBible={async p => {
+                  db.setCurrentProject(p.id)
+                  const { exportSettingBibleHtml } = await import('@/lib/storage/htmlBibleExporter')
+                  void exportSettingBibleHtml(p.name)
+                }}
                 onOpenBackup={p => { setBackupName(p.name); setBackupPid(p.id) }}
                 onDelete={removeProject}
               />

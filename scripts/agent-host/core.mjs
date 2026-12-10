@@ -40,6 +40,9 @@ const PKG_VERSION = (() => {
 // 只读请求不需要幂等账本，也不能把作品正文或设定保存在账本中。
 const READ_TOOLS = new Set(['yfe_list_projects', 'yfe_get_project', 'yfe_list_chapters', 'yfe_read_chapter', 'yfe_check_chapter_words', 'yfe_check_chapter_typos', 'yfe_list_setting_tabs', 'yfe_list_setting_cards', 'yfe_read_setting_card', 'yfe_list_data_tabs', 'yfe_read_form', 'yfe_list_table_rows', 'yfe_list_tavern_reports', 'yfe_read_tavern_report', 'yfe_list_chapter_snapshots', 'yfe_read_chapter_snapshot', 'yfe_list_world_sets', 'yfe_list_world_packs', 'yfe_read_world_pack_table', 'yfe_list_project_backups', 'yfe_list_maps', 'yfe_list_map_places', 'yfe_search_project', 'yfe_read_plot_canvas', 'yfe_preview_world_import', 'yfe_preview_backup_restore', 'yfe_list_chapter_trash', 'yfe_list_check_reports', 'yfe_read_check_report', 'yfe_list_agent_tasks', 'yfe_get_agent_task'])
 READ_TOOLS.add('yfe_list_inspirations')
+// 3.9.0 · MCP Resources：仅由 resources/* 通道调用，不进入 BRIDGE_TOOLS 与写入账本。
+READ_TOOLS.add('yfe_mcp_list_resources')
+READ_TOOLS.add('yfe_mcp_read_resource')
 
 // ---------- 便携页面队列 ----------
 

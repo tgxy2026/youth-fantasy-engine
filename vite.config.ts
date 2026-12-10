@@ -169,6 +169,9 @@ export default defineConfig(() => ({
             { name: 'sync-core', test: /[\\/]src[\\/]lib[\\/]sync[\\/]/, priority: 70 },
             { name: 'ai-tasks', test: /[\\/]src[\\/]lib[\\/]aiTasks[\\/]/, priority: 60 },
             { name: 'ai-context', test: /[\\/]src[\\/]lib[\\/]ai[\\/](?:aiContext|atlasContext|tableRender|aiDataSources)/, priority: 50 },
+            // 3.9.0 收口：语义/候选两块体量已在 3.9.0 明显增长，单独成块把首屏主包压回 700 kB 以内
+            { name: 'semantic-core', test: /[\\/]src[\\/]lib[\\/]semantic[\\/]/, priority: 45 },
+            { name: 'revision-core', test: /[\\/]src[\\/]lib[\\/]revision[\\/]/, priority: 45 },
             { name: 'ai-core', test: /[\\/]src[\\/]lib[\\/]ai[\\/]/, priority: 40 },
           ],
         },

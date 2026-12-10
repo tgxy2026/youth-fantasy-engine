@@ -18,6 +18,7 @@ import {
 import { CAPABILITY_TEST_TIMEOUT_MS, testModelCapability } from '@/lib/ai/capabilityTest'
 import { lookupCatalog, resolveModelFacts } from '@/lib/ai/modelCapabilityCatalog'
 import { saveProviders } from '@/lib/aiCore/session'
+import ModelSmokeTestDrawer from '@/components/settings/ModelSmokeTestDrawer'
 
 export default function ModelCapabilityPanel({
   providers,
@@ -37,6 +38,7 @@ export default function ModelCapabilityPanel({
   const [test, setTest] = useState<CapabilityTestRecord | null>(null)
   const [running, setRunning] = useState(false)
   const [outcome, setOutcome] = useState('')
+  const [smokeOpen, setSmokeOpen] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
@@ -158,6 +160,9 @@ export default function ModelCapabilityPanel({
           <Button variant="secondary" size="xs" disabled={running} onClick={() => void runTest()}>
             {running ? <><Loader2 size={11} className="animate-spin" /> 实测中…</> : <><FlaskConical size={11} /> 实测一次</>}
           </Button>
+          <Button variant="toggle" size="xs" selected={smokeOpen} onClick={() => setSmokeOpen(v => !v)}>
+            实战体检
+          </Button>
         </div>
       </div>
 
@@ -192,6 +197,7 @@ export default function ModelCapabilityPanel({
       <p className="mt-1.5 text-10 leading-relaxed text-ink-600">
         实测会真实调用模型、可能计费；可跳过、超时、取消，不是使用前必经步骤。结论按「端点 + 模型 + 协议 + 配置」隔离，换端点或改配置后需重测。
       </p>
+      {smokeOpen && <ModelSmokeTestDrawer provider={provider} onClose={() => setSmokeOpen(false)} />}
     </section>
   )
 }

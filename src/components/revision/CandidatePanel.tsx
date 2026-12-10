@@ -19,6 +19,7 @@ import { candidateApplyContext } from '@/lib/ai/candidateContext'
 import { getStorageContextEpoch, subscribeStorageContext } from '@/lib/storage/contextEpoch'
 import { useRevisionRead } from './useRevisionRead'
 import RevisionTextPreview from './RevisionTextPreview'
+import CandidateSelfCheckChip from './CandidateSelfCheckChip'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 import { serializeRevision } from '@/lib/revision/revisionOperation'
 import { listProjectCandidates } from '@/lib/revision/candidateStore'
@@ -201,6 +202,7 @@ function CandidateWorkspace({ onClose }: { onClose: () => void }) {
                       <span title="与原文逐行比对">+{d.added} / −{d.removed} / ~{d.changed}</span>
                       {c.staleReasons?.length ? <span title={c.staleReasons.join('；')}>{c.staleReasons.length} 条过期原因</span> : null}
                     </div>
+                    {c.status === 'pending' && <CandidateSelfCheckChip text={c.text} />}
 
                     {/*
                       结果提示已提到列表外面（见上方注释）：应用成功后这条会离开列表，

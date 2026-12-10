@@ -427,6 +427,16 @@ export default function App() {
    * 异步冲刷兜底，那条链**故意吞失败**且界面已经消失，作者既看不到提示也没法重试。
    * 所以拆成「先过屏障 → 再调它」，屏障失败就根本不走这里。
    */
+  /** 3.9.0：渐进解锁写回 features 后，无需重开项目也能刷新页签可见性 */
+  const refreshProjectVisibility = useCallback(async () => {
+    const id = db.getCurrentProjectId()
+    if (!id) return
+    const project = await db.getProject(id)
+    if (!project) return
+    setVisCtx({ type: project.projectType ?? 'full', features: project.features ?? [], pack: normalizeGenrePack(project.genre) })
+    setRefreshKey(k => k + 1)
+  }, [])
+
   const doExitProject = useCallback(() => {
     // 2.6.3 · 跨页签任务存活：退出项目 → **中止**所有在跑的后台任务
     //（🔴 不中止就会在项目已关闭后继续烧额度；任务记录保留，重开同项目能接着「继续」）
@@ -735,6 +745,7 @@ export default function App() {
                   navigateToReference={navigateToReference}
                   onOpenSearch={() => setSearchOpen(true)}
                   onExport={exportCurrent}
+                  onModulesEnabled={() => void refreshProjectVisibility()}
                 />
               )}
           </Suspense>

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="青春幻想引擎">
+<title>390自动化验证书 · 设定百科</title>
+<style>
+:root{color-scheme:light dark;--bg:#f7f5ef;--fg:#27231d;--muted:#6b6256;--card:#ffffff;--line:#ddd6c8;--accent:#9a6b2f}
+@media (prefers-color-scheme:dark){:root{--bg:#17181c;--fg:#e9e4da;--muted:#a69d90;--card:#202228;--line:#34363d;--accent:#d9a45e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.75 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:14px 20px 10px}
+header h1{margin:0 0 8px;font-size:20px}header .meta{color:var(--muted);font-size:12px;margin-bottom:8px}
+header input{width:100%;max-width:420px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg)}
+header .count{margin-left:10px;color:var(--muted);font-size:12px}
+.layout{display:flex;gap:20px;max-width:1200px;margin:0 auto;padding:18px 20px 60px}
+nav{position:sticky;top:96px;align-self:flex-start;width:210px;flex:0 0 210px;max-height:calc(100vh - 120px);--ui-zoom:1;overflow:auto;border-right:1px solid var(--line);padding-right:12px}
+nav a{display:flex;justify-content:space-between;gap:8px;color:var(--fg);text-decoration:none;font-size:13px;padding:6px 4px;border-radius:6px}
+nav a:hover{background:var(--card)}nav a span{color:var(--muted);font-size:11px}
+main{flex:1;min-width:0}
+.section{margin:0 0 30px}.section h2{font-size:17px;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 10px}
+.item h3{margin:0 0 8px;font-size:15px}.note{color:var(--muted);font-size:12px;margin:0 0 6px}
+dl{margin:0;display:grid;gap:5px}.row{display:grid;grid-template-columns:minmax(90px,24%) 1fr;gap:10px}
+dt{color:var(--muted);font-size:13px}dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.empty{color:var(--muted);font-size:13px}
+@media (max-width:820px){.layout{display:block}nav{position:static;width:auto;max-height:none;border-right:0;border-bottom:1px solid var(--line);padding:0 0 10px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:4px}nav a{background:var(--card);padding:4px 8px}}
+@media print{header{position:static}nav{display:none}.item{break-inside:avoid;border-color:#ccc}body{background:#fff;color:#000}}
+</style>
+</head>
+<body>
+<header>
+<h1>390自动化验证书 · 设定百科</h1>
+<div class="meta">导出时间：2026/12/9 22:36:22 · 已排除 D 级与内部草稿字段</div>
+<input id="q" type="search" placeholder="输入关键词即时过滤（角色名 / 设定 / 地点…）" aria-label="搜索设定">
+<span class="count" id="count"></span>
+</header>
+<div class="layout">
+<nav aria-label="分类目录"><a href="#s-char-main">主要角色 <span>1</span></a></nav>
+<main><section id="s-char-main" class="section"><h2>主要角色</h2><article class="item" id="item-1" data-search="林渊  别称 渊哥"><h3>林渊</h3><dl><div class="row"><dt>别称</dt><dd>渊哥</dd></div></dl></article></section></main>
+</div>
+<script>
+(function(){
+  var q=document.getElementById('q'), count=document.getElementById('count');
+  var items=Array.prototype.slice.call(document.querySelectorAll('.item'));
+  var sections=Array.prototype.slice.call(document.querySelectorAll('.section'));
+  function apply(){
+    var needle=(q.value||'').trim().toLowerCase(), shown=0;
+    items.forEach(function(el){
+      var hit=!needle||(el.getAttribute('data-search')||'').indexOf(needle)>=0;
+      el.hidden=!hit; if(hit) shown++;
+    });
+    sections.forEach(function(sec){
+      var any=Array.prototype.some.call(sec.querySelectorAll('.item'), function(el){ return !el.hidden; });
+      sec.hidden=!any;
+    });
+    count.textContent=needle?(shown+' / '+items.length):(items.length+' 条');
+  }
+  q.addEventListener('input', apply); apply();
+})();
+</script>
+</body>
+</html>
