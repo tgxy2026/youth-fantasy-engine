@@ -13,6 +13,9 @@ import { Modal } from '@/components/dialogs/Modal'
 import { Z } from '@/lib/app/zLayer'
 // 3.5.0 · 投稿广场：项目中心入口（没有打开任何书时也能进广场）
 import { openCommunity } from '@/lib/community/entry'
+// 3.9.1 · 新稿未读角标（模块级快照，只读）
+import NavBadge from '@/components/common/NavBadge'
+import { useCommunityBadge } from '@/components/community/useCommunityBadge'
 import BackupReminder from '@/components/app/BackupReminder'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import BrandMark from '@/components/common/BrandMark'
@@ -58,6 +61,8 @@ type SortKey = ProjectSortKey
 
 export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   const [projects, setProjects] = useState<Row[]>([])
+  // 3.9.1 · 广场新稿角标（数字形态：这是唯一放得下 `99+` 的入口）
+  const communityBadge = useCommunityBadge()
   const [loaded, setLoaded] = useState(false)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<CreateFormValue>({ name: '', cover: '', projectType: 'full', features: [], genre: DEFAULT_PACK })
@@ -387,6 +392,10 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
           {/* 3.5.0 · 投稿广场：不依赖打开任何一本书；未登录可浏览，登录后才能投稿 */}
           <Button variant="secondary" size="md" onClick={openCommunity} title="打开投稿广场（可浏览、投稿、评论与排行）">
             <MessagesSquare size={14} /> 投稿广场
+            <NavBadge
+              count={communityBadge.square}
+              dim={communityBadge.stream === 'degraded'}
+            />
           </Button>
           <CloudSyncPanel inline block={false} showState={false} size="md" onProjectsChanged={load} />
           <input

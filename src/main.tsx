@@ -10,6 +10,9 @@ import { installFileDropGuard } from '@/lib/app/dropGuard'
 import { initializeAppearance } from '@/lib/settings/appearance'
 import { installAuthNavigation } from '@/lib/app/authNavigation'
 import { registerChangeWatch } from '@/lib/revision/changeWatch'
+// 3.9.1 · 投稿广场提醒：角标与 SSE 订阅都属于「全局后台任务」，与上面的 install* 同类，
+// 不能挂进 App.tsx（已 799 行、贴着结构闸 800）—— 这里装配，各处只读 badgeStore。
+import { installCommunityBadge } from '@/lib/community/badgeStore'
 
 initializeAppearance()
 
@@ -37,6 +40,9 @@ installWebTabGuard()
 // 网页版窄屏提示（WEB-11）：界面按桌面布局，手机上基本不可用，这里给一句告知但不阻止访问。
 installMobileHint()
 installAuthNavigation()
+
+// 3.9.1 · 投稿广场提醒（只在登录且社区可用时真的发请求；游客/便携版零请求）
+installCommunityBadge()
 
 // 3.7.0 · W1：db 变更事实 → 大纲级联影响标记 / 候选过期（消费在 revision/changeWatch，保存侧只发事实）
 registerChangeWatch()

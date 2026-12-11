@@ -55,6 +55,8 @@ import { createScheduler, DEFAULT_INTERVAL_MS } from './lib/scheduler.mjs'
 // 3.5.0 · 投稿广场（社区数据与云同步数据分开存，备份仍是拷同一棵 data 目录）
 import { createCommunityStore } from './lib/communityStore.mjs'
 import { createCommunityApi } from './lib/communityApi.mjs'
+// 3.9.1 · 投稿广场 SSE 实时推送的订阅枢纽（`YFE_STREAM_ENABLED=0` 时全体退化轮询）
+import { createCommunityStreamHub } from './lib/communityStreamHub.mjs'
 import { ensureCommunityExample } from './lib/communityExample.mjs'
 import {
   sessionCode, isHttps, recordStat, deviceLabel, desktopCallbackUrl,
@@ -77,6 +79,8 @@ const APP = 'youth-fantasy-engine-web'
  */
 const COMMUNITY_ROOT = process.env.YFE_COMMUNITY_DIR || join(DATA_DIR, 'community')
 let communityApi = null
+/** 3.9.1 · SSE 订阅枢纽；进程退出前必须先 close（广播 close 让客户端有序重连） */
+let streamHub = null
 
 // ---------- 启动初始化 ----------
 let SECRET
@@ -94,10 +98,22 @@ try {
   // 🔴 映射校验必须先于示例帖写入：校验失败时不得留下任何新写入的数据
   communityStore.assertAnonymousMappings()
   ensureCommunityExample(communityStore)
+  /**
+   * 3.9.1 · SSE 枢纽。两个环境变量都是**现场可调的闸**：
+   *   · `YFE_STREAM_ENABLED=0` → 全体客户端退化 90 秒轮询，角标仍完整可用（唯一允许的降级路径）；
+   *   · `YFE_STREAM_MAX`（默认 200）→ 连接硬上限，1.7 GB 机器上出问题时可现场下调。
+   * 先做一次 `publishedStats()` 让计数在 boot 时从 posts.json 校准（存储是真源）。
+   */
+  communityStore.publishedStats()
+  streamHub = createCommunityStreamHub({
+    enabled: String(process.env.YFE_STREAM_ENABLED || '1') !== '0',
+    maxConnections: Number(process.env.YFE_STREAM_MAX || 0) || undefined,
+  })
   communityApi = createCommunityApi({
     store: communityStore,
     authCheck,
     rateLimit,
+    hub: streamHub,
   })
 } catch (e) {
   console.error('[boot] 启动失败：', e instanceof Error ? e.message : e)
@@ -212,6 +228,8 @@ const authApi = createAuthApi({
   authCheck, issueSession, createSessionFor, publicUser,
   clearCookie, clearGuestCookie, recordStat, sessionCode,
   V2_ROOT, APP,
+  // 3.9.1：退出登录 / 撤销会话时同步断开该账号的 SSE（网页版换号的唯一隔离手段）
+  revokeStream: (uid) => { if (streamHub) streamHub.revoke(uid) },
 })
 
 
@@ -526,6 +544,7 @@ const server = createServer((req, res) => {
     // 🔴 只调一次 authCheck：它带 touch 副作用（可能落盘），调两次等于一次请求写两遍 users.json。
     const chkOut = authCheck(req)
     if (chkOut.user && chkOut.session) revokeSessionById(chkOut.user.id, chkOut.session.sid)
+    if (chkOut.user && streamHub) streamHub.revoke(chkOut.user.id)
     res.writeHead(302, {
       Location: '/',
       'Set-Cookie': [clearCookie(req), clearGuestCookie(req)],
@@ -625,6 +644,8 @@ if (!MAINT) console.log('[maint] 已按 YFE_SCHEDULER=off 关闭维护任务')
 server.listen(PORT, HOST, () => {
   console.log(`[yfe-web] listening on http://${HOST}:${PORT}`)
   console.log(`[yfe-web] www=${WWW_DIR} data=${DATA_DIR} quota=${(DEFAULT_QUOTA / 1048576).toFixed(0)}MB mode=${REGISTER_MODE}`)
+  // 实时推送是否开启要能一眼看到：出问题时第一句排查就是「开关是不是被关过」
+  console.log(`[yfe-web] community stream=${streamHub && streamHub.enabled ? 'on' : 'off'} max=${streamHub ? streamHub.config.maxConnections : 0}`)
   if (MAINT) MAINT.start()
 })
 
@@ -632,6 +653,8 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
     console.log(`[yfe-web] ${sig} received, shutting down`)
     if (MAINT) MAINT.stop()
+    // 🔴 先广播 `close` 再关服务：客户端据此按退避重连，而不是把"服务端下线"当成网络抖动
+    if (streamHub) streamHub.close()
     server.close(() => process.exit(0))
     setTimeout(() => process.exit(0), 3000)
   })

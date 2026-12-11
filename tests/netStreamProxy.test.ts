@@ -1,8 +1,14 @@
 /**
- * 主进程流式代理闸（3.8.0 · Phase S1-3）
+ * 主进程流式代理闸（3.8.0 · Phase S1-3；3.9.1 补 cloud:token 三条安全闸）
  *
  * 验四件事：① 按 secretRef 注入鉴权头（密钥不出现在 URL/渲染层）；② 分块下推；
  *          ③ 取消会 abort 上游；④ 未登记的引用如实报错（不静默无鉴权发出）。
+ *
+ * 3.9.1 追加（投稿广场 SSE 复用这条通道带来的越权面，必须钉住）：
+ *   ⑤ `cloud:token` 能取到云会话令牌，且**渲染层自设的 Authorization 被覆盖**；
+ *   ⑥ 目标是别的 origin 时**一律拒绝且不发出请求**（否则渲染层能把令牌送到第三方）；
+ *   ⑦ 除 `cloud:token` 之外的任何 `cloud:*` 引用一律拒绝；
+ *   ⑧ 未登录云端（没有登录服务器 origin）时拒绝，不退回"无鉴权发送"。
  */
 import { createRequire } from 'node:module'
 
@@ -12,6 +18,10 @@ const { createNetProxy } = require('../electron/netProxy.cjs') as {
     ipcMain: unknown
     session: unknown
     getVault: () => { get(ref: string): Promise<string> }
+    /** 3.9.1：云会话令牌（只有 `cloud:token` 取得到） */
+    getCloudToken?: () => string
+    /** 3.9.1：登录服务器 origin（来源白名单） */
+    getAuthOrigin?: () => string
   }) => void
 }
 
@@ -161,6 +171,83 @@ async function waitEnd(events: Array<Record<string, unknown>>) {
   const { event } = makeEvent()
   const res = await start(event, { id: 'stream-hang-hdr', url: 'https://api.example.com/hang', timeoutMs: 35 }) as { ok: boolean }
   ok('⑤ 响应头超时未返回仍在 timeoutMs 时失败', !res.ok)
+}
+
+/**
+ * 3.9.1 · `cloud:token` 的三条安全闸 + 一个"未登录"分支。
+ * 这一段是本次改动**最该被钉住**的地方：投稿广场 SSE 复用 3.8.0 的流式通道，
+ * 顺手就可能把「渲染层能指定任意 URL」与「能注入云会话令牌」两件事叠成一个越权面。
+ */
+{
+  const { ipcMain, handlers } = makeIpc()
+  const seen: Array<{ url: string; headers: Record<string, string> }> = []
+  let fetched = 0
+  const session = {
+    defaultSession: {
+      fetch: async (url: string, init: { headers: Record<string, string> }) => {
+        fetched += 1
+        seen.push({ url, headers: init.headers })
+        const body = new ReadableStream<Uint8Array>({ start(c) { c.close() } })
+        return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      },
+    },
+  }
+  createNetProxy({
+    ipcMain,
+    session,
+    getVault: () => ({ get: async () => 'sk-from-vault' }),
+    getCloudToken: () => 'session-token-abc',
+    getAuthOrigin: () => 'https://youth-fantasy-engine.online',
+  })
+  const start = handlers.get('net:stream:start')!
+  const { event } = makeEvent()
+
+  const good = await start(event, {
+    id: 'stream-cloud-ok',
+    url: 'https://youth-fantasy-engine.online/api/community/stream',
+    headers: { Accept: 'text/event-stream', Authorization: 'Bearer spoofed-by-renderer' },
+    secretRef: 'cloud:token',
+  }) as { ok: boolean }
+  const authKeys = Object.keys(seen[0]?.headers || {}).filter(k => k.toLowerCase() === 'authorization')
+  ok('⑤ cloud:token 命中云会话令牌', good.ok && seen[0]?.headers.Authorization === 'Bearer session-token-abc')
+  ok('⑤ 渲染层自设 Authorization 被覆盖（不是两个头并存）',
+    authKeys.length === 1 && seen[0]?.headers[authKeys[0]] === 'Bearer session-token-abc')
+  ok('⑤ 令牌没有进 URL', !String(seen[0]?.url || '').includes('session-token-abc'))
+
+  const beforeOffOrigin = fetched
+  const offOrigin = await start(event, {
+    id: 'stream-cloud-evil', url: 'https://evil.example/steal', secretRef: 'cloud:token',
+  }) as { ok: boolean; error?: string }
+  ok('⑥ 目标 origin 与登录服务器不一致 ⇒ 拒绝', !offOrigin.ok && /登录服务器/.test(String(offOrigin.error)))
+  ok('⑥ 拒绝时**一个字节都没发出去**', fetched === beforeOffOrigin)
+
+  const otherRef = await start(event, {
+    id: 'stream-cloud-other', url: 'https://youth-fantasy-engine.online/api/community/stream', secretRef: 'cloud:vault',
+  }) as { ok: boolean }
+  ok('⑦ 除 cloud:token 外的 cloud:* 引用一律拒绝', !otherRef.ok && fetched === beforeOffOrigin)
+}
+
+{
+  // 未登录云端：没有登录服务器 origin —— 必须拒绝，且不能退回"无鉴权发送"
+  const { ipcMain, handlers } = makeIpc()
+  let fetched = 0
+  const session = {
+    defaultSession: {
+      fetch: async () => { fetched += 1; return new Response(new ReadableStream({ start(c) { c.close() } }), { status: 200 }) },
+    },
+  }
+  createNetProxy({
+    ipcMain, session,
+    getVault: () => ({ get: async () => 'k' }),
+    getCloudToken: () => '',
+    getAuthOrigin: () => '',
+  })
+  const start = handlers.get('net:stream:start')!
+  const { event } = makeEvent()
+  const r = await start(event, {
+    id: 'stream-cloud-anon', url: 'https://youth-fantasy-engine.online/api/community/stream', secretRef: 'cloud:token',
+  }) as { ok: boolean; error?: string }
+  ok('⑧ 未登录云端 ⇒ 拒绝并如实报错', !r.ok && /登录/.test(String(r.error)) && fetched === 0)
 }
 
 console.log(`\n———— netStreamProxy：${pass} 通过 / ${fail} 失败 ————`)

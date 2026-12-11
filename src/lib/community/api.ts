@@ -99,6 +99,40 @@ export function fetchSquare(): Promise<CommunitySquareState & { ok: true }> {
   return request('/square')
 }
 
+/** `/updates` 的载荷（3.9.1）。字段口径见 `server/lib/communityUpdates.mjs` */
+export interface CommunityUpdatesPayload {
+  ok: true
+  /** 服务端时钟：客户端据此推进游标，避免本机时间漂移导致"同一篇一会儿新一会儿旧" */
+  serverNow: number
+  square: {
+    open: boolean
+    /** 最近一次发布版本的时间（可能因改稿后重审而前移，只用于展示） */
+    latestPublishedAt: number
+    /** **曾发布过**的稿件数，单调递增（下架/撤回不回退） */
+    publishedCount: number
+  }
+  /** 只含当前会话自己的稿件；游客为空数组 */
+  mine: Array<{
+    postId: string
+    comments: number
+    up: number
+    down: number
+    lastCommentAt: number
+    lastVoteAt: number
+  }>
+}
+
+/**
+ * 增量提醒快照（3.9.1 · 方案 A）。
+ * 🔴 服务端**不**按 `seenPosts` 算增量：计数是绝对值，差分在客户端做（`lib/community/updates.ts`）。
+ *    参数留在 URL 里只是契约兼容，服务端不信任客户端游标 —— 否则谁都能让它"什么都别提醒"。
+ * 🔴 这是普通 fetch，所以照常带 `X-YFE-Account-Context`：网页版多标签页切号时仍是 409 语义，
+ *    这一点 SSE（`EventSource` 不能设自定义头）做不到，两者口径不同不许混为一谈。
+ */
+export function fetchUpdates(seenPosts?: number): Promise<CommunityUpdatesPayload> {
+  return request(`/updates${qsOf({ seenPosts })}`)
+}
+
 export async function listPosts(opts: { tag?: string; cursor?: string; limit?: number } = {}): Promise<{
   items: CommunityPostSummary[]; nextCursor: string; closed: boolean
 }> {

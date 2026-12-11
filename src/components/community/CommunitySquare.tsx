@@ -26,6 +26,7 @@ import { navigateAuth } from '@/lib/app/authNavigation'
 import { accountKeyOf } from '@/lib/community/draft'
 import { getSyncAccountId } from '@/lib/app/syncBoot'
 import { uploadRank } from '@/lib/community/rankUpload'
+import { markSquareBadgeRead, refreshCommunityBadgeNow } from '@/lib/community/badgeStore'
 import type { CommunityProfile, CommunitySquareState, DisplayMode } from '@/lib/community/types'
 import FeedPanel from '@/components/community/FeedPanel'
 import PublishPanel, { type EditTarget } from '@/components/community/PublishPanel'
@@ -146,11 +147,24 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
       }
       void loadHeader()
       setFeedKey((key) => key + 1)
+      // 联网恢复 / 换号后立刻校正一次角标（不要等下一个 90 秒窗口）
+      refreshCommunityBadgeNow()
     }
     window.addEventListener('online', retry)
     window.addEventListener(DESKTOP_ACCOUNT_EVENT, retry)
     return () => { window.removeEventListener('online', retry); window.removeEventListener(DESKTOP_ACCOUNT_EVENT, retry) }
   }, [loadHeader])
+
+  /**
+   * 3.9.1 · 「打开广场」＝看过新稿：清「新投稿」角标。
+   * 🔴 只清 square：草稿/待审/我的互动不在这个语义里，互动角标必须进「我的」才清（T4）。
+   * 🔴 依赖 `signedIn === true`：未登录时列表本身是公开浏览，清的是"我看过了"这件事，
+   *    对游客没有角标也无所谓；但换号瞬间 signedIn 会先变 null，不要误清。
+   */
+  useEffect(() => {
+    if (tab !== 'feed' || signedIn !== true) return
+    markSquareBadgeRead()
+  }, [tab, signedIn])
 
   // 管理员入口：只有服务端确认过才显示（普通用户这里会 403，直接忽略）
   useEffect(() => {
@@ -298,7 +312,7 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
         </div>
       )}
 
-      {tab === 'feed' && <FeedPanel canWrite={canWrite} defaultDisplay={profile?.commentDisplay || 'anonymous'} onNeedLogin={requireLogin} key={feedKey} shellOwnsStatus={shellOwnsStatus} />}
+      {tab === 'feed' && <FeedPanel canWrite={canWrite} defaultDisplay={profile?.commentDisplay || 'anonymous'} onNeedLogin={requireLogin} key={feedKey} shellOwnsStatus={shellOwnsStatus} onRequestNewPosts={() => setFeedKey((k) => k + 1)} />}
       {tab === 'write' && canWrite && (
         <PublishPanel
           accountKey={accountKey}

@@ -28,7 +28,7 @@ function countPendingComments(store) {
 }
 
 export async function handleCommunityAdmin(env, ctx) {
-  const { store, audit, versionOf, isAdminRole, isSuperAdmin, excerptOf } = env
+  const { store, audit, versionOf, isAdminRole, isSuperAdmin, excerptOf, hub } = env
   const { req, res, qs } = ctx
   const path = ctx.path
   const user = ctx.user || null
@@ -229,6 +229,13 @@ if (type === 'report' || type === 'appeal') {
             post.counts = { ...(post.counts || {}), comments: (post.counts?.comments || 0) + 1 }
             store.putPost(post)
           }
+          /**
+           * 3.9.1 · 评论「可见」的**第二个**入口：审核通过。
+           * 🔴 与「创建即低风险直发」那个入口（communityPostRoutes）必须同时埋点，
+           *    漏一处就会表现为"评论真的发出去了，但作者角标一直不动"。
+           * 只发给该稿件作者本人的连接，载荷不含评论正文与评论者身份。
+           */
+          hub?.emitComment({ postId: c.postId, ownerUid: post?.uid, commentId: c.id, at: Date.now() })
         } else if (action === 'reject' || action === 'remove') {
           c.status = COMMENT_STATUS.REJECTED
         } else {
@@ -248,6 +255,12 @@ if (type === 'report' || type === 'appeal') {
 
       const now = Date.now()
       post.lastDecision = { versionId, action, reason, by: user.id, at: now }
+      /**
+       * 🔴 3.9.1 · 「新投稿」只认**首次发布**：`publishedVersionId` 原本为空才是新稿。
+       *    编辑已发布稿件会生成新版本待审，审核通过只是替换公开内容 —— 那不是新投稿，
+       *    不能给全站推送、也不能让计数 +1（否则改几次就多几条"新"提醒）。
+       */
+      const firstPublish = action === 'approve' && !post.publishedVersionId
 if (action === 'approve') {
         post.publishedVersionId = versionId
         post.pendingVersionId = ''
@@ -271,6 +284,23 @@ if (action === 'approve') {
       }
       post.updatedAt = now
       store.putPost(post)
+      /**
+       * 3.9.1 · 事件埋点。三条口径：
+       *   · 首次发布 → 计数 +1（`store.markPublished`，单调不减）并按广场开关决定是否推送；
+       *     广场关闭期间**不推**事件（前端新稿角标本就隐藏），但计数照常增长，
+       *     重新开放后客户端一次 `/updates` 就能对平。
+       *   · 下架（remove）→ 只告诉现有连接"这篇没了"，计数不回退（曾发布就是曾发布）。
+       *   · 其余动作（reject / request_changes / restore）不改变"曾发布"事实，不发事件。
+       */
+      if (firstPublish) {
+        const v = versionOf(post, versionId)
+        store.markPublished(Number(v?.createdAt) || now)
+        if (store.getState().squareOpen) {
+          hub?.publishPost({ id: post.id, title: v?.title || '', tags: v?.tags || [], at: now })
+        }
+      } else if (action === 'remove') {
+        hub?.unpublish({ id: post.id, reason: 'takedown' })
+      }
       audit(user, `post.${action}`, { type: 'post', id, versionId }, reason)
       return sendJSON(res, 200, { ok: true, status: post.status })
     }
@@ -315,6 +345,8 @@ const p = store.getPost(r.targetId)
             p.removedAt = Date.now()
             p.updatedAt = Date.now()
             store.putPost(p)
+            // 3.9.1：下架也要让打开的广场窗口知道"这篇没了"（不发则要等下一次 /updates 才对平）
+            hub?.unpublish({ id: p.id, reason: 'takedown' })
             audit(user, 'post.remove', { type: 'post', id: p.id, versionId: p.publishedVersionId }, '举报成立下架')
           }
         } else {

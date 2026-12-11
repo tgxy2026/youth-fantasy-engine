@@ -39,11 +39,15 @@ import { SESSION_LIMITS } from './sessions.mjs'
  * @param {(reason:string)=>string} deps.sessionCode
  * @param {string} deps.V2_ROOT
  * @param {string} deps.APP
+ * @param {(uid:string)=>void} [deps.revokeStream]
+ *   3.9.1：会话被撤销时同步掐断该账号的 SSE 连接。
+ *   🔴 网页版的 `EventSource` 带不了 `X-YFE-Account-Context`，切号/退出只能靠**服务端主动断开**；
+ *      漏掉这一步的表现是"退出登录后旧标签页还在收上一个账号的互动事件"。
  */
 export function createAuthApi({
   authCheck, issueSession, createSessionFor, publicUser,
   clearCookie, clearGuestCookie, recordStat, sessionCode,
-  V2_ROOT, APP,
+  V2_ROOT, APP, revokeStream = () => {},
 }) {
   // ---- 公开段：先于公共 authCheck（注册/登录无需会话；ping 是健康检查）----
   async function handlePublic({ req, res, path, ip }) {
@@ -146,6 +150,8 @@ export function createAuthApi({
       // 多设备时代那样做等于「一台退出，全部下线」，与「各设备可单独管理」正相反。
       const chkOut = authCheck(req)
       if (chkOut.user && chkOut.session) revokeSessionById(chkOut.user.id, chkOut.session.sid)
+      // 3.9.1：退出登录 = 这条页面的实时连接必须立刻停（服务端主动断，客户端不做无限重连）
+      if (chkOut.user) revokeStream(chkOut.user.id)
       return sendJSON(res, 200, { ok: true }, { 'Set-Cookie': clearCookie(req) }), true
     }
 
@@ -269,6 +275,8 @@ export function createAuthApi({
       // 🔴 只按「自己的」会话表撤销：api 层从不接受外部传来的 uid，防越权
       const changed = revokeSessionById(user.id, sid)
       const isSelf = sid === (chk.session?.sid || '')
+      // 撤销会话（尤其"撤销自己这条"）后，该账号的实时连接按新会话重新建立
+      if (changed) revokeStream(user.id)
       return sendJSON(res, 200, { ok: true, changed, selfRevoked: isSelf && changed },
         isSelf && changed ? { 'Set-Cookie': clearCookie(req) } : undefined), true
     }
@@ -277,6 +285,8 @@ export function createAuthApi({
       if (!user) return sendJSON(res, 401, { ok: false, error: '未登录', code: sessionCode(chk.reason) }), true
       const cur = chk.session?.sid || ''
       const revoked = cur ? revokeOtherSessions(user.id, cur) : 0
+      // 3.9.1：其他设备的会话都作废了，它们的 SSE 也不该继续收事件
+      if (revoked) revokeStream(user.id)
       return sendJSON(res, 200, { ok: true, revoked }), true
     }
 

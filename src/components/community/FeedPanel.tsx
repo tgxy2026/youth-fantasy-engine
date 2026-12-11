@@ -27,6 +27,10 @@ import { classifyCommentFailure, forgetIntent, tokenForIntent, type CommentInten
 import type { CommunityComment, CommunityPostDetail, CommunityPostSummary } from '@/lib/community/types'
 import { Empty, Notice, StatusPill, errorText, formatTime } from '@/components/community/ui'
 import ReadingText from '@/components/community/ReadingText'
+// 3.9.1 · 新稿提醒：只出顶部提示条，**不静默插入列表**（会打断正在写的评论）
+import NewPostsBanner from '@/components/community/NewPostsBanner'
+import { useCommunityBadge } from '@/components/community/useCommunityBadge'
+import { markSquareBadgeRead } from '@/lib/community/badgeStore'
 
 const READING_SIZE_KEY = 'yfe:community:reading-size'
 const READING_SIZES = [14, 16, 18, 20]
@@ -46,9 +50,13 @@ interface Props {
   onNeedLogin: () => void
   /** 3.5.1 · U1：外壳已独占连接/错误状态时，本面板不再重复出状态条/骨架/空态 */
   shellOwnsStatus?: boolean
+  /** 3.9.1：点「有新投稿」提示条后重读列表（由外壳用 `feedKey+1` 实现） */
+  onRequestNewPosts?: () => void
 }
 
-export default function FeedPanel({ canWrite, defaultDisplay, onNeedLogin, shellOwnsStatus = false }: Props) {
+export default function FeedPanel({ canWrite, defaultDisplay, onNeedLogin, shellOwnsStatus = false, onRequestNewPosts }: Props) {
+  // 3.9.1 · 新稿未读数：列表态才出提示条（详情里正在读/正在写评论，不该被打扰）
+  const badge = useCommunityBadge()
   const [items, setItems] = useState<CommunityPostSummary[]>([])
   const [cursor, setCursor] = useState('')
   const [tag, setTag] = useState('')
@@ -525,6 +533,21 @@ export default function FeedPanel({ canWrite, defaultDisplay, onNeedLogin, shell
           ))}
           <span className="ml-auto text-11 text-ink-400">按发布时间排序</span>
         </div>
+      )}
+
+      {/**
+        * 3.9.1 · 新稿提示条。**不自动插入列表**：这里同时承载列表与详情入口，
+        * 重排会让正在点的目标跳位；用户点了才 `feedKey+1` 重读。
+        * 🔴 清角标与重读同时做：先清再重读，避免重读期间还显示旧数字。
+        */}
+      {badge.needsReload ? (
+        <Notice kind="warn">登录状态已变化，请刷新页面后继续使用实时提醒（角标仍会按定时刷新更新）。</Notice>
+      ) : null}
+      {badge.square > 0 && (
+        <NewPostsBanner
+          count={badge.square}
+          onRefresh={() => { markSquareBadgeRead(); onRequestNewPosts?.() }}
+        />
       )}
 
       {!shellOwnsStatus && (

@@ -326,7 +326,7 @@ app.whenReady().then(async () => {
     console.warn('[migration] 复制旧 IDB 目录失败（不挡启动）：', e && e.message)
   }
   // ---- 3.3.2 · 桌面账号登录 IPC（3.8.4 · C4/F5 拆到 authIpc.cjs）----
-  const { tokenVault, runDesktopLogin, runPasswordLogin } = registerAuthIpc({ ipcMain, app, safeStorage, fs, shell, desktopAuth })
+  const { tokenVault, runDesktopLogin, runPasswordLogin, authOriginOf } = registerAuthIpc({ ipcMain, app, safeStorage, fs, shell, desktopAuth })
 
   // ---- 桌面登录自检（`--desktop-auth-selftest=<baseUrl>`）：跑完即退，不建窗口 ----
   //
@@ -356,7 +356,8 @@ app.whenReady().then(async () => {
     file: path.join(app.getPath('userData'), 'vault.enc.json'),
   })
   registerVaultIpc({ ipcMain, vault: secretVault })
-  createNetProxy({ ipcMain, session, getVault: () => secretVault })
+  // 3.9.1：第二凭据源 = 云会话令牌（只允许 `cloud:token` 这一个 ref 取到；来源受 origin 白名单约束）
+  createNetProxy({ ipcMain, session, getVault: () => secretVault, getCloudToken: () => tokenVault.load() || '', getAuthOrigin: authOriginOf })
 
   // ---- 存储相关 IPC ----
   /**

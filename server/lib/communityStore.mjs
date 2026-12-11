@@ -103,6 +103,40 @@ export function createCommunityStore({
     return { posts, comments, reports }
   }
 
+  // ---------------- 「曾发布过」派生计数（3.9.1 · 投稿广场提醒） ----------------
+  //
+  // 🔴 判据是「`publishedVersionId` 非空」＝**曾经发布过**，不是 `status === PUBLISHED`。
+  //    下架 / 撤回会把 status 改走，按状态计数会**回退**，于是客户端角标数字倒退、
+  //    甚至出现「-3 篇新投稿」这类不可能的值。计数只增不减是这套提醒的底线。
+  // 🔴 存储是真源：内存里只是缓存。进程重启后第一次调用就从 `posts.json` 全量重算
+  //    （boot 校验即在此完成），所以没有"需要单独校准脚本"的问题 —— 丢了也只影响一次基线。
+  let pubStats = null
+  function publishedStats() {
+    if (pubStats) return pubStats
+    let count = 0
+    let latestAt = 0
+    for (const p of listPosts()) {
+      if (!p.publishedVersionId) continue
+      count++
+      const v = Array.isArray(p.versions) ? p.versions.find((x) => x && x.vid === p.publishedVersionId) : null
+      const at = Number(v?.createdAt) || Number(p.updatedAt) || Number(p.createdAt) || 0
+      if (at > latestAt) latestAt = at
+    }
+    pubStats = { count, latestAt }
+    return pubStats
+  }
+  /**
+   * 记录一次「首次发布」。**只在审核把 `publishedVersionId` 从空变成非空时调用**。
+   * 🔴 未校准（`pubStats` 还是 null）时什么都不做：下次 `publishedStats()` 会从存储全量重算，
+   *    比在这里凭记忆加一更可靠；反过来"先加成 1 再被全量覆盖"才是真的错。
+   */
+  function markPublished(at) {
+    if (!pubStats) return
+    pubStats.count += 1
+    const ts = Number(at) || 0
+    if (ts > pubStats.latestAt) pubStats.latestAt = ts
+  }
+
   // ---------------- 状态开关 ----------------
 
   function getState() {
@@ -368,6 +402,10 @@ export function createCommunityStore({
     }
     return total
   }
+  /** 某篇的全部投票记录（3.9.1 · 提醒聚合要算「最近一次投票时间」） */
+  function listVotesOf(postId) {
+    return Object.values(load('votes').items).filter((v) => v.postId === postId)
+  }
   /** 从投票表重算，避免自增计数在并发下漂移 */
   function recountVotes(postId) {
     let up = 0
@@ -563,6 +601,8 @@ export function createCommunityStore({
     clearCollectionPosts,
     deleteCollection,
     reorderCollection,
+    publishedStats,
+    markPublished,
     recordView,
     pendingViews,
     flushViewsNow,
@@ -572,6 +612,7 @@ export function createCommunityStore({
     listCommentsByUid,
     getVote,
     setVote,
+    listVotesOf,
     recountComments,
     recountVotes,
     votesOfUser,

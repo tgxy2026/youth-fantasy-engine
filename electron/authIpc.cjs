@@ -246,7 +246,9 @@ function registerAuthIpc({ ipcMain, app, safeStorage, fs, shell, desktopAuth }) 
     }
   })
 
-  return { tokenVault, runDesktopLogin, runPasswordLogin }
+  // 3.9.1：把"当前登录服务器 origin"以只读 getter 交出 —— netProxy 用它做云凭证的来源白名单
+  // （`cloud:token` 只允许发往这个 origin）。只给 getter，不给 setter：改地址仍走登录流程。
+  return { tokenVault, runDesktopLogin, runPasswordLogin, authOriginOf: () => authOrigin }
 }
 
 module.exports = { registerAuthIpc }

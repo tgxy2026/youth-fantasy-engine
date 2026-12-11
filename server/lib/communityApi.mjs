@@ -21,6 +21,9 @@ import { handleCommunityRead } from './communityReadRoutes.mjs'
 import { handleCommunityPostRoutes } from './communityPostRoutes.mjs'
 import { handleCommunityProfileRoutes } from './communityProfileRoutes.mjs'
 import { handleCommunityAdmin } from './communityAdminRoutes.mjs'
+// 3.9.1 · 投稿广场提醒：增量聚合（A）与 SSE 实时（B）两个只读入口
+import { handleCommunityUpdates } from './communityUpdates.mjs'
+import { handleCommunityStream } from './communityStreamRoutes.mjs'
 
 export { postPubliclyVisible, versionOf } from './communityViews.mjs'
 
@@ -30,9 +33,12 @@ export { postPubliclyVisible, versionOf } from './communityViews.mjs'
  *   authCheck: (req:any)=>Promise<{user:object|null,reason:string}>|{user:object|null,reason:string},
  *   rateLimit: (key:string,limit:number,windowMs:number)=>{ok:boolean,retryAfter?:number},
  *   findUserById?: (id:string)=>object|null,
+ *   hub?: object|null,
  * }} deps
+ *   `hub` = `createCommunityStreamHub` 的实例（3.9.1）。未注入时 `/stream` 明确回 503，
+ *   而 `/updates` 与其余接口完全不受影响 —— 自检与单测因此可以只装一半。
  */
-export function createCommunityApi({ store, authCheck, rateLimit, findUserById = () => null }) {
+export function createCommunityApi({ store, authCheck, rateLimit, findUserById = () => null, hub = null }) {
   void authCheck
   void findUserById
   const limit = (key, n, ms) => rateLimit(key, n, ms)
@@ -87,6 +93,7 @@ export function createCommunityApi({ store, authCheck, rateLimit, findUserById =
     trimVersions, postPubliclyVisible, versionOf, sortCollectionRows, visitorKeyOf,
     makeCollectionResolver, publicPost, publicComment, myPost, isAdminRole, isSuperAdmin,
     excerptOf, displayNameOf,
+    hub,
   }
 
   /**
@@ -102,7 +109,13 @@ export function createCommunityApi({ store, authCheck, rateLimit, findUserById =
     }
     const user = ctx.user || null
 
-    // 分发顺序即契约：公开读 → 投稿/评论/反馈 → 档案/榜单 → 管理。
+    // 分发顺序即契约：提醒（只读增量 / 长连接）→ 公开读 → 投稿/评论/反馈 → 档案/榜单 → 管理。
+    // 🔴 提醒两个入口必须**最先**匹配：`/stream` 接管响应后本函数返回 true，
+    //    排到后面会被「未知接口 404」抢先（它不在这几个子路由的路径集合里）。
+    const updates = await handleCommunityUpdates(env, ctx)
+    if (updates !== undefined) return updates
+    const stream = handleCommunityStream(env, ctx)
+    if (stream !== undefined) return stream
     const read = await handleCommunityRead(env, ctx)
     if (read !== undefined) return read
     const posts = await handleCommunityPostRoutes(env, ctx)

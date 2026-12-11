@@ -9,7 +9,6 @@ www.youth-fantasy-engine.online {
 }
 
 youth-fantasy-engine.online {
-	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
@@ -24,5 +23,24 @@ youth-fantasy-engine.online {
 		}
 		format json
 	}
-	reverse_proxy 127.0.0.1:8082
+
+	# ---- 3.9.1 · 投稿广场 SSE（/api/community/stream）----
+	# 🔴 为什么必须单独一条：全站的 `encode zstd gzip` 会把事件流攒够一个压缩块才吐，
+	#    表现就是「curl 收到了 hello，然后一直不动」；`flush_interval -1` 让 Caddy 每帧立即
+	#    转发而不是攒批。这两条任何一条漏掉，实时推送就等于没有。
+	# 🔴 本文件**不在 `server/deploy.sh` 的部署链路里**（那只发 www 与 server 代码）。
+	#    线上改它必须手工 ssh：先 `cp Caddyfile Caddyfile.bak.<yyyymmdd-hhmm>`，改完
+	#    `caddy validate --config /etc/caddy/Caddyfile` + `caddy reload --config /etc/caddy/Caddyfile`，
+	#    并把 diff 记进当日开发日志。忘记手工同步的表现是"本地全绿、线上不推"。
+	handle /api/community/stream {
+		reverse_proxy 127.0.0.1:8082 {
+			flush_interval -1
+		}
+	}
+
+	# ---- 其余全部请求：保持原样（压缩照旧）----
+	handle {
+		encode zstd gzip
+		reverse_proxy 127.0.0.1:8082
+	}
 }

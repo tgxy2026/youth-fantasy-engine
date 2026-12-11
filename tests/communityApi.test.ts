@@ -305,8 +305,53 @@ try {
   const submitted = await call(`/api/community/posts/${draft.json.post.id}/submit`, { method: 'POST', as: 'carol' })
   ok('草稿可提交审核', submitted.json.post.status === 'pending')
 
+  // ---- 3.9.1 增量提醒 /updates ----
+  //
+  // 只验「接口契约 + 计数口径」；重启校准、限流细节与 SSE 分别由
+  // `scripts/verify/community-updates-332.mjs` / `community-stream-332.mjs` 覆盖。
+  {
+    const up1 = await call('/api/community/updates')
+    ok('updates：游客可读且 mine 为空数组', up1.status === 200 && up1.json.ok === true && Array.isArray(up1.json.mine) && up1.json.mine.length === 0)
+    ok('updates：计数为「曾发布」篇数（含已下架/已撤回）', up1.json.square.publishedCount >= 3, `count=${up1.json.square.publishedCount}`)
+    ok('updates：响应不泄露任何账号标识', !up1.raw.includes('u_alice') && !up1.raw.includes('alice'))
+    ok('updates：游客拿不到任何 mine 行', up1.json.mine.length === 0)
+
+    const before = up1.json.square.publishedCount as number
+    const mineAl = await call('/api/community/updates', { as: 'alice' })
+    ok('updates：作者自己的稿件出现在 mine（含互动字段）',
+      mineAl.json.mine.some((m: any) => m.postId === post3.json.post.id && typeof m.comments === 'number' && typeof m.up === 'number'))
+    const mineBob = await call('/api/community/updates', { as: 'bob' })
+    ok('updates：他人稿件不出现在 mine', mineBob.json.mine.every((m: any) => m.postId !== post3.json.post.id))
+
+    // 改稿重审通过 ≠ 新投稿：计数不动
+    const p4 = await call('/api/community/posts', { method: 'POST', as: 'carol', body: { title: '提醒测试稿', body: body() } })
+    await call('/api/community/admin/decision', { method: 'POST', as: 'mod', body: { targetType: 'post', id: p4.json.post.id, versionId: p4.json.post.pendingVersionId, action: 'approve' } })
+    ok('updates：首次发布后计数 +1', (await call('/api/community/updates')).json.square.publishedCount === before + 1)
+    const p4edit = await call(`/api/community/posts/${p4.json.post.id}`, { method: 'PUT', as: 'carol', body: { title: '提醒测试稿（修）', body: body(40) } })
+    await call('/api/community/admin/decision', { method: 'POST', as: 'mod', body: { targetType: 'post', id: p4.json.post.id, versionId: p4edit.json.post.pendingVersionId, action: 'approve' } })
+    ok('updates：改稿重审通过不重复计数（不是新投稿）', (await call('/api/community/updates')).json.square.publishedCount === before + 1)
+    await call(`/api/community/posts/${p4.json.post.id}/withdraw`, { method: 'POST', as: 'carol' })
+    ok('updates：撤回后计数不回退（判曾发布，不看 status）', (await call('/api/community/updates')).json.square.publishedCount === before + 1)
+
+    // 没有注入 hub 时 /stream 必须明确说不可用（客户端据此退化轮询，不假装连上）
+    const streamNoHub = await call('/api/community/stream', { headers: { accept: 'text/event-stream' } })
+    ok('/stream：未装配 hub 时明确 503 STREAM_DISABLED', streamNoHub.status === 503 && streamNoHub.json.code === 'STREAM_DISABLED')
+  }
+
   // ---- 404 ----
   ok('未知接口返回 404', (await call('/api/community/nope')).status === 404)
+
+  // ---- /updates 限流（放最后：会把这个 IP 的额度用光）----
+  {
+    let last = 0
+    let retryAfter = 0
+    for (let i = 0; i < 70; i++) {
+      const r = await call('/api/community/updates')
+      last = r.status
+      if (r.status === 429) { retryAfter = Number(r.json.retryAfter) || 0; break }
+    }
+    ok('updates：60 次/分钟/IP 限流生效（429 + retryAfter）', last === 429 && retryAfter > 0)
+  }
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()))
   const target = fs.realpathSync(root)

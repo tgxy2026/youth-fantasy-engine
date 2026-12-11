@@ -20,6 +20,10 @@ import { formatViews } from '@/lib/community/format'
 import { COMMENT_STATUS_LABELS, POST_STATUS_LABELS, SCREENING_REASON_LABELS } from '@/lib/community/limits'
 import { Empty, Notice, StatusPill, errorText, formatTime } from '@/components/community/ui'
 import type { EditTarget } from '@/components/community/PublishPanel'
+// 3.9.1 · 互动未读：本面板一挂载就清（进入「我的」＝看过），并在标题旁标出增量
+import NavBadge from '@/components/common/NavBadge'
+import { useCommunityBadge } from '@/components/community/useCommunityBadge'
+import { markMineBadgeRead } from '@/lib/community/badgeStore'
 
 interface Props {
   onEdit: (target: EditTarget) => void
@@ -37,6 +41,8 @@ const canAppeal = (p: MyPost): boolean =>
   || (p.lastDecision?.action === 'reject' || p.lastDecision?.action === 'request_changes' || p.lastDecision?.action === 'remove')
 
 export default function MyPanel({ onEdit, onChanged }: Props) {
+  // 3.9.1 · 进来就算看过：互动角标必须进「我的」才清（打开广场不许清它）
+  const badge = useCommunityBadge()
   const [posts, setPosts] = useState<MyPost[] | null>(null)
   const [comments, setComments] = useState<MyComment[] | null>(null)
   const [reports, setReports] = useState<MyReportRow[] | null>(null)
@@ -67,6 +73,13 @@ export default function MyPanel({ onEdit, onChanged }: Props) {
   }, [])
 
   useEffect(() => { void load() }, [load])
+
+  /**
+   * 3.9.1 · 挂载即清互动角标。
+   * 🔴 只清 mine：新投稿角标属于广场，进「我的」不该顺手把它也清掉（T4 已读语义不误清）。
+   * 🔴 本面板只在 `tab === 'mine'` 且已登录时渲染，因此"挂载"就等于"进入「我的」"。
+   */
+  useEffect(() => { markMineBadgeRead() }, [])
 
   async function act(key: string, fn: () => Promise<unknown>, message: string) {
     setBusy(key); setNotice(''); setError('')
@@ -294,7 +307,10 @@ export default function MyPanel({ onEdit, onChanged }: Props) {
 
       <section aria-label="我的投稿" className="space-y-3">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-15 font-semibold text-ink-100">我的投稿</h3>
+          <h3 className="flex items-center text-15 font-semibold text-ink-100">
+            我的投稿
+            <NavBadge count={badge.mine} label={`有 ${Math.max(0, Math.floor(badge.mine))} 条新互动`} />
+          </h3>
           <span className="text-11 text-ink-400">{posts ? `共 ${posts.length} 篇` : ''}</span>
         </div>
         {posts === null && <Notice>正在读取…</Notice>}

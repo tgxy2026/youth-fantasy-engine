@@ -37,6 +37,9 @@ import FontSettingsDialog from '@/components/settings/FontSettingsDialog'
 import DensityControl from '@/components/settings/DensityControl'
 import BackupReminder from '@/components/app/BackupReminder'
 import { isDemoProjectName } from '@/lib/constants'
+// 3.9.1 · 投稿广场未读角标（模块级 badgeStore，只有新稿才算数字；侧栏只要"有无"）
+import NavBadge from '@/components/common/NavBadge'
+import { useCommunityBadge } from '@/components/community/useCommunityBadge'
 
 const GROUP_ICONS: Record<string, React.ReactNode> = {
   '工作面板': <LayoutDashboard size={15} />,
@@ -88,6 +91,8 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
   //   · 首次安装（无记录）＝空集合＝全部分组展开，符合"第一眼看到全部功能"。
   const [collapsedGroups, updateCollapsedGroups] = usePersistedSet('sidebar-collapsed-groups')
   const [volOpen, setVolOpen] = usePersistedBool('sidebar-volume-open', true)
+  // 3.9.1 · 未读角标：模块级快照，本组件只读（清读在广场/「我的」面板里做）
+  const communityBadge = useCommunityBadge()
   // 🔴 B6（2026-09-22 老大新增）：左下角工具栏可折叠。
   //   与上面两条同一个原则 —— **存「偏离默认的那一侧」**：默认是展开，所以只记「用户把它收了」。
   //   收起的收益：Footer 高度归零，上方 `<nav className="flex-1">` 自动吃掉释放的空间
@@ -490,6 +495,14 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
                         </div>
                       )
                     }
+                    /**
+                     * 3.9.1 · 广场页签的小圆点。侧栏只需要「有没有未读」这一个事实，
+                     * 数字留给项目中心按钮与广场内部（侧栏宽度不够放 `99+`）。
+                     * `ready=false`（还没建立基线 / 未登录 / 便携版）时不渲染任何东西。
+                     */
+                    const tabBadge = tab.id === 'community' && communityBadge.ready && communityBadge.square > 0
+                      ? <NavBadge dot label={`投稿广场有 ${communityBadge.square} 篇新投稿`} />
+                      : null
                     return (
                       <Button variant="bare"
                         key={tab.id}
@@ -498,13 +511,16 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
                         aria-label={tab.name}
                         className={tabClass}
                       >
-                        {renderTabBody(focusActive ? (
-                          <ChevronRight
-                            aria-hidden="true"
-                            size={14}
-                            className={active ? 'shrink-0 text-amber/80' : 'shrink-0 text-ink-500 opacity-0 group-hover:opacity-70 transition-opacity'}
-                          />
-                        ) : null)}
+                        {renderTabBody(<>
+                          {tabBadge}
+                          {focusActive && (
+                            <ChevronRight
+                              aria-hidden="true"
+                              size={14}
+                              className={active ? 'shrink-0 text-amber/80' : 'shrink-0 text-ink-500 opacity-0 group-hover:opacity-70 transition-opacity'}
+                            />
+                          )}
+                        </>)}
                       </Button>
                     )
                   })}

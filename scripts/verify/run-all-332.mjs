@@ -38,6 +38,10 @@ const ORDER = [
   'object-gc-332',
   'scheduler-332',
   'migrate-v2-332',
+  // 3.9.1 · 投稿广场提醒（各用独立临时目录，与上面的迁移脚本互不影响；
+  // 显式登记是为了排序稳定 —— 未知脚本本来也会自动追加到末尾）
+  'community-updates-332',
+  'community-stream-332',
 ]
 
 function listScripts() {

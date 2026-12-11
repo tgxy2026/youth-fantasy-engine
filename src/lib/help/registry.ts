@@ -47,10 +47,13 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 46（2026-12-06 · 3.8.5）：新增 whats-new-385（修复 3.8.3 升级后 snapshots 分片装配误判锁写盘及外置迁出退役闭环），接入 version-index。
 // 47（2026-12-09 · 3.9.0）：新增 whats-new-390（三档预设 / @·[[ 补全 / 候选初检 / 听书 / 实战体检 / HTML 百科 / RRF 与 MCP Resources·Prompts），
 //   同步快速开始、正文编辑、模型 FAQ 与外部 Agent 手册口径。
-export const CONTENT_VERSION = 47
+// 48（2026-12-11 · 3.9.1）：投稿广场篇补「有新投稿会提醒我吗 / 角标怎么清 / 跨设备为什么各算各的」三节，
+//   新增 whats-new-391 接入 version-index。**跨两个口径一次到位**（正文改过就必须 +1，
+//   否则网页版老用户缓存里的旧索引仍被认为有效，搜不到新篇）。
+export const CONTENT_VERSION = 48
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '3.9.0'
+export const SUPPORTED_APP_VERSION = '3.9.1'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [

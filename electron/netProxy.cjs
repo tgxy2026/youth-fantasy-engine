@@ -15,16 +15,41 @@
 //    · 渲染层只能给不透明 `secretRef`，真实密钥在 main 注入；
 //    · 侧信道头（x-yfe-vault-*）一律剥掉；cookie/origin/referer 等继续禁设；
 //    · 错误文案不回显任何头值。
+//    · 3.9.1 起多了一个**受限云凭证 ref** `cloud:token`（投稿广场 SSE 用），三条硬闸：
+//        ① 除它之外任何 `cloud:` 前缀一律拒绝（渲染层不能拿它去摸别的云凭证）；
+//        ② 该 ref 生效时**强制** `new URL(url).origin === 登录服务器 origin`，否则不发请求；
+//        ③ 该 ref 生效时由主进程覆盖 `Authorization`，渲染层自设的头被丢弃。
+//      没有这三条，复用这条通道就等于给渲染层开了一个"把云令牌带到任意域名"的口子。
 const MAX_BODY = 25 * 1024 * 1024
 const MAX_RESPONSE = 64 * 1024 * 1024
 const DEFAULT_TIMEOUT = 300 * 1000
+/** 唯一允许指向云会话令牌的 ref（桌面版 SSE 专用） */
+const CLOUD_TOKEN_REF = 'cloud:token'
 const AUTH_HEADERS = {
   bearer: 'authorization',
   'x-api-key': 'x-api-key',
   'x-goog-api-key': 'x-goog-api-key',
 }
 
-function createNetProxy({ ipcMain, session, getVault }) {
+/** 大小写不敏感地删掉某个头（渲染层可能用 `authorization` 也可能用 `Authorization`） */
+function dropHeader(headers, name) {
+  const lower = String(name).toLowerCase()
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === lower) delete headers[key]
+  }
+}
+
+/** 只留 origin（协议+域+端口）；不可解析时返回空串（调用方按"配置缺失"处理） */
+function normalizeOrigin(value) {
+  try {
+    const u = new URL(String(value || ''))
+    return u.origin === 'null' ? '' : u.origin
+  } catch {
+    return ''
+  }
+}
+
+function createNetProxy({ ipcMain, session, getVault, getCloudToken, getAuthOrigin }) {
   /** @type {Map<string, {ctrl: AbortController}>} */
   const streams = new Map()
 
@@ -61,7 +86,29 @@ function createNetProxy({ ipcMain, session, getVault }) {
       }
       // 密钥注入（唯一出口）
       const ref = typeof p.secretRef === 'string' ? p.secretRef : ''
-      if (ref) {
+      if (ref.startsWith('cloud:')) {
+        /**
+         * 受限云凭证（3.9.1 · 桌面版 SSE）。
+         * 三条闸按顺序判，任何一条不过就直接返回 ok:false —— **绝不发出去再说**。
+         */
+        if (ref !== CLOUD_TOKEN_REF) {
+          return { ok: false, error: '不支持的云凭证引用' }
+        }
+        const authOrigin = normalizeOrigin(typeof getAuthOrigin === 'function' ? getAuthOrigin() : '')
+        if (!authOrigin) return { ok: false, error: '未登录云端账号，无法使用云凭证' }
+        if (target.origin !== authOrigin) {
+          // 🔴 这是本文件最重要的安全闸：令牌只能发往它所属的登录服务器。
+          //    少了它，渲染层可以构造 `cloud:token` + 任意 URL，把会话令牌送到第三方。
+          return { ok: false, error: '请求目标与登录服务器不一致，已拒绝发送云凭证' }
+        }
+        const token = String((typeof getCloudToken === 'function' ? getCloudToken() : '') || '').trim()
+        if (!token) return { ok: false, error: '云端令牌不可用，请重新登录' }
+        // 渲染层自设的 Authorization 一律丢弃，由主进程覆盖
+        dropHeader(headers, 'authorization')
+        dropHeader(headers, 'x-api-key')
+        dropHeader(headers, 'x-goog-api-key')
+        headers.Authorization = `Bearer ${token}`
+      } else if (ref) {
         const vault = getVault()
         if (!vault) return { ok: false, error: '凭证仓尚未就绪' }
         let secret = ''
@@ -69,9 +116,7 @@ function createNetProxy({ ipcMain, session, getVault }) {
           return { ok: false, error: e && e.message ? e.message : '无法读取凭证' }
         }
         const auth = AUTH_HEADERS[p.auth] || 'authorization'
-        for (const name of Object.keys(headers)) {
-          if (name.toLowerCase() === auth) delete headers[name]
-        }
+        dropHeader(headers, auth)
         headers[auth === 'authorization' ? 'Authorization' : auth] = auth === 'authorization' ? `Bearer ${secret}` : secret
       }
 

@@ -172,6 +172,10 @@ export default defineConfig(() => ({
             // 3.9.0 收口：语义/候选两块体量已在 3.9.0 明显增长，单独成块把首屏主包压回 700 kB 以内
             { name: 'semantic-core', test: /[\\/]src[\\/]lib[\\/]semantic[\\/]/, priority: 45 },
             { name: 'revision-core', test: /[\\/]src[\\/]lib[\\/]revision[\\/]/, priority: 45 },
+            // 3.9.1 · 投稿广场提醒（游标差分 + SSE 客户端）单独成块：
+            //   `stream.ts` 只在真要连流时 `import()`，游标差分（`updates.ts`）随角标一起加载；
+            //   放进主包会把事件解析与重连状态机塞进首屏（主包 ≤695 kB 的硬约束）。
+            { name: 'community-notify', test: /[\\/]src[\\/]lib[\\/]community[\\/](?:stream|updates)/, priority: 35 },
             { name: 'ai-core', test: /[\\/]src[\\/]lib[\\/]ai[\\/]/, priority: 40 },
           ],
         },

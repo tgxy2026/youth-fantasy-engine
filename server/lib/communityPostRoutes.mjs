@@ -27,6 +27,7 @@ export async function handleCommunityPostRoutes(env, ctx) {
     ensureNickname, profileView, trimVersions, postPubliclyVisible, versionOf,
     sortCollectionRows, visitorKeyOf, makeCollectionResolver, publicPost,
     publicComment, myPost, staled, isAdminRole, isSuperAdmin, excerptOf, displayNameOf,
+    hub,
   } = env
   const { req, res, qs } = ctx
   const path = ctx.path
@@ -166,6 +167,13 @@ export async function handleCommunityPostRoutes(env, ctx) {
           if (visible) {
             post.counts = { ...(post.counts || {}), comments: (post.counts?.comments || 0) + 1 }
             store.putPost(post)
+            /**
+             * 3.9.1 · 评论「可见」的**第一个**入口：创建即低风险直发。
+             * 另一个入口是管理员审核通过（communityAdminRoutes），两处必须都发 ——
+             * 只埋一处时的表现是"有些评论作者收得到提醒，有些收不到"，最难排查。
+             * 只发给该稿件作者（post.uid）的连接；载荷只有 postId / 时间 / 评论 id。
+             */
+            hub?.emitComment({ postId: post.id, ownerUid: post.uid, commentId: comment.id, at: now })
           }
           return sendJSON(res, 200, {
             ok: true,
@@ -231,6 +239,8 @@ export async function handleCommunityPostRoutes(env, ctx) {
         const counts = store.recountVotes(post.id)
         post.counts = { ...(post.counts || {}), up: counts.up, down: counts.down }
         store.putPost(post)
+        // 3.9.1：投票事件按 (作者, 稿件) 500ms 合并后下发，连点刷屏不会把作者的角标打爆
+        hub?.emitVote({ postId: post.id, ownerUid: post.uid, up: counts.up, down: counts.down })
         return sendJSON(res, 200, { ok: true, counts: post.counts, myVote: value })
       }
     }
@@ -486,6 +496,7 @@ post.updatedAt = Date.now()
       post.withdrawnAt = Date.now()
       post.updatedAt = Date.now()
       store.putPost(post)
+      hub?.unpublish({ id: post.id, reason: 'withdraw' })
       audit(user, 'post.withdraw', { type: 'post', id: post.id }, '作者撤回')
       return sendJSON(res, 200, { ok: true, changed: true })
     }
@@ -501,6 +512,8 @@ post.updatedAt = Date.now()
       post.withdrawnAt = Date.now()
       post.updatedAt = Date.now()
       store.putPost(post)
+      // 作者删除 = 撤回；管理员删除 = 下架。两者都已停止公开展示，事件按同一个口径区分原因。
+      hub?.unpublish({ id: post.id, reason: post.uid === user.id ? 'withdraw' : 'takedown' })
       audit(user, 'post.delete', { type: 'post', id: post.id }, post.uid === user.id ? '作者删除' : '管理员删除')
       return sendJSON(res, 200, { ok: true, changed: true })
     }
