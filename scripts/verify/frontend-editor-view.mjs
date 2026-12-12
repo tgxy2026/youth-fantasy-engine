@@ -49,14 +49,15 @@ try {
   await page.getByRole('button', { name: '下一步', exact: true }).click()
   await page.getByRole('button', { name: /跳过，直接开始|开始写作/ }).click()
   const backupLaterBtn = page.getByRole('button', { name: '稍后再说', exact: true }); if (await backupLaterBtn.isVisible().catch(() => false)) await backupLaterBtn.click()
-  await page.getByRole('navigation').waitFor()
+  await page.getByRole('navigation', { name: '工坊功能图标轨' }).waitFor()
   const guide = page.locator('[data-guide-card]').first()
   if (await guide.waitFor({ timeout: 2500 }).then(() => true).catch(() => false)) await page.getByRole('button', { name: '跳过本页' }).click()
   await page.evaluate(async () => { (await import('/src/lib/settings/guidePrefs.ts')).setGuideAutoEnabled(false) })
+  const allCat = page.getByRole('button', { name: '全部目录', exact: true }); if (await allCat.isVisible().catch(() => false)) await allCat.click()
   page.setDefaultTimeout(15000)
 
-  const nav = name => page.getByRole('navigation').getByRole('button', { name, exact: true })
-  const editor = page.locator('textarea.novel-textarea')
+  const nav = name => page.locator('aside nav').getByRole('button', { name, exact: true })
+  const editor = page.locator('[data-prose-editor="1"]')
   /** 备份提醒等浮层会把背景置 inert/aria-hidden ⇒ 导航既「点不到」也「看不见」，先关掉再走 */
   const dismissReminders = async () => {
     for (const name of ['稍后再说', '知道了', '跳过，直接开始']) {
@@ -65,10 +66,11 @@ try {
   }
   const openEditor = async () => {
     await dismissReminders()
+    const cat = page.getByRole('button', { name: '全部目录', exact: true }); if (await cat.isVisible().catch(() => false)) await cat.click()
     await nav('正文编辑').click()
     await editor.waitFor()
   }
-  const leaveToDashboard = async () => { await nav('写作面板').click(); await page.getByRole('navigation').waitFor() }
+  const leaveToDashboard = async () => { await nav('写作面板').click(); await page.getByRole('navigation', { name: '工坊功能图标轨' }).waitFor() }
 
   // 准备：把当前章写成足够长的稿子并真落库
   await openEditor()
@@ -102,20 +104,24 @@ try {
    */
   const placeCursor = async () => {
     await editor.evaluate(el => {
-      const max = Math.max(0, el.scrollHeight - el.clientHeight)
-      el.scrollTop = Math.round(max * 0.45)
+      const scroller = el.closest('.cm-scroller') ?? el
+      const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+      scroller.scrollTop = Math.round(max * 0.45)
       el.focus()
       el.setSelectionRange(120, 168, 'backward')
     })
     await page.waitForTimeout(150)
     return readCursor()
   }
-  const readCursor = () => editor.evaluate(el => ({
-    top: el.scrollTop,
-    max: Math.max(0, el.scrollHeight - el.clientHeight),
-    start: el.selectionStart,
-    end: el.selectionEnd,
-  }))
+  const readCursor = () => editor.evaluate(el => {
+    const scroller = el.closest('.cm-scroller') ?? el
+    return {
+      top: scroller.scrollTop,
+      max: Math.max(0, scroller.scrollHeight - scroller.clientHeight),
+      start: el.selectionStart,
+      end: el.selectionEnd,
+    }
+  })
   const waitRestored = async (want, tolerance = 40) => {
     const deadline = Date.now() + 8000
     let last = null
@@ -169,7 +175,7 @@ try {
   if (!patched) throw new Error('外部改写没有落库，无法验证内容变化后的降级')
   await openEditor()
   // 等编辑器真的装载改后的正文，再断言「不沿用旧位置」
-  await page.waitForFunction(text => document.querySelector('textarea.novel-textarea')?.value === text, OTHER, { timeout: 15000 })
+  await page.waitForFunction(text => document.querySelector('[data-prose-editor="1"]')?.value === text, OTHER, { timeout: 15000 })
   await page.waitForTimeout(500)
   const degraded = await readCursor()
   check('🔴 ③ 内容变了 ⇒ 回到章首（不沿用旧滚动）', degraded.top === 0, degraded)
@@ -184,11 +190,11 @@ try {
   await page.waitForFunction(() => (document.querySelector('#root')?.childElementCount ?? 0) > 0, null, { timeout: 120000 })
   // 重载后不一定停在项目里（实测回到「我的作品」列表），先把项目打开再进正文。
   // 🔴 用 CSS 定位等 DOM：提醒挂着时 `<nav>` 在可访问性树里根本不存在，role 定位等不到 attached。
-  const navAttached = await page.locator('nav').waitFor({ state: 'attached', timeout: 8000 }).then(() => true).catch(() => false)
+  const navAttached = await page.locator('aside nav').waitFor({ state: 'attached', timeout: 8000 }).then(() => true).catch(() => false)
   if (!navAttached) {
     // 入口按钮文案随版本变过：旧版是「继续写作 / 开始写作」，现在是作品卡上的「打开项目」。
     await page.getByRole('button', { name: /继续写作|开始写作|打开项目/ }).first().click()
-    await page.locator('nav').waitFor({ state: 'attached', timeout: 60000 })
+    await page.locator('aside nav').waitFor({ state: 'attached', timeout: 60000 })
   }
   await openEditor()
 
@@ -204,7 +210,7 @@ try {
     const { workspaceViews } = await import('/src/lib/settings/workspaceViewState.ts')
     const runtime = await import('/src/lib/settings/workspaceRuntime.ts')
     const chapters = await db.getAllChapters()
-    const ta = document.querySelector('textarea.novel-textarea')
+    const ta = document.querySelector('[data-prose-editor="1"]')
     const value = ta?.value ?? ''
     const active = chapters.find(chapter => chapter.content === value)
     const scope = runtime.currentWorkspaceScope(db.getCurrentProjectId(), 'editor')
@@ -219,10 +225,13 @@ try {
   await page.getByTitle('上一章', { exact: true }).click()   // 同页主动切章按 3.3.1 约定定位到章末
   const timeline = []
   for (let i = 0; i < 12; i += 1) {
-    timeline.push(await editor.evaluate(el => ({
-      t: Math.round(el.scrollTop), len: el.value.length, sel: el.selectionStart,
-      max: Math.max(0, el.scrollHeight - el.clientHeight), active: document.activeElement === el,
-    })))
+    timeline.push(await editor.evaluate(el => {
+      const scroller = el.closest('.cm-scroller') ?? el
+      return {
+        t: Math.round(scroller.scrollTop), len: el.value.length, sel: el.selectionStart,
+        max: Math.max(0, scroller.scrollHeight - scroller.clientHeight), active: document.activeElement === el,
+      }
+    }))
     await page.waitForTimeout(120)
   }
   const backAgain = await readCursor()
@@ -245,7 +254,7 @@ try {
     const scope = runtime.currentWorkspaceScope(db.getCurrentProjectId(), 'editor')
     const own = workspaceViews.get(scope, id)
     const others = chapters.filter(chapter => chapter.id !== id && workspaceViews.get(scope, chapter.id)).map(chapter => chapter.id)
-    const ta = document.querySelector('textarea.novel-textarea')
+    const ta = document.querySelector('[data-prose-editor="1"]')
     const active = chapters.find(chapter => chapter.content === (ta?.value ?? ''))
     return { ownTop: own && own.kind === 'editor' ? own.scroll.top : null, ownStart: own && own.kind === 'editor' ? own.selection.start : null,
       others, activeId: active?.id ?? null }

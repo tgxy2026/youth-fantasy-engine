@@ -67,7 +67,7 @@ const editor = read('src/components/editor/NovelEditorCompanionMenu.tsx') + '\n'
   ok('🔴 Ctrl/Cmd+Enter 接到「采纳」（原 Tab 的职责）',
     /e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)/.test(ghost) && /acceptGhost\(\)/.test(ghost))
   ok('🔴 采纳分支先 preventDefault（不让它落成换行）',
-    /e\.preventDefault\(\)\s*\n\s*if \(e\.nativeEvent\.isComposing\) return/.test(ghost))
+    /e\.preventDefault\(\)\s*\n\s*if \((?:isComposing|e\.nativeEvent\.isComposing)\) return/.test(ghost))
   ok('🔴 「换一句」改挂 Alt+/（原 Ctrl+Enter 让位给采纳）',
     /e\.altKey && \(e\.key === '\/' \|\| e\.code === 'Slash'\)/.test(ghost))
   ok('原有的 Alt+\\ 手动触发保留（那是"首次触发"，与"换一句"分工不同）',

@@ -64,7 +64,7 @@ try {
   page.setDefaultTimeout(15000)
 
   const nav = name => page.getByRole('navigation').getByRole('button', { name, exact: true })
-  const editor = page.locator('textarea.novel-textarea')
+  const editor = page.locator('[data-prose-editor="1"]')
   const openEditor = async () => { await nav('正文编辑').click(); await editor.waitFor() }
   const bodyText = () => page.evaluate(() => document.body.innerText)
   const typeAt = async (locator, text) => {
@@ -108,7 +108,7 @@ try {
   await page.waitForTimeout(1500)
   const hitAfterNav = await probeHit()
   const stillOnEditor = await editor.isVisible().catch(() => false)
-  const typedKept = stillOnEditor && (await editor.inputValue()).includes(TYPED_CONTENT)
+  const typedKept = stillOnEditor && (await editor.evaluate(el => el.value)).includes(TYPED_CONTENT)
   const stayToast = (await bodyText()).includes('已留在当前页面')
 
   check('① 离页时确实尝试了写盘（注入命中）', hitAfterNav >= 1, { hit: hitAfterNav })

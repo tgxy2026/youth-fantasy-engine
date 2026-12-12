@@ -63,20 +63,48 @@ const all = walkAny(ROOT).map(f => ({ f, t: stripReexport(stripComments(fs.readF
 const reFn = /^export\s+(?:async\s+)?(?:function|const|class|let|var)\s+([A-Za-z_$][\w$]*)/gm
 const reType = /^export\s+(?:interface|type|enum)\s+([A-Za-z_$][\w$]*)/gm
 
-const rows = []
+const parsedFiles = []
+const wordSafeSet = new Set()
 for (const f of files) {
   const t = stripComments(fs.readFileSync(f, 'utf8'))
   const names = []
+  reFn.lastIndex = 0
+  reType.lastIndex = 0
   let m
-  while ((m = reFn.exec(t))) names.push({ n: m[1], kind: 'value' })
-  while ((m = reType.exec(t))) names.push({ n: m[1], kind: 'type' })
+  while ((m = reFn.exec(t))) {
+    names.push({ n: m[1], kind: 'value' })
+    if (/^\w+$/.test(m[1])) wordSafeSet.add(m[1])
+  }
+  while ((m = reType.exec(t))) {
+    names.push({ n: m[1], kind: 'type' })
+    if (/^\w+$/.test(m[1])) wordSafeSet.add(m[1])
+  }
+  if (names.length > 0) parsedFiles.push({ f, lines: t.split(/\r?\n/), names })
+}
 
-  const lines = t.split(/\r?\n/)
+// 单趟建立全局标识符倒排索引（O(总源码字符数) 替代 O(导出数 × 文件数) 二次正则扫描）
+const extIndex = new Map()
+for (const { f: g, t: gt } of all) {
+  const counts = new Map()
+  for (const m of gt.matchAll(/[A-Za-z0-9_]+/g)) {
+    const tok = m[0]
+    if (wordSafeSet.has(tok)) counts.set(tok, (counts.get(tok) ?? 0) + 1)
+  }
+  for (const [tok, c] of counts) {
+    let list = extIndex.get(tok)
+    if (!list) { list = []; extIndex.set(tok, list) }
+    list.push({ f: g, c })
+  }
+}
+
+const rows = []
+for (const { f, lines, names } of parsedFiles) {
   for (const { n, kind } of names) {
-    const re = new RegExp(`\\b${n}\\b`, 'g')
+    const wordSafe = /^\w+$/.test(n)
+    const re = new RegExp(`\\b${n.replace(/\$/g, '\\$')}\\b`, 'g')
     // 找出该符号的定义行（只需排除这一行，v1 的错误是排除了所有 export 行）
     const defIdx = lines.findIndex(l =>
-      new RegExp(`^export\\s+(?:async\\s+)?(?:function|const|class|let|var|interface|type|enum)\\s+${n}\\b`).test(l))
+      new RegExp(`^export\\s+(?:async\\s+)?(?:function|const|class|let|var|interface|type|enum)\\s+${n.replace(/\$/g, '\\$')}\\b`).test(l))
     let selfUse = 0
     for (let i = 0; i < lines.length; i++) {
       if (i === defIdx) continue
@@ -84,10 +112,18 @@ for (const f of files) {
     }
     let extUse = 0
     const extFiles = []
-    for (const { f: g, t: gt } of all) {
-      if (g === f) continue
-      const c = (gt.match(new RegExp(`\\b${n}\\b`, 'g')) || []).length
-      if (c > 0) { extUse += c; extFiles.push(rel(g)) }
+    if (wordSafe) {
+      for (const entry of extIndex.get(n) ?? []) {
+        if (entry.f === f) continue
+        extUse += entry.c
+        extFiles.push(rel(entry.f))
+      }
+    } else {
+      for (const { f: g, t: gt } of all) {
+        if (g === f) continue
+        const c = (gt.match(re) || []).length
+        if (c > 0) { extUse += c; extFiles.push(rel(g)) }
+      }
     }
     rows.push({ file: rel(f), name: n, kind, selfUse, extUse, extFiles })
   }

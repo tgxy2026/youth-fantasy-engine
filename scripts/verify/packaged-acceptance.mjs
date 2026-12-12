@@ -230,9 +230,9 @@ async function main() {
     if (opened) {
       await clearOverlays(page)
       await page.getByRole('button', { name: '正文编辑', exact: true }).first().click().catch(() => {})
-      // 🔴 正文编辑器的稳定标识是 `textarea.novel-textarea`（与 write-failure-portable 同一选择器）；
+      // 🔴 正文编辑器的稳定标识是 `[data-prose-editor="1"]`（与 write-failure-portable 同一选择器）；
       //    placeholder 因章节而异，只能当兜底。进入时还会再弹一次引导（第 n/2 步），先清场。
-      let box = page.locator('textarea.novel-textarea').first()
+      let box = page.locator('[data-prose-editor="1"]').first()
       await page.waitForTimeout(1200)
       await clearOverlays(page)
       if (!(await box.count())) box = page.getByPlaceholder(/开始写|写点什么|在这里写/).first()
@@ -240,7 +240,7 @@ async function main() {
       const hasBox = await box.count()
       check('editor.opens', hasBox > 0, hasBox ? '' : '正文编辑器没出现')
       if (hasBox) {
-        const before = await box.inputValue().catch(() => '')
+        const before = await box.evaluate(el => el.value).catch(() => '')
         const marker = `\n[打包验收 ${Date.now().toString(36)}] 这一行写在**打包后的产物**里。`
         await clearOverlays(page)
         await box.click()
@@ -253,7 +253,7 @@ async function main() {
          */
         await page.keyboard.press('Control+End')
         await page.keyboard.type(marker, { delay: 30 })
-        const afterType = await box.inputValue().catch(() => '')
+        const afterType = await box.evaluate(el => el.value).catch(() => '')
         check('editor.typing-accepted', afterType.includes(marker.trim()), `${before.length} -> ${afterType.length}`)
         await page.keyboard.press('Control+s')
         await sleep(1200)
@@ -302,7 +302,7 @@ async function main() {
           if (await b.isVisible().catch(() => false)) { await b.click().catch(() => {}); await sleep(1200) }
         }
         await clearOverlays(page)
-        let box2 = page.locator('textarea.novel-textarea').first()
+        let box2 = page.locator('[data-prose-editor="1"]').first()
         if (!(await box2.count())) box2 = page.getByPlaceholder(/开始写|写点什么|在这里写/).first()
         await box2.waitFor({ timeout: 45_000 }).catch(() => {})
         check('editor.reopen-after-reload', await box2.count() > 0, `before=${before.length}`)

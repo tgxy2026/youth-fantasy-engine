@@ -85,7 +85,6 @@ function walkAny(dir, out = []) {
   return out
 }
 const allCode = walkAny(ROOT)
-const allText = allCode.map(f => ({ f, t: fs.readFileSync(f, 'utf8') }))
 
 // 🔴 2026-09-19 加固：**再导出不算使用**。
 //    背景：存储层拆分后 src/lib/db.ts 变成门面（只做再导出的索引文件），它会把整层名字"提"一遍，
@@ -133,22 +132,52 @@ P('')
 // ── 1. 死导出探测 ─────────────────────────────────
 const exportRe = /^export\s+(?:async\s+)?(?:function|const|class|let|var)\s+([A-Za-z_$][\w$]*)/gm
 const exportTypeRe = /^export\s+(?:interface|type|enum)\s+([A-Za-z_$][\w$]*)/gm
-const deadCandidates = []
+const fileExports = []
+const wordSafeExports = new Set()
 for (const f of files) {
   const t = content.get(f)
   const names = []
+  exportRe.lastIndex = 0
+  exportTypeRe.lastIndex = 0
   let m
-  while ((m = exportRe.exec(t))) names.push(m[1])
-  while ((m = exportTypeRe.exec(t))) names.push(m[1])
+  while ((m = exportRe.exec(t))) {
+    names.push(m[1])
+    if (/^\w+$/.test(m[1])) wordSafeExports.add(m[1])
+  }
+  while ((m = exportTypeRe.exec(t))) {
+    names.push(m[1])
+    if (/^\w+$/.test(m[1])) wordSafeExports.add(m[1])
+  }
+  if (names.length > 0) fileExports.push({ f, names })
+}
+
+// 单趟倒排索引：替代 O(导出数 × 文件数) 二次正则遍历
+const refIndex = new Map()
+for (const { f: g, t: gt } of refCorpus) {
+  for (const m of gt.matchAll(/[A-Za-z0-9_]+/g)) {
+    const tok = m[0]
+    if (!wordSafeExports.has(tok)) continue
+    let set = refIndex.get(tok)
+    if (!set) { set = new Set(); refIndex.set(tok, set) }
+    set.add(g)
+  }
+}
+
+const deadCandidates = []
+for (const { f, names } of fileExports) {
   for (const n of names) {
-    let used = 0
-    for (const { f: g, t: gt } of refCorpus) {
-      if (g === f) continue // 同文件自用不算"被外部引用"
+    let used = false
+    if (/^\w+$/.test(n)) {
+      const set = refIndex.get(n)
+      if (set) used = set.size > (set.has(f) ? 1 : 0)
+    } else {
       const re = new RegExp(`\\b${n.replace(/[$]/g, '\\$')}\\b`, 'g')
-      const c = (gt.match(re) || []).length
-      used += c
+      for (const { f: g, t: gt } of refCorpus) {
+        if (g === f) continue
+        if (re.test(gt)) { used = true; break }
+      }
     }
-    if (used === 0) deadCandidates.push({ f: rel(f), n })
+    if (!used) deadCandidates.push({ f: rel(f), n })
   }
 }
 P(`## 1. 死导出候选（未被其他文件引用，同文件自用不计）\n`)

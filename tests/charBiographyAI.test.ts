@@ -5,7 +5,7 @@ import { parseExtractedBioNodesDetailed } from '../src/lib/aiTasks/charBiography
 import { parseChapterChanges } from '../src/lib/aiTasks/postProcess'
 import { applyPostProcess, matchBiographies } from '../src/lib/outline/chapterPostProcess'
 import { readBiography, saveBiographyProse } from '../src/lib/settings/charBiography'
-import { DEMO_CHAR_BIOGRAPHIES } from '../src/data/seedCharBiographies'
+import DEMO_CHAR_BIOGRAPHIES from '../src/data/seedCharBiographies.json'
 import { seedDemoBiographies } from '../src/lib/settings/charBiographySeed'
 import type { CardRecord } from '../src/lib/types'
 

@@ -135,6 +135,21 @@ async function main() {
   const badCards = JSON.parse(badBuilt.objects.find((o) => o.kind === 'cardRecords')!.payload) as { portrait?: string }[]
   ok('非法图片不会变成空图引用', badCards[0].portrait === undefined && badBuilt.assets.length === 0, JSON.stringify(badCards[0]))
 
+  // 缓存复用一致性：改后重建与还原重建必须与初始快照逐字节完全一致
+  const changedReplay = await buildProjectSnapshot(changed, { now: 1700000000000 })
+  const restored = await buildProjectSnapshot(makeBundle(), {
+    tombstones: [
+      { kind: 'tableRows', id: 'r_del', deletedAt: 200 },
+      { kind: 'chapters', id: 'ch_del', deletedAt: 100 },
+    ],
+    now: 1700000000000,
+  })
+  ok('并发封包与增量缓存复用后 manifest/objects/assets 100% 确定性一致',
+    hashOf(changedReplay) === hashOf(changedBuilt)
+    && hashOf(restored) === hashOf(built)
+    && restored.assets.length === built.assets.length
+    && restored.objects.every((o, idx) => o.hash === built.objects[idx].hash && o.bytes === built.objects[idx].bytes))
+
   console.log(`\n▶ projectSnapshot: ${pass} passed, ${fail} failed`)
   if (fail) process.exit(1)
 }

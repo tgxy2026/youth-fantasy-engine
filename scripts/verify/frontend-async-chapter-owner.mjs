@@ -49,12 +49,12 @@ try {
     return { pid }
   })
 
-  const editor = page.locator('textarea.novel-textarea')
+  const editor = page.locator('[data-prose-editor="1"]')
   const openEditor = async () => { await nav.getByRole('button', { name: '正文编辑', exact: true }).click(); await editor.waitFor() }
   const readOriginal = () => page.evaluate(async () => (await window.__chapterOwner.originalOps.get('chapters', 'owned-chapter'))?.content)
   await openEditor()
-  await page.waitForFunction(() => document.querySelector('textarea.novel-textarea')?.value === '原仓章节正文')
-  check('the editor opens the seeded chapter under its mounted owner', await editor.inputValue() === '原仓章节正文')
+  await page.waitForFunction(() => document.querySelector('[data-prose-editor="1"]')?.value === '原仓章节正文')
+  check('the editor opens the seeded chapter under its mounted owner', await editor.evaluate(el => el.value) === '原仓章节正文')
 
   // ---- Same-owner serialization: a held receipt must not drop the newer edit ----
   await page.evaluate(() => {
@@ -74,7 +74,7 @@ try {
   await page.evaluate(() => window.__releaseChapterReceipt())
   await page.waitForFunction(() => window.__chapterWrites >= 2)
   await page.waitForFunction(async () => (await window.__chapterOwner.originalOps.get('chapters', 'owned-chapter'))?.content === '慢回执期间更新的章节草稿')
-  check('serialized chapter receipts persist the newest edit in order without a lost update', await editor.inputValue() === '慢回执期间更新的章节草稿' && await readOriginal() === '慢回执期间更新的章节草稿')
+  check('serialized chapter receipts persist the newest edit in order without a lost update', await editor.evaluate(el => el.value) === '慢回执期间更新的章节草稿' && await readOriginal() === '慢回执期间更新的章节草稿')
   await page.evaluate(() => window.__restoreChapterReceipt())
 
   // ---- Owner switch: a delayed submission must not write into either owner ----
@@ -107,7 +107,7 @@ try {
     replacement: (await window.__chapterOwner.replacement.get('chapters', 'owned-chapter'))?.content,
   }))
   check('a delayed chapter submission cannot write the private draft into either replacement owner', owners.oldSame === originalValue && owners.replacement === '替换仓章节内容', { ...owners, originalValue })
-  check('the rejected chapter draft stays visible in the editor', await editor.inputValue() === '旧仓章节私密输入')
+  check('the rejected chapter draft stays visible in the editor', await editor.evaluate(el => el.value) === '旧仓章节私密输入')
 
   // ---- pagehide flush fallback must also be blocked by the stale owner ----
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
@@ -123,7 +123,7 @@ try {
   await editor.fill(originalValue) // clean the draft so the leave barrier has nothing to flush
   await page.waitForTimeout(300)
   await nav.getByRole('button', { name: '写作面板', exact: true }).click(); await editor.waitFor({ state: 'hidden' })
-  await openEditor(); await page.waitForFunction(v => document.querySelector('textarea.novel-textarea')?.value === v, originalValue)
+  await openEditor(); await page.waitForFunction(v => document.querySelector('[data-prose-editor="1"]')?.value === v, originalValue)
   await editor.fill('新仓当前章节提交'); await editor.press('Control+s')
   await page.waitForFunction(async () => (await window.__chapterOwner.originalOps.get('chapters', 'owned-chapter'))?.content === '新仓当前章节提交')
   check('a remounted editor remains editable and saves into the restored owner', await readOriginal() === '新仓当前章节提交')

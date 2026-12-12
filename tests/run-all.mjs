@@ -1,5 +1,6 @@
 // npm test / historical run-all entry: asynchronous, same A/B/C/D manifest as PS/Bash.
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readTestPlan } from '../scripts/verify/test-plan.mjs'
@@ -13,18 +14,45 @@ export async function runTests({ root = ROOT, batches = ['all'], reportPath, sig
   // 干净 checkout / CI 没有 .workbuddy/tmp；部分自检直接在该目录下 mkdtemp。
   await fs.mkdir(path.join(root, '.workbuddy', 'tmp'), { recursive: true })
   const startedAt = new Date().toISOString()
-  const results = []
-  for (const job of plan.jobs) {
+  const results = new Array(plan.jobs.length)
+  const runOne = async (idx) => {
+    const job = plan.jobs[idx]
     if (signal?.aborted) {
-      results.push({ id: job.id, batch: job.batch, status: 'not-run', reason: 'cancelled' })
-      continue
+      results[idx] = { id: job.id, batch: job.batch, status: 'not-run', reason: 'cancelled' }
+      return
     }
     const result = await runProcess(process.execPath, [path.join(root, 'tests', job.file), ...job.args], {
       cwd: root, env: { ...process.env, YFE_TEST_QUIET: '1' }, timeoutMs: 180000, signal,
     })
-    results.push({ id: job.id, batch: job.batch, status: result.ok ? 'passed' : 'failed', ...result })
+    results[idx] = { id: job.id, batch: job.batch, status: result.ok ? 'passed' : 'failed', ...result }
     console.log((result.ok ? 'PASS' : 'FAIL') + ' [' + job.batch + '] ' + job.id + ' (' + result.durationMs + 'ms)')
     if (!result.ok) console.log(result.error ?? (result.out.slice(-5000) || 'exit=' + result.exitCode + ' signal=' + result.signal + ' timeout=' + result.timedOut))
+  }
+
+  // Batch A / B 为无状态内存单测，按有界并发池执行；Batch C / D 与 standalone 保持串行
+  const parallelIdxs = []
+  const serialIdxs = []
+  plan.jobs.forEach((job, idx) => {
+    if (job.batch === 'A' || job.batch === 'B') parallelIdxs.push(idx)
+    else serialIdxs.push(idx)
+  })
+  if (parallelIdxs.length > 0) {
+    // 重耗时用例优先入队（LPT 调度），缩短并发长尾等待，结果仍严格写回 results[idx] 原顺序
+    const HEAVY = new Map([['auditSelfCheck', 5], ['syncGuards', 4], ['casStore', 3], ['structureGates', 2], ['indexStore', 1]])
+    parallelIdxs.sort((a, b) => (HEAVY.get(plan.jobs[b].id) ?? 0) - (HEAVY.get(plan.jobs[a].id) ?? 0))
+    const workers = Math.max(2, Math.min(6, os.cpus().length || 4))
+    let cursor = 0
+    await Promise.all(
+      Array.from({ length: Math.min(workers, parallelIdxs.length) }, async () => {
+        while (cursor < parallelIdxs.length) {
+          const idx = parallelIdxs[cursor++]
+          await runOne(idx)
+        }
+      }),
+    )
+  }
+  for (const idx of serialIdxs) {
+    await runOne(idx)
   }
   const passed = results.filter(item => item.status === 'passed').length
   const failed = results.filter(item => item.status === 'failed').length

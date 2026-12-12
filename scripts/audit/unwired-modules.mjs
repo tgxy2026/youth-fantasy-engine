@@ -68,9 +68,9 @@ export function resolveImport(fromRel, spec, exists) {
  * 🔴 先用 `stripComments` 剥注释：注释里写的 `from './x'`（示例、说明）不该算依赖。
  * 🔴 不用 `stripReexport`：再导出**是**依赖（目标不存在就编译不过），这里必须计入。
  */
-export function importSpecifiers(text) {
+export function importSpecifiers(text, preMasked) {
   const out = []
-  const src = stripComments(text)
+  const src = preMasked ?? stripComments(text)
   for (const m of src.matchAll(/\bfrom\s*['"]([^'"]+)['"]/g)) out.push(m[1])
   for (const m of src.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) out.push(m[1])
   for (const m of src.matchAll(/\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) out.push(m[1])
@@ -88,24 +88,22 @@ export function importSpecifiers(text) {
 export function scanUnwiredModules(root, opts = {}) {
   const readFile = opts.readFile ?? (f => fs.readFileSync(path.join(root, f), 'utf8'))
   const rel = abs => toPosix(path.relative(root, abs))
+  const snapMap = opts.snapshot?.files && !opts.files
+    ? new Map(opts.snapshot.files.map(entry => [entry.rel, entry]))
+    : null
 
-  const files = (opts.files ?? walkCode(path.join(root, 'src')))
+  const files = (opts.files ?? (snapMap ? opts.snapshot.files.map(entry => entry.rel) : walkCode(path.join(root, 'src'))))
     .map(f => (path.isAbsolute(f) ? rel(f) : toPosix(f)))
     .filter(f => /\.(ts|tsx)$/.test(f) && !/\.d\.ts$/.test(f))
   const fileSet = new Set(files)
-  /**
-   * 🔴 解析目标必须落在**文件集合**里，不能用 `fs.existsSync`：
-   *    后者对目录也返回 true，于是 `@/lib/ai` 会先命中目录 `src/lib/ai/`（门面 `ai.ts` 的兄弟目录），
-   *    被当成"目标不存在"跳过 —— 实测会把 `lib/ai.ts` / `lib/db.ts` / `lib/help/index.ts`
-   *    这三个门面误报成未接线。
-   */
   const exists = rel => fileSet.has(rel)
 
   /** target -> 引用它的生产文件集合 */
   const importers = new Map()
   for (const f of files) {
-    const text = readFile(f)
-    for (const spec of importSpecifiers(text)) {
+    const snap = snapMap?.get(f)
+    const text = snap ? snap.text : readFile(f)
+    for (const spec of importSpecifiers(text, snap?.masked)) {
       const target = resolveImport(f, spec, exists)
       if (!target || !fileSet.has(target) || target === f) continue
       if (!importers.has(target)) importers.set(target, new Set())

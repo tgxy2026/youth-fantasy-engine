@@ -97,7 +97,7 @@ try {
       if (await button.isVisible().catch(() => false)) await button.click()
     }
     await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
-    await page.locator('textarea.novel-textarea').first().waitFor({ timeout: 30000 })
+    await page.locator('[data-prose-editor="1"]').first().waitFor({ timeout: 30000 })
   }
   const openProofread = async () => {
     // 🔴 触发键的可访问名是 HelpPopover 的 triggerTitle（"编辑工具"），不是按钮上的「工具」二字；

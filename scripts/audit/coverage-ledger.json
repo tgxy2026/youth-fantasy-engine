@@ -233,6 +233,15 @@
       "trigger": "改播种失败策略或读取范围时必须补：残缺载荷一旦推上去会成为新基线",
       "coveredBy": "tests/syncGuards.test.ts",
       "remaining": "失败中止与过滤口径由同步守卫测试覆盖；剩余靠真机：真实本机库首次开启同步的耗时"
+    },
+    {
+      "file": "src/components/editor/useChapterAuxStores.ts",
+      "risk": "data",
+      "status": "partial",
+      "why": "3.9.2 · React 状态编排 hook（衔接 chapterNotes / chapterScratchpad / chapterBeats / chapterKvStore 的读失败写锁与串行写入），本仓不引 DOM 测试栈",
+      "trigger": "改读失败锁写状态机、OwnedOperation 校验或细纲拆入节拍口径时必须补",
+      "coveredBy": "tests/editorEnhancements.test.ts",
+      "remaining": "三态规范化、三段退避重定位、跨项目隔离与同键串行队列已由纯函数单测覆盖；剩余靠真机：切章加载竞态与按钮禁用态渲染"
     }
   ]
 }

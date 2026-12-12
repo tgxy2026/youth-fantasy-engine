@@ -148,7 +148,7 @@ try{
     &&!await page.getByRole('heading',{name:/码字日历|角色出场分布|创作复盘/}).count())
   await statistics.press('Enter')
   await page.getByRole('navigation').getByRole('button',{name:'正文编辑',exact:true}).click()
-  await page.locator('textarea.novel-textarea').waitFor()
+  await page.locator('[data-prose-editor="1"]').waitFor()
   await page.getByRole('navigation').getByRole('button',{name:'写作面板',exact:true}).click()
   await statistics.waitFor()
   check('statistics open preference survives real page unmount and return',await statistics.getAttribute('aria-expanded')==='true'
@@ -164,8 +164,8 @@ try{
   check('display changes preserve authoritative chapter data',await page.evaluate(async() => JSON.stringify(await(await import('/src/lib/db.ts')).getAllChapters()))===actual.chapters)
   await page.screenshot({path:path.join(run,'dashboard.png'),animations:'disabled'})
   await hero.getByRole('button',{name:/^继续写作：/}).click()
-  const editor=page.locator('textarea.novel-textarea');await editor.waitFor()
-  check('real continue action opens the authoritative chapter body',await editor.inputValue()===actual.target.content)
+  const editor=page.locator('[data-prose-editor="1"]');await editor.waitFor()
+  check('real continue action opens the authoritative chapter body',await editor.evaluate(el => el.value)===actual.target.content)
   check('no browser errors',report.errors.length===0,report.errors)
   check('no model requests',report.modelRequests.length===0,report.modelRequests)
   report.status='passed'

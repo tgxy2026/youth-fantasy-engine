@@ -115,24 +115,24 @@ function main() {
   // ---------- 五、接线断言（IME 守卫是这条功能的生死线） ----------
   {
     const root = process.cwd()
-    const ed = readFileSync(path.join(root, 'src/components/editor/NovelEditor.tsx'), 'utf8')
-    const iGuard = ed.indexOf('if (ev.isComposing) { onContentChange(next); return }')
-    const iPlan = ed.indexOf('planPunctPair(next, ta.selectionStart, ev.data)')
+    const ed = readFileSync(path.join(root, 'src/components/editor/CodeMirrorProseEditor.tsx'), 'utf8')
+    const iGuard = ed.indexOf('!composing && isUserType')
+    const iPlan = ed.indexOf('planPunctPair(nextText, head, insertedData)')
 
     ok('🔴 ⑤ 正文输入接了 planPunctPair（用 value / caret / data 三参）', iPlan > 0)
-    ok('🔴 ⑤ 组合态**一律早退**、不碰 DOM（2026-10-23 读者 bug 的根因）', iGuard > 0,
-      '缺少「组合态直接交接原值」这条守卫')
-    ok('🔴 ⑤ 早退在配对之前（与 T-13 顺序相反：先判组合态，再谈补标点）',
+    ok('🔴 ⑤ 组合态**一律早退**、不碰光标（2026-10-23 读者 bug 的根因）', iGuard > 0,
+      '缺少「!composing」组合态守卫')
+    ok('🔴 ⑤ 早退在配对之前（先判组合态，再谈补标点）',
       iGuard > 0 && iPlan > 0 && iGuard < iPlan,
       '顺序错了：组合态里补标点会把输入法的提交挤到我们移动后的光标处')
     ok('🔴 ⑤ 不再用「prev/next 长度差」旧判据',
       !/planPunctPair\(draftContent,\s*next/.test(ed),
       '旧判据在组合态下永不成立，正是它被取代的原因')
-    ok('🔴 ⑤ 光标用 rAF 在 React 写完 DOM 之后再设（否则被推到末尾）',
-      /requestAnimationFrame\(\(\) => \{[\s\S]{0,200}setSelectionRange\(plan\.caret/.test(ed))
-    ok('⑤ 不补时仍把原文交给 onContentChange（不吞字）', /if \(!plan\) \{ onContentChange\(next\); return \}/.test(ed))
-    ok('🔴 ⑤ 接了 onCompositionEnd（有些输入法只把字留在组合里、不发提交事件）',
-      /onCompositionEnd=\{e => \{/.test(ed) && ed.includes('planPunctPairAtCaret(ta.value, ta.selectionStart)'))
+    ok('🔴 ⑤ 标点配对后同步写入 CM6 选区与 onChange',
+      ed.includes('selection: { anchor: plan.caret, head: plan.caret }') && ed.includes('cbRef.current.onChange(plan.value)'))
+    ok('⑤ 不补时仍把原文交给 onChange（不吞字）', ed.includes('cbRef.current.onChange(nextText)'))
+    ok('🔴 ⑤ 接了 compositionend（有些输入法只把字留在组合里、不发提交事件）',
+      ed.includes('compositionend(_event, view)') && ed.includes('planPunctPairAtCaret(docText, caretPos)'))
   }
 
   // ============ 🔴 2026-10-27 用户反馈：搜狗打完逗号后引号只出右半边 ============

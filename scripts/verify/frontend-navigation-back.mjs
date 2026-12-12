@@ -41,13 +41,13 @@ try {
   await page.getByRole('button', { name: '下一步', exact: true }).click()
   await page.getByRole('button', { name: /跳过，直接开始|开始写作/ }).click()
   // 备份提醒是异步挂的：先等导航进 DOM，再循环关提醒到真的可见
-  await page.locator('nav').waitFor({ state: 'attached', timeout: 60000 })
+  await page.locator('aside nav').waitFor({ state: 'attached', timeout: 60000 })
   const dismiss = async () => {
     for (const name of ['稍后再说', '知道了', '跳过，直接开始']) {
       await page.getByRole('button', { name, exact: true }).click({ timeout: 1200 }).catch(() => {})
     }
   }
-  const navRole = page.getByRole('navigation')
+  const navRole = page.locator('aside nav')
   const deadline = Date.now() + 45000
   while (Date.now() < deadline && !(await navRole.isVisible().catch(() => false))) {
     await dismiss()
@@ -60,6 +60,7 @@ try {
     await guide.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {})
   }
   await page.evaluate(async () => { (await import('/src/lib/settings/guidePrefs.ts')).setGuideAutoEnabled(false) })
+  const allCat = page.getByRole('button', { name: '全部目录', exact: true }); if (await allCat.isVisible().catch(() => false)) await allCat.click()
   page.setDefaultTimeout(20000)
 
   // ---------- 播种：一张卡 + 一段提到它的正文 ----------
@@ -102,17 +103,17 @@ try {
       t: Date.now() % 100000,
       alerts: [...document.querySelectorAll('[role="alert"],[role="status"]')].map(n => (n.textContent || '').trim()).filter(Boolean).slice(0, 3),
       panel: !!document.querySelector('[role="dialog"]'),
-      textarea: !!document.querySelector('textarea.novel-textarea'),
+      textarea: !!document.querySelector('[data-prose-editor="1"]'),
     })))
     await page.waitForTimeout(200)
   }
   report.timeline = timeline
-  const editor = page.locator('textarea.novel-textarea')
+  const editor = page.locator('[data-prose-editor="1"]')
   try {
     await editor.waitFor({ timeout: 15000 })
   } catch (error) {
     const diag = await page.evaluate(() => ({
-      hasTextarea: !!document.querySelector('textarea.novel-textarea'),
+      hasTextarea: !!document.querySelector('[data-prose-editor="1"]'),
       activeNav: [...document.querySelectorAll('nav button')].filter(b => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-current')).map(b => (b.textContent || '').trim()).slice(0, 6),
       messages: [...document.querySelectorAll('[role="alert"],[role="status"]')].map(n => (n.textContent || '').trim()).filter(Boolean).slice(0, 4),
       head: (document.body.innerText || '').slice(0, 160),
@@ -122,15 +123,21 @@ try {
   const chip = page.getByRole('button', { name: new RegExp(`返回：${CARD}`) })
   await chip.waitFor({ timeout: 15000 })
   check('🔴 ① 从「提及」跳章后出现明确的返回入口', await chip.isVisible())
-  check('🔴 ① 跳过去的正文确实是那一章（内容含标记）', (await editor.inputValue()).includes(MARKER))
+  check('🔴 ① 跳过去的正文确实是那一章（内容含标记）', (await editor.evaluate(el => el.value)).includes(MARKER))
   // 段落级定位：光标应落在命中处，且把命中词选中
-  const caret = await editor.evaluate(el => ({ start: el.selectionStart, end: el.selectionEnd, top: el.scrollTop, len: el.value.length }))
+  const caret = await editor.evaluate(el => {
+    const scroller = el.closest('.cm-scroller') ?? el
+    return { start: el.selectionStart, end: el.selectionEnd, top: scroller.scrollTop, len: el.value.length }
+  })
   check('🔴 ① 落在命中那一段（光标 ＝ 正文内偏移）', caret.start === seeded.expectedOffset, { caret, seeded })
   check('🔴 ① 命中词被选中（一眼看到落在哪）', caret.end === seeded.expectedOffset + seeded.expectedLength, { caret, seeded })
   check('① 定位后滚动位置是有限值（不越界）', Number.isFinite(caret.top) && caret.top >= 0, caret)
   check('长段落软换行的命中确实滚入正文视口', caret.top > 1000, caret)
   await editor.press('ArrowRight')
-  const native = await editor.evaluate(el => ({ top: el.scrollTop, line: Number.parseFloat(getComputedStyle(el).lineHeight) }))
+  const native = await editor.evaluate(el => {
+    const scroller = el.closest('.cm-scroller') ?? el
+    return { top: scroller.scrollTop, line: Number.parseFloat(getComputedStyle(el).lineHeight) }
+  })
   check('原生光标移动无需大幅补滚（命中已经可见）', Math.abs(native.top - caret.top) < native.line * 3, { caret, native })
   check('① 返回入口带来源标签（不是笼统的「返回」）', (await chip.innerText()).includes(CARD))
   report.returnGeometry = []
@@ -149,7 +156,7 @@ try {
         const r=el.getBoundingClientRect()
         return Math.max(a.left,r.left)<Math.min(a.right,r.right)&&Math.max(a.top,r.top)<Math.min(a.bottom,r.bottom)
       }).map(el=>el.getAttribute('title')||el.getAttribute('aria-label')||el.textContent):['missing return']
-      return {overlaps,saveReachable:!!save&&(hit===save||save.contains(hit)),bodyHeight:document.querySelector('textarea.novel-textarea')?.clientHeight,
+      return {overlaps,saveReachable:!!save&&(hit===save||save.contains(hit)),bodyHeight:document.querySelector('[data-prose-editor="1"]')?.closest('.cm-scroller')?.clientHeight,
         returnName:chip?.getAttribute('aria-label')}
     })
     report.returnGeometry.push({...layout,density,...geometry})
@@ -174,11 +181,11 @@ try {
       return original.call(this, value, ...args)
     }
   })
-  const edited = (await editor.inputValue()) + '\n导航返回失败后仍保留草稿'
+  const edited = (await editor.evaluate(el => el.value)) + '\n导航返回失败后仍保留草稿'
   await editor.fill(edited); await chip.click()
   await page.waitForFunction(() => document.body.innerText.includes('已留在当前页面'))
   check('真实写入失败已命中且返回入口仍保留', await page.evaluate(() => window.__navFailedPuts > 0) && await chip.isVisible())
-  check('返回失败保留当前正文和原草稿', await editor.isVisible() && await editor.inputValue() === edited)
+  check('返回失败保留当前正文和原草稿', await editor.isVisible() && await editor.evaluate(el => el.value) === edited)
   await page.evaluate(() => window.__navRestorePut())
   // ---------- ② 点返回：回到同一张卡 ----------
   await chip.click()
@@ -203,12 +210,12 @@ try {
     detail: { tabId: 'editor', chapterId: data.chapterId, offset: data.offset, matchLength: data.length, revision: data.revision },
   })), { chapterId: seeded.chapterId, offset: seeded.expectedOffset, length: seeded.expectedLength, revision })
   await locate()
-  await page.waitForFunction(start => document.querySelector('textarea.novel-textarea')?.selectionStart === start, seeded.expectedOffset)
+  await page.waitForFunction(start => document.querySelector('[data-prose-editor="1"]')?.selectionStart === start, seeded.expectedOffset)
   await page.getByTitle('下一章', {exact: true}).click()
-  await page.waitForFunction(marker => !document.querySelector('textarea.novel-textarea')?.value.includes(marker), MARKER)
+  await page.waitForFunction(marker => !document.querySelector('[data-prose-editor="1"]')?.value.includes(marker), MARKER)
   await locate()
   await page.waitForFunction(data => {
-    const ta = document.querySelector('textarea.novel-textarea')
+    const ta = document.querySelector('[data-prose-editor="1"]')
     return ta?.value.includes(data.marker) && ta.selectionStart === data.start && ta.selectionEnd === data.start + data.length
   }, {marker: MARKER, start: seeded.expectedOffset, length: seeded.expectedLength})
   check('同ID同偏移重复请求在手动切章后仍准确定位', true)
@@ -249,14 +256,14 @@ try {
   }, seeded.chapterId)
   await nav.getByRole('button', {name:'写作面板',exact:true}).click()
   await nav.getByRole('button', {name:'正文编辑',exact:true}).click(); await editor.waitFor()
-  await page.waitForFunction(text => document.querySelector('textarea.novel-textarea')?.value === text, replacement.text)
-  await editor.evaluate(el => { el.setSelectionRange(1,1); el.scrollTop = 0 })
+  await page.waitForFunction(text => document.querySelector('[data-prose-editor="1"]')?.value === text, replacement.text)
+  await editor.evaluate(el => { el.setSelectionRange(1,1); const s = el.closest('.cm-scroller'); if (s) s.scrollTop = 0 })
   await page.evaluate(data => window.dispatchEvent(new CustomEvent('yfe:navigate', {detail:{tabId:'editor', chapterId:data.id,
     offset:data.offset, matchLength:data.length, revision:data.revision}})),
   {id:seeded.chapterId, offset:seeded.expectedOffset, length:seeded.expectedLength, revision:replacement.previousRevision})
   await page.getByText('章节内容已更新，已打开章节；请重新检索定位',{exact:true}).waitFor()
   check('同长度改稿也拒绝旧偏移并保留当前光标', await editor.evaluate(el => el.selectionStart === 1 && el.selectionEnd === 1))
-  check('过期定位不覆盖当前权威正文', await editor.inputValue() === replacement.text)
+  check('过期定位不覆盖当前权威正文', await editor.evaluate(el => el.value) === replacement.text)
 
   // Delayed font readiness is a controlled protocol fixture, not a physical-font/device claim.
   await page.evaluate(() => {
@@ -285,7 +292,7 @@ try {
     offset:data.offset,matchLength:data.length,revision:data.revision}})),
   {id:seeded.chapterId,offset:seeded.expectedOffset,length:seeded.expectedLength,revision:latestRevision})
   await page.waitForFunction(data=>{
-    const ta=document.querySelector('textarea.novel-textarea')
+    const ta=document.querySelector('[data-prose-editor="1"]')
     return ta.selectionStart===data.start&&ta.selectionEnd===data.start+data.length
   },{start:seeded.expectedOffset,length:seeded.expectedLength})
   check('取消后新的有效定位请求仍可正常选中命中词', true)
@@ -295,7 +302,7 @@ try {
   await page.getByTitle(`查看「${CARD}」在正文中的提及`).click()
   await page.getByRole('button').filter({hasText: MARKER}).first().click()
   await chip.waitFor(); await editor.waitFor()
-  const bodyBeforeReadFailure = await editor.inputValue()
+  const bodyBeforeReadFailure = await editor.evaluate(el => el.value)
   await page.evaluate(() => {
     const original = IDBObjectStore.prototype.get
     window.__navRestoreRead = () => { IDBObjectStore.prototype.get = original }
@@ -308,7 +315,7 @@ try {
   await chip.click()
   await page.waitForFunction(() => document.body.innerText.includes('暂时无法读取目标'))
   check('真实读取失败留在正文且保留返回入口，不假报记录删除', await page.evaluate(() => window.__navFailedReads > 0)
-    && await chip.isVisible() && await editor.inputValue() === bodyBeforeReadFailure)
+    && await chip.isVisible() && await editor.evaluate(el => el.value) === bodyBeforeReadFailure)
   await page.evaluate(async () => {
     window.__navRestoreRead()
     await (await import('/src/lib/db.ts')).deleteCardRecord('nav-back-card')

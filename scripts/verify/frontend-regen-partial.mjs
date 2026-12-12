@@ -113,7 +113,7 @@ try {
     if (await button.isVisible().catch(() => false)) await button.click()
   }
   await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
-  await page.locator('textarea.novel-textarea').first().waitFor({ timeout: 30000 })
+  await page.locator('[data-prose-editor="1"]').first().waitFor({ timeout: 30000 })
 
   /** 数据侧快照：有正文的章 id → 摘要 */
   const readSummaries = () => page.evaluate(async () => {
@@ -143,7 +143,7 @@ try {
     await sleep(2500)
   }
   await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
-  await page.locator('textarea.novel-textarea').first().waitFor({ timeout: 30000 })
+  await page.locator('[data-prose-editor="1"]').first().waitFor({ timeout: 30000 })
 
   const before = await readSummaries()
   check('示例项目里有足够多的有正文章节（≥3）', before.length >= 3, { chapters: before.length })

@@ -93,7 +93,7 @@ try {
     if (await b.isVisible().catch(() => false)) await b.click()
   }
   await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
-  await page.locator('textarea.novel-textarea').first().waitFor({ timeout: 30000 })
+  await page.locator('[data-prose-editor="1"]').first().waitFor({ timeout: 30000 })
 
   const readSummaries = () => page.evaluate(async () => {
     const raw = await (await fetch('/api/data')).json()
@@ -144,7 +144,7 @@ try {
   await page.getByRole('button', { name: '确定', exact: true }).click()
   const stop2 = page.getByRole('button', { name: '中止批量重生成' })
   await stop2.waitFor({ timeout: 60000 })
-  await page.locator('textarea.novel-textarea').first().click()
+  await page.locator('[data-prose-editor="1"]').first().click()
   // 🔴 不能从正文 textarea 起按 Tab 测「能不能走到」：编辑器把 Tab 让给了缩进（Tab/Shift+Tab 归正文），
   //    焦点根本不出 textarea（上一版就在这里误判过一次，还往正文里塞了 240 个制表符 —— 只影响临时副本）。
   //    改为直接验「可聚焦 + 原生 button 的 tabIndex≥0 + Enter 触发」这三件真正决定键盘可用性的事。

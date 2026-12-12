@@ -9,7 +9,7 @@
 //   ④ 作者主动中止不算失败，未处理章节不计数；
 //   ⑤ 完成文案在有失败时**绝不**出现「全部完成」。
 import type { Chapter } from '../src/lib/types'
-import { regenSummaryText, regenTargets, regenFailureReason, runRegenSummaries, type RegenOutcome } from '../src/components/editor/regenSummaries'
+import { chapterContentFingerprint, regenSummaryText, regenTargets, regenFailureReason, runRegenSummaries, type RegenOutcome } from '../src/components/editor/regenSummaries'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, extra = '') {
@@ -138,6 +138,29 @@ const run = (deps: ReturnType<typeof makeDeps>['deps']): Promise<RegenOutcome> =
   const out = await runRegenSummaries([], makeDeps().deps)
   ok('全书都没正文 ⇒ total 0、无失败、文案说完成 0 章', out.total === 0 && out.failed.length === 0
     && regenSummaryText(out).text.includes('共 0 章'), JSON.stringify(out))
+}
+
+// ---------- ⑧ 增量指纹跳过 + 受限并发 ----------
+{
+  const fps: Record<string, string> = { c1: chapterContentFingerprint('正文一'), c2: chapterContentFingerprint('旧内容') }
+  const targets = regenTargets(CH, { fingerprints: fps })
+  ok('⑧ 指纹匹配且有摘要的章被跳过，仅重算变更章',
+    targets.map(c => c.id).join(',') === 'c2,c4', targets.map(c => c.id).join(','))
+
+  const { deps, calls } = makeDeps()
+  const savedFp: Record<string, string> = {}
+  const out = await runRegenSummaries(CH, {
+    ...deps,
+    fingerprints: fps,
+    concurrency: 2,
+    onFingerprintSaved: (id, fp) => { savedFp[id] = fp },
+  })
+  ok('⑧ 增量运行跳过未改章且更新指纹',
+    out.skipped === 1 && out.total === 2 && out.succeeded === 2 && calls.summarize === 2 && savedFp.c2 === chapterContentFingerprint('正文二'),
+    JSON.stringify({ out, savedFp }))
+  ok('⑧ 完成提示附带跳过数量且仍标完成',
+    regenSummaryText(out).text.includes('跳过 1 章') && regenSummaryText(out).kind === 'success',
+    regenSummaryText(out).text)
 }
 
 console.log(`\nregenSummaries: ${pass} passed, ${fail} failed`)

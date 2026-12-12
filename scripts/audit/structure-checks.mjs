@@ -74,10 +74,12 @@ function pointsToUi(file, spec) {
  */
 export function scanStructure(root, opts = {}) {
   const readFile = opts.readFile ?? (f => fs.readFileSync(f, 'utf8'))
-  /** @type {{ rel: string, abs: string }[]} */
+  /** @type {{ rel: string, abs: string, masked?: string }[]} */
   const files = opts.files
     ? opts.files.map(p => ({ rel: p, abs: path.join(root, p) }))
-    : walkCode(path.join(root, 'src')).map(f => ({ rel: path.relative(root, f).replaceAll('\\', '/'), abs: f }))
+    : opts.snapshot?.files
+      ? opts.snapshot.files
+      : walkCode(path.join(root, 'src')).map(f => ({ rel: path.relative(root, f).replaceAll('\\', '/'), abs: f }))
 
   /** @type {import('./structure-checks.d.mts').StructureFinding[]} */
   const findings = []
@@ -85,9 +87,9 @@ export function scanStructure(root, opts = {}) {
   let reverseImports = 0
   let undeclaredFacades = 0
 
-  for (const { rel, abs } of files) {
+  for (const { rel, abs, masked } of files) {
     if (!rel.startsWith('src/')) continue
-    const text = stripComments(readFile(abs))
+    const text = masked ?? stripComments(readFile(abs))
     const lines = text.split(/\r?\n/)
 
     // ① 反向依赖：非 UI 层 import UI 层

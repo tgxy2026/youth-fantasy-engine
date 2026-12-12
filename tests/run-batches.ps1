@@ -71,64 +71,19 @@ if (-not $nodePath -or -not (Test-Path -LiteralPath $nodePath -PathType Leaf)) {
   exit 1
 }
 
-$buildTest = Join-Path $testsDir 'build-test.mjs'
-$totalOk = 0
-$totalBad = 0
-$failed = @()
+$runAll = Join-Path $testsDir 'run-all.mjs'
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
 
-foreach ($batch in $requested) {
-  $entries = $batchLists[$batch]
-  $batchClock = [System.Diagnostics.Stopwatch]::StartNew()
-  $batchOk = 0
-  $batchFailed = @()
-  $failedOutput = @{}
-
-  Write-Output "════ 批次 $batch ════"
-  foreach ($entry in $entries) {
-    $previousErrorActionPreference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $output = @(& $nodePath $buildTest $entry 2>&1)
-    $exitCode = $LASTEXITCODE
-    $ErrorActionPreference = $previousErrorActionPreference
-    if ($exitCode -eq 0) {
-      $batchOk++
-    } else {
-      $batchFailed += $entry
-      $failedOutput[$entry] = $output
-    }
-  }
-
-  $batchClock.Stop()
-  $batchBad = $batchFailed.Count
-  $totalOk += $batchOk
-  $totalBad += $batchBad
-  $failed += $batchFailed
-
-  if ($batchBad -eq 0) {
-    Write-Output "  ✅ $batchOk / $($entries.Count) 通过 · $([int]$batchClock.Elapsed.TotalSeconds)s"
-  } else {
-    Write-Output "  ❌ $batchOk / $($entries.Count) 通过 · $([int]$batchClock.Elapsed.TotalSeconds)s"
-    foreach ($entry in $batchFailed) {
-      Write-Output "     FAIL $entry"
-      $failureLines = @($failedOutput[$entry] | ForEach-Object {
-        if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message }
-        else { [string] $_ }
-      } | Where-Object { $_.Trim() })
-      $failureLines | Select-Object -First 8 | ForEach-Object {
-        Write-Output "       $($_.Trim())"
-      }
-    }
-  }
-  Write-Output ''
-}
+$previousErrorActionPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& $nodePath $runAll @requested
+$exitCode = $LASTEXITCODE
+$ErrorActionPreference = $previousErrorActionPreference
 
 $clock.Stop()
 Write-Output '════ 汇总 ════'
-Write-Output "  通过 $totalOk，失败 $totalBad，总耗时 $([int]$clock.Elapsed.TotalSeconds)s"
-if ($totalBad -gt 0) {
-  $failedSummary = $failed -join ' '
-  Write-Output "  失败入口：$failedSummary"
-  exit 1
+Write-Output "  耗时 $([int]$clock.Elapsed.TotalSeconds)s"
+if ($exitCode -ne 0) {
+  exit $exitCode
 }
 Write-Output '  ✅ 全绿'

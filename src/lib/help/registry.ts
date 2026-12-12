@@ -8,7 +8,9 @@
 import { TABS, EDITOR_TAB } from '@/lib/schema'
 import type { HelpArticle, HelpGroup, HelpIndexEntry } from '@/lib/help/types'
 import { START_ARTICLES } from '@/lib/help/articles/start'
-import { FAQ_ARTICLES } from '@/data/helpFaq'
+import rawFaqArticles from '@/data/helpFaq.json'
+
+const FAQ_ARTICLES = rawFaqArticles as unknown as HelpArticle[]
 import { FAQ_MODEL_ARTICLES } from '@/lib/help/articles/faq-model'
 import { FAQ_BOSS_ARTICLES } from '@/lib/help/articles/faq-boss'
 import { SYNC_ARTICLES } from '@/lib/help/articles/sync'
@@ -50,10 +52,11 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 48（2026-12-11 · 3.9.1）：投稿广场篇补「有新投稿会提醒我吗 / 角标怎么清 / 跨设备为什么各算各的」三节，
 //   新增 whats-new-391 接入 version-index。**跨两个口径一次到位**（正文改过就必须 +1，
 //   否则网页版老用户缓存里的旧索引仍被认为有效，搜不到新篇）。
-export const CONTENT_VERSION = 48
+// 49（2026-12-12 · 3.9.2）：升级发版口径至 3.9.2，新增 whats-new-392 接入 version-index。
+export const CONTENT_VERSION = 50
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '3.9.1'
+export const SUPPORTED_APP_VERSION = '3.9.2'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [

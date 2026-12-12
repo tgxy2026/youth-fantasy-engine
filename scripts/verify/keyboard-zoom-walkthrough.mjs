@@ -184,7 +184,7 @@ async function main() {
     if (await tabEditor.isVisible().catch(() => false)) { await tabEditor.evaluate((el) => el.click()).catch(() => {}); await sleep(1500) }
     await clearOverlays(page)
 
-    const box = page.locator('textarea.novel-textarea').first()
+    const box = page.locator('[data-prose-editor="1"]').first()
     if (await box.count()) {
       await box.click().catch(() => {})
       await page.keyboard.type('键盘走查标记', { delay: 20 })

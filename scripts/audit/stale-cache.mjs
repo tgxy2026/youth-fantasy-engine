@@ -42,9 +42,9 @@ const CACHE_PATTERNS = [
 const SUBSCRIPTION = /addEventListener\(\s*['"](?:resize|yfe:zoom-changed)['"]|subscribeResize\(|matchMedia\(/
 
 /** 单文件判定（导出给单测用：喂源码片段即可，不必造文件） */
-export function scanStaleCacheSource(file, text) {
+export function scanStaleCacheSource(file, text, preMasked) {
   if (PROVIDERS.some(p => p.file === file)) return []
-  const body = stripComments(text)
+  const body = preMasked ?? stripComments(text)
   const hit = CACHE_PATTERNS.find(re => re.test(body))
   if (!hit) return []
   if (SUBSCRIPTION.test(body)) return []
@@ -59,8 +59,14 @@ export function scanStaleCacheSource(file, text) {
 }
 
 /** 全仓扫描 */
-export function scanStaleCache(root) {
+export function scanStaleCache(root, opts = {}) {
   const findings = []
+  if (opts.snapshot?.files) {
+    for (const entry of opts.snapshot.files) {
+      findings.push(...scanStaleCacheSource(entry.rel, entry.text, entry.masked))
+    }
+    return { files: opts.snapshot.files.length, findings, stats: { findings: findings.length } }
+  }
   const files = walkCode(path.join(root, 'src'))
   for (const absolute of files) {
     const rel = path.relative(root, absolute).replace(/\\/g, '/')

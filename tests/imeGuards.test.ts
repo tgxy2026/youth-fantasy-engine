@@ -69,12 +69,16 @@ function unsafeInlineHandlers(source: string, file: string): string[] {
 {
   const editor = codeOf('src/components/editor/NovelEditor.tsx')
   ok('🔴 ② 编辑器的 handleEditorKeyDown 先判组合态再处理按键',
-    /if \(e\.nativeEvent\.isComposing\) return/.test(editor))
-  const guard = editor.indexOf('if (e.nativeEvent.isComposing) return')
+    /if \(e\.isComposing\) return/.test(editor))
+  const guard = editor.indexOf('if (e.isComposing) return')
   const enter = editor.indexOf("if (e.key === 'Enter'")
   ok('🔴 ② 组合态判断在 Enter 处理**之前**', guard > 0 && enter > guard, `${guard} vs ${enter}`)
   ok('② 编辑器仍保留 Enter 换行与 Tab 缩进（不是把功能删了）',
     editor.includes('insertNewlineWithIndent') && editor.includes('applyIndent'))
+
+  const cm6 = codeOf('src/components/editor/CodeMirrorProseEditor.tsx')
+  ok('🔴 ② CM6 编辑器外壳接入 compositionstart/compositionend 与 view.composing 守卫',
+    cm6.includes('compositionstart') && cm6.includes('compositionend') && cm6.includes('view.composing'))
 }
 
 // ---------- ③ 对话/搜索发送：Enter 发送必须排除组合态 ----------

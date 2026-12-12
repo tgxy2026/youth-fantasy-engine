@@ -9,7 +9,7 @@
 //   ③ 点右下角「结束采集并导出」⇒ 事件序列写进 .workbuddy/tmp/ime-punct-*.json；
 //   ④ `node scripts/verify/ime-punct-analyze.mjs <那个文件>` 判读。
 //
-// 🔴 采集器只读 `textarea.novel-textarea` 的输入事件与光标移动，不读稿件内容以外的任何东西，
+// 🔴 采集器只读 `[data-prose-editor="1"]` 的输入事件与光标移动，不读稿件内容以外的任何东西，
 //    也不上传：数据只落本地文件。用的是临时浏览器 profile，不碰作者真实书库。
 import { createServer } from 'vite'
 import { chromium } from 'playwright'
@@ -22,16 +22,17 @@ const run = path.join('.workbuddy/tmp', `ime-punct-collect-${stamp}`)
 fs.mkdirSync(run, { recursive: true })
 const outFile = path.join(run, 'events.json')
 
-/** 采集器：注入到每个新文档（含 reload 后），只认正文编辑器那个 textarea */
+/** 采集器：注入到每个新文档（含 reload 后），只认正文编辑器节点 */
 function collector() {
   if (window.__imePunctInstalled) return
   window.__imePunctInstalled = true
   const log = []
   window.__imePunctLog = log
-  const isTarget = node => !!node && typeof node.matches === 'function' && node.matches('textarea.novel-textarea')
-  const push = (type, ta, extra) => {
-    const caret = ta.selectionStart ?? 0
-    const value = ta.value ?? ''
+  const isTarget = node => !!node && typeof node.matches === 'function' && (node.matches('[data-prose-editor="1"]') || !!node.closest?.('[data-prose-editor="1"]'))
+  const push = (type, node, extra) => {
+    const ta = node?.matches?.('[data-prose-editor="1"]') ? node : node?.closest?.('[data-prose-editor="1"]')
+    const caret = ta?.selectionStart ?? 0
+    const value = ta?.value ?? ''
     const head = value.slice(Math.max(0, caret - 8), caret)
     const tail = value.slice(caret, caret + 8)
     log.push({ t: Math.round(performance.now()), type, caret, head, tail, around: head + tail, len: value.length, ...extra })
@@ -115,7 +116,7 @@ try {
   await page.evaluate(async () => { (await import('/src/lib/settings/guidePrefs.ts')).setGuideAutoEnabled(false) }).catch(() => {})
 
   // 定位到正文编辑框并让它拿到焦点（主人一进来就能打字）
-  const editor = page.locator('textarea.novel-textarea').first()
+  const editor = page.locator('[data-prose-editor="1"]').first()
   await editor.waitFor({ timeout: 60000 })
   await editor.click()
   await page.screenshot({ path: path.join(run, 'window.png') }).catch(() => {})

@@ -45,7 +45,7 @@ try {
     window.__searchOwner = { originalOps, pid }
   })
 
-  const editor = page.locator('textarea.novel-textarea')
+  const editor = page.locator('[data-prose-editor="1"]')
   const openEditor = async () => { await nav.getByRole('button', { name: '正文编辑', exact: true }).click(); await editor.waitFor() }
   const readOriginal = () => page.evaluate(async () => (await window.__searchOwner.originalOps.get('chapters', 'search-owned'))?.content)
   const openSearch = async () => {
@@ -65,8 +65,8 @@ try {
   const closeSearch = async () => { await page.keyboard.press('Escape'); await page.getByPlaceholder('在本章正文中搜索…').waitFor({ state: 'detached' }).catch(() => {}) }
 
   await openEditor()
-  await page.waitForFunction(() => document.querySelector('textarea.novel-textarea')?.value === '原仓搜索正文甲')
-  check('the editor opens the seeded chapter under its mounted owner', await editor.inputValue() === '原仓搜索正文甲')
+  await page.waitForFunction(() => document.querySelector('[data-prose-editor="1"]')?.value === '原仓搜索正文甲')
+  check('the editor opens the seeded chapter under its mounted owner', await editor.evaluate(el => el.value) === '原仓搜索正文甲')
 
   // ---- Positive control: under the current owner the replace persists and syncs the active draft ----
   await openSearch()
@@ -74,8 +74,8 @@ try {
   check('search modal opens in find-only mode (no replace input)', !replaceInputVisible)
   await runReplace('原仓搜索正文甲', '替换后正文乙')
   await page.waitForFunction(async () => (await window.__searchOwner.originalOps.get('chapters', 'search-owned'))?.content === '替换后正文乙')
-  await page.waitForFunction(() => document.querySelector('textarea.novel-textarea')?.value === '替换后正文乙')
-  check('search-replace persists into the current owner and syncs the active draft', await readOriginal() === '替换后正文乙' && await editor.inputValue() === '替换后正文乙')
+  await page.waitForFunction(() => document.querySelector('[data-prose-editor="1"]')?.value === '替换后正文乙')
+  check('search-replace persists into the current owner and syncs the active draft', await readOriginal() === '替换后正文乙' && await editor.evaluate(el => el.value) === '替换后正文乙')
   await closeSearch()
 
   // ---- Owner switch: replace the store (bumps the epoch ⇒ the mount-captured owner goes stale) ----
@@ -110,13 +110,13 @@ try {
   check('a late search-replace cannot write the private replacement into either owner', owners.oldSame === '替换后正文乙' && owners.replacement === '替换仓搜索内容', owners)
   const toastText = await page.locator('[data-toast]').innerText().catch(() => '')
   check('the blocked search-replace surfaces a failure prompt', toastText.includes('替换失败'), { toastText })
-  check('the rejected search-replace leaves the draft intact', await editor.inputValue() === '替换后正文乙')
+  check('the rejected search-replace leaves the draft intact', await editor.evaluate(el => el.value) === '替换后正文乙')
   await closeSearch()
 
   // ---- Recovery: a freshly remounted editor owns the restored store and can replace again ----
   await page.evaluate(async () => { const db = await import('/src/lib/db.ts'); db.setStoreOps(window.__searchOwner.originalOps) })
   await nav.getByRole('button', { name: '写作面板', exact: true }).click(); await editor.waitFor({ state: 'hidden' })
-  await openEditor(); await page.waitForFunction(() => document.querySelector('textarea.novel-textarea')?.value === '替换后正文乙')
+  await openEditor(); await page.waitForFunction(() => document.querySelector('[data-prose-editor="1"]')?.value === '替换后正文乙')
   await openSearch(); await runReplace('替换后正文乙', '新仓替换丙')
   await page.waitForFunction(async () => (await window.__searchOwner.originalOps.get('chapters', 'search-owned'))?.content === '新仓替换丙')
   check('a remounted editor search-replace persists into the restored owner', await readOriginal() === '新仓替换丙')

@@ -79,8 +79,8 @@ export function normalizeBody(body) {
 /** 跨文件比对（导出给单测：喂 [{file,text}] 即可） */
 export function findDuplicateImpls(sources) {
   const groups = new Map()
-  for (const { file, text } of sources) {
-    for (const fn of extractExportedFunctions(stripComments(text))) {
+  for (const { file, text, masked } of sources) {
+    for (const fn of extractExportedFunctions(masked ?? stripComments(text))) {
       const normalized = normalizeBody(fn.body)
       if (normalized.length < MIN_BODY_CHARS) continue
       const key = `${fn.name}\u0000${normalized}`
@@ -105,7 +105,12 @@ export function findDuplicateImpls(sources) {
 }
 
 /** 全仓扫描 */
-export function scanDuplicateImpls(root) {
+export function scanDuplicateImpls(root, opts = {}) {
+  if (opts.snapshot?.files) {
+    const sources = opts.snapshot.files.map(entry => ({ file: entry.rel, text: entry.text, masked: entry.masked }))
+    const findings = findDuplicateImpls(sources)
+    return { files: sources.length, findings, stats: { findings: findings.length } }
+  }
   const sources = []
   const files = walkCode(path.join(root, 'src'))
   for (const absolute of files) {

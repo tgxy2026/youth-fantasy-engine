@@ -101,7 +101,7 @@ function main() {
     ok('当前仓库真的 0 处「同名同体重复实现」', scanDuplicateImpls(process.cwd()).findings.length === 0,
       JSON.stringify(scanDuplicateImpls(process.cwd()).findings))
     const self = read('scripts/audit/self-check.mjs')
-    ok('自检已接两条规则', self.includes('scanStaleCache(root)') && self.includes('scanDuplicateImpls(root)'))
+    ok('自检已接两条规则', self.includes('scanStaleCache(root') && self.includes('scanDuplicateImpls(root'))
     const runner = read('scripts/audit/run.mjs')
     ok('报告里能看见两条规则的结果', runner.includes('report.static.staleCache') && runner.includes('report.static.duplicateImpls'))
   }
@@ -132,6 +132,20 @@ function main() {
     ok('带 isComposing 守卫不误报红线 15',
       scanRedlinesSource(fakeUi, "if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit()").length === 0)
 
+    // 3.9.2 第五轮红线 16–18：border-ink-800 / 非白名单 dangerouslySetInnerHTML / data 层运行期 import
+    ok('🔴 抓到红线 16：禁止 border-ink-800',
+      scanRedlinesSource(fakeUi, '<div className="border border-ink-800" />').some(x => x.rule === 'redline.border-ink-800'))
+    ok('border-ink-700 不误报红线 16',
+      scanRedlinesSource(fakeUi, '<div className="border border-ink-700" />').length === 0)
+    ok('🔴 抓到红线 17：全仓禁止 dangerouslySetInnerHTML（含 NovelEditor.tsx）',
+      scanRedlinesSource(fakeUi, '<div dangerouslySetInnerHTML={{ __html: html }} />').some(x => x.rule === 'redline.dangerously-html')
+      && scanRedlinesSource('src/components/editor/NovelEditor.tsx', '<div dangerouslySetInnerHTML={{ __html: html }} />').some(x => x.rule === 'redline.dangerously-html'))
+    const fakeData = ['src', 'data', 'x.ts'].join('/')
+    ok('🔴 抓到红线 18：src/data/** 非 type 运行期 import',
+      scanRedlinesSource(fakeData, "import { helper } from '@/lib/helper'").some(x => x.rule === 'redline.data-runtime-import'))
+    ok('src/data/** 纯 import type 豁免红线 18',
+      scanRedlinesSource(fakeData, "import type { Helper } from '@/lib/helper'").length === 0)
+
     const covHit = reconcileHotCoverage(
       [{ file: 'src/components/wcp/WcpImportModal.tsx', lines: 100 }, { file: fakeNewModal, lines: 80 }],
       [{ file: 'src/components/wcp/WcpImportModal.tsx' }],
@@ -139,8 +153,10 @@ function main() {
     ok('🔴 高风险零覆盖对账能拦住未登记新文件',
       covHit.unregistered.length === 1 && covHit.unregistered[0].file === fakeNewModal)
 
-    ok('当前仓库红线 10–15 全部为 0', scanRedlines(process.cwd()).findings.length === 0,
+    ok('当前仓库红线 10–18 全部为 0', scanRedlines(process.cwd()).findings.length === 0,
       JSON.stringify(scanRedlines(process.cwd()).findings))
+    const policy = JSON.parse(read('scripts/audit/platform/policy.json')) as { editorAuditPaths?: string[] }
+    ok('policy.json 已登记 3.9.2 editorAuditPaths（16 项）', Array.isArray(policy.editorAuditPaths) && policy.editorAuditPaths.length === 16)
     const ledger = JSON.parse(read('scripts/audit/coverage-ledger.json')) as { entries: { file: string }[] }
     const realHot = scanHotUncoveredFiles(process.cwd())
     const realRecon = reconcileHotCoverage(realHot.hotUncovered, ledger.entries)
@@ -149,9 +165,9 @@ function main() {
 
     const self = read('scripts/audit/self-check.mjs')
     const runner = read('scripts/audit/run.mjs')
-    ok('自检已接红线 10–15 与高风险零覆盖对账',
-      self.includes('scanRedlines(root)') && self.includes('reconcileHotCoverage('))
-    ok('报告里能看见红线 10–15 结果', runner.includes('report.static.redlines'))
+    ok('自检已接红线 10–18 与高风险零覆盖对账',
+      self.includes('scanRedlines(root') && self.includes('reconcileHotCoverage('))
+    ok('报告里能看见红线 10–18 结果', runner.includes('report.static.redlines'))
   }
 
   console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'} auditRules ${pass}/${pass + fail}`)

@@ -19,7 +19,7 @@ import {
   validateDebtBudget, validateScannerRegistry, validateStructureBudget,
   validateCoverageLedger,
 } from './registry-check.mjs'
-import { scanDeadExports, staleDeadReviews, validateDeadReviews, walkCode } from './dead-exports.mjs'
+import { createSrcSnapshot, scanDeadExports, staleDeadReviews, validateDeadReviews, walkCode } from './dead-exports.mjs'
 import { DECLARED_FACADES, scanStructure, validateFacadeRegistry } from './structure-checks.mjs'
 import { PROVIDERS, scanStaleCache, validateProviders } from './stale-cache.mjs'
 import { scanDuplicateImpls } from './duplicate-impl.mjs'
@@ -38,6 +38,8 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
   const policy = options.policy ?? readJson('scripts/audit/platform/policy.json')
   const pkg = options.pkg ?? readJson('package.json')
   const staticResult = options.staticResult ?? scanAst(root, contracts)
+  const srcSnapshot = options.srcSnapshot ?? createSrcSnapshot(root)
+  const snapOpts = { snapshot: srcSnapshot }
   const result = validateRegistry({
     contracts, policy,
     exists: file => fs.existsSync(path.join(root, file)),
@@ -96,7 +98,7 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
     if (stale.length) result.issues.push(`死导出复核有 ${stale.length} 条已失效（符号被删/改名）：${stale.map(x => x.symbol).join(', ')}`)
   }
 
-  const deadScan = options.deadScan ?? scanDeadExports(root)
+  const deadScan = options.deadScan ?? scanDeadExports(root, { srcSnapshot })
   const reviewedKeys = new Set((deadReviews ?? []).map(e => `${e.file}:${e.symbol}`))
   const deadFindings = deadScan.findings.filter(f => f.rule === 'dead.export')
   const openDead = deadFindings.filter(f => !reviewedKeys.has(`${f.file}:${f.symbol}`))
@@ -106,7 +108,7 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
    * 这两条判据客观、不含启发式，所以出现即失败，不留预算余量。
    * 门面名单本身也要自洽——登记了却不存在，名单就变成谎言。
    */
-  const structure = options.structure ?? scanStructure(root)
+  const structure = options.structure ?? scanStructure(root, snapOpts)
   const facadeCheck = validateFacadeRegistry(DECLARED_FACADES, f => fs.existsSync(path.join(root, f)))
   result.checks.push({
     name: '门面名单自洽',
@@ -136,7 +138,7 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
     result.issues.push(`未接线台账无效：${unwiredEntries ? unwiredCheck.issues.join('; ') : '文件缺失或不可解析'}`)
   }
 
-  const unwired = options.unwired ?? scanUnwiredModules(root)
+  const unwired = options.unwired ?? scanUnwiredModules(root, snapOpts)
   if (unwiredEntries) {
     const recon = reconcileUnwiredLedger(unwired.findings, unwiredEntries)
     result.checks.push({
@@ -188,7 +190,7 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
     })
     result.checks.push(...cov.checks)
     result.issues.push(...cov.issues)
-    const hotCov = options.hotCoverage ?? scanHotUncoveredFiles(root)
+    const hotCov = options.hotCoverage ?? scanHotUncoveredFiles(root, snapOpts)
     const hotRecon = reconcileHotCoverage(hotCov.hotUncovered, covEntries)
     result.checks.push({
       name: '高风险零覆盖文件已登记',
@@ -215,7 +217,7 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
    *   ② dup.impl    —— 同名导出且函数体逐字符相同（3.6.1 stableHash 双份的形态）
    * 两条都不含相似度打分，命中即可判定，所以按硬线处理（出现即失败，不给预算余量）。
    */
-  const staleCache = options.staleCache ?? scanStaleCache(root)
+  const staleCache = options.staleCache ?? scanStaleCache(root, snapOpts)
   const providerCheck = validateProviders(root)
   result.checks.push({
     name: '缩放/尺寸豁免名单自洽',
@@ -234,7 +236,7 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
     result.issues.push(`有 ${staleCache.findings.length} 处缓存了缩放/窗口尺寸却没有订阅变更：${staleCache.findings.map(f => `${f.file}:${f.line}`).join(', ')}`)
   }
 
-  const duplicateImpls = options.duplicateImpls ?? scanDuplicateImpls(root)
+  const duplicateImpls = options.duplicateImpls ?? scanDuplicateImpls(root, snapOpts)
   result.checks.push({
     name: '无重复实现（同名 + 函数体相同）',
     status: duplicateImpls.findings.length ? 'failed' : 'passed',
@@ -247,17 +249,16 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
   }
 
   /**
-   * 审计策略化第四轮（2026-11-26）：把红线 10–15 从 legacy-scan 日志升格为硬线。
-   * 历史 3.7.1（文字按钮 ghost）与 3.7.3（内联 vh）都在旧日志里出现过但报告仍 complete，
-   * 升格后命中直接让自检失败、阻断 complete。
+   * 审计策略化第四轮（2026-11-26）+ 第五轮（2026-12-12）：
+   * 把红线 10–18 升格为结构化硬线，命中直接让自检失败、阻断 complete。
    */
-  const redlines = options.redlines ?? scanRedlines(root)
+  const redlines = options.redlines ?? scanRedlines(root, snapOpts)
   result.checks.push({
-    name: '界面与交互红线清零（10–15）',
+    name: '界面与交互红线清零（10–18）',
     status: redlines.findings.length ? 'failed' : 'passed',
     detail: redlines.findings.length
       ? redlines.findings.map(f => `${f.file}:${f.line} [${f.rule}]`).join(', ')
-      : `扫描 ${redlines.files} 个源码文件，红线 10–15 全部为 0`,
+      : `扫描 ${redlines.files} 个源码文件，红线 10–18 全部为 0`,
   })
   if (redlines.findings.length) {
     result.issues.push(`界面与交互红线命中 ${redlines.findings.length} 处：${redlines.findings.map(f => `${f.file}:${f.line}`).join(', ')}`)

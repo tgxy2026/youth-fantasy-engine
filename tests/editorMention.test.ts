@@ -97,8 +97,8 @@ function main() {
   {
     const hook = readFileSync(path.join(process.cwd(), 'src/components/editor/useEditorMention.ts'), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-    ok('🔴 ⑤ onKeyDown 显式包含 isComposing 早退', /if \(event\.nativeEvent\.isComposing\) return/.test(hook))
-    ok('⑤ 插入走 execCommand 保留原生撤销栈', hook.includes("document.execCommand('insertText'"))
+    ok('🔴 ⑤ onKeyDown 显式包含 isComposing 早退', /if \(isComposing\) return/.test(hook))
+    ok('⑤ 插入走 EditorSurface.replaceRange 保留原生撤销栈', hook.includes('ta.replaceRange('))
     const editorSrc = readFileSync(path.join(process.cwd(), 'src/components/editor/NovelEditor.tsx'), 'utf8')
     ok('🔴 ⑤ 不挂载原生 textarea input 监听（须随受控 onChange 批次更新防回写抹字）', !hook.includes("addEventListener('input'") && editorSrc.includes('mention.onInput('))
   }

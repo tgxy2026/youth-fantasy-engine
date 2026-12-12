@@ -64,14 +64,14 @@ try {
   check('② 能进入工作台（左侧导航可见）', await page.getByRole('navigation').isVisible())
 
   await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
-  const editor = page.locator('textarea.novel-textarea').first()
+  const editor = page.locator('[data-prose-editor="1"]').first()
   await editor.waitFor()
-  const before = await editor.inputValue()
+  const before = await editor.evaluate(el => el.value)
   await editor.fill(DRAFT + '\n' + before)
   await page.keyboard.press('Control+s')
   await sleep(2500)
   report.wrote = true
-  check('③ 能在打包端写入正文', (await editor.inputValue()).includes(DRAFT))
+  check('③ 能在打包端写入正文', (await editor.evaluate(el => el.value)).includes(DRAFT))
   await page.screenshot({ path: path.join(run, 'packaged-write.png'), animations: 'disabled' })
 
   // 重启读回（同一 user-data-dir）
@@ -87,10 +87,10 @@ try {
   }
   await page.getByRole('navigation').waitFor({ timeout: 90_000 })
   await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
-  const editor2 = page.locator('textarea.novel-textarea').first()
+  const editor2 = page.locator('[data-prose-editor="1"]').first()
   await editor2.waitFor()
   await sleep(1500)
-  const text2 = await editor2.inputValue()
+  const text2 = await editor2.evaluate(el => el.value)
   check('🔴 ④ 重启后读回刚才写的内容（真的落盘了）', text2.includes(DRAFT), text2.slice(0, 120))
   const errors = report.errors.filter(message => !/ResizeObserver|DevTools/i.test(message))
   check('⑤ 全程没有未捕获异常（生产包口径）', errors.length === 0, errors)

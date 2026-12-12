@@ -46,7 +46,7 @@ try {
     window.__crudOwner = { originalOps, pid, volId: vol?.id ?? '' }
   })
 
-  const editor = page.locator('textarea.novel-textarea')
+  const editor = page.locator('[data-prose-editor="1"]')
   const titleSpan = page.locator('[data-chapter-id="crud-owned"] span[title^="双击改章名"]')
   const openEditor = async () => { await nav.getByRole('button', { name: '正文编辑', exact: true }).click(); await editor.waitFor() }
   const readOriginalTitle = () => page.evaluate(async () => (await window.__crudOwner.originalOps.get('chapters', 'crud-owned'))?.title)
@@ -69,8 +69,8 @@ try {
   const waitToast = async () => { await page.locator('[data-toast]').waitFor(); await page.waitForTimeout(500); return page.locator('[data-toast]').innerText().catch(() => '') }
 
   await openEditor()
-  await page.waitForFunction(() => document.querySelector('textarea.novel-textarea')?.value === '原仓 CRUD 正文')
-  check('the editor opens the seeded chapter under its mounted owner', await editor.inputValue() === '原仓 CRUD 正文')
+  await page.waitForFunction(() => document.querySelector('[data-prose-editor="1"]')?.value === '原仓 CRUD 正文')
+  check('the editor opens the seeded chapter under its mounted owner', await editor.evaluate(el => el.value) === '原仓 CRUD 正文')
 
   // ---- Positive control: rename persists and updates the tree; a new volume persists ----
   await renameChapter('改名后章名乙')
@@ -133,7 +133,7 @@ try {
   // ---- Recovery: a freshly remounted editor owns the restored store and can rename again ----
   await page.evaluate(async () => { const db = await import('/src/lib/db.ts'); db.setStoreOps(window.__crudOwner.originalOps) })
   await nav.getByRole('button', { name: '写作面板', exact: true }).click(); await editor.waitFor({ state: 'hidden' })
-  await openEditor(); await page.waitForFunction(() => document.querySelector('textarea.novel-textarea')?.value === '原仓 CRUD 正文')
+  await openEditor(); await page.waitForFunction(() => document.querySelector('[data-prose-editor="1"]')?.value === '原仓 CRUD 正文')
   await renameChapter('新仓章名丁')
   await page.waitForFunction(async () => (await window.__crudOwner.originalOps.get('chapters', 'crud-owned'))?.title === '新仓章名丁')
   check('a remounted editor chapter rename persists into the restored owner', await readOriginalTitle() === '新仓章名丁')

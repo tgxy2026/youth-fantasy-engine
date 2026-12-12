@@ -41,25 +41,28 @@ try {
   await page.getByRole('button', { name: /先看看示例/ }).click()
   await page.getByRole('button', { name: '下一步', exact: true }).click()
   await page.getByRole('button', { name: /跳过，直接开始|开始写作/ }).click()
-  await page.locator('nav').waitFor({ state: 'attached', timeout: 60000 })
+  await page.locator('aside nav').waitFor({ state: 'attached', timeout: 60000 })
   const dismiss = async () => {
     for (const name of ['稍后再说', '知道了', '跳过，直接开始']) {
       await page.getByRole('button', { name, exact: true }).click({ timeout: 1000 }).catch(() => {})
     }
   }
-  const nav = page.getByRole('navigation')
+  const nav = page.locator('aside nav')
   const deadline = Date.now() + 45000
   while (Date.now() < deadline && !(await nav.isVisible().catch(() => false))) {
     await dismiss()
     await page.waitForTimeout(200)
   }
   await nav.waitFor({ timeout: 10000 })
+  const guide = page.locator('[data-guide-card]').first()
+  if (await guide.waitFor({ timeout: 2500 }).then(() => true).catch(() => false)) await page.getByRole('button', { name: '跳过本页' }).click()
+  const allCat = page.getByRole('button', { name: '全部目录', exact: true }); if (await allCat.isVisible().catch(() => false)) await allCat.click()
   page.setDefaultTimeout(20000)
 
   await nav.getByRole('button', { name: '正文编辑', exact: true }).click()
-  const ta = page.locator('textarea.novel-textarea')
+  const ta = page.locator('[data-prose-editor="1"]')
   await ta.waitFor()
-  await page.waitForFunction(() => (document.querySelector('textarea.novel-textarea')?.value.length ?? 0) > 500, null, { timeout: 30000 })
+  await page.waitForFunction(() => (document.querySelector('[data-prose-editor="1"]')?.value.length ?? 0) > 500, null, { timeout: 30000 })
 
   /** 把正文换成给定内容，光标放到末尾（fill 派发的 input 没有 data，不会触发配对） */
   const reset = async (text) => {

@@ -78,18 +78,16 @@ function walk(dir: string, out: string[] = []): string[] {
   ok('🔴 ② 卸载清理里没有 abort 调用', suspicious.length === 0, JSON.stringify(suspicious))
 }
 
-// ---------- ③ 模型输出里的 HTML 不许被执行（静态闸） ----------
+// ---------- ③ 模型输出里的 HTML 不许被执行（全仓零 dangerouslySetInnerHTML） ----------
 {
   const files = walk('src')
   const rawHtml = files.filter(f => code(f).includes('dangerouslySetInnerHTML'))
-  ok('🔴 ③ 全库只有正文高亮叠层用 dangerouslySetInnerHTML',
-    rawHtml.length === 1 && rawHtml[0] === 'src/components/editor/NovelEditor.tsx', JSON.stringify(rawHtml))
+  ok('🔴 ③ 全仓禁止 dangerouslySetInnerHTML（正文已迁至 CM6 原生装饰）',
+    rawHtml.length === 0, JSON.stringify(rawHtml))
 
-  const helper = read('src/components/editor/novelEditorHelpers.ts')
-  ok('🔴 ③ 高亮拼接逐段转义（普通文本）', /escapeHtml\(text\.slice\(/.test(helper))
-  ok('🔴 ③ 高亮拼接逐段转义（命中词本身也转义）', /escapeHtml\(m\[0\]\)/.test(helper))
-  ok('🔴 ③ 超长正文走整体转义分支（不拼裸 HTML）',
-    /isRefHighlightTooLong\(text\)\) return \{ html: escapeHtml\(text\)/.test(helper))
+  const cm6Deco = code('src/lib/editor/cm6Decorations.ts')
+  ok('🔴 ③ GhostWidget 只写 textContent，不拼接 innerHTML',
+    /textContent\s*=\s*this\.text/.test(cm6Deco) && !/innerHTML/i.test(cm6Deco))
 
   // AI 结果渲染不许走 HTML：mdLite 的口径要留住
   const mdLite = code('src/lib/storage/mdLite.ts')

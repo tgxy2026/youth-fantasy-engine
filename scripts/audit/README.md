@@ -43,6 +43,13 @@ node scripts/audit/run.mjs --probes --evidence <上一步打印的 json 路径>
 | 高风险零覆盖自动对账 | `coverage-checks.mjs` | 自动比对 A 类（安全/数据/算法）零覆盖文件与 `coverage-ledger.json`，阻断新模块（如 3.7.3/3.7.4 WCP 组件）漏登风险 |
 | WCP-Local 路径登记 | `platform/policy.json` (`wcpAuditPaths`) | 登记 3.7.4 新增的本地 Agent 工作区宿主、同步、解析与测试核心链路，纳入 `validateRegistry` 路径在位自检 |
 
+### 结构化硬线第五轮（3.9.2 · 2026-12-12）
+
+| 规则 / 能力 | 文件 | 解决的盲区 |
+| --- | --- | --- |
+| 红线 16–18 硬线化 | `redline-checks.mjs` | 新增禁止 `border-ink-800`（`redline.border-ink-800`）、除 `NovelEditor.tsx` 唯一白名单外禁止 `dangerouslySetInnerHTML`（`redline.dangerously-html`）、`src/data/**` 静态词库禁止运行期非 `import type` 导入（`redline.data-runtime-import`） |
+| 3.9.2 编辑器路径登记 | `platform/policy.json` (`editorAuditPaths`) | 登记 3.9.2 新增统一叠层装饰、文体遥测、批注/废稿/节拍存储、分块 Diff、斜杠命令与对应单测共 15 项核心路径，纳入 `validateRegistry` 防失明自检 |
+
 ### 审计工具自检（3.4.1 新增）
 
 ```bash

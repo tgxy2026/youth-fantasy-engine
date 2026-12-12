@@ -44,8 +44,8 @@ try{
   await nav.evaluate(el=>{el.dataset.frameIdentity='preserved-project-frame'})
   const owner=await page.evaluate(async()=>{const db=await import('/src/lib/db.ts');return {id:db.getCurrentProjectId(),name:(await db.getProject(db.getCurrentProjectId())).name}})
   await nav.getByRole('button',{name:'正文编辑',exact:true}).click()
-  const editor=page.locator('textarea.novel-textarea');await editor.waitFor()
-  const latest=(await editor.inputValue())+'\n资源失败前的离页保存核验'
+  const editor=page.locator('[data-prose-editor="1"]');await editor.waitFor()
+  const latest=(await editor.evaluate(el => el.value))+'\n资源失败前的离页保存核验'
   await editor.fill(latest)
   await nav.getByRole('button',{name:'使用指南',exact:true}).click()
   // 🔴 2026-10-28 UX13：分包失败不再冒成整页错误，而是**只在这一页**给可重试的失败面板

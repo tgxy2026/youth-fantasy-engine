@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
@@ -61,7 +62,7 @@ report.static.structure = selfCheck.structure
 report.static.staleCache = selfCheck.staleCache
 report.static.duplicateImpls = selfCheck.duplicateImpls
 /**
- * 审计策略化第四轮（2026-11-26）：界面与交互红线 10–15 升格为结构化硬线，
+ * 审计策略化第四轮（2026-11-26）+ 第五轮（2026-12-12）：界面与交互红线 10–18 升格为结构化硬线，
  * 高风险零覆盖自动对账进入自检（见 self-check.mjs）。
  */
 report.static.redlines = selfCheck.redlines
@@ -95,9 +96,20 @@ function runLegacy(name) {
     child.once('close', code => finish(code))
   })
 }
-if (!args.includes('--no-legacy')) for (const name of legacyNames) {
-  console.log(`Audit scanner: ${name}`)
-  report.legacy.push(await runLegacy(name))
+if (!args.includes('--no-legacy')) {
+  const concurrency = Math.max(2, Math.min(6, os.cpus().length || 4))
+  const results = new Array(legacyNames.length)
+  let nextIdx = 0
+  console.log(`Audit scanners (${legacyNames.length}, concurrency=${concurrency}): ${legacyNames.join(', ')}`)
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, legacyNames.length) }, async () => {
+      while (nextIdx < legacyNames.length) {
+        const idx = nextIdx++
+        results[idx] = await runLegacy(legacyNames[idx])
+      }
+    }),
+  )
+  report.legacy.push(...results)
 }
 if (args.includes('--probes')) {
   try { report.observations = await auditHeaders(root, out) }
@@ -160,11 +172,11 @@ const md = ['# 审计结果', '', `状态：**${report.status}**。静态扫描�
   ...(report.static.staleCache.items.length || report.static.duplicateImpls.items.length
     ? ['', ...[...report.static.staleCache.items, ...report.static.duplicateImpls.items].map(i => `- ${i.file}:${i.line} [${i.rule}] ${i.message}`)]
     : ['', '两条规则均为 0。']),
-    '', '## 界面与交互红线（10–15，预期长期为 0 · 2026-11-26 升格）', '',
-  `- 扫描 \`${report.static.redlines.files}\` 个文件，命中 \`${report.static.redlines.items.length}\` 处（裸剪贴板 / 未折算 vh / SVG css-var / 硬编码 z-index / 非 iconOnly 的 ghost 按钮 / Enter 未挡 isComposing）`,
+    '', '## 界面与交互红线（10–18，预期长期为 0 · 第四/五轮升格）', '',
+  `- 扫描 \`${report.static.redlines.files}\` 个文件，命中 \`${report.static.redlines.items.length}\` 处（裸剪贴板 / 未折算 vh / SVG css-var / 硬编码 z-index / 非 iconOnly 的 ghost 按钮 / Enter 未挡 isComposing / border-ink-800 / 非白名单 dangerouslySetInnerHTML / data 层运行期 import）`,
   ...(report.static.redlines.items.length
     ? ['', ...report.static.redlines.items.map(i => `- ${i.file}:${i.line} [${i.rule}] ${i.message}`)]
-    : ['', '六条红线均为 0。']),
+    : ['', '九条红线均为 0。']),
     '', '## 零覆盖台账（安全 / 数据 / 算法类，无测试但已记风险）', '',
   `- 登记 \`${report.static.coverage.entries.length}\` 个文件；按风险：${['data', 'sync', 'agent', 'ui', 'display'].map(r => `${r} \`${report.static.coverage.entries.filter(e => e.risk === r).length}\``).join(' · ')}；按状态：整体未测 \`${report.static.coverage.entries.filter(e => (e.status ?? 'open') === 'open').length}\` · 部分已测（其余靠真机） \`${report.static.coverage.entries.filter(e => e.status === 'partial').length}\``,
   `- 台账在 \`scripts/audit/coverage-ledger.json\`：每条写清\`why\`（为什么现在不补）与\`trigger\`（什么情况下必须补）；标 \`partial\` 的还必须写 \`remaining\`（剩余哪部分）与 \`coveredBy\`（哪个测试文件覆盖的，自检会核对该文件存在）`,

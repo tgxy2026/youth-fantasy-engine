@@ -23,7 +23,7 @@
  *   ① 首屏可交互（打开 → 侧栏/正文可用）✅
  *   ② 切章（首章 / 中段 / 末章，各 3 次，取 P50/P95）✅
  *   ③ 保存（改一个字 → 出现「已保存」）✅（注意：页面上第一个 textarea 是「章节压缩摘要」，
- *      正文是 `textarea.novel-textarea` —— 定位错了就永远等不到「已保存」）
+ *      正文是 `[data-prose-editor="1"]` —— 定位错了就永远等不到「已保存」）
  *   ④ 长任务计数与总时长（`longtask`，>50ms 的任务）✅
  *   ⑤ JS 堆（若 Chromium 给了 `performance.memory`）✅
  *   ⑥ 全文检索（工具 → 全文检索；含末章覆盖性）✅
@@ -225,10 +225,13 @@ try {
     await page.waitForFunction(() => !!document.querySelector('[data-project-hub]'), null, { timeout: 120_000 })
     const card = page.locator('[data-project-card]').filter({ hasText: 'perf-longbook-' }).first()
     await card.getByLabel('打开项目').click()
-    await page.waitForFunction(() => !!document.querySelector('nav'), null, { timeout: 120_000 })
+    await page.waitForFunction(() => !!document.querySelector('aside nav'), null, { timeout: 120_000 })
     result.steps.openProject = { ms: Date.now() - t0 }
     console.log(`打开项目：${result.steps.openProject.ms}ms`)
     await wireLongTasks()
+    for (const label of ['稍后再说', '知道了', '跳过，直接开始']) {
+      await page.getByRole('button', { name: label, exact: true }).click({ timeout: 1200 }).catch(() => {})
+    }
   }
 
   // ---------- ② 切章 ----------
@@ -239,14 +242,18 @@ try {
   {
     // 先进「正文编辑」（章节树在这个页面的侧栏里）。
     // ⚠️ 「正文写作」是**分组标题**，点它不会切页 —— 页签叫「正文编辑」。
-    const navWriting = page.getByText('正文编辑', { exact: true }).first()
+    const allCat = page.getByRole('button', { name: '全部目录', exact: true })
+    if (await allCat.isVisible().catch(() => false)) await allCat.click()
+    const navWriting = page.locator('aside nav').getByRole('button', { name: '正文编辑', exact: true }).first()
     if (await navWriting.count()) { await navWriting.click().catch(() => {}) }
     await page.waitForSelector('[data-volume-id]', { timeout: 90_000 }).catch(() => {})
 
-    // 展开所有卷（按钮文案随状态变，用 aria-label 精确匹配展开那一侧）
+    // 展开所有卷（按钮文案随状态变，每次点击第一个未展开项避免 nth 下标漂移）
     const toggles = page.locator('[data-volume-head] button[aria-label=展开本卷章节]')
     const toggleCount = await toggles.count()
-    for (let i = 0; i < toggleCount; i++) await toggles.nth(i).click({ timeout: 5000 }).catch(() => {})
+    for (let i = 0; i < toggleCount && (await toggles.count()) > 0; i++) {
+      await toggles.first().click({ timeout: 5000 }).catch(() => {})
+    }
     await page.waitForSelector('[data-chapter-id]', { timeout: 30_000 }).catch(() => {})
 
     const rows = page.locator('[data-chapter-id]')
@@ -265,7 +272,12 @@ try {
     const perSample = []
     for (let r = 0; r < RUNS; r++) {
       for (const idx of marks) {
-        if (idx >= total) continue
+        const curCount = await rows.count()
+        if (curCount === 0) continue
+        const targetEl = rows.nth(Math.min(idx, curCount - 1))
+        const targetId = await targetEl.getAttribute('data-chapter-id')
+        const rawTitle = (await targetEl.innerText().catch(() => '')).trim()
+        const titleMatch = rawTitle.match(/第(\d+)卷\s*第(\d+)章/)
         // 切章前后的长任务增量：用来判断「尖峰是渲染/GC」还是「在等什么」
         const heapBefore = await page.evaluate(() => (performance).memory ? (performance).memory.usedJSHeapSize : 0).catch(() => 0)
         const ltBefore = await page.evaluate(() => {
@@ -273,23 +285,24 @@ try {
           return { n: l.length, sum: l.reduce((a, b) => a + b, 0) }
         }).catch(() => ({ n: 0, sum: 0 }))
         const t0 = Date.now()
-        await rows.nth(idx).click({ timeout: 15_000 }).catch(() => {})
-        // 等到这一行真的变成当前章（active 态），才算切过去了
-        await page.waitForFunction(i => {
-          const all = document.querySelectorAll('[data-chapter-id]')
-          const el = all[i]
+        await targetEl.click({ timeout: 15_000 }).catch(() => {})
+        // 等到这一行真的变成当前章（active 态），按 data-chapter-id 定位以兼容 120 行切片重定位
+        await page.waitForFunction(id => {
+          if (!id) return false
+          const el = document.querySelector(`[data-chapter-id="${CSS.escape(id)}"]`)
           return !!el && /bg-amber\/15/.test(el.className)
-        }, idx, { timeout: 30_000 }).catch(() => {})
+        }, targetId, { timeout: 30_000 }).catch(() => {})
         const ms = Date.now() - t0
         /**
          * 🔴 「行高亮」比「正文换好」早一拍：切章后还有一次草稿 state 同步（可能含第二次提交）。
-         *    只量高亮会在长书上把数字说小，所以再等正文 textarea 真的换成目标章。
-         *    造数时正文开头固定是「第V卷第I章」，据此判定，不用章名（章名是「第V卷 第I章」，有空格）。
+         *    只量高亮会在长书上把数字说小，所以再等正文 CM6 面板真的换成目标章。
          */
         const perVolume = Math.ceil(CHAPTERS / VOLUMES)
-        const expectPrefix = `第${Math.floor(idx / perVolume) + 1}卷第${(idx % perVolume) + 1}章`
+        const expectPrefix = titleMatch
+          ? `第${titleMatch[1]}卷第${titleMatch[2]}章`
+          : `第${Math.floor(idx / perVolume) + 1}卷第${(idx % perVolume) + 1}章`
         const contentHit = await page.waitForFunction(prefix => {
-          const areas = document.querySelectorAll('textarea.novel-textarea')
+          const areas = document.querySelectorAll('[data-prose-editor="1"]')
           const ta = areas[areas.length - 1]
           return !!ta && (ta).value.startsWith(prefix)
         }, expectPrefix, { timeout: 30_000 }).then(() => true).catch(() => false)
@@ -343,17 +356,17 @@ try {
   {
     const t0 = Date.now()
     // 🔴 页面上第一个 textarea 是「章节压缩摘要」，不是正文 —— 那是第一次调这里踩的坑。
-    //    正文是 textarea.novel-textarea（层叠里 z-10 那层，可编辑）。
-    const area = page.locator('textarea.novel-textarea').last()
+    //    正文是 [data-prose-editor="1"]（CM6 contentDOM）。
+    const area = page.locator('[data-prose-editor="1"]').last()
     const visible = await area.isVisible().catch(() => false)
     if (!visible) {
       result.steps.save = { skipped: true, reason: '正文输入区不可见（可能不在编辑器页）' }
       console.log('保存：跳过（正文区不可见）')
     } else {
-      const beforeLen = (await area.inputValue().catch(() => '')).length
+      const beforeLen = (await area.evaluate(el => el.value).catch(() => '')).length
       await area.click()
       await area.type('X', { delay: 20 })
-      const afterLen = (await area.inputValue().catch(() => '')).length
+      const afterLen = (await area.evaluate(el => el.value).catch(() => '')).length
       result.steps.saveInput = { beforeLen, afterLen, typed: afterLen !== beforeLen }
       // 8 秒足够覆盖 2 秒防抖 + 写盘；再久就是在等一个不会发生的事（会拖长 800 章的运行）
       const hit = await page.waitForFunction(() => /已保存/.test(document.body.innerText), null, { timeout: 8_000 })
@@ -373,7 +386,9 @@ try {
   //   · **查询延迟**：输入关键词到结果出现。
   //   合成一个数会让人以为"检索很快"，而实际上用户先等的是索引。
   {
-    const navWriting = page.getByText('正文编辑', { exact: true }).first()
+    const allCat = page.getByRole('button', { name: '全部目录', exact: true })
+    if (await allCat.isVisible().catch(() => false)) await allCat.click()
+    const navWriting = page.locator('aside nav').getByRole('button', { name: '正文编辑', exact: true }).first()
     if (await navWriting.count()) { await navWriting.click().catch(() => {}) }
 
     // 「工具」菜单（HelpPopover 的触发器）→ 全文检索

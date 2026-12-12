@@ -153,9 +153,6 @@ if (!SRC) {
    * 给它记一个冻结上限，等于「这次放过、但从此不许再长」，比无条件豁免诚实。
    */
   const SIZE_FROZEN: Record<string, { max: number; why: string }> = {
-    'src/data/seedContent.ts': { max: 8300, why: '纯正文数据（示范项目三卷 21 章全文），无逻辑' },
-    'src/data/materialData.ts': { max: 6300, why: '纯资料数据（素材库条目），无逻辑' },
-    'src/lib/app/seedData.ts': { max: 1610, why: '示范项目种子工厂：工厂码与卷章数据混排，⚠️ 已列 2.3.0 待拆分（纯数据应落 src/data/）。2026-11-15 因「示范项目不计码字排行」修复 +4 行（withRankSuppressed 包裹 + import），提额 10 行' },
     'src/data/protocolLegacy.ts': { max: 2400, why: '纯数据：历代协议全文冻存（每版约 140 行，随协议版本单调增长）' },
   }
   const over: string[] = []
@@ -264,6 +261,7 @@ if (!SRC) {
     // **纯类型文件**：全是 interface / type，零函数、零数据表；落 src/data/ 反而违背「data 只放数据」的分工。
     // 与 types.ts / runTypes.ts 同款情形 —— 类型声明随功能增长，按行数切出去毫无意义。
     'src/lib/community/types.ts': '社区数据契约：纯 interface/type（含 3.6.2 合集与浏览量 DTO），零运行时逻辑',
+    'src/lib/creative/sessionTypes.ts': '类型定义文件：创意连写会话契约（CreativeInputs / RewriteState / CreativeSession + DEFAULT_INPUTS），纯类型定义随选项增长过 200 行',
   }
   {
     const bad: string[] = []

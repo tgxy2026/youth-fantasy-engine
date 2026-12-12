@@ -19,7 +19,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { definitionLine, exportedSymbols, referenceText, stripComments } from './source-text.mjs'
+import { definitionLine, exportedSymbols, referenceText, stripComments, stripReexport } from './source-text.mjs'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'dist-web', 'release', '.workbuddy'])
 const isDir = e => e.isDirectory()
@@ -40,18 +40,35 @@ export function walkCode(dir, out = []) {
 
 const rel = (root, f) => path.relative(root, f).replaceAll('\\', '/')
 
+/** 单次扫描 src/ 生成共享内存快照（文本 + 已剥注释语料），供自检全部扫描器复用 */
+export function createSrcSnapshot(root) {
+  const srcFiles = walkCode(path.join(root, 'src'))
+  const files = []
+  for (const abs of srcFiles) {
+    const file = path.relative(root, abs).replaceAll('\\', '/')
+    let text = ''
+    try { text = fs.readFileSync(abs, 'utf8') } catch { continue }
+    files.push({ abs, rel: file, text, masked: stripComments(text) })
+  }
+  return { files }
+}
+
 /**
  * 扫一遍仓库里的「零引用导出」。
  *
  * @param root 仓库根
  * @param opts.files 注入文件列表（单测用；不传则按约定目录收集）
  * @param opts.readFile 注入读取函数（单测用）
+ * @param opts.srcSnapshot 预建的 src/ 内存快照（复用读盘与剥注释结果）
  * @returns {{ findings: object[], stats: { files: number, exports: number, used: number, testOnly: number, dead: number } }}
  */
 export function scanDeadExports(root, opts = {}) {
   const readFile = opts.readFile ?? (f => fs.readFileSync(f, 'utf8'))
+  const snapMap = opts.srcSnapshot && !opts.files
+    ? new Map(opts.srcSnapshot.files.map(entry => [entry.rel, entry]))
+    : null
   const files = opts.files ?? [
-    ...walkCode(path.join(root, 'src')),
+    ...(snapMap ? opts.srcSnapshot.files.map(entry => entry.abs) : walkCode(path.join(root, 'src'))),
     ...walkCode(path.join(root, 'tests')),
     ...walkCode(path.join(root, 'electron')),
     ...walkCode(path.join(root, 'server')),
@@ -68,20 +85,38 @@ export function scanDeadExports(root, opts = {}) {
     return map
   }
 
+  const prodTextTotal = new Map()
+  const prodRawTotal = new Map()
+  const testTextTotal = new Map()
+  const toolTextTotal = new Map()
+  const addTotals = (target, src) => {
+    for (const [k, v] of src) target.set(k, (target.get(k) ?? 0) + v)
+  }
+
   const buckets = files.map(f => {
     const file = rel(root, f)
-    const content = readFile(f)
-    const raw = stripComments(content)
-    const text = referenceText(content)
+    const snap = snapMap?.get(file)
+    const raw = snap ? snap.masked : stripComments(readFile(f))
+    const text = stripReexport(raw)
     const tier = file.startsWith('src/') ? 'production'
       : file.startsWith('tests/') ? 'test'
         : 'tooling'
+    const textTokens = countTokens(text)
+    const rawTokens = tier === 'production' ? countTokens(raw) : new Map()
+    if (tier === 'production') {
+      addTotals(prodTextTotal, textTokens)
+      addTotals(prodRawTotal, rawTokens)
+    } else if (tier === 'test') {
+      addTotals(testTextTotal, textTokens)
+    } else {
+      addTotals(toolTextTotal, textTokens)
+    }
     // raw 与 text 的差 = 被吞掉的**再导出清单**行。门面靠再导出对外提供 API，
     // 这些名字删了会让门面直接编译不过（实测：isOllamaProtocol 被 lib/ai 门面再导出）。
     return {
       file, tier, text, raw,
-      textTokens: countTokens(text),
-      rawTokens: countTokens(raw),
+      textTokens,
+      rawTokens,
     }
   })
 
@@ -96,14 +131,21 @@ export function scanDeadExports(root, opts = {}) {
       const re = wordSafe ? null : new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\b`, 'g')
       const hits = { production: 0, test: 0, tooling: 0 }
       let facadeHits = 0
-      for (const other of buckets) {
-        if (other.file === unit.file) continue
-        const inBody = wordSafe ? (other.textTokens.get(name) ?? 0) : (other.text.match(re) ?? []).length
-        hits[other.tier] += inBody
-        // 只出现在再导出清单里的引用：不是「有人用」，但删了会打断门面
-        if (other.tier === 'production') {
-          const inRaw = wordSafe ? (other.rawTokens.get(name) ?? 0) : (other.raw.match(re) ?? []).length
-          facadeHits += inRaw - inBody
+      if (wordSafe) {
+        hits.production = (prodTextTotal.get(name) ?? 0) - (unit.textTokens.get(name) ?? 0)
+        hits.test = testTextTotal.get(name) ?? 0
+        hits.tooling = toolTextTotal.get(name) ?? 0
+        facadeHits = ((prodRawTotal.get(name) ?? 0) - (unit.rawTokens.get(name) ?? 0)) - hits.production
+      } else {
+        for (const other of buckets) {
+          if (other.file === unit.file) continue
+          const inBody = (other.text.match(re) ?? []).length
+          hits[other.tier] += inBody
+          // 只出现在再导出清单里的引用：不是「有人用」，但删了会打断门面
+          if (other.tier === 'production') {
+            const inRaw = (other.raw.match(re) ?? []).length
+            facadeHits += inRaw - inBody
+          }
         }
       }
       // 同文件自用不算死：它确实在跑，只是导出面可以收窄（那属于风格问题，不进候选）

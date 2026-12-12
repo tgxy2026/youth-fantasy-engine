@@ -30,8 +30,10 @@ export function collectCoverageTestFiles(root) {
 export function scanHotUncoveredFiles(root, opts = {}) {
   const readFile = opts.readFile ?? (f => fs.readFileSync(f, 'utf8'))
   const srcFiles = opts.srcFiles
-    ? opts.srcFiles.map(p => ({ rel: p.replace(/\\/g, '/'), abs: path.join(root, p) }))
-    : walkCode(path.join(root, 'src')).map(f => ({ rel: path.relative(root, f).replace(/\\/g, '/'), abs: f }))
+    ? opts.srcFiles.map(p => ({ rel: p.replace(/\\/g, '/'), abs: path.join(root, p), text: undefined }))
+    : opts.snapshot?.files
+      ? opts.snapshot.files
+      : walkCode(path.join(root, 'src')).map(f => ({ rel: path.relative(root, f).replace(/\\/g, '/'), abs: f, text: undefined }))
   const testFiles = opts.testFiles
     ? opts.testFiles.map(p => path.join(root, p))
     : collectCoverageTestFiles(root)
@@ -47,7 +49,7 @@ export function scanHotUncoveredFiles(root, opts = {}) {
   const allTestText = testTexts.join('\n')
 
   const hotUncovered = []
-  for (const { rel, abs } of srcFiles) {
+  for (const { rel, abs, text } of srcFiles) {
     if (!rel.startsWith('src/')) continue
     const norm = rel.replace(/\.(ts|tsx)$/, '')
     const base = path.posix.basename(norm)
@@ -60,7 +62,7 @@ export function scanHotUncoveredFiles(root, opts = {}) {
       || new RegExp('\\b' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(allTestText)
     if (!byImport && !byText && HOT_COVERAGE_RE.test(rel)) {
       let lines = 0
-      try { lines = readFile(abs).split(/\r?\n/).length } catch { lines = 0 }
+      try { lines = (text ?? readFile(abs)).split(/\r?\n/).length } catch { lines = 0 }
       hotUncovered.push({ file: rel, lines })
     }
   }

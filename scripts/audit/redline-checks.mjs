@@ -1,18 +1,22 @@
-// 结构化检查 · 界面与交互红线 10–15（3.7.5 · 审计工具第四轮）
+// 结构化检查 · 界面与交互红线 10–18（3.7.5 第四轮 + 3.9.2 第五轮）
 //
-// 【为什么要把这 6 条从 legacy 日志升格为硬线】
+// 【为什么要把这些确定性规则从人工日志升格为硬线】
 //   红线 10–15 原先只写在 `legacy/audit-scan.mjs` 的人工日志里，`run.mjs` 只要不报错就会判
-//   `complete` —— 导致 3.7.1（CharacterBioPanels 文字按钮 ghost，红线 14）与 3.7.3
+//   `complete` —— 导致 3.7.1（文字按钮 ghost，红线 14）与 3.7.3
 //   （ProjectHub 内联 min-h-[55vh]，红线 11）两次回归都在后续专项才被捞出。
-//   这 6 条判据全为确定性静态模式（无相似度打分），预期在全仓长期为 0，适合作为硬线纳入自检。
+//   3.9.2 第五轮再将三项零误报边界（border-ink-800 / 非白名单 dangerouslySetInnerHTML /
+//   data 层运行期 import）升格为硬线 16–18，全部预期在全仓长期为 0。
 //
-// 【六条规则】
-//   1. `redline.clipboard`    —— 裸 navigator.clipboard（复制应走 dialogs.tsx 的 copyText()）
-//   2. `redline.raw-vh`       —— 内联 vh/vw 长度未走 foldVh() / --ui-zoom 折算
-//   3. `redline.svg-css-var`  —— SVG 表现属性直接写 rgb(var(--...))（应走 style={{}}）
-//   4. `redline.zindex-magic` —— 硬编码 z-index 魔数（z-[\d / z-50 / z-100+，应走 zLayer.ts 的 Z）
-//   5. `redline.ghost-text`   —— <Button variant="ghost"> 但未标 iconOnly（文字按钮应 secondary）
-//   6. `redline.ime-enter`    —— 判 'Enter' 的处理器上下 25 行内未见 isComposing 守卫
+// 【九条规则】
+//   10. `redline.clipboard`           —— 裸 navigator.clipboard（复制应走 dialogs.tsx 的 copyText()）
+//   11. `redline.raw-vh`              —— 内联 vh/vw 长度未走 foldVh() / --ui-zoom 折算
+//   12. `redline.svg-css-var`         —— SVG 表现属性直接写 rgb(var(--...))（应走 style={{}}）
+//   13. `redline.zindex-magic`        —— 硬编码 z-index 魔数（z-[\d / z-50 / z-100+，应走 zLayer.ts 的 Z）
+//   14. `redline.ghost-text`          —— <Button variant="ghost"> 但未标 iconOnly（文字按钮应 secondary）
+//   15. `redline.ime-enter`           —— 判 'Enter' 的处理器上下 25 行内未见 isComposing 守卫
+//   16. `redline.border-ink-800`      —— 使用 border-ink-800（浅色主题下失真，应统一 border-ink-700）
+//   17. `redline.dangerously-html`    —— 全仓禁止 dangerouslySetInnerHTML（正文已迁至 CodeMirror 6，白名单清零）
+//   18. `redline.data-runtime-import` —— src/data/** 静态数据层禁止非 import type 的运行期导入
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -20,6 +24,7 @@ import { stripComments } from './source-text.mjs'
 import { walkCode } from './dead-exports.mjs'
 
 const COPY_SRC = 'src/components/dialogs/dialogs.tsx'
+const DANGEROUS_HTML_ALLOWLIST = new Set()
 const IME_WIN = 25
 
 function lineAt(text, idx) {
@@ -27,13 +32,13 @@ function lineAt(text, idx) {
 }
 
 /**
- * 扫描单个文件的红线 10–15（纯逻辑，导出给单测与全仓扫描共用）。
+ * 扫描单个文件的红线 10–18（纯逻辑，导出给单测与全仓扫描共用）。
  * @param {string} file 相对仓库根的 posix 路径
  * @param {string} text 源码全文
  */
-export function scanRedlinesSource(file, text) {
+export function scanRedlinesSource(file, text, preMasked) {
   const rel = file.replace(/\\/g, '/')
-  const masked = stripComments(text)
+  const masked = preMasked ?? stripComments(text)
   const lines = masked.split(/\r?\n/)
   const findings = []
 
@@ -121,12 +126,58 @@ export function scanRedlinesSource(file, text) {
     }
   })
 
+  // 16. 禁用 border-ink-800（浅色主题下会失真，统一使用 border-ink-700）
+  lines.forEach((l, i) => {
+    if (/\bborder-ink-800\b/.test(l)) {
+      findings.push({
+        rule: 'redline.border-ink-800',
+        file: rel,
+        line: i + 1,
+        message: `禁止使用 border-ink-800（应统一使用 border-ink-700 适配浅色主题）：${l.trim().slice(0, 90)}`,
+      })
+    }
+  })
+
+  // 17. 全仓零容忍 dangerouslySetInnerHTML
+  if (!DANGEROUS_HTML_ALLOWLIST.has(rel)) {
+    lines.forEach((l, i) => {
+      if (/\bdangerouslySetInnerHTML\b/.test(l)) {
+        findings.push({
+          rule: 'redline.dangerously-html',
+          file: rel,
+          line: i + 1,
+          message: `全仓禁止使用 dangerouslySetInnerHTML：${l.trim().slice(0, 90)}`,
+        })
+      }
+    })
+  }
+
+  // 18. src/data/** 静态数据层禁止非 import type 的运行期导入
+  if (rel.startsWith('src/data/')) {
+    lines.forEach((l, i) => {
+      if (/^\s*import\s+/.test(l) && !/^\s*import\s+type\b/.test(l)) {
+        findings.push({
+          rule: 'redline.data-runtime-import',
+          file: rel,
+          line: i + 1,
+          message: `src/data/** 静态数据层禁止运行期 import（仅允许 import type）：${l.trim().slice(0, 90)}`,
+        })
+      }
+    })
+  }
+
   return findings
 }
 
-/** 全仓扫描红线 10–15 */
-export function scanRedlines(root) {
+/** 全仓扫描红线 10–18 */
+export function scanRedlines(root, opts = {}) {
   const findings = []
+  if (opts.snapshot?.files) {
+    for (const entry of opts.snapshot.files) {
+      findings.push(...scanRedlinesSource(entry.rel, entry.text, entry.masked))
+    }
+    return { files: opts.snapshot.files.length, findings, stats: { findings: findings.length } }
+  }
   const files = walkCode(path.join(root, 'src'))
   for (const abs of files) {
     const rel = path.relative(root, abs).replace(/\\/g, '/')

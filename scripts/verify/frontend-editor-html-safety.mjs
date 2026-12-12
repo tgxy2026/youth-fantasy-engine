@@ -56,43 +56,44 @@ try {
   await page.getByRole('button', { name: '下一步', exact: true }).click()
   await page.getByRole('button', { name: /跳过，直接开始|开始写作/ }).click()
   const backupLaterBtn = page.getByRole('button', { name: '稍后再说', exact: true }); if (await backupLaterBtn.isVisible().catch(() => false)) await backupLaterBtn.click()
-  await page.getByRole('navigation').waitFor()
+  await page.getByRole('navigation', { name: '工坊功能图标轨' }).waitFor()
   page.setDefaultTimeout(15000)
 
   for (const name of ['稍后再说', '知道了', '跳过，直接开始']) {
     await page.getByRole('button', { name, exact: true }).click({ timeout: 1500 }).catch(() => {})
   }
-  await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
-  const editor = page.locator('textarea.novel-textarea')
+  const allCat = page.getByRole('button', { name: '全部目录', exact: true }); if (await allCat.isVisible().catch(() => false)) await allCat.click()
+  await page.locator('aside nav').getByRole('button', { name: '正文编辑', exact: true }).click()
+  const editor = page.locator('[data-prose-editor="1"]')
   await editor.waitFor()
   await editor.fill(PAYLOAD)
-  // 等叠层真的按新内容重算（叠层是 120ms 防抖后的镜像）
-  await page.waitForFunction(expected => {
-    const layers = [...document.querySelectorAll('div.novel-textarea')]
-    return layers.some(el => el.innerHTML.includes('&lt;img'))
-  }, PAYLOAD, { timeout: 15000 }).catch(() => {})
+  // CM6 视口装饰在 120ms 防抖后把引用名渲染为 .ref-mark
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-prose-editor="1"]')
+    return !!el && el.querySelectorAll('.ref-mark').length > 0 && el.innerHTML.includes('&lt;img')
+  }, null, { timeout: 15000 }).catch(() => {})
 
   const overlay = await page.evaluate(() => {
-    const layers = [...document.querySelectorAll('div.novel-textarea')]
-    const el = layers.find(node => node.innerHTML.includes('&lt;img')) ?? null
+    const el = document.querySelector('[data-prose-editor="1"]')
     if (!el) return null
+    const refSpans = [...el.querySelectorAll('.ref-mark')]
     return {
       injectedElements: el.querySelectorAll('img, script, b, iframe, object, embed').length,
-      marks: el.querySelectorAll('mark.ref-mark').length,
-      markClasses: [...el.querySelectorAll('mark')].map(m => m.className),
-      text: el.textContent,
+      marks: refSpans.length,
+      markClasses: refSpans.map(m => m.className),
+      text: el.value,
       htmlSample: el.innerHTML.slice(0, 220),
       pwned: window.__pwned ?? null,
     }
   })
 
-  check('🔴 ① 高亮叠层里没有被注入的元素（img/script/b 全为 0）', !!overlay && overlay.injectedElements === 0, overlay)
+  check('🔴 ① 编辑区里没有被注入的元素（img/script/b 全为 0）', !!overlay && overlay.injectedElements === 0, overlay)
   check('🔴 ② 注入串里的脚本没有执行（哨兵仍为空）', !!overlay && overlay.pwned === null, overlay && overlay.pwned)
-  check('🔴 ③ 正文原样保留：textarea 值与叠层文本都等于原文',
-    await editor.inputValue() === PAYLOAD && !!overlay && overlay.text === PAYLOAD, { overlayText: overlay && overlay.text })
-  check('④ 唯一的真标签是引用名 mark（且 class 白名单只有 ref-mark）',
-    !!overlay && overlay.markClasses.every(name => name === 'ref-mark') && overlay.marks > 0, overlay && overlay.markClasses)
-  check('④ 注入串在叠层里是转义文本，不是标签', !!overlay && overlay.htmlSample.includes('&lt;img') && !overlay.htmlSample.includes('<img'), overlay && overlay.htmlSample)
+  check('🔴 ③ 正文原样保留：CM6 文档值等于原文',
+    await editor.evaluate(el => el.value) === PAYLOAD && !!overlay && overlay.text === PAYLOAD, { overlayText: overlay && overlay.text })
+  check('④ 装饰样式仅包含受控 ref-mark',
+    !!overlay && overlay.markClasses.every(name => name.includes('ref-mark')) && overlay.marks > 0, overlay && overlay.markClasses)
+  check('④ 注入串在 CM6 内是转义文本，不是标签', !!overlay && overlay.htmlSample.includes('&lt;img') && !overlay.htmlSample.includes('<img'), overlay && overlay.htmlSample)
 
   await page.screenshot({ path: path.join(run, 'editor-html-safety.png'), animations: 'disabled' })
   check('全程没有模型请求', report.modelRequests.length === 0, report.modelRequests)
