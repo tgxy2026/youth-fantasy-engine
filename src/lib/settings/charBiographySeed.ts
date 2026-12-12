@@ -1,9 +1,29 @@
 // ============ 示范项目《吞天神脉》人物小传播种器（3.7.1 · W4）============
 import * as db from '@/lib/db'
-import { DEMO_CHAR_BIOGRAPHIES } from '@/data/seedCharBiographies'
+import rawDemoCharBiographies from '@/data/seedCharBiographies.json'
 import {
   buildBioNode, CHAR_BIOGRAPHY_KEY, sortBioNodes, type CharacterBiography,
 } from '@/lib/settings/charBiography'
+
+interface SeedBioNodeLiteral {
+  phase: 'prequel' | 'story'
+  chapterNo: number
+  order: number
+  storyTime?: string
+  title: string
+  summary: string
+  tag: string
+  evidence?: string
+}
+
+interface SeedBioEntryLiteral {
+  name: string
+  lastScannedChapterNo: number
+  prose: string
+  nodes: SeedBioNodeLiteral[]
+}
+
+const DEMO_CHAR_BIOGRAPHIES = rawDemoCharBiographies as unknown as SeedBioEntryLiteral[]
 
 /**
  * 按示范角色 cardId 与章节 id 装配并写入人物小传种子数据。

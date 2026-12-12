@@ -193,7 +193,7 @@ function createIndexStore({ dbFile, schema }) {
   }
 
   function initTables(conn) {
-    conn.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;')
+    conn.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA mmap_size = 67108864;')
     conn.exec('CREATE TABLE IF NOT EXISTS _meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);')
     for (const spec of indexedSpecs.values()) {
       const tbl = quoteIdent(`s_${spec.name}`)
@@ -244,7 +244,7 @@ function createIndexStore({ dbFile, schema }) {
       if (!meta) { conn.close(); return null }
       if (Number(meta.get('schemaVersion')) !== INDEX_SCHEMA_VERSION) { conn.close(); return null }
       if (meta.get('schemaDigest') !== digest) { conn.close(); return null }
-      conn.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;')
+      conn.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA mmap_size = 67108864;')
       db = conn
       currentSourceKey = meta.get('sourceKey') || ''
       currentRevision = meta.get('sourceRevision') || ''

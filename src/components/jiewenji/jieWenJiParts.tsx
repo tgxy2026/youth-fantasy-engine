@@ -8,6 +8,14 @@ import type { PostProcessKind, PostProcessStatus } from '@/lib/outline/chapterPo
 export const ADVICE_START = '【颉文姬建议·开始】'
 export const ADVICE_END = '【颉文姬建议·结束】'
 
+export interface JieWenJiActionRequest {
+  nonce: number
+  mode: Mode
+  instruction?: string
+  extraRequirement?: string
+  beatText?: string
+}
+
 export interface Props {
   content: string
   /** 作品开头（前 3 章）正文，供「黄金三章检查」使用 */
@@ -31,6 +39,8 @@ export interface Props {
   onLedgerCommitted?: (created: number) => void
   /** #015：当前章节 id，用于 AI 上下文「相关章节召回」（取代从头截断） */
   focusChapterId?: string
+  /** 3.9.2：选区悬浮条 / 场景节拍外部直达请求（仅预填视图与参数，不自动绕过人工确认发包） */
+  actionRequest?: JieWenJiActionRequest | null
 }
 
 export type Mode = 'clinic' | 'edit' | 'review' | 'brief' | 'ledger' | 'post'

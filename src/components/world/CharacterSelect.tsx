@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { isOverlayObscured, usePopupLayer } from '@/lib/app/overlayScope'
+import {
+  SELECT_MENU_CLS,
+  SELECT_SEARCH_INPUT_CLS,
+  SELECT_SEARCH_WRAP_CLS,
+  SELECT_TRIGGER_CLS,
+  selectMenuStyle,
+  useSelectPopup,
+} from '@/components/common/useDropdownReposition'
 import { getCardRecords } from '@/lib/db'
 import type { CardRecord } from '@/lib/types'
 import { tabVisible, type VisCtx, TABS } from '@/lib/schema'
@@ -9,7 +16,6 @@ import { Button } from '@/components/common/Button'
 import { EmptyState } from '@/components/common/EmptyState'
 import SelectedValues from '@/components/common/SelectedValues'
 import { Z } from '@/lib/app/zLayer'
-import { computeDropdownPos, type DropdownPos } from '@/lib/app/dropdownPos'
 
 interface Props {
   value: string
@@ -30,11 +36,7 @@ export default function CharacterSelect({ value, onChange, multi = false, placeh
   const [names, setNames] = useState<string[]>([])
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
-  const wrapRef = useRef<HTMLDivElement>(null)
-  const btnRef = useRef<HTMLButtonElement>(null)
-  const portalHost = usePopupLayer(open, () => setOpen(false), btnRef)
-  const dropRef = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<DropdownPos | null>(null)
+  const { wrapRef, btnRef, dropRef, pos, portalHost } = useSelectPopup(open, () => { setOpen(false); setQ('') })
 
   useEffect(() => {
     let alive = true
@@ -58,36 +60,6 @@ export default function CharacterSelect({ value, onChange, multi = false, placeh
     return () => { alive = false }
   }, [ctx])
 
-  const updatePos = () => {
-    const btn = btnRef.current
-    if (!btn) return
-    setPos(computeDropdownPos(btn.getBoundingClientRect()))
-  }
-
-  useEffect(() => {
-    if (!open) { setPos(null); return }
-    updatePos()
-    const onMove = () => updatePos()
-    window.addEventListener('scroll', onMove, true)
-    window.addEventListener('resize', onMove)
-    return () => {
-      window.removeEventListener('scroll', onMove, true)
-      window.removeEventListener('resize', onMove)
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent) => {
-      if (isOverlayObscured(btnRef.current)) return
-      const t = e.target as Node
-      if (wrapRef.current?.contains(t) || dropRef.current?.contains(t)) return
-      setOpen(false); setQ('')
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [open])
-
   // 内置搜索：角色变多时按输入过滤下拉项
   const ql = q.trim().toLowerCase()
   const filtered = ql ? names.filter(n => n.toLowerCase().includes(ql)) : names
@@ -103,7 +75,7 @@ export default function CharacterSelect({ value, onChange, multi = false, placeh
     onChange([...set].join('，'))
   }
   const removeSelected = (name: string) => {
-    onChange(multi ? selected.filter(value => value !== name).join('，') : '')
+    onChange(multi ? selected.filter(v => v !== name).join('，') : '')
     if (!multi) { setOpen(false); setQ('') }
     else requestAnimationFrame(() => dropRef.current?.querySelector('input')?.focus({ preventScroll: true }))
   }
@@ -117,7 +89,7 @@ export default function CharacterSelect({ value, onChange, multi = false, placeh
         aria-expanded={open}
         type="button"
         onClick={() => setOpen(o => !o)}
-        className="w-full !py-1 text-12 min-w-[90px] bg-transparent text-left flex items-center !justify-between gap-1 border-b border-transparent hover:border-ink-700 px-1.5 rounded"
+        className={SELECT_TRIGGER_CLS}
       >
         <span className={display ? 'text-ink-100 truncate' : 'text-ink-500 truncate'}>{display || placeholder}</span>
         <ChevronDown size={11} className="text-ink-500 shrink-0" />
@@ -125,25 +97,17 @@ export default function CharacterSelect({ value, onChange, multi = false, placeh
       {open && pos && createPortal(
         <div
           ref={dropRef}
-          style={{
-            left: pos.left,
-            zIndex: Z.dropdown,
-            top: pos.top,
-            minWidth: pos.minWidth,
-            width: pos.minWidth,
-            maxHeight: pos.maxHeight,
-            transform: pos.flip ? 'translateY(-100%)' : undefined,
-          }}
-          className="fixed overflow-y-auto rounded-md yfe-surface-4-soft border border-ink-600 shadow-xl py-1"
+          style={selectMenuStyle(pos, Z.dropdown)}
+          className={SELECT_MENU_CLS}
           data-touch-menu="1"
         >
-          <div className="px-2 py-1.5 border-b border-ink-700 bg-ink-900/60 sticky top-0">
+          <div className={SELECT_SEARCH_WRAP_CLS}>
             <input
               autoFocus
               value={q}
               onChange={e => setQ(e.target.value)}
               placeholder="搜索角色…"
-              className="w-full !py-0.5 text-12"
+              className={SELECT_SEARCH_INPUT_CLS}
             />
           </div>
           <SelectedValues values={selected} onRemove={removeSelected} onClear={() => { onChange(''); setOpen(false); setQ('') }} />
@@ -162,7 +126,7 @@ export default function CharacterSelect({ value, onChange, multi = false, placeh
             </Button>
           ))}
         </div>,
-        portalHost()
+        portalHost(),
       )}
     </div>
   )

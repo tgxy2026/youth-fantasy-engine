@@ -2,28 +2,23 @@ import { useMemo, useState } from 'react'
 import { useMonoTheme } from '@/lib/settings/useMonoTheme'
 import { monoDashLookup } from '@/lib/settings/monoMarks'
 import type { TableRow, TabDef, CalendarDef, CalendarRule } from '@/lib/types'
-import { DEFAULT_CALENDAR_RULE, formatSpanDays, formatStoryRange, assignOverlapColors, interpolateX, spanLinePath, storyDateKey, storySpanDays, formatDurationHuman } from '@/lib/app/storyDate'
-import { useTimelinePositions, TIMELINE_SLOT_W } from '@/components/outline/useTimelinePositions'
+import { DEFAULT_CALENDAR_RULE, formatSpanDays, formatStoryRange, assignOverlapColors, interpolateX, spanLinePath, storyDateKey, storySpanDays } from '@/lib/app/storyDate'
+import {
+  buildTimelineDotsWithTail,
+  formatTimelineRange,
+  groupEventsByKey,
+  resolveCalValue,
+  TIMELINE_COLORS,
+  timelineBreakInfo,
+  TIMELINE_SLOT_W,
+  useTimelinePositions,
+} from '@/components/outline/useTimelinePositions'
 import { Calendar, Users, X, AlarmClock, Layers } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import { usePersistedEnum } from '@/lib/settings/uiPrefs'
 
-/**
- * 事件配色（2.4.4 线条方案）：
- * · `dot/ring/text` 供圆点与卡片沿用；`stroke` 给 SVG 线条、`bar` 给卡片左缘色条。
- * 🔴 全部写成**字面量类名** —— Tailwind JIT 只认源码里出现的类，`'bg-' + x` 拼出来的
- *    类不会被生成（规则同 components 里"字号从 props 传"那条红线）。
- * `j` = 同一时间点组内的序号：同起点多条线条按 j 依次换色 + 下移，区分多个时段。
- */
-const COLORS = [
-  { dot: 'bg-amber', ring: 'ring-amber/40', text: 'text-amber', stroke: 'stroke-amber', bar: 'border-amber' },
-  { dot: 'bg-sky-400', ring: 'ring-info/40', text: 'text-info', stroke: 'stroke-sky-400', bar: 'border-sky-400' },
-  { dot: 'bg-emerald-400', ring: 'ring-success/40', text: 'text-success', stroke: 'stroke-emerald-400', bar: 'border-emerald-400' },
-  { dot: 'bg-rose-400', ring: 'ring-rose-400/40', text: 'text-rose-300', stroke: 'stroke-rose-400', bar: 'border-rose-400' },
-  { dot: 'bg-violet-400', ring: 'ring-violet-400/40', text: 'text-violet-300', stroke: 'stroke-violet-400', bar: 'border-violet-400' },
-  { dot: 'bg-orange-400', ring: 'ring-orange-400/40', text: 'text-orange-300', stroke: 'stroke-orange-400', bar: 'border-orange-400' },
-]
+const COLORS = TIMELINE_COLORS.slice(0, 6)
 
 interface Evt {
   id: string
@@ -92,18 +87,9 @@ export default function HistoryTimeline({ rows, calendars, calendarRule = DEFAUL
     'history-timeline-scale', ['even', 'proportional'], 'even',
   )
 
-  /** 起止展示串：只填了起点就只显示起点，两端都有则显示区间 */
-  const rangeLabel = (e: Pick<Evt, 'time' | 'end'>, cal: string) => {
-    const s = formatStoryRange(e.time, e.end)
-    return cal ? `${cal} ${s}` : s
-  }
+  const rangeLabel = formatTimelineRange
 
   const data = useMemo(() => {
-    // 历法权重查表：只在 memo 内部使用，就地定义可让依赖收敛到实际读到的 calendars
-    const calValueOf = (name: string) => {
-      const c = calendars.find(x => x.name === name)
-      return c ? c.value : 0
-    }
     const filtered = rows.filter(r => {
       if (filterStatus === 'all') return true
       return (r.data['状态'] ?? '') === filterStatus
@@ -114,7 +100,7 @@ export default function HistoryTimeline({ rows, calendars, calendarRule = DEFAUL
         const time = r.data['发生时间'] ?? ''
         const end = r.data['结束时间'] ?? ''
         const tk = storyDateKey(time)
-        const key = calValueOf(calName) * 1e10 + (isFinite(tk) ? tk : Number.POSITIVE_INFINITY)
+        const key = resolveCalValue(calendars, calName) * 1e10 + (isFinite(tk) ? tk : Number.POSITIVE_INFINITY)
         return {
           id: r.id,
           code: r.data['编号'] ?? '',
@@ -139,54 +125,18 @@ export default function HistoryTimeline({ rows, calendars, calendarRule = DEFAUL
       .sort((a, b) => a.key - b.key)
   }, [rows, filterStatus, calendars, calendarRule])
 
-  /**
-   * 🔴 时间点分组（2.4.4 · 主人哥哥反馈"同一时间点多个卡片接续排列"的根治）：
-   * **相同发生时间（同历法 + 同发生时间键）的事件共用轴上同一个点**，卡片在该点下竖向堆叠 ——
-   * 之前每个事件各占一格，同一天的两个事件被画成两个前后相邻的点，看起来像时间上接续，纯属误导。
-   * 分组依赖 data 已按 key 排序（相同 key 必然相邻）。
-   */
-  const groups = useMemo(() => {
-    const gs: { key: number; items: Evt[] }[] = []
-    for (const d of data) {
-      const last = gs[gs.length - 1]
-      if (last && last.key === d.key) last.items.push(d)
-      else gs.push({ key: d.key, items: [d] })
-    }
-    return gs
-  }, [data])
+  const groups = useMemo(() => groupEventsByKey(data), [data])
 
   /** 横轴定位（2.7.2「等比」模式，与故事时间轴同口径） */
   const { groupPositions, breakIdx } = useTimelinePositions(groups, scale)
 
   const groupX = (gi: number) => groupPositions[gi] ?? 0
 
-  /** 被压缩空档的真实跨度（用两端事件的日期算，人话表达）—— 断裂符的悬停提示 */
-  const breakTooltip = (bi: number): string => {
-    const a = groups[bi]?.items[groups[bi].items.length - 1]
-    const b = groups[bi + 1]?.items[0]
-    if (!a || !b) return '此处空档已压缩'
-    const days = a.calName === b.calName ? storySpanDays(calendarRule, a.time, b.time) : null
-    if (days !== null && days > 0) return `此处空档约 ${formatDurationHuman(days, calendarRule)}（已压缩，非按比例）`
-    return `此处空档跨度较大（${a.calName ? a.calName + ' ' : ''}${a.time || '时间未定'} → ${b.calName ? b.calName + ' ' : ''}${b.time || '时间未定'}），已压缩`
-  }
-  const breakText = (bi: number): string => {
-    const a = groups[bi]?.items[groups[bi].items.length - 1]
-    const b = groups[bi + 1]?.items[0]
-    if (!a || !b) return '⟋⟋'
-    const days = a.calName === b.calName ? storySpanDays(calendarRule, a.time, b.time) : null
-    return days !== null && days > 0 ? `⟋⟋ ${formatDurationHuman(days, calendarRule)}` : '⟋⟋ 跨度较大'
-  }
-
   /** 插值锚 = 时间点组（组内共享 x）；只取时间可解析的组（key=Infinity 的不能当锚） */
-  const dotsWithTail = useMemo(() => {
-    const pts = groups
-      .map((g, gi) => ({ key: g.key, x: groupPositions[gi] ?? 0 }))
-      .filter(p => Number.isFinite(p.key))
-    if (pts.length === 0) return pts
-    const last = pts[pts.length - 1]
-    // 末尾虚拟锚：结束时间晚于最后一个事件时，线条仍能往右延（按 10 万年 ≈ 一格的比例）
-    return [...pts, { key: last.key + 1e9, x: last.x + SLOT_W }]
-  }, [groups, groupPositions])
+  const dotsWithTail = useMemo(
+    () => buildTimelineDotsWithTail(groups, groupPositions, SLOT_W),
+    [groups, groupPositions],
+  )
 
   /**
    * 持续时长线段（主人哥哥 2026-09-24 三次定版）：画在轴**上方**，
@@ -324,11 +274,11 @@ export default function HistoryTimeline({ rows, calendars, calendarRule = DEFAUL
             {/* 等比模式：被压缩的超长空档 —— 轴上画断裂符 ⟋⟋ + 真实跨度（诚实标注，不假装等比） */}
             {breakIdx.map(bi => {
               const xm = (groupX(bi) + groupX(bi + 1)) / 2
-              const txt = breakText(bi)
+              const { text: txt, tooltip } = timelineBreakInfo(groups, bi, calendarRule)
               const w = txt.length * 6.4 + 12
               return (
                 <g key={`brk-${bi}`}>
-                  <title>{breakTooltip(bi)}</title>
+                  <title>{tooltip}</title>
                   <path
                     d={`M ${xm - 7} ${axisY + 7} L ${xm + 0.5} ${axisY - 7} M ${xm - 0.5} ${axisY + 7} L ${xm + 7} ${axisY - 7}`}
                     fill="none" style={{ stroke: 'rgb(var(--graph-accent))' }} strokeWidth={1.6} strokeLinecap="round" pointerEvents="none"

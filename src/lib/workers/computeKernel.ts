@@ -11,6 +11,14 @@ import type { AuditIssue, AuditLocation } from '@/lib/audit/audit'
 import type { VecKind } from '@/lib/semantic/store'
 import { splitNovelText, type SplitResult } from '@/lib/bookbreak/split'
 import type { Chapter, Volume } from '@/lib/types'
+import {
+  runEditorScanRefs,
+  runEditorProseTelemetry,
+  type EditorScanRefsInput,
+  type EditorProseTelemetryInput,
+} from '@/lib/workers/editorCompute'
+import type { RefRangeScanResult } from '@/lib/editor/decorations'
+import type { ProseTelemetryResult } from '@/lib/editor/proseTelemetry'
 
 // ============ 1. 全文检索建索引与查询 ============
 
@@ -118,16 +126,22 @@ export function querySearchIndexData(index: SearchIndexData, raw: string, limit 
       scoreMap.set(i, (scoreMap.get(i) ?? 0) + s)
     }
   }
+  // 先按得分降序排序候选文档，仅对前 limit 条计算正文偏移与摘要（百章长书避免全量 toLowerCase/切片开销）
+  const ranked = [...scoreMap.entries()].sort((a, b) => b[1] - a[1])
   const out: KernelSearchResult[] = []
-  for (const [i, score] of scoreMap) {
+  for (const [i, score] of ranked) {
+    if (out.length >= limit) break
     const d = index.docs[i]
     const hits = computeChapterHitOffsets(d, q)
     if (hits.length > 1) {
-      hits.forEach((at, n) => out.push({
-        ...d, id: `${d.id}#${n + 1}`, score,
-        snippet: makeSearchSnippet(d.body, q, d.contentStart! + at),
-        matchAt: at, matchLength: q.trim().length, hitIndex: n + 1, hitCount: hits.length,
-      }))
+      for (let n = 0; n < hits.length && out.length < limit; n++) {
+        const at = hits[n]
+        out.push({
+          ...d, id: `${d.id}#${n + 1}`, score,
+          snippet: makeSearchSnippet(d.body, q, d.contentStart! + at),
+          matchAt: at, matchLength: q.trim().length, hitIndex: n + 1, hitCount: hits.length,
+        })
+      }
       continue
     }
     out.push({
@@ -135,8 +149,7 @@ export function querySearchIndexData(index: SearchIndexData, raw: string, limit 
       ...(hits.length === 1 ? { matchAt: hits[0], matchLength: q.trim().length } : {}),
     })
   }
-  out.sort((a, b) => b.score - a.score)
-  return out.slice(0, limit)
+  return out
 }
 
 // ============ 2. 语义切块与余弦评分 ============
@@ -169,28 +182,33 @@ export interface PrepareChunksResult {
   liveRefs: string[]
 }
 
-function chunksOfOldRef(oldHashes: Map<string, string>, kind: string, refId: string): string[] {
-  const prefix = `${kind}::${refId}::`
-  const out: string[] = []
-  for (const [k, h] of oldHashes) {
-    if (!k.startsWith(prefix)) continue
-    const n = Number(k.slice(prefix.length))
-    if (Number.isInteger(n) && n >= 0) out[n] = h
+function groupOldHashes(entries: [string, string][]): Map<string, string[]> {
+  const grouped = new Map<string, string[]>()
+  for (const [k, h] of entries) {
+    const sep = k.lastIndexOf('::')
+    if (sep <= 0) continue
+    const n = Number(k.slice(sep + 2))
+    if (!Number.isInteger(n) || n < 0) continue
+    const docKey = k.slice(0, sep)
+    let list = grouped.get(docKey)
+    if (!list) { list = []; grouped.set(docKey, list) }
+    list[n] = h
   }
-  return out
+  return grouped
 }
 
 export function prepareSemanticChunks(input: PrepareChunksInput): PrepareChunksResult {
-  const oldMap = new Map(input.oldHashes)
+  const oldByDoc = input.full ? null : groupOldHashes(input.oldHashes)
   const pending: { doc: SemanticDocLite; chunks: Chunk[] }[] = []
   const liveRefs: string[] = []
   let skipped = 0
   for (const doc of input.docs) {
     const chunks = chunkChapter(doc.text)
     if (chunks.length === 0) continue
-    liveRefs.push(`${doc.kind}::${doc.refId}`)
-    if (!input.full) {
-      const old = chunksOfOldRef(oldMap, doc.kind, doc.refId)
+    const docKey = `${doc.kind}::${doc.refId}`
+    liveRefs.push(docKey)
+    if (oldByDoc) {
+      const old = oldByDoc.get(docKey) ?? []
       let same = old.length === chunks.length
       if (same) {
         for (let i = 0; i < chunks.length; i++) {
@@ -579,6 +597,8 @@ export interface ComputeTaskPayloads {
   }
   'world:fingerprint': { tables: unknown[]; activeSubs: Record<string, string[]> }
   'bookbreak:previewSplit': { raw: string; maxChunks?: number }
+  'editor:scanRefs': EditorScanRefsInput
+  'editor:proseTelemetry': EditorProseTelemetryInput
 }
 
 export interface ComputeTaskResults {
@@ -592,6 +612,8 @@ export interface ComputeTaskResults {
   'export:renderBook': string
   'world:fingerprint': string
   'bookbreak:previewSplit': SplitResult
+  'editor:scanRefs': RefRangeScanResult
+  'editor:proseTelemetry': ProseTelemetryResult
 }
 
 export type ComputeTaskName = keyof ComputeTaskPayloads
@@ -639,6 +661,10 @@ export function createComputeDispatcher() {
         const p = payload as ComputeTaskPayloads['bookbreak:previewSplit']
         return splitNovelText(p.raw, { maxChunks: p.maxChunks }) as ComputeTaskResults[K]
       }
+      case 'editor:scanRefs':
+        return runEditorScanRefs(payload as ComputeTaskPayloads['editor:scanRefs']) as ComputeTaskResults[K]
+      case 'editor:proseTelemetry':
+        return runEditorProseTelemetry(payload as ComputeTaskPayloads['editor:proseTelemetry']) as ComputeTaskResults[K]
       default:
         throw new Error(`Unknown compute task: ${String(task)}`)
     }

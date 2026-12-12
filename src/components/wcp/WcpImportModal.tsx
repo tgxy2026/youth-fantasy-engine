@@ -13,8 +13,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { WCP_INBOX_EVENT } from '@/components/wcp/useWcpInboxWatch'
 import {
-  AlertTriangle, Copy, FileText, Replace, Save, Upload,
+  AlertTriangle, Copy, FileText, Replace, Save, SlidersHorizontal, Upload,
 } from 'lucide-react'
+import DiffView from '@/components/editor/DiffView'
+import { applySelectedHunks, buildDiffHunks } from '@/lib/editor/textDiffHunks'
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import AutoTextarea from '@/components/common/AutoTextarea'
@@ -100,6 +102,8 @@ export default function WcpImportModal({
   const autoLoadTextRef = useRef('')
   /** .wcp.json 解析结果：与文本框内容绑定，避免被全局 Markdown 格式误重解析 */
   const [loadedJson, setLoadedJson] = useState<WcpLoadedJsonParse | null>(null)
+  const [hunkDiffOpen, setHunkDiffOpen] = useState(false)
+  const [hunkAccepted, setHunkAccepted] = useState<Set<string>>(new Set())
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const hasOutbox = hasWcpWorkspaceBridge()
 
@@ -153,6 +157,8 @@ export default function WcpImportModal({
       setOutboxLoaded(null)
       setOutboxPreview(null)
       setLoadedJson(null)
+      setHunkDiffOpen(false)
+      setHunkAccepted(new Set())
       if (fileInputRef.current) fileInputRef.current.value = ''
       void scanOutbox()
     })()
@@ -368,16 +374,17 @@ export default function WcpImportModal({
     archiveAfterBodyAction()
   }
 
-  const replaceBody = async () => {
-    if (!parsed?.body || !onReplaceBody) return
+  const replaceBody = async (overrideText?: string) => {
+    const body = overrideText ?? parsed?.body
+    if (!body || !onReplaceBody) return
     const ok = await confirmDialog({
-      title: '替换整章正文？',
-      message: '这会用第一部分正文替换本章现有正文。当前正文会按既有保存机制落库，替换前建议先确认已保存或已有历史版本。',
+      title: overrideText ? '按选中分块替换整章？' : '替换整章正文？',
+      message: '这会用第一部分正文（或已选分块合成结果）替换本章现有正文。当前正文会按既有保存机制落库，替换前建议先确认已保存或已有历史版本。',
       confirmText: '替换整章',
       danger: true,
     })
     if (!ok) return
-    onReplaceBody(parsed.body)
+    onReplaceBody(body)
     showToast('已替换整章正文。', 'success')
     archiveAfterBodyAction()
   }
@@ -556,6 +563,17 @@ export default function WcpImportModal({
                       <Replace size={12} /> 替换整章
                     </Button>
                   )}
+                  {onReplaceBody && content && parsed.body && content !== parsed.body && (
+                    <Button variant="secondary" size="sm" onClick={() => {
+                      if (!hunkDiffOpen) {
+                        const { hunks } = buildDiffHunks(content, parsed.body)
+                        setHunkAccepted(new Set(hunks.map(h => h.id)))
+                      }
+                      setHunkDiffOpen(v => !v)
+                    }}>
+                      <SlidersHorizontal size={12} /> {hunkDiffOpen ? '收起分块' : '分块对比替换'}
+                    </Button>
+                  )}
                   {onReplaceSelection && (
                     <Button variant="secondary" size="sm" onClick={() => { if (parsed.body && onReplaceSelection(parsed.body) !== false) { showToast('已替换选中片段。', 'success'); archiveAfterBodyAction() } }}
                       disabled={!parsed.body}>
@@ -569,6 +587,36 @@ export default function WcpImportModal({
                     </Button>
                   )}
                 </div>
+                {hunkDiffOpen && onReplaceBody && content && parsed.body && (() => {
+                  const { segments, hunks } = buildDiffHunks(content, parsed.body)
+                  return (
+                    <div className="mt-3 rounded-lg border border-ink-700 bg-ink-950/60 p-2.5 space-y-2">
+                      <DiffView
+                        before={content}
+                        after={parsed.body}
+                        maxHeight="36vh"
+                        selectable
+                        acceptedHunkIds={hunkAccepted}
+                        onToggleHunk={id => setHunkAccepted(prev => {
+                          const next = new Set(prev)
+                          if (next.has(id)) next.delete(id)
+                          else next.add(id)
+                          return next
+                        })}
+                        onToggleAllHunks={all => setHunkAccepted(all ? new Set(hunks.map(h => h.id)) : new Set())}
+                      />
+                      {hunks.length > 0 && (
+                        <div className="flex items-center justify-between text-10 text-ink-400">
+                          <span>已选 {hunkAccepted.size} / {hunks.length} 处改动</span>
+                          <Button variant="primary" size="xs" disabled={hunkAccepted.size === 0}
+                            onClick={() => void replaceBody(applySelectedHunks(segments, hunkAccepted))}>
+                            按所选分块替换（{hunkAccepted.size}/{hunks.length}）
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
 
               <WcpChangesPanel

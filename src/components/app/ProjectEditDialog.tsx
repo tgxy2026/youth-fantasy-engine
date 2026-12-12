@@ -80,7 +80,7 @@ export default function ProjectEditDialog({
                 <SafeImage src={form.cover} alt="封面预览" retry={false} className="w-full h-full object-cover" />
                 <span
                   onClick={e => { e.stopPropagation(); setForm(f => ({ ...f, cover: '' })) }}
-                  className="absolute top-1 right-1 p-0.5 rounded bg-black/60 text-white/90 opacity-0 group-hover/cover:opacity-100 transition-opacity"
+                  className="absolute top-1 right-1 p-0.5 rounded bg-ink-900/85 text-ink-100 border border-ink-600/70 opacity-0 group-hover/cover:opacity-100 transition-opacity hover:bg-ink-900"
                   title="移除封面"
                 >
                   <X size={11} />

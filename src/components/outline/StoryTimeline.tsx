@@ -2,29 +2,23 @@ import { useMemo, useState } from 'react'
 import { useMonoTheme } from '@/lib/settings/useMonoTheme'
 import { monoDashLookup } from '@/lib/settings/monoMarks'
 import type { TableRow, TabDef, CalendarDef, CalendarRule } from '@/lib/types'
-import { DEFAULT_CALENDAR_RULE, formatSpanDays, formatStoryRange, assignOverlapColors, interpolateX, spanLinePath, storyDateKey, storySpanDays, formatDurationHuman } from '@/lib/app/storyDate'
-import { useTimelinePositions, TIMELINE_SLOT_W } from '@/components/outline/useTimelinePositions'
+import { DEFAULT_CALENDAR_RULE, formatSpanDays, formatStoryRange, assignOverlapColors, interpolateX, spanLinePath, storyDateKey, storySpanDays } from '@/lib/app/storyDate'
+import {
+  buildTimelineDotsWithTail,
+  formatTimelineRange,
+  groupEventsByKey,
+  resolveCalValue,
+  TIMELINE_COLORS,
+  timelineBreakInfo,
+  TIMELINE_SLOT_W,
+  useTimelinePositions,
+} from '@/components/outline/useTimelinePositions'
 import { Calendar, X, AlertTriangle, Layers, AlarmClock } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import { usePersistedEnum, usePersistedSet } from '@/lib/settings/uiPrefs'
 
-/**
- * 轨道配色（2.4.4 线条方案）：`dot/ring/text` 供圆点与卡片沿用；
- * `stroke` 给 SVG 线条、`bar` 给卡片左缘色条。
- * 🔴 全部写成**字面量类名** —— Tailwind JIT 只认源码里出现的类，运行时拼接的类不会被生成。
- * `j`（同时间点组内序）决定线条颜色：同起点多条线条换色 + 下移，与竖排卡片一一对应。
- */
-const COLORS = [
-  { dot: 'bg-amber', ring: 'ring-amber/40', text: 'text-amber', stroke: 'stroke-amber', bar: 'border-amber' },
-  { dot: 'bg-sky-400', ring: 'ring-info/40', text: 'text-info', stroke: 'stroke-sky-400', bar: 'border-sky-400' },
-  { dot: 'bg-emerald-400', ring: 'ring-success/40', text: 'text-success', stroke: 'stroke-emerald-400', bar: 'border-emerald-400' },
-  { dot: 'bg-rose-400', ring: 'ring-rose-400/40', text: 'text-rose-300', stroke: 'stroke-rose-400', bar: 'border-rose-400' },
-  { dot: 'bg-violet-400', ring: 'ring-violet-400/40', text: 'text-violet-300', stroke: 'stroke-violet-400', bar: 'border-violet-400' },
-  { dot: 'bg-orange-400', ring: 'ring-orange-400/40', text: 'text-orange-300', stroke: 'stroke-orange-400', bar: 'border-orange-400' },
-  { dot: 'bg-cyan-400', ring: 'ring-cyan-400/40', text: 'text-cyan-300', stroke: 'stroke-cyan-400', bar: 'border-cyan-400' },
-  { dot: 'bg-pink-400', ring: 'ring-pink-400/40', text: 'text-pink-300', stroke: 'stroke-pink-400', bar: 'border-pink-400' },
-]
+const COLORS = TIMELINE_COLORS
 
 // 轨道固定顺序（与 schema 中「线/轨道」列选项一致）；未填字段归入「主线」
 const TRACK_ORDER = ['主线', '支线', '暗线', '感情线', '身世线', '成长线', '复仇线', '其他']
@@ -101,18 +95,9 @@ export default function StoryTimeline({ rows, calendars, calendarRule = DEFAULT_
     'story-timeline-scale', ['even', 'proportional'], 'even',
   )
 
-  /** 起止展示串：只填了起点就只显示起点，两端都有则显示区间 */
-  const rangeLabel = (e: Pick<Evt, 'time' | 'end'>, cal: string) => {
-    const s = formatStoryRange(e.time, e.end)
-    return cal ? `${cal} ${s}` : s
-  }
+  const rangeLabel = formatTimelineRange
 
   const { data, regressed } = useMemo(() => {
-    // 历法权重查表：只在 memo 内部使用，就地定义可让依赖收敛到实际读到的 calendars
-    const calValueOf = (name: string) => {
-      const c = calendars.find(x => x.name === name)
-      return c ? c.value : 0
-    }
     const filtered = rows.filter(r => {
       if (filterStatus === 'all') return true
       return (r.data['时间线检查'] ?? '') === filterStatus
@@ -122,7 +107,7 @@ export default function StoryTimeline({ rows, calendars, calendarRule = DEFAULT_
       const time = r.data['发生时间'] ?? ''
       const end = r.data['结束时间'] ?? ''
       const tk = storyDateKey(time)
-      const key = calValueOf(calName) * 1e10 + (isFinite(tk) ? tk : Number.POSITIVE_INFINITY)
+      const key = resolveCalValue(calendars, calName) * 1e10 + (isFinite(tk) ? tk : Number.POSITIVE_INFINITY)
       return {
         id: r.id,
         chapter: r.data['章节号'] ?? '',
@@ -167,52 +152,17 @@ export default function StoryTimeline({ rows, calendars, calendarRule = DEFAULT_
   )
   const visibleTracks = allTracks.filter(t => !hiddenTracks.has(t))
 
-  /**
-   * 🔴 时间点分组（与 HistoryTimeline 同口径，2.4.4）：
-   * **相同发生时间（同历法 + 同发生时间键）的事件共用轴上同一个点** —— 且跨轨道合并：
-   * 主线和暗线同一天发生，就该在轴上同一个位置（各在自己的泳道竖排卡片）。
-   * 之前每事件占一格，同一天的章节被画成前后相邻的"假时间点"。
-   */
-  const groups = useMemo(() => {
-    const gs: { key: number; items: Evt[] }[] = []
-    for (const d of data) {
-      const last = gs[gs.length - 1]
-      if (last && last.key === d.key) last.items.push(d)
-      else gs.push({ key: d.key, items: [d] })
-    }
-    return gs
-  }, [data])
+  const groups = useMemo(() => groupEventsByKey(data), [data])
 
   /** 横轴定位（2.7.2「等比」模式，与历史事件轴同口径） */
   const { groupPositions, breakIdx } = useTimelinePositions(groups, scale)
 
   const groupX = (gi: number) => groupPositions[gi] ?? 0
 
-  /** 被压缩空档的真实跨度（用两端事件的日期算） */
-  const breakTooltip = (bi: number): string => {
-    const a = groups[bi]?.items[groups[bi].items.length - 1]
-    const b = groups[bi + 1]?.items[0]
-    if (!a || !b) return '此处空档已压缩'
-    const days = a.calName === b.calName ? storySpanDays(calendarRule, a.time, b.time) : null
-    if (days !== null && days > 0) return `此处空档约 ${formatDurationHuman(days, calendarRule)}（已压缩，非按比例）`
-    return `此处空档跨度较大（${a.calName ? a.calName + ' ' : ''}${a.time || '时间未定'} → ${b.calName ? b.calName + ' ' : ''}${b.time || '时间未定'}），已压缩`
-  }
-  const breakText = (bi: number): string => {
-    const a = groups[bi]?.items[groups[bi].items.length - 1]
-    const b = groups[bi + 1]?.items[0]
-    if (!a || !b) return '⟋⟋'
-    const days = a.calName === b.calName ? storySpanDays(calendarRule, a.time, b.time) : null
-    return days !== null && days > 0 ? `⟋⟋ ${formatDurationHuman(days, calendarRule)}` : '⟋⟋ 跨度较大'
-  }
-
-  const dotsWithTail = useMemo(() => {
-    const pts = groups
-      .map((g, gi) => ({ key: g.key, x: groupPositions[gi] ?? 0 }))
-      .filter(p => Number.isFinite(p.key))
-    if (pts.length === 0) return pts
-    const last = pts[pts.length - 1]
-    return [...pts, { key: last.key + 1e9, x: last.x + SLOT_W }]
-  }, [groups, groupPositions])
+  const dotsWithTail = useMemo(
+    () => buildTimelineDotsWithTail(groups, groupPositions, SLOT_W),
+    [groups, groupPositions],
+  )
 
   /**
    * 时段（线条几何，不含 y —— y 依赖泳道高，泳道高依赖本表，解掉这个环在渲染处落 y）：
@@ -451,11 +401,11 @@ export default function StoryTimeline({ rows, calendars, calendarRule = DEFAULT_
                     文字标注只画在第一条泳道上，避免多泳道重复刷屏 */}
                 {breakIdx.map(bi => {
                   const xm = (groupX(bi) + groupX(bi + 1)) / 2
-                  const txt = breakText(bi)
+                  const { text: txt, tooltip } = timelineBreakInfo(groups, bi, calendarRule)
                   const w = txt.length * 6 + 12
                   return visibleTracks.map((t, idx) => (
                     <g key={`brk-${bi}-${t}`}>
-                      <title>{breakTooltip(bi)}</title>
+                      <title>{tooltip}</title>
                       <path
                         d={`M ${xm - 6} ${laneY(idx) + 6} L ${xm + 0.5} ${laneY(idx) - 6} M ${xm - 0.5} ${laneY(idx) + 6} L ${xm + 6} ${laneY(idx) - 6}`}
                         fill="none" style={{ stroke: 'rgb(var(--graph-accent))' }} strokeWidth={1.4} strokeLinecap="round" pointerEvents="none"

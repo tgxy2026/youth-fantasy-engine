@@ -94,7 +94,7 @@ const TAB_META: Record<string, TabVisualMeta> = {
   // 角色管理
   'char-main': { icon: UserCheck, subtitle: '核心主角档案设定' },
   'char-secondary': { icon: Users, subtitle: '重要配角资料清单' },
-  'char-npc': { icon: UserPlus, subtitle: '龙套与群像人物卡' },
+  'char-npc': { icon: UserPlus, subtitle: '龙套与群像角色卡' },
   'char-bio': { icon: BookText, subtitle: '人物小传与节点事件' },
   'relations': { icon: Network, subtitle: '人物羁绊与关系图谱' },
 

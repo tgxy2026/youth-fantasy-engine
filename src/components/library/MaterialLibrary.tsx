@@ -5,6 +5,7 @@ import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS } from '@/components/common/PageHeader'
 import {
+  type MaterialCategory,
   type Block,
   type CharType,
   type ComboItem,
@@ -13,7 +14,9 @@ import {
   type AttrItem,
   type ToolboxSection,
 } from '@/lib/search/materialRef'
-import { MATERIAL_CATEGORIES } from '@/data/materialData'
+import rawMaterialCategories from '@/data/materialData.json'
+
+const MATERIAL_CATEGORIES = rawMaterialCategories as unknown as MaterialCategory[]
 import KnowledgeBasePanel from '@/components/library/KnowledgeBasePanel'
 
 export default function MaterialLibrary() {

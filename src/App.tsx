@@ -4,15 +4,13 @@ import { lazyPage } from '@/components/common/LazyPage'
 import { AppTabContent, CommunitySquare } from '@/components/app/AppTabContent'
 import { usePlatformRuntime } from '@/components/app/usePlatformRuntime'
 import { useAppWindowEvents } from '@/components/app/useAppWindowEvents'
-import { useState, useCallback, useEffect, useRef, Suspense } from 'react'
+import { useState, useCallback, useEffect, useRef, Suspense, lazy } from 'react'
 import { Z } from '@/lib/app/zLayer'
 import WorkspaceSidebar from '@/components/app/WorkspaceSidebar'
 import ProjectHub from '@/components/app/ProjectHub'
 // 3.3.1 · P3：App 层统一托管的页签引导（非自管页），页面只标 data-guide 锚点
 import { useAppLevelGuide } from '@/components/help/usePageGuideHost'
-import GuideOverlay from '@/components/help/GuideOverlay'
 import { startSelfGuide } from '@/lib/help/selfGuideRegistry'
-import UpdateDialog from '@/components/app/UpdateDialog'
 import WebUpdateBanner from '@/components/app/WebUpdateBanner'
 import { checkUpdate, isAutoCheckOn, type LatestRelease } from '@/lib/app/versionCheck'
 import { abortRunIfProjectChanged } from '@/lib/creative/creativeSession'
@@ -46,13 +44,8 @@ import { AppBootFailure, AppBootLoading } from '@/components/app/AppBootScreens'
 import TaskNoticeBridge from '@/components/common/TaskNoticeBridge'
 import { PortableWriteLockBanner } from '@/components/app/PortableWriteLockBanner'
 import { MigrationLockBanner } from '@/components/templates/MigrationLockBanner'
-import DataDock from '@/components/app/DataDock'
 import { markExported } from '@/lib/sync/backupReminder'
-import WelcomeWizard from '@/components/app/WelcomeWizard'
-import MigrationWizard from '@/components/app/MigrationWizard'
 import { probeLegacy, type LegacyProbe } from '@/lib/storage/legacyMigration'
-import JieWenJiSprite from '@/components/jiewenji/JieWenJiSprite'
-import AssistantDock from '@/components/help/AssistantDock'
 import { Modal } from '@/components/dialogs/Modal'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { setTavernAcpAsk } from '@/lib/tavern/acpChat'
@@ -74,6 +67,13 @@ import { usePersistedBool, readBoolPref, readStringPref } from '@/lib/settings/u
 const TaskCenterPanel = lazyPage(() => import('@/components/app/TaskCenterPanel'), '后台任务')
 const FullTextSearch = lazyPage(() => import('@/components/editor/FullTextSearch'), '全文搜索')
 const HelpCenter = lazyPage(() => import('@/components/help/HelpCenter'), '帮助中心')
+const WelcomeWizard = lazy(() => import('@/components/app/WelcomeWizard'))
+const MigrationWizard = lazy(() => import('@/components/app/MigrationWizard'))
+const UpdateDialog = lazy(() => import('@/components/app/UpdateDialog'))
+const DataDock = lazy(() => import('@/components/app/DataDock'))
+const AssistantDock = lazy(() => import('@/components/help/AssistantDock'))
+const JieWenJiSprite = lazy(() => import('@/components/jiewenji/JieWenJiSprite'))
+const GuideOverlay = lazy(() => import('@/components/help/GuideOverlay'))
 
 
 
@@ -653,14 +653,16 @@ export default function App() {
         <DesktopWriteLockBanner />
         <VaultStatusBanner />
         <PortableWriteLockBanner />
-        {needWelcome ? <WelcomeWizard onDone={onWelcomeDone} /> : <ProjectHub onOpen={openProject} onReplayWelcome={() => setNeedWelcome(true)} />}
-        {/* 3.0 · W0-2：首启迁移向导（叠在最上层；关闭后回到欢迎向导 / 项目首页） */}
-        {migrationProbe && <MigrationWizard probe={migrationProbe} onClose={() => setMigrationProbe(null)} />}
-        {/* 2.6.3 · 启动自动检查到的新版本（在首页这一支挂载即可：启动默认停在这里） */}
-        <UpdateDialog open={updateOpen} latest={updateLatest} onClose={() => setUpdateOpen(false)} selfInstall={!PORTABLE} />
-        {/* 左下角统一「数据坞」：本机存储 + 云盘文件同步 + 网页版同步三合一（#032）。
-            此前三者各画一个 fixed 浮层，定位/层级/圆角都不一致，桌面版会互相遮挡。 */}
-        <DataDock />
+        <Suspense fallback={null}>
+          {needWelcome ? <WelcomeWizard onDone={onWelcomeDone} /> : <ProjectHub onOpen={openProject} onReplayWelcome={() => setNeedWelcome(true)} />}
+          {/* 3.0 · W0-2：首启迁移向导（叠在最上层；关闭后回到欢迎向导 / 项目首页） */}
+          {migrationProbe && <MigrationWizard probe={migrationProbe} onClose={() => setMigrationProbe(null)} />}
+          {/* 2.6.3 · 启动自动检查到的新版本（在首页这一支挂载即可：启动默认停在这里） */}
+          {updateOpen && <UpdateDialog open={updateOpen} latest={updateLatest} onClose={() => setUpdateOpen(false)} selfInstall={!PORTABLE} />}
+          {/* 左下角统一「数据坞」：本机存储 + 云盘文件同步 + 网页版同步三合一（#032）。
+              此前三者各画一个 fixed 浮层，定位/层级/圆角都不一致，桌面版会互相遮挡。 */}
+          <DataDock />
+        </Suspense>
         {bossOverlay}
         {communityOverlay}
         {/* 3.6.2 · 网页版「有新版本，刷新以应用」：只在 WEB 下自查，组件内自我节流 */}
@@ -755,41 +757,31 @@ export default function App() {
       {/* 本机存储 / 云盘同步状态在「项目内」由 Sidebar Footer 内嵌承载，
           不再使用全局 fixed 浮层——避免压住侧栏底部的「界面缩放 / 主题」等控件。 */}
       {/* 颉文姬桌面精灵：全局右缘驻留（可在 AI 编辑面板底部开关关闭） */}
-      {spriteEnabled && <JieWenJiSprite isEditor={activeTab === 'editor'} onNavigate={navigate} onOpenHelp={() => {
-        assistantOpenTab.current = activeTab
-        assistantOpenProject.current = projectId
-        // 布局宽度 = 窗口宽 / 界面缩放；1180 以下放侧板会把正文挤没，退回对话框
-        setAssistantDock(window.innerWidth / currentUiZoom() >= 1180)
-        setAssistantHelpOpen(true)
-      }} />}
-      {assistantHelpOpen && (assistantDock ? (
-        <AssistantDock onClose={() => setAssistantHelpOpen(false)}>
-          <HelpCenter onNavigate={navigate} ctx={visCtx} currentTabId={activeTab} receiveArticleRequests={false} onSamePageGuideStarted={() => setAssistantHelpOpen(false)} />
-        </AssistantDock>
-      ) : (
-        <Modal open onClose={() => setAssistantHelpOpen(false)} title="使用答疑助手" width="2xl" maxHeight="86vh" className="help-modal">
-          <HelpCenter onNavigate={navigate} ctx={visCtx} currentTabId={activeTab} receiveArticleRequests={false} onSamePageGuideStarted={() => setAssistantHelpOpen(false)} />
-        </Modal>
-      ))}
+      <Suspense fallback={null}>
+        {spriteEnabled && <JieWenJiSprite isEditor={activeTab === 'editor'} onNavigate={navigate} onOpenHelp={() => {
+          assistantOpenTab.current = activeTab
+          assistantOpenProject.current = projectId
+          // 布局宽度 = 窗口宽 / 界面缩放；1180 以下放侧板会把正文挤没，退回对话框
+          setAssistantDock(window.innerWidth / currentUiZoom() >= 1180)
+          setAssistantHelpOpen(true)
+        }} />}
+        {assistantHelpOpen && (assistantDock
+          ? <AssistantDock onClose={() => setAssistantHelpOpen(false)}><HelpCenter onNavigate={navigate} ctx={visCtx} currentTabId={activeTab} receiveArticleRequests={false} onSamePageGuideStarted={() => setAssistantHelpOpen(false)} /></AssistantDock>
+          : <Modal open onClose={() => setAssistantHelpOpen(false)} title="使用答疑助手" width="2xl" maxHeight="86vh" className="help-modal"><HelpCenter onNavigate={navigate} ctx={visCtx} currentTabId={activeTab} receiveArticleRequests={false} onSamePageGuideStarted={() => setAssistantHelpOpen(false)} /></Modal>)}
+      </Suspense>
       {searchOpen && (
-        <FullTextSearch
-          onClose={() => setSearchOpen(false)}
+        <FullTextSearch onClose={() => setSearchOpen(false)}
           onOpenChapter={(id, position) => { setSearchOpen(false); navigate('editor', id, undefined, position) }}
-          onNavigateTab={(tabId) => { setSearchOpen(false); navigate(tabId) }}
-          ctx={visCtx}
-        />
+          onNavigateTab={(tabId) => { setSearchOpen(false); navigate(tabId) }} ctx={visCtx} />
       )}
       {/* #031 定期提醒把数据导出到外部文件。
           3.5.1 · U4：不再全局挂全屏 Modal —— 项目内挂 Sidebar 底部、项目中心挂 DataDock，
           两处都是非阻断的内联条（同一个项目里可能同时存在侧栏与数据坞，所以不能在这里挂）。 */}
       {/* 3.3.1 · P3：非自管页签的引导（自管页在页面组件内部渲染，两者互斥） */}
       {appGuide.running && appGuide.guide && (
-        <GuideOverlay
-          guide={appGuide.guide}
-          startStep={appGuide.startStep}
-          onClose={appGuide.close}
-          onDisableAuto={appGuide.disableAuto}
-        />
+        <Suspense fallback={null}>
+          <GuideOverlay guide={appGuide.guide} startStep={appGuide.startStep} onClose={appGuide.close} onDisableAuto={appGuide.disableAuto} />
+        </Suspense>
       )}
       {bossOverlay}
       {/* 3.6.2 · 主界面这一支也要挂：用户可能整晚停在编辑器里，正是最需要提示刷新的场景 */}

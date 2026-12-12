@@ -164,6 +164,7 @@ export default defineConfig(() => ({
         codeSplitting: {
           groups: [
             { name: 'react-vendor', test: /[\\/]node_modules[\\/](?:react|react-dom)[\\/]/, priority: 100 },
+            { name: 'cm6-editor', test: /[\\/]node_modules[\\/](?:@codemirror|@lezer)[\\/]/, priority: 95 },
             { name: 'vendor-libs', test: /[\\/]node_modules[\\/](?:lucide-react|idb)[\\/]/, priority: 90 },
             { name: 'schema-tabs', test: /[\\/]src[\\/]lib[\\/]schemaTabs[\\/]/, priority: 80 },
             { name: 'sync-core', test: /[\\/]src[\\/]lib[\\/]sync[\\/]/, priority: 70 },
@@ -172,6 +173,20 @@ export default defineConfig(() => ({
             // 3.9.0 收口：语义/候选两块体量已在 3.9.0 明显增长，单独成块把首屏主包压回 700 kB 以内
             { name: 'semantic-core', test: /[\\/]src[\\/]lib[\\/]semantic[\\/]/, priority: 45 },
             { name: 'revision-core', test: /[\\/]src[\\/]lib[\\/]revision[\\/]/, priority: 45 },
+            { name: 'templates-core', test: /[\\/]src[\\/]lib[\\/]templates[\\/]/, priority: 45 },
+            { name: 'schema-templates', test: /[\\/]src[\\/]lib[\\/]schemaTemplates[\\/]/, priority: 45 },
+            { name: 'project-hub', test: /[\\/]src[\\/]components[\\/]app[\\/]ProjectHub/, priority: 45 },
+            { name: 'workspace-sidebar', test: /[\\/]src[\\/]components[\\/]app[\\/](?:WorkspaceSidebar|Sidebar)/, priority: 45 },
+            { name: 'agent-host', test: /[\\/]src[\\/]lib[\\/]agentHost[\\/]/, priority: 45 },
+            { name: 'wcp-core', test: /[\\/]src[\\/]lib[\\/]wcp[\\/]/, priority: 45 },
+            { name: 'ai-core-net', test: /[\\/]src[\\/]lib[\\/]aiCore[\\/]/, priority: 45 },
+            { name: 'retrieval-core', test: /[\\/]src[\\/]lib[\\/]retrieval[\\/]/, priority: 45 },
+            { name: 'settings-core', test: /[\\/]src[\\/]lib[\\/]settings[\\/]/, priority: 45 },
+            { name: 'creative-core', test: /[\\/]src[\\/]lib[\\/]creative[\\/]/, priority: 45 },
+            { name: 'storage-core', test: /[\\/]src[\\/]lib[\\/]storage[\\/]/, priority: 45 },
+            { name: 'db-core', test: /[\\/]src[\\/]lib[\\/]db[\\/]/, priority: 45 },
+            { name: 'help-core', test: /[\\/]src[\\/]lib[\\/]help[\\/]/, priority: 45 },
+            { name: 'outline-core', test: /[\\/]src[\\/]lib[\\/]outline[\\/]/, priority: 45 },
             // 3.9.1 · 投稿广场提醒（游标差分 + SSE 客户端）单独成块：
             //   `stream.ts` 只在真要连流时 `import()`，游标差分（`updates.ts`）随角标一起加载；
             //   放进主包会把事件解析与重连状态机塞进首屏（主包 ≤695 kB 的硬约束）。

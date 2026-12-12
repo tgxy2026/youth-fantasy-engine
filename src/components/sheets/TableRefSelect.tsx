@@ -1,14 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
-import { useDropdownReposition } from '@/components/common/useDropdownReposition'
+import { useEffect, useState } from 'react'
+import {
+  SELECT_MENU_CLS,
+  SELECT_SEARCH_INPUT_CLS,
+  SELECT_SEARCH_WRAP_CLS,
+  SELECT_TRIGGER_CLS,
+  selectMenuStyle,
+  useSelectPopup,
+} from '@/components/common/useDropdownReposition'
 import { createPortal } from 'react-dom'
-import { isOverlayObscured, usePopupLayer } from '@/lib/app/overlayScope'
 import { getTableRows } from '@/lib/db'
 import { ChevronDown, Check, Plus } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { EmptyState } from '@/components/common/EmptyState'
 import SelectedValues from '@/components/common/SelectedValues'
 import { Z } from '@/lib/app/zLayer'
-import { computeDropdownPos, type DropdownPos } from '@/lib/app/dropdownPos'
 
 interface Props {
   value: string
@@ -43,10 +48,8 @@ export default function TableRefSelect({ value, onChange, refTabId, refCol, plac
   const [names, setNames] = useState<string[]>([])
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
-  const wrapRef = useRef<HTMLDivElement>(null)
-  const btnRef = useRef<HTMLButtonElement>(null)
-  const dropRef = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<DropdownPos | null>(null)
+  const close = () => { setOpen(false); setQ('') }
+  const { wrapRef, btnRef, dropRef, pos, portalHost } = useSelectPopup(open, close)
 
   useEffect(() => {
     // 外部给了候选值就直接用：大表里每行都读一次整表 = 行数×整表放大的根因（见 useTableSheetModel.refOptions）
@@ -64,28 +67,6 @@ export default function TableRefSelect({ value, onChange, refTabId, refCol, plac
     return () => { alive = false }
   }, [refTabId, refCol, options])
 
-  const updatePos = () => {
-    const btn = btnRef.current
-    if (!btn) return
-    setPos(computeDropdownPos(btn.getBoundingClientRect()))
-  }
-
-  useDropdownReposition(open, updatePos, () => setPos(null))
-
-  useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent) => {
-      if (isOverlayObscured(btnRef.current)) return
-      const t = e.target as Node
-      if (wrapRef.current?.contains(t) || dropRef.current?.contains(t)) return
-      setOpen(false); setQ('')
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [open])
-
-  const close = () => { setOpen(false); setQ('') }
-  const portalHost = usePopupLayer(open, close, btnRef)
   const selectedNames = multi
     ? (value || '').split(/[，,]/).map(x => x.trim()).filter(Boolean)
     : (value ? [value] : [])
@@ -127,7 +108,7 @@ export default function TableRefSelect({ value, onChange, refTabId, refCol, plac
         aria-expanded={open}
         type="button"
         onClick={() => setOpen(o => !o)}
-        className="w-full !py-1 text-12 min-w-[90px] bg-transparent text-left flex items-center !justify-between gap-1 border-b border-transparent hover:border-ink-700 px-1.5 rounded"
+        className={SELECT_TRIGGER_CLS}
       >
         <span className={display ? 'text-ink-100 truncate' : 'text-ink-500 truncate'}>{display || placeholder}</span>
         <ChevronDown size={11} className="text-ink-500 shrink-0" />
@@ -135,19 +116,11 @@ export default function TableRefSelect({ value, onChange, refTabId, refCol, plac
       {open && pos && createPortal(
         <div
           ref={dropRef}
-          style={{
-            left: pos.left,
-            zIndex: Z.dropdown,
-            top: pos.top,
-            minWidth: pos.minWidth,
-            width: pos.minWidth,
-            maxHeight: pos.maxHeight,
-            transform: pos.flip ? 'translateY(-100%)' : undefined,
-          }}
-          className="fixed overflow-y-auto rounded-md yfe-surface-4-soft border border-ink-600 shadow-xl py-1"
+          style={selectMenuStyle(pos, Z.dropdown)}
+          className={SELECT_MENU_CLS}
           data-touch-menu="1"
         >
-          <div className="px-2 py-1.5 border-b border-ink-700 bg-ink-900/60 sticky top-0">
+          <div className={SELECT_SEARCH_WRAP_CLS}>
             <input
               autoFocus
               value={q}
@@ -163,7 +136,7 @@ export default function TableRefSelect({ value, onChange, refTabId, refCol, plac
                 }
               }}
               placeholder="搜索或手动输入…"
-              className="w-full !py-0.5 text-12"
+              className={SELECT_SEARCH_INPUT_CLS}
             />
           </div>
           <SelectedValues values={selectedNames} onRemove={removeSelected} onClear={() => { onChange(''); close() }} />

@@ -37,7 +37,7 @@ import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { applyProofReplacement, reanchorIssues, APPLY_FAILURE_TEXT } from '@/lib/editor/proofApply'
 import type { Props } from '@/components/jiewenji/jieWenJiParts'
 import { useJieWenJiLedgerPost } from '@/components/jiewenji/useJieWenJiLedgerPost'
-import { Mode, ProofScope, PROOF_ORDER, PROOF_META, ProofState, blankProof, CONTINUE_PICKS } from '@/components/jiewenji/jieWenJiParts'
+import { Mode, ProofScope, PROOF_ORDER, PROOF_META, ProofState, blankProof, CONTINUE_PICKS, INSTRUCTIONS } from '@/components/jiewenji/jieWenJiParts'
 import {
   buildContinuationPlan,
   validateContinuationSnapshot,
@@ -59,7 +59,7 @@ type ProofProgress = ChProgress & { done: number; total: number }
 const CONT_DEFAULT_PICKS = CONTINUE_PICKS.filter(p => p.def).map(p => p.key)
 
 export function useJieWenJiModel(props: Props) {
-  const { content, openingText, getSelectionText, getSelectionRange, onApplyAdvice, onApplyContent, summary, chapterTitle, onLedgerCommitted, focusChapterId } = props
+  const { content, openingText, getSelectionText, getSelectionRange, onApplyAdvice, onApplyContent, summary, chapterTitle, onLedgerCommitted, focusChapterId, actionRequest } = props
   const { ready: aiReady } = useAIReady()
   const acpWriting = useAcpWriting()
   const writingReady = acpWriting ? acpWriting.ready : aiReady
@@ -357,6 +357,22 @@ export function useJieWenJiModel(props: Props) {
   const [contWords, setContWords] = useState<number | undefined>(800)
   /** 作者指定的主要情节（选填） */
   const [contPlot, setContPlot] = useState('')
+  const lastActionNonceRef = useRef(0)
+  useEffect(() => {
+    if (!actionRequest || actionRequest.nonce === lastActionNonceRef.current) return
+    lastActionNonceRef.current = actionRequest.nonce
+    setMode(actionRequest.mode)
+    if (actionRequest.instruction && INSTRUCTIONS.includes(actionRequest.instruction)) {
+      setInstruction(actionRequest.instruction)
+    }
+    if (actionRequest.extraRequirement !== undefined) {
+      setDetail(actionRequest.extraRequirement)
+    }
+    if (actionRequest.beatText !== undefined) {
+      setContOpen(true)
+      setContPlot(actionRequest.beatText)
+    }
+  }, [actionRequest])
   /** 勾选的资料项 */
   const [contPicks, setContPicks] = useState<Set<string>>(() => new Set(CONT_DEFAULT_PICKS))
   /** 「章节摘要」取几章（含本章） */

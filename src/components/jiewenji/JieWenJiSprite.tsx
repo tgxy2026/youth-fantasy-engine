@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import jiewenjiPng from '@/assets/jiewenji.png'
+import jiewenjiPng from '@/assets/jiewenji.webp'
 import { Button } from '@/components/common/Button'
 import { Z } from '@/lib/app/zLayer'
 import { usePersistedBool } from '@/lib/settings/uiPrefs'

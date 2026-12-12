@@ -82,6 +82,13 @@ const KEY_OF: Record<string, (r: Record<string, unknown>) => string> = {
 
 const encoder = new TextEncoder()
 
+/** O3-3：base64 资源字节长度与 SHA-256 哈希 LRU 缓存（避免未改动的立绘/插图每次重复 atob + WebCrypto 摘要） */
+const ASSET_HASH_CACHE_MAX = 256
+const ASSET_HASH_CACHE = new Map<string, { hash: string; bytes: number; mime: string }>()
+
+/** O3-3：按 store kind 缓存最近一次序列化 JSON 的摘要与字节数，未变更切片零重算 */
+const SEAL_CACHE = new Map<string, { payload: string; hash: string; bytes: number }>()
+
 /** SHA-256(hex)。WebCrypto 是异步的，调用方必须 await —— 这里不做同步兜底 */
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = await webcrypto().subtle.digest('SHA-256', bytes)
@@ -137,11 +144,26 @@ async function extractAssets(bundle: ProjectBundle): Promise<{
 
   const take = async (dataUrl: unknown, fallbackMime = 'image/webp') => {
     if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return null
+    const cached = ASSET_HASH_CACHE.get(dataUrl)
+    if (cached) {
+      ASSET_HASH_CACHE.delete(dataUrl)
+      ASSET_HASH_CACHE.set(dataUrl, cached)
+      if (!byHash.has(cached.hash)) {
+        byHash.set(cached.hash, { hash: cached.hash, bytes: cached.bytes, mime: cached.mime || fallbackMime, dataUrl })
+      }
+      return `sha256:${cached.hash}`
+    }
     const parsed = dataUrlToBytes(dataUrl)
     if (!parsed) return null
     const hash = await sha256Hex(parsed.bytes)
+    const mime = parsed.mime || fallbackMime
+    if (ASSET_HASH_CACHE.size >= ASSET_HASH_CACHE_MAX) {
+      const oldest = ASSET_HASH_CACHE.keys().next().value
+      if (oldest !== undefined) ASSET_HASH_CACHE.delete(oldest)
+    }
+    ASSET_HASH_CACHE.set(dataUrl, { hash, bytes: parsed.bytes.length, mime })
     if (!byHash.has(hash)) {
-      byHash.set(hash, { hash, bytes: parsed.bytes.length, mime: parsed.mime || fallbackMime, dataUrl })
+      byHash.set(hash, { hash, bytes: parsed.bytes.length, mime, dataUrl })
     }
     return `sha256:${hash}`
   }
@@ -171,12 +193,19 @@ async function extractAssets(bundle: ProjectBundle): Promise<{
   return { cardRecords, tableRows, assets: [...byHash.values()] }
 }
 
-/** 把一类记录序列化成对象（排序 + JSON） */
+/** 把一类记录序列化成对象（排序 + JSON，复用未变更切片摘要并避免重复 UTF-8 编码） */
 async function seal(kind: string, rows: readonly unknown[]): Promise<SnapshotObject> {
   const sorted = sortRecords(kind, rows)
   const payload = JSON.stringify(sorted)
-  const hash = await sha256Hex(encoder.encode(payload))
-  return { kind, hash, bytes: encoder.encode(payload).length, payload }
+  const cached = SEAL_CACHE.get(kind)
+  if (cached && cached.payload === payload) {
+    return { kind, hash: cached.hash, bytes: cached.bytes, payload }
+  }
+  const encoded = encoder.encode(payload)
+  const hash = await sha256Hex(encoded)
+  const bytes = encoded.length
+  SEAL_CACHE.set(kind, { payload, hash, bytes })
+  return { kind, hash, bytes, payload }
 }
 
 /**
@@ -208,14 +237,12 @@ export async function buildProjectSnapshot(
     { kind: 'snapshots', rows: bundle.snapshots ?? [] },
   ]
 
-  const objects: SnapshotObject[] = []
   const counts: Record<string, number> = {}
   for (const s of slices) {
-    // 空类也生成对象：否则「某一类被清空」这种事实无法被下游看出来
-    const sealed = await seal(s.kind, s.rows)
-    objects.push(sealed)
     counts[s.kind] = s.rows.length
   }
+  // 空类也生成对象：并行封包各独立分片，降低整体耗时
+  const objects = await Promise.all(slices.map((s) => seal(s.kind, s.rows)))
 
   const tombstones = (opts.tombstones ?? [])
     .filter((t) => t && t.kind && t.id)
