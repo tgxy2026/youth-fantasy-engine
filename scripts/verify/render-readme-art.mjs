@@ -111,7 +111,15 @@ const stages = [
     title: '架构与存储底座期',
     note: '底座换代、分域存储与内容去重、四模式 AI 全面闭环',
     rows: [
-      ['3.8.0', 'Worker 计算内核 + S1–S4 分域/CAS/SQLite 存储 + M1–M4 四模式 AI 闭环 ◀ 当前', 'now'],
+      ['3.8.0', 'Worker 计算内核 + S1–S4 分域/CAS/SQLite 存储 + M1–M4 四模式 AI 闭环', 'hi'],
+      ['3.8.1', '作品信息 / 全书总纲 / 分卷大纲 / 章节细纲补齐设定草稿箱'],
+      ['3.8.2', '示范项目第 1–30 章正文重校 + 全站数据全量对齐'],
+      ['3.8.3', 'data-v3 写入防线 + 冲突冻结 + 时钟护栏 + 备份恢复工具'],
+      ['3.8.4', 'MCP 双传输 + snapshots 外置 CAS + 非阻塞 FTS5 + 大表提速'],
+      ['3.8.5', '热修：老库 snapshots 升级兼容性恢复 + 外置退役闭环'],
+      ['3.9.0', '三档开书预设 + @ / [[ 补全 + 听书校对 + 模型体检 + HTML 设定百科', 'hi'],
+      ['3.9.1', '投稿广场「新内容提醒」：增量角标 + SSE 实时推送'],
+      ['3.9.2', 'CodeMirror 6 正文内核 + 拆书 / 创意写作工作流 + 全链瘦身 ◀ 当前', 'now'],
     ],
   },
 ]
@@ -138,12 +146,12 @@ li.now .dot{background:#ffd166;box-shadow:0 0 0 3px rgba(244,185,66,.22);transfo
 li.now .v,li.now .t{color:#ffd166;font-weight:700}
 .foot{margin-top:22px;padding-top:15px;border-top:1px solid #33363c;color:#7b828c;font-size:11.5px;line-height:1.7}
 </style></head><body>
-<h1>版本演进 · 1.0.0 → 3.8.0</h1>
+<h1>版本演进 · 1.0.0 → 3.9.2</h1>
 ${stages.map(s => `<div class="stage">
 <div class="stage-head"><div class="stage-line"><span class="tag">${s.tag}</span><span class="stage-title">${s.title}</span></div><span class="stage-note">${s.note}</span></div>
 <ul class="track">${s.rows.map(([v, t, cls]) => `<li class="${cls || ''}"><span class="dot"></span><span class="v">${v}</span><span class="t">${t}</span></li>`).join('')}</ul>
 </div>`).join('\n')}
-<div class="foot">从 29 个页签起步，到 10 大板块 58 个页签 ——<br>世界观、角色、大纲、正文，串成一条线。<br>3.8.0：分域分片与去重存储 · 四模式 AI 全栈深化 · Web Worker 算力下沉。</div>
+<div class="foot">从 29 个页签起步，到 10 大板块 58 个页签 ——<br>世界观、角色、大纲、正文，串成一条线。<br>3.9.2：CodeMirror 6 正文内核 · 拆书与创意写作闭环 · 全链瘦身。</div>
 </body></html>`
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
