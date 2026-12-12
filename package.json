@@ -1,7 +1,7 @@
 {
   "name": "youth-fantasy-engine",
   "private": true,
-  "version": "3.9.1",
+  "version": "3.9.2",
   "type": "module",
   "description": "青春幻想引擎 · 把世界观、角色、大纲、正文串成一条线的长篇创作工作台（桌面版 Windows / 便携版 / 网页版）",
   "author": "青春幻想引擎开发组",
@@ -50,6 +50,9 @@
     "cleanup:quarantine": "node scripts/maintenance/list-quarantine.mjs"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

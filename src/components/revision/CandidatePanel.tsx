@@ -11,10 +11,12 @@
  *      作者需要知道是"正文被改过"还是"写盘出问题"，两者的下一步完全不同。
  *   ③ **应用后不自动重跑**：沿用 `isSuspectRewrite` 的克制口径，由作者决定。
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Check, FileDiff, Loader2, RefreshCw, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Check, FileDiff, Loader2, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Modal } from '@/components/dialogs/Modal'
+import DiffView from '@/components/editor/DiffView'
+import { applySelectedHunks, buildDiffHunks } from '@/lib/editor/textDiffHunks'
 import { candidateApplyContext } from '@/lib/ai/candidateContext'
 import { getStorageContextEpoch, subscribeStorageContext } from '@/lib/storage/contextEpoch'
 import { useRevisionRead } from './useRevisionRead'
@@ -70,26 +72,35 @@ function CandidateWorkspace({ onClose }: { onClose: () => void }) {
   const [busyId, setBusyId] = useState('')
   const busyRef = useRef(false)
   const [confirmId, setConfirmId] = useState('')
+  const [hunkOpenId, setHunkOpenId] = useState('')
+  const [hunkAccepted, setHunkAccepted] = useState<Record<string, Set<string>>>({})
   const [note, setNote] = useState<{ id: string; ok: boolean; partial?: boolean; text: string; facts?: string } | null>(null)
 
   useEffect(() => { void load() }, [load])
 
-  const apply = useCallback(async (c: RevisionCandidate) => {
+  const activeHunked = useMemo(() => {
+    if (!hunkOpenId || !rows) return null
+    const target = rows.find(c => c.id === hunkOpenId && c.status === 'pending')
+    return target ? buildDiffHunks(target.beforeText, target.text) : null
+  }, [hunkOpenId, rows])
+
+  const apply = useCallback(async (c: RevisionCandidate, partial?: { overrideText: string; label: string }) => {
     if (!current() || busyRef.current || reading || err) return
     busyRef.current = true
     setBusyId(c.id)
     setNote(null)
     try {
-      const r = await runApplyCandidate(c)
+      const r = await runApplyCandidate(c, partial ? { overrideText: partial.overrideText } : {})
       if (!current()) return
       if (r.ok) {
         const d: RevisionDiffStats = r.diff
         const unconfirmed = r.invalidated.length - r.invalidatedSaved
+        const actionLabel = partial ? `已${partial.label}` : '已应用'
         setNote({
           id: c.id, ok: true, partial: unconfirmed > 0,
           text: (r.resumed
             ? `上次已经写过，这次只补回了回执（新增 ${d.added} / 删去 ${d.removed} / 改动 ${d.changed}）`
-            : `已应用（新增 ${d.added} / 删去 ${d.removed} / 改动 ${d.changed}）`)
+            : `${actionLabel}（新增 ${d.added} / 删去 ${d.removed} / 改动 ${d.changed}）`)
             + (unconfirmed > 0 ? `。另有 ${unconfirmed} 份同批候选未能确认标记过期，请刷新后逐条核对；正文已应用，不要重复替换。` : ''),
           // 实体保留自检（WQ8 方案 A）：只报告不判定，跑不成就没有这句
           facts: r.facts?.summary,
@@ -197,6 +208,53 @@ function CandidateWorkspace({ onClose }: { onClose: () => void }) {
                     {c.staleReasons?.length ? <div className="mt-2 text-11 text-ink-400 [overflow-wrap:anywhere]">过期原因：{c.staleReasons.join('；')}。请先核对当前正文，再回到原生成入口重新生成；此处不会自动重跑。</div> : null}
                     {c.status === 'needs-reconcile' && <div className="mt-2 text-11 text-danger">上次应用未能确认。请先核对当前正文与下方完整候选；这里不会再次覆盖正文或自动重跑。</div>}
                     <RevisionTextPreview before={c.beforeText} after={c.text} />
+                    {c.status === 'pending' && hunkOpenId === c.id && activeHunked && (() => {
+                      const { segments, hunks } = activeHunked
+                      const picked = hunkAccepted[c.id] ?? new Set(hunks.map(h => h.id))
+                      return (
+                        <div className="mt-2 rounded-lg border border-ink-700/80 bg-ink-950/50 p-2.5 space-y-2">
+                          <DiffView
+                            before={c.beforeText}
+                            after={c.text}
+                            maxHeight="36vh"
+                            selectable
+                            precomputedHunks={activeHunked}
+                            acceptedHunkIds={picked}
+                            onToggleHunk={id => setHunkAccepted(prev => {
+                              const cur = new Set(prev[c.id] ?? hunks.map(h => h.id))
+                              if (cur.has(id)) cur.delete(id)
+                              else cur.add(id)
+                              return { ...prev, [c.id]: cur }
+                            })}
+                            onToggleAllHunks={all => setHunkAccepted(prev => ({
+                              ...prev,
+                              [c.id]: all ? new Set(hunks.map(h => h.id)) : new Set(),
+                            }))}
+                          />
+                          {hunks.length > 0 && (
+                            <div className="flex items-center justify-between text-10 text-ink-400">
+                              <span>已选 {picked.size} / {hunks.length} 处改动（未选保留原文）</span>
+                              <Button
+                                variant="primary"
+                                size="xs"
+                                disabled={!!busyId || reading || !!err || picked.size === 0}
+                                onClick={() => {
+                                  const merged = applySelectedHunks(segments, picked)
+                                  void apply(
+                                    c,
+                                    picked.size < hunks.length
+                                      ? { overrideText: merged, label: `按分块应用 ${picked.size}/${hunks.length} 处` }
+                                      : undefined,
+                                  )
+                                }}
+                              >
+                                应用已选分块（{picked.size}/{hunks.length}）
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
                     <div className="mt-1.5 flex items-center gap-3 text-11 text-ink-500 tabular-nums">
                       <span>{before} → {after} 字</span>
                       <span title="与原文逐行比对">+{d.added} / −{d.removed} / ~{d.changed}</span>
@@ -217,6 +275,12 @@ function CandidateWorkspace({ onClose }: { onClose: () => void }) {
                             {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
                             {c.status === 'applying' ? '核对上次应用' : '应用到正文'}
                           </Button>}
+                          {c.status === 'pending' && (
+                            <Button variant="secondary" size="sm" disabled={!!busyId || reading || !!err}
+                              onClick={() => setHunkOpenId(prev => prev === c.id ? '' : c.id)}>
+                              <SlidersHorizontal size={13} /> {hunkOpenId === c.id ? '收起分块' : '分块挑选'}
+                            </Button>
+                          )}
                           {confirmId === c.id ? (
                             <>
                               <Button variant="danger" size="sm" disabled={!!busyId || reading || !!err} onClick={() => void discard(c)}>

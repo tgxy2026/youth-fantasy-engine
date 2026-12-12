@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { useDropdownReposition } from '@/components/common/useDropdownReposition'
+import {
+  SELECT_MENU_CLS,
+  SELECT_SEARCH_INPUT_CLS,
+  SELECT_SEARCH_WRAP_CLS,
+  SELECT_TRIGGER_CLS,
+  selectMenuStyle,
+  useSelectPopup,
+} from '@/components/common/useDropdownReposition'
 import { createPortal } from 'react-dom'
-import { isOverlayObscured, usePopupLayer } from '@/lib/app/overlayScope'
 import {
   getCustomOptions,
   addCustomItem,
@@ -17,7 +23,6 @@ import { Button } from '@/components/common/Button'
 import { EmptyState } from '@/components/common/EmptyState'
 import SelectedValues from '@/components/common/SelectedValues'
 import { Z } from '@/lib/app/zLayer'
-import { computeDropdownPos, type DropdownPos } from '@/lib/app/dropdownPos'
 
 
 /** 自定义下拉选项变更广播：任意下拉增删改选项后派发，同列其它下拉与地图图例据此刷新 */
@@ -73,15 +78,24 @@ export default function CustomSelect({ tabId, colName, options, value, onChange,
   const [q, setQ] = useState('')
   /** 「已移除的内置项」是否展开（默认折叠 —— 2026-09-29：移除后下拉里不再挂着一串删除线） */
   const [showRemoved, setShowRemoved] = useState(false)
-  const wrapRef = useRef<HTMLDivElement>(null)
-  const btnRef = useRef<HTMLButtonElement>(null)
-  const dropRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const editInputRef = useRef<HTMLInputElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const payloadRequestRef = useRef(0)
-  // 下拉浮层用 Portal + fixed 定位渲染在 body 上，避免被表格滚动容器裁剪/遮挡
-  const [pos, setPos] = useState<DropdownPos | null>(null)
+
+  const closeAll = () => {
+    setOpen(false); setAdding(false); setDraft('')
+    setRenaming(null); setRenameDraft('')
+    setEditing(null); setEditDraft('')
+    setQ('')
+    setShowRemoved(false)
+  }
+
+  const { wrapRef, btnRef, dropRef, pos, portalHost } = useSelectPopup(
+    open,
+    closeAll,
+    { estH: 288, flipBelow: 220, margin: 12, minWidth: 180, clampRight: 200 },
+  )
 
   // 加载
   useEffect(() => {
@@ -126,44 +140,6 @@ export default function CustomSelect({ tabId, colName, options, value, onChange,
     setPayload(p)
     window.dispatchEvent(new CustomEvent(CUSTOM_OPTIONS_EVENT, { detail: { tabId, colName } }))
   }
-
-  // 计算浮层位置：默认显示在按钮下方；下方空间不足且上方更宽敞时向上翻转
-  const updatePos = () => {
-    const btn = btnRef.current
-    if (!btn) return
-    // estH/翻转阈值/留白沿用本组件原值；几何统一走 lib，避免这份算法在多处漂移
-    setPos(prev => {
-      const next = computeDropdownPos(btn.getBoundingClientRect(), { estH: 288, flipBelow: 220, margin: 12, minWidth: 180, clampRight: 200 })
-      return prev && prev.left === next.left && prev.top === next.top && prev.minWidth === next.minWidth
-        && prev.maxHeight === next.maxHeight && prev.flip === next.flip ? prev : next
-    })
-  }
-
-  // 打开时计算位置；容器滚动或窗口变化时跟随重算
-  useDropdownReposition(open, updatePos, () => setPos(null))
-
-  // 点击外部关闭（浮层渲染在 body 上，需同时检查浮层自身）
-  useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent) => {
-      if (isOverlayObscured(btnRef.current)) return
-      const t = e.target as Node
-      if (wrapRef.current?.contains(t) || dropRef.current?.contains(t)) return
-      closeAll()
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [open])
-
-  const closeAll = () => {
-    setOpen(false); setAdding(false); setDraft('')
-    setRenaming(null); setRenameDraft('')
-    setEditing(null); setEditDraft('')
-    setQ('')
-    setShowRemoved(false)
-  }
-
-  const portalHost = usePopupLayer(open, closeAll, btnRef)
 
   // 内置项 → 应用 renamed 替换；过滤 hidden
   const renamedMap = payload.renamed ?? {}
@@ -320,7 +296,7 @@ export default function CustomSelect({ tabId, colName, options, value, onChange,
           if (open) closeAll()
           else setOpen(true)
         }}
-        className="w-full !py-1 text-12 min-w-[90px] bg-transparent text-left flex items-center !justify-between gap-1 border-b border-transparent hover:border-ink-700 px-1.5 rounded"
+        className={SELECT_TRIGGER_CLS}
       >
         <span className={`min-w-0 truncate ${value ? 'text-ink-100' : 'text-ink-500'}`} title={value ? displayOf(value) : undefined}>{value ? displayOf(value) : '—'}</span>
         <ChevronDown size={11} className="text-ink-500 shrink-0" />
@@ -328,25 +304,17 @@ export default function CustomSelect({ tabId, colName, options, value, onChange,
       {open && pos && createPortal(
         <div
           ref={dropRef}
-          style={{
-            left: pos.left,
-            zIndex: Z.dropdown,
-            top: pos.top,
-            minWidth: pos.minWidth,
-            width: pos.minWidth,
-            maxHeight: pos.maxHeight,
-            transform: pos.flip ? 'translateY(-100%)' : undefined,
-          }}
-          className="fixed overflow-y-auto rounded-md yfe-surface-4-soft border border-ink-600 shadow-xl py-1"
+          style={selectMenuStyle(pos, Z.dropdown)}
+          className={SELECT_MENU_CLS}
           data-touch-menu="1"
         >
-          <div className="px-2 py-1.5 border-b border-ink-700 bg-ink-900/60 sticky top-0">
+          <div className={SELECT_SEARCH_WRAP_CLS}>
             <input
               autoFocus={!renaming && !editing && !adding}
               value={q}
               onChange={e => setQ(e.target.value)}
               placeholder="搜索选项…"
-              className="w-full !py-0.5 text-12"
+              className={SELECT_SEARCH_INPUT_CLS}
             />
           </div>
           {!fixedOptions && value && <SelectedValues values={[displayOf(value)]} onRemove={() => choose('')} onClear={() => choose('')} />}

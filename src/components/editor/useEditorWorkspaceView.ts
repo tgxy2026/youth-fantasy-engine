@@ -23,9 +23,12 @@
  */
 import { useEffect, useRef, type RefObject } from 'react'
 import * as db from '@/lib/db'
+import type { EditorSurface } from '@/lib/editor/editorSurface'
 import { currentWorkspaceScope, registerWorkspaceCapture } from '@/lib/settings/workspaceRuntime'
 import { workspaceViews, type EditorView } from '@/lib/settings/workspaceViewState'
 import { clampSelection, contentRevision, scrollRatio, scrollTopFor, type LayoutBox } from '@/lib/editor/editorViewMath'
+
+export type WorkspaceEditorTarget = EditorSurface | HTMLTextAreaElement
 
 /** 正文页在视图存储里的页面标识（与其它页面分开命名空间） */
 const PAGE_ID = 'editor'
@@ -37,7 +40,7 @@ export interface EditorWorkspaceViewArgs {
   enabled: boolean
   /** 当前章 id */
   activeId: string | null
-  taRef: RefObject<HTMLTextAreaElement | null>
+  taRef: RefObject<WorkspaceEditorTarget | null>
   /** 正文壳（短窗时它才是滚动容器），用于外层的滚动位置 */
   scrollRef: RefObject<HTMLDivElement | null>
   /**
@@ -53,7 +56,15 @@ export interface EditorWorkspaceViewArgs {
 const directionOf = (value: string | null): EditorView['selection']['direction'] =>
   value === 'forward' || value === 'backward' ? value : 'none'
 
-const measure = (el: HTMLTextAreaElement): LayoutBox => {
+const measure = (el: WorkspaceEditorTarget): LayoutBox => {
+  if ('fontSize' in el && 'lineHeight' in el) {
+    return {
+      width: el.clientWidth,
+      height: el.clientHeight,
+      fontSize: el.fontSize,
+      lineHeight: el.lineHeight,
+    }
+  }
   const style = getComputedStyle(el)
   return {
     width: el.clientWidth,
@@ -72,7 +83,7 @@ const measure = (el: HTMLTextAreaElement): LayoutBox => {
  *
  * @param expected 目标章正文；`null` 表示数据侧还没拿到，只能退回「值自洽」的旧判据
  */
-async function settleEditor(el: HTMLTextAreaElement, expected: string | null, cancelled: () => boolean): Promise<boolean> {
+async function settleEditor(el: WorkspaceEditorTarget, expected: string | null, cancelled: () => boolean): Promise<boolean> {
   let last = -1
   let stable = 0
   for (let frame = 0; frame < STABLE_FRAMES; frame += 1) {
@@ -91,6 +102,8 @@ export function useEditorWorkspaceView({ enabled, activeId, taRef, scrollRef, co
   const epoch = useRef(0)
   /** 这个组件实例里见过的当前章 id：用来区分「切章」与「重新挂载回到同一章」 */
   const seenActiveId = useRef<string | null>(null)
+  /** 在途恢复期间锁定捕获，避免尚未落位的 0/夹断 scrollTop 覆盖离开前的真实记录 */
+  const restoringChapterRef = useRef<string | null>(null)
   // 捕获可能在 React 之外被同步调用（离页点击那一刻），只能读 ref 里的最新值
   const live = useRef({ enabled, activeId, content })
   live.current = { enabled, activeId, content }
@@ -99,6 +112,7 @@ export function useEditorWorkspaceView({ enabled, activeId, taRef, scrollRef, co
   useEffect(() => registerWorkspaceCapture(() => {
     const { enabled: ready, activeId: chapterId } = live.current
     if (!ready || !chapterId) return
+    if (restoringChapterRef.current === chapterId) return
     const ta = taRef.current
     if (!ta) return
     const projectId = db.getCurrentProjectId()
@@ -120,15 +134,18 @@ export function useEditorWorkspaceView({ enabled, activeId, taRef, scrollRef, co
       selection: { start: ta.selectionStart, end: ta.selectionEnd, direction: directionOf(ta.selectionDirection) },
       scroll: { top: ta.scrollTop, ratio: scrollRatio(ta.scrollTop, max), outerTop: outer?.scrollTop ?? 0, outerRatio: scrollRatio(outer?.scrollTop ?? 0, outerMax) },
       layout,
-      focused: document.activeElement === ta,
+      focused: 'isFocused' in ta ? ta.isFocused() : document.activeElement === ta,
     })
   }), [taRef, scrollRef])
 
   // ---------- 作者自己动手 ⇒ 作废在途恢复（绝不把光标拽回去） ----------
   useEffect(() => {
     if (!enabled) return
-    const cancel = () => { epoch.current += 1 }
-    const targets: (HTMLElement | null)[] = [taRef.current, scrollRef.current]
+    const cancel = () => {
+      epoch.current += 1
+      restoringChapterRef.current = null
+    }
+    const targets: (WorkspaceEditorTarget | HTMLElement | null)[] = [taRef.current, scrollRef.current]
     const events = ['input', 'compositionstart', 'keydown', 'pointerdown', 'wheel'] as const
     for (const el of targets) {
       if (!el) continue
@@ -182,8 +199,13 @@ export function useEditorWorkspaceView({ enabled, activeId, taRef, scrollRef, co
     }
     // 存储被清（换身份 / 换后端 / 整库替换）⇒ 立刻作废，别让旧会话的现场落到新上下文里
     const offInvalidate = workspaceViews.subscribeInvalidation(() => { epoch.current += 1 })
+    restoringChapterRef.current = activeId
+    const releaseRestoreGuard = () => {
+      if (restoringChapterRef.current === activeId) restoringChapterRef.current = null
+    }
     /** 内容确实变了：只回章首，旧选区一律不套（它指向的已不是同一句话） */
     const degrade = () => {
+      releaseRestoreGuard()
       ta.scrollTop = 0
       const outer = scrollRef.current
       if (outer) outer.scrollTop = 0
@@ -192,10 +214,10 @@ export function useEditorWorkspaceView({ enabled, activeId, taRef, scrollRef, co
       if (expected != null) {
         // 🔴 判据落在**数据**上（见 settleEditor 头注）：拿切章瞬间的 textarea 值比，等于拿上一章比这一章。
         if (contentRevision(expected) !== record.revision) { degrade(); return }
-        if (!(await settleEditor(ta, expected, cancelled)) || cancelled()) return
+        if (!(await settleEditor(ta, expected, cancelled)) || cancelled()) { releaseRestoreGuard(); return }
       } else {
         // 数据侧还没拿到（冷启动加载中）：只能等值自洽后再用旧判据兜底
-        if (!(await settleEditor(ta, null, cancelled)) || cancelled()) return
+        if (!(await settleEditor(ta, null, cancelled)) || cancelled()) { releaseRestoreGuard(); return }
         if (contentRevision(ta.value) !== record.revision) { degrade(); return }
       }
       const text = ta.value
@@ -203,15 +225,30 @@ export function useEditorWorkspaceView({ enabled, activeId, taRef, scrollRef, co
       const selection = clampSelection(record.selection.start, record.selection.end, text.length, record.selection.direction)
       const max = ta.scrollHeight - ta.clientHeight
       const plan = scrollTopFor(record.scroll, record.layout, measure(ta), max)
+      // CM6 初始未测算完视口外行高时 max 可能偏小；同排版按原 record.scroll.top 下达目标，避免误被初始 max 截断并过早释放捕获锁
+      const targetTop = plan.mode === 'absolute' && Number.isFinite(record.scroll.top)
+        ? Math.max(0, Math.min(Math.trunc(record.scroll.top), Math.max(0, ta.scrollHeight - 4)))
+        : plan.top
       try { ta.setSelectionRange(selection.start, selection.end, selection.direction) } catch { /* 只读/不可聚焦时放弃选区，不影响滚动 */ }
-      ta.scrollTop = plan.top
+      ta.scrollTop = targetTop
       if (outer) outer.scrollTop = Math.max(0, Math.min(record.scroll.outerTop, Math.max(0, outer.scrollHeight - outer.clientHeight)))
       // 不抢焦点：只有原本就聚焦在正文（且没有弹窗）时才还回焦点
       const active = document.activeElement
-      if (record.focused && !document.querySelector('[role="dialog"]') && (!active || active === document.body || active === ta)) {
+      const taFocused = 'isFocused' in ta ? ta.isFocused() : active === ta
+      if (record.focused && !document.querySelector('[role="dialog"]') && (!active || active === document.body || taFocused)) {
         ta.focus({ preventScroll: true })
       }
-    })().catch(() => { /* 恢复是可选能力，失败不能影响编辑本身 */ })
-    return () => { epoch.current++; offInvalidate() }
+      // 等待 CM6 虚拟行高测算把滚动位真正落稳（或最多 500ms）再解除捕获锁
+      const deadline = performance.now() + 500
+      while (!cancelled() && Math.abs(ta.scrollTop - targetTop) > 2 && performance.now() < deadline) {
+        await new Promise<void>(resolve => { requestAnimationFrame(() => resolve()) })
+      }
+      if (!cancelled()) releaseRestoreGuard()
+    })().catch(() => { releaseRestoreGuard() /* 恢复是可选能力，失败不能影响编辑本身 */ })
+    return () => {
+      epoch.current++
+      offInvalidate()
+      releaseRestoreGuard()
+    }
   }, [enabled, activeId, taRef, scrollRef, skipRestore])
 }

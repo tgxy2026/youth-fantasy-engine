@@ -16,9 +16,33 @@ import { foldZoomLength } from '@/lib/settings/theme'
 import { useChapterContextData } from '@/components/editor/useChapterContextData'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
+import { ChapterNotesPane } from '@/components/editor/ChapterNotesPane'
+import { ChapterScratchpadPane } from '@/components/editor/ChapterScratchpadPane'
+import type { ChapterNote, ChapterNoteCategory } from '@/lib/editor/chapterNotes'
+import type { ScratchpadClip } from '@/lib/editor/chapterScratchpad'
 
-const CONTEXT_TABS = ['outline', 'materials', 'quotes'] as const
-type ContextTab = (typeof CONTEXT_TABS)[number]
+const CONTEXT_TABS = ['outline', 'materials', 'quotes', 'notes', 'scratchpad'] as const
+export type ContextTab = (typeof CONTEXT_TABS)[number]
+
+export interface NotesController {
+  status: 'loading' | 'ready' | 'failed'
+  error: string
+  notes: ChapterNote[]
+  retry: () => void
+  addNote: (category: ChapterNoteCategory, body: string, range: { start: number; end: number }) => Promise<void>
+  toggleResolved: (id: string) => Promise<void>
+  reanchor: (id: string, start: number, end: number) => Promise<void>
+  remove: (id: string) => Promise<void>
+}
+
+export interface ScratchpadController {
+  status: 'loading' | 'ready' | 'failed'
+  error: string
+  clips: ScratchpadClip[]
+  retry: () => void
+  addClip: (text: string) => Promise<void>
+  removeClip: (id: string) => Promise<void>
+}
 
 interface Props {
   projectId: string
@@ -30,6 +54,12 @@ interface Props {
   ctx: VisCtx
   /** 宽屏时正文区已为抽屉让出位置（不遮挡正文）；窄窗口退回浮层，仍可一键收起 */
   docked?: boolean
+  tabRequest?: { nonce: number; tab: ContextTab } | null
+  notesCtrl?: NotesController
+  scratchpadCtrl?: ScratchpadController
+  getSelectionRange?: () => { start: number; end: number } | null
+  onLocateOffset?: (offset: number, length: number) => void
+  onInsertAtCaret?: (text: string) => void
   onClose: () => void
   onNavigate: (tabId: string) => void
   onOpenRecord: (ref: RecordRef) => void
@@ -41,10 +71,17 @@ function tabLabel(tabId: string): string {
 
 export default function ChapterContextPanel({
   projectId, chapterId, chapterTitle, chapterNo, bodyText, referenced, ctx, docked = false,
+  tabRequest, notesCtrl, scratchpadCtrl, getSelectionRange, onLocateOffset, onInsertAtCaret,
   onClose, onNavigate, onOpenRecord,
 }: Props) {
   // 页签是「视图偏好」，不是章节数据：换章不必每次重新点回「关联资料」
   const [activeTab, setActiveTab] = usePersistedEnum<ContextTab>('chapter-context-tab', CONTEXT_TABS, 'outline')
+  const lastTabNonce = useRef(0)
+  useEffect(() => {
+    if (!tabRequest || tabRequest.nonce === lastTabNonce.current) return
+    lastTabNonce.current = tabRequest.nonce
+    setActiveTab(tabRequest.tab)
+  }, [tabRequest, setActiveTab])
   /** 3.2.1 · T-09：正文与细纲对照的即时结果（落档另存检查报告，这里只做当次展示） */
   const [planBusy, setPlanBusy] = useState(false)
   const [planReview, setPlanReview] = useState<PlanCompareReview | null>(null)
@@ -75,10 +112,10 @@ export default function ChapterContextPanel({
     <section
       aria-label="本章资料"
       data-docked={docked ? '1' : '0'}
-      className="fixed right-3 top-14 bottom-10 w-96 max-w-[calc(100%-1.5rem)] yfe-surface-4-soft border border-ink-700 rounded-xl shadow-2xl flex flex-col"
+      className="fixed right-3 top-[5.75rem] bottom-10 w-96 max-w-[calc(100%-1.5rem)] yfe-surface-4-soft border border-ink-700 rounded-xl shadow-2xl flex flex-col"
       style={{
         zIndex: Z.pageBase,
-        top: foldZoomLength('3.5rem'),
+        top: foldZoomLength('5.75rem'),
         right: foldZoomLength('0.75rem'),
         bottom: foldZoomLength('2.5rem'),
         width: foldZoomLength('24rem'),
@@ -96,10 +133,12 @@ export default function ChapterContextPanel({
       <nav className="flex border-b border-ink-700 px-2 pt-1 shrink-0" aria-label="章节资料类别">
         {([
           ['outline', '细纲'], ['materials', '关联资料'], ['quotes', '正文引用'],
+          ...(notesCtrl ? [['notes', `批注${notesCtrl.notes.length ? `(${notesCtrl.notes.filter(n => !n.resolved).length})` : ''}`] as const] : []),
+          ...(scratchpadCtrl ? [['scratchpad', `废稿${scratchpadCtrl.clips.length ? `(${scratchpadCtrl.clips.length})` : ''}`] as const] : []),
         ] as const).map(([key, label]) => (
           <button key={key} type="button" onClick={() => setActiveTab(key)}
             aria-pressed={activeTab === key}
-            className={`flex-1 px-1 py-2 text-11 border-b-2 transition-colors ${activeTab === key ? 'border-amber text-amber' : 'border-transparent text-ink-400 hover:text-ink-100'}`}>
+            className={`flex-1 px-1 py-2 text-11 border-b-2 transition-colors whitespace-nowrap ${activeTab === key ? 'border-amber text-amber' : 'border-transparent text-ink-400 hover:text-ink-100'}`}>
             {label}
           </button>
         ))}
@@ -305,6 +344,38 @@ export default function ChapterContextPanel({
             </button>
           })}
         </div>
+      )}
+
+      {activeTab === 'notes' && notesCtrl && (
+        <ChapterNotesPane
+          projectId={projectId}
+          chapterId={chapterId}
+          chapterNo={chapterNo}
+          chapterTitle={chapterTitle}
+          bodyText={bodyText}
+          status={notesCtrl.status}
+          error={notesCtrl.error}
+          notes={notesCtrl.notes}
+          onRetry={notesCtrl.retry}
+          onAddNote={notesCtrl.addNote}
+          onToggleResolved={notesCtrl.toggleResolved}
+          onReanchor={notesCtrl.reanchor}
+          onDelete={notesCtrl.remove}
+          onLocateOffset={(offset, length) => onLocateOffset?.(offset, length)}
+          getSelectionRange={() => getSelectionRange?.() ?? null}
+        />
+      )}
+
+      {activeTab === 'scratchpad' && scratchpadCtrl && (
+        <ChapterScratchpadPane
+          status={scratchpadCtrl.status}
+          error={scratchpadCtrl.error}
+          clips={scratchpadCtrl.clips}
+          onRetry={scratchpadCtrl.retry}
+          onAddClip={scratchpadCtrl.addClip}
+          onInsertAtCaret={text => onInsertAtCaret?.(text)}
+          onDeleteClip={scratchpadCtrl.removeClip}
+        />
       )}
 
       <footer className="px-3 py-2 border-t border-ink-700 text-10 text-ink-500 leading-relaxed shrink-0">

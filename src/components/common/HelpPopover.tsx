@@ -106,17 +106,32 @@ export default function HelpPopover({
     setPos(prev => (prev && prev.left === left && prev.top === top && prev.w === w ? prev : { left, top, w }))
   }, [width, side])
 
+  const positioned = pos !== null
+
   // 打开时定位（仅当 open 变化时触发，避免每次渲染都 setState 造成无限循环）
   useLayoutEffect(() => {
     if (!open) { setPos(null); return }
     update()
     // 二次校正：待弹窗渲染后按真实高度修正 top（避免被底部裁切）
-    const r = requestAnimationFrame(() => {
-      update()
-      if (focusOnOpen) popRef.current?.querySelector<HTMLElement>('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]')?.focus({ preventScroll: true })
-    })
+    const r = requestAnimationFrame(() => update())
     return () => cancelAnimationFrame(r)
-  }, [open, update, focusOnOpen])
+  }, [open, update])
+
+  // 弹窗真正变成可见（positioned 为 true）后直接聚焦首个可用控件，并用 setTimeout(0) 兜底（避免后台/无头环境 rAF 节流）
+  useEffect(() => {
+    if (!open || !positioned || !focusOnOpen) return
+    const focusFirst = () => {
+      const target = popRef.current?.querySelector<HTMLElement>(
+        'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]',
+      )
+      if (target && document.activeElement !== target) {
+        target.focus({ preventScroll: true })
+      }
+    }
+    focusFirst()
+    const timer = window.setTimeout(focusFirst, 0)
+    return () => window.clearTimeout(timer)
+  }, [open, positioned, focusOnOpen])
 
   // 滚动 / 尺寸变化时跟随；Esc 与外部点击关闭
   useEffect(() => {

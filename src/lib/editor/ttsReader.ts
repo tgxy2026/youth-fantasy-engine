@@ -61,6 +61,7 @@ export interface TtsReader {
   subscribe(listener: (snapshot: TtsSnapshot) => void): () => void
   setSegments(segments: TtsSegment[]): void
   play(fromOffset?: number): boolean
+  playRange(start: number, end: number): boolean
   pause(): void
   resume(): void
   stop(): void
@@ -167,6 +168,7 @@ export function createTtsReader(options: ReaderOptions = {}): TtsReader {
   let rate: TtsRate = 1
   let voice: TtsVoice | null = null
   let current: TtsUtterance | null = null
+  let rangeEndOffset: number | null = null
   let disposed = false
 
   const snapshot = (): TtsSnapshot => ({
@@ -221,8 +223,14 @@ export function createTtsReader(options: ReaderOptions = {}): TtsReader {
     utterance.onend = () => {
       if (disposed || current !== utterance) return
       current = null
-      if (currentIndex + 1 < segments.length) speakIndex(currentIndex + 1)
-      else finish('done', '已读完本章。')
+      const nextIdx = currentIndex + 1
+      const inRange = rangeEndOffset === null || (nextIdx < segments.length && segments[nextIdx].start < rangeEndOffset)
+      if (nextIdx < segments.length && inRange) speakIndex(nextIdx)
+      else {
+        const wasRange = rangeEndOffset !== null
+        rangeEndOffset = null
+        finish('done', wasRange ? '已读完选中段落。' : '已读完本章。')
+      }
     }
     utterance.onerror = (event: unknown) => {
       if (disposed || current !== utterance) return
@@ -288,6 +296,33 @@ export function createTtsReader(options: ReaderOptions = {}): TtsReader {
         emit()
         return false
       }
+      rangeEndOffset = null
+      cancelCurrent()
+      speakIndex(index)
+      return true
+    },
+    playRange(start: number, end: number) {
+      if (!synth) {
+        state = 'unavailable'
+        message = '当前环境不支持系统语音朗读（window.speechSynthesis 不可用）。'
+        emit()
+        return false
+      }
+      if (!segments.length || end <= start) {
+        state = 'done'
+        message = '选中区域没有可朗读的正文。'
+        emit()
+        return false
+      }
+      const index = segmentIndexAt(segments, start)
+      if (index < 0 || segments[index].start >= end) {
+        currentIndex = -1
+        state = 'done'
+        message = '选中区域没有可朗读的正文。'
+        emit()
+        return false
+      }
+      rangeEndOffset = end
       cancelCurrent()
       speakIndex(index)
       return true
@@ -306,6 +341,7 @@ export function createTtsReader(options: ReaderOptions = {}): TtsReader {
     },
     stop() {
       if (!synth) return
+      rangeEndOffset = null
       cancelCurrent()
       currentIndex = -1
       state = segments.length ? 'idle' : 'done'

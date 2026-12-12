@@ -4,7 +4,8 @@
  * 结果按类型分组，键盘上下选择、回车跳转；章节跳正文，角色/设定跳对应页签。
  */
 import { foldVh } from '@/lib/settings/theme'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualSlice } from '@/components/common/useVirtualSlice'
 import { Search, FileText, Users, BookMarked, CornerDownLeft, Hash, X } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import {
@@ -124,7 +125,30 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
     return g
   }, [results])
 
-  const flat = useMemo(() => TYPE_ORDER.flatMap(t => groups[t]), [groups])
+  type VirtualEntry =
+    | { kind: 'header'; key: string; docType: SearchDocType; count: number }
+    | { kind: 'item'; key: string; docType: SearchDocType; result: SearchResult; flatIdx: number }
+
+  const { flat, entries, flatToEntry } = useMemo(() => {
+    const f: SearchResult[] = []
+    const e: VirtualEntry[] = []
+    const map: number[] = []
+    for (const docType of TYPE_ORDER) {
+      const items = groups[docType]
+      if (items.length === 0) continue
+      e.push({ kind: 'header', key: `hdr-${docType}`, docType, count: items.length })
+      for (const result of items) {
+        const flatIdx = f.length
+        f.push(result)
+        map.push(e.length)
+        e.push({ kind: 'item', key: `item-${result.id}`, docType, result, flatIdx })
+      }
+    }
+    return { flat: f, entries: e, flatToEntry: map }
+  }, [groups])
+
+  const entryHeightAt = useCallback((i: number) => (entries[i]?.kind === 'header' ? 28 : 58), [entries])
+  const virtual = useVirtualSlice({ count: entries.length, heightAt: entryHeightAt, scrollRef: listRef, overscan: 6, fallbackVisible: 40 })
 
   const open = (r: SearchResult) => {
     // 多处命中时，跳过去之后列表就没了 —— 说明一句「这是第几处」，作者才知道自己看到的是哪一句
@@ -147,11 +171,11 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
   }
 
   useEffect(() => {
+    const entryIdx = flatToEntry[sel]
+    if (entryIdx !== undefined) virtual.ensureVisible(entryIdx)
     const el = listRef.current?.querySelector<HTMLElement>(`[data-idx="${sel}"]`)
     el?.scrollIntoView({ block: 'nearest' })
-  }, [sel])
-
-  let runningIdx = -1
+  }, [sel, flatToEntry, virtual])
 
   return (
     <Modal open onClose={onClose} hideHeader ariaLabel="全文检索" align="top" topOffset="12vh" width="xl" bodyClassName="!p-0">
@@ -186,47 +210,44 @@ style={{ maxHeight: foldVh('60vh') }}>
               输入关键词，搜遍全书正文与设定
             </div>
           )}
-          {TYPE_ORDER.map(type => {
-            const items = groups[type]
-            if (items.length === 0) return null
-            const Icon = TYPE_ICON[type]
-            return (
-              <div key={type} className="mb-1">
-                <div className="flex items-center gap-1.5 px-4 py-1 text-10 text-ink-500 sticky top-0 bg-ink-850/95">
+          {virtual.topPad > 0 && <div style={{ height: virtual.topPad }} aria-hidden="true" />}
+          {entries.slice(virtual.start, virtual.end).map(entry => {
+            if (entry.kind === 'header') {
+              const Icon = TYPE_ICON[entry.docType]
+              return (
+                <div key={entry.key} className="flex items-center gap-1.5 px-4 py-1 text-10 text-ink-500 sticky top-0 bg-ink-850/95">
                   <Icon size={11} className="text-amber/70" />
-                  {SEARCH_TYPE_LABEL[type]} · {items.length}
+                  {SEARCH_TYPE_LABEL[entry.docType]} · {entry.count}
                 </div>
-                {items.map(r => {
-                  runningIdx++
-                  const idx = runningIdx
-                  const active = idx === sel
-                  return (
-                    <Button variant="bare"
-                      key={r.id}
-                      data-idx={idx}
-                      onMouseEnter={() => setSel(idx)}
-                      onClick={() => open(r)}
-                      className={`w-full text-left !justify-start px-4 py-2 flex items-start gap-2.5 transition-colors
-                        ${active ? 'bg-amber/15' : 'hover:bg-ink-800/60'}`}
-                    >
-                      <span className={`mt-0.5 text-10 px-1.5 py-px rounded shrink-0 border
-                        ${type === 'chapter' ? 'border-info/30 text-info' : type === 'character' ? 'border-violet-400/30 text-violet-300' : 'border-success/30 text-success'}`}>
-                        {r.source}
-                        {r.hitCount != null && r.hitCount > 1 && (
-                          <span className="ml-1 text-ink-400">第 {r.hitIndex}/{r.hitCount} 处</span>
-                        )}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="text-13 text-ink-100 font-medium truncate block">{r.title}</span>
-                        <span className="text-11 text-ink-500 line-clamp-1 block">{r.snippet || '（无正文摘要）'}</span>
-                      </span>
-                      <CornerDownLeft size={12} className={`mt-1 shrink-0 ${active ? 'text-amber' : 'text-ink-700'}`} />
-                    </Button>
-                  )
-                })}
-              </div>
+              )
+            }
+            const { result: r, flatIdx: idx, docType: type } = entry
+            const active = idx === sel
+            return (
+              <Button variant="bare"
+                key={entry.key}
+                data-idx={idx}
+                onMouseEnter={() => setSel(idx)}
+                onClick={() => open(r)}
+                className={`w-full text-left !justify-start px-4 py-2 flex items-start gap-2.5 transition-colors
+                  ${active ? 'bg-amber/15' : 'hover:bg-ink-800/60'}`}
+              >
+                <span className={`mt-0.5 text-10 px-1.5 py-px rounded shrink-0 border
+                  ${type === 'chapter' ? 'border-info/30 text-info' : type === 'character' ? 'border-violet-400/30 text-violet-300' : 'border-success/30 text-success'}`}>
+                  {r.source}
+                  {r.hitCount != null && r.hitCount > 1 && (
+                    <span className="ml-1 text-ink-400">第 {r.hitIndex}/{r.hitCount} 处</span>
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="text-13 text-ink-100 font-medium truncate block">{r.title}</span>
+                  <span className="text-11 text-ink-500 line-clamp-1 block">{r.snippet || '（无正文摘要）'}</span>
+                </span>
+                <CornerDownLeft size={12} className={`mt-1 shrink-0 ${active ? 'text-amber' : 'text-ink-700'}`} />
+              </Button>
             )
           })}
+          {virtual.bottomPad > 0 && <div style={{ height: virtual.bottomPad }} aria-hidden="true" />}
         </div>
 
         {/* 底部提示 */}

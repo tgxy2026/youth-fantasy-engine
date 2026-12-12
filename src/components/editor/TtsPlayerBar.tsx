@@ -6,21 +6,33 @@
  * 环境不支持时显示明确原因并禁用播放，不假装出声。
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import type { EditorSurface } from '@/lib/editor/editorSurface'
 import { Pause, Play, Square, X } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import {
   createTtsReader, preferredVoices, splitTtsSegments,
-  TTS_RATES, type TtsRate, type TtsSnapshot, type TtsVoice, type TtsReader,
+  TTS_RATES, type TtsRate, type TtsSegment, type TtsSnapshot, type TtsVoice, type TtsReader,
 } from '@/lib/editor/ttsReader'
+
+export interface TtsPlayRequest {
+  nonce: number
+  start: number
+  end?: number
+}
 
 interface Props {
   text: string
   chapterId: string
-  taRef: RefObject<HTMLTextAreaElement | null>
+  taRef: RefObject<EditorSurface | null>
+  playRequest?: TtsPlayRequest | null
+  manualScrollPaused?: boolean
+  onActiveSegmentChange?: (segment: TtsSegment | null) => void
   onClose: () => void
 }
 
-export function TtsPlayerBar({ text, chapterId, taRef, onClose }: Props) {
+export function TtsPlayerBar({
+  text, chapterId, taRef, playRequest, manualScrollPaused, onActiveSegmentChange, onClose,
+}: Props) {
   const readerRef = useRef<TtsReader | null>(null)
   if (!readerRef.current) readerRef.current = createTtsReader()
   const reader = readerRef.current
@@ -29,8 +41,27 @@ export function TtsPlayerBar({ text, chapterId, taRef, onClose }: Props) {
   const [voiceURI, setVoiceURI] = useState('')
   const [rate, setRate] = useState<TtsRate>(1)
 
+  const onActiveSegRef = useRef(onActiveSegmentChange)
+  onActiveSegRef.current = onActiveSegmentChange
+  const lastPlayNonceRef = useRef(0)
+
   useEffect(() => reader.subscribe(setSnapshot), [reader])
+  useEffect(() => {
+    const active = (snapshot.state === 'speaking' || snapshot.state === 'paused') ? snapshot.segment : null
+    onActiveSegRef.current?.(active)
+  }, [snapshot])
+  useEffect(() => () => { onActiveSegRef.current?.(null) }, [])
+
   useEffect(() => { reader.setSegments(splitTtsSegments(text)) }, [reader, text])
+  useEffect(() => {
+    if (!playRequest || playRequest.nonce === lastPlayNonceRef.current) return
+    lastPlayNonceRef.current = playRequest.nonce
+    if (playRequest.end !== undefined && playRequest.end > playRequest.start) {
+      reader.playRange(playRequest.start, playRequest.end)
+    } else {
+      reader.play(playRequest.start)
+    }
+  }, [reader, playRequest])
   // 切章必须马上 cancel：否则旧章的语音队列会继续往下念（首次挂载没有旧队列，不必 stop）
   const mountedChapter = useRef(chapterId)
   useEffect(() => {
@@ -110,6 +141,11 @@ export function TtsPlayerBar({ text, chapterId, taRef, onClose }: Props) {
         <Square size={10} /> 停止
       </Button>
       <span className="text-ink-500 tabular-nums">{progress}</span>
+      {manualScrollPaused && speaking && (
+        <span className="px-1.5 py-0.5 rounded bg-ink-800 text-10 text-ink-400" title="检测到手动滚动，暂停自动跟随 3 秒">
+          手动浏览中
+        </span>
+      )}
       <span className="min-w-0 max-w-[26rem] truncate text-ink-300" role="status" aria-live="polite">{excerpt}</span>
       <div className="ml-auto flex items-center gap-2">
         <label className="flex items-center gap-1 text-ink-500">

@@ -14,6 +14,8 @@ import {
   applyMentionReplacement, canonicalMentionName, detectMention, filterMentionNames, mentionKeyAction,
   type MentionMatch, type MentionName,
 } from '@/lib/editor/mentionCore'
+import type { EditorSurface } from '@/lib/editor/editorSurface'
+import { measureCaretPopup } from '@/components/editor/novelEditorHelpers'
 
 export interface MentionPopupState {
   items: MentionName[]
@@ -24,12 +26,10 @@ export interface MentionPopupState {
 }
 
 interface Args {
-  /** 章节真正装载完成后才去挂 textarea 监听（首屏 LoadingState 期间没有正文节点） */
+  /** 章节真正装载完成后才去挂编辑器监听（首屏 LoadingState 期间没有正文节点） */
   enabled: boolean
   refNames: readonly MentionName[]
-  taRef: RefObject<HTMLTextAreaElement | null>
-  /** 与打字机模式共用的隐藏测量层（盒模型与 textarea 一致） */
-  mirrorRef: RefObject<HTMLDivElement | null>
+  taRef: RefObject<EditorSurface | null>
   selRef: MutableRefObject<{ start: number; end: number } | null>
   onContentChange: (value: string) => void
   chapterId: string | null
@@ -38,7 +38,7 @@ interface Args {
 const POPUP_W = 300
 const POPUP_H = 300
 
-export function useEditorMention({ enabled, refNames, taRef, mirrorRef, selRef, onContentChange, chapterId }: Args) {
+export function useEditorMention({ enabled, refNames, taRef, selRef, onContentChange, chapterId }: Args) {
   const namesRef = useRef(refNames)
   namesRef.current = refNames
   const changeRef = useRef(onContentChange)
@@ -57,26 +57,12 @@ export function useEditorMention({ enabled, refNames, taRef, mirrorRef, selRef, 
     setPopup(previous => (previous ? null : previous))
   }, [])
 
-  /** 复用 mirrorRef 测量光标在编辑区内的坐标（禁止 getBoundingClientRect —— 界面缩放会失真） */
-  const measure = useCallback((match: MentionMatch): { left: number; top: number } => {
-    const ta = taRef.current
-    const mirror = mirrorRef.current
-    const host = ta?.parentElement ?? null
-    if (!ta || !mirror || !host) return { left: 12, top: 12 }
-    mirror.textContent = ta.value.slice(0, match.end)
-    const marker = document.createElement('span')
-    marker.textContent = '\u200b'
-    mirror.appendChild(marker)
-    const lineHeight = Number.parseFloat(getComputedStyle(ta).lineHeight) || 32
-    const caretLeft = mirror.offsetLeft + mirror.clientLeft + marker.offsetLeft
-    const caretTop = mirror.offsetTop + mirror.clientTop + marker.offsetTop - ta.scrollTop
-    const left = Math.max(8, Math.min(caretLeft, Math.max(8, host.clientWidth - POPUP_W)))
-    let top = caretTop + lineHeight + 4
-    // 下方放不下就翻到光标上方；最后仍夹回编辑区，绝不让浮层越出容器
-    if (top > host.clientHeight - 120 && caretTop > 200) top = caretTop - POPUP_H - 4
-    top = Math.max(8, Math.min(top, Math.max(8, host.clientHeight - POPUP_H)))
-    return { left, top }
-  }, [mirrorRef, taRef])
+  /** 通过 EditorSurface 测量光标在编辑区内的坐标（内部已完成 UI 缩放折算） */
+  const measure = useCallback(
+    (match: MentionMatch): { left: number; top: number } =>
+      measureCaretPopup(taRef.current, match.end, POPUP_W, POPUP_H, { left: 12, top: 12 }),
+    [taRef],
+  )
 
   const sync = useCallback((force = false) => {
     const ta = taRef.current
@@ -153,27 +139,21 @@ export function useEditorMention({ enabled, refNames, taRef, mirrorRef, selRef, 
     const live = detectMention(ta.value, ta.selectionStart, false)
     if (!live || live.start !== match.start || live.end !== match.end || live.trigger !== match.trigger) { close(); return }
     const name = canonicalMentionName(item)
-    const { next, caret } = applyMentionReplacement(ta.value, live, name)
+    const { caret } = applyMentionReplacement(ta.value, live, name)
     ta.focus()
-    ta.setSelectionRange(live.start, live.end)
-    let inserted = false
-    try { inserted = document.execCommand('insertText', false, name) } catch { inserted = false }
-    if (!inserted) ta.setRangeText(name, live.start, live.end, 'end')
-    changeRef.current(inserted ? ta.value : next)
+    ta.replaceRange(live.start, live.end, name, caret, caret)
+    changeRef.current(ta.value)
     selRef.current = { start: caret, end: caret }
-    requestAnimationFrame(() => {
-      const el = taRef.current
-      if (el) el.setSelectionRange(caret, caret)
-    })
     close()
   }, [close, selRef, taRef])
 
-  const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+  const onKeyDown = useCallback((event: KeyboardEvent | ReactKeyboardEvent<HTMLElement>) => {
+    const isComposing = 'nativeEvent' in event ? event.nativeEvent.isComposing : event.isComposing
     // 组合态优先：中文选字时方向键 / 回车都归输入法，绝不抢
-    if (event.nativeEvent.isComposing) return
+    if (isComposing) return
     const view = popupRef.current
     if (!view) return
-    const result = mentionKeyAction(event.key, view.activeIndex, view.items.length, event.nativeEvent.isComposing)
+    const result = mentionKeyAction(event.key, view.activeIndex, view.items.length, isComposing)
     if (!result.action) return
     event.preventDefault()
     if (result.action === 'prev' || result.action === 'next') {

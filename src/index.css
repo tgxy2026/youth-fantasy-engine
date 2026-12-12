@@ -590,6 +590,26 @@
   background: #000000;
   color: #FFFFFF;
 }
+[data-theme='mono'] .deco-dim {
+  opacity: 1;
+}
+[data-theme='mono'] .deco-focus {
+  text-decoration: underline solid;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+[data-theme='mono'] .deco-tts {
+  background: #000000;
+  color: #FFFFFF;
+}
+[data-theme='mono'] .deco-note {
+  text-decoration: underline double;
+  text-underline-offset: 3px;
+}
+[data-theme='mono'] .deco-style-warn {
+  text-decoration: underline wavy;
+  text-underline-offset: 3px;
+}
 /* AI ghost 伴写建议：黑字 + 虚下划线（线型区分「建议 ≠ 正文」，不依赖灰） */
 [data-theme='mono'] .ai-ghost {
   color: #000000;
@@ -598,8 +618,10 @@
 }
 /* 占位符：纯黑不透明（底色已纯白，0.55 透明度只会得到灰字） */
 [data-theme='mono'] input::placeholder,
-[data-theme='mono'] textarea::placeholder {
+[data-theme='mono'] textarea::placeholder,
+[data-theme='mono'] .novel-prose-cm6 .cm-placeholder {
   opacity: 1;
+  color: #000000;
 }
 
 /* ⑨ 状态徽章：四色徽章统一白底黑字黑框；语义由徽章内的图标 / 文字承载。 */
@@ -875,12 +897,63 @@ button:disabled { cursor: not-allowed; }
 }
 .novel-textarea:focus { border: 0; ring: 0; }
 
+/* CodeMirror 6 单核正文编辑器样式 */
+.novel-prose-cm6 {
+  height: 100%;
+}
+.novel-prose-cm6 .cm-editor {
+  height: 100%;
+  outline: none;
+  background: transparent;
+}
+.novel-prose-cm6 .cm-scroller {
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-family: inherit;
+}
+.novel-prose-cm6 .cm-content {
+  padding: 1.5rem 1.5rem 0;
+  min-height: 100%;
+  font-family: inherit;
+  caret-color: rgb(var(--amber));
+}
+@media (min-width: 768px) {
+  .novel-prose-cm6 .cm-content {
+    padding-left: 2rem;
+    padding-right: 2rem;
+  }
+}
+.novel-prose-cm6 .cm-line {
+  padding: 0;
+}
+
 /* ---------- 正文引用名高亮（v1.3） ---------- */
 /* 叠层透出文字，mark 仅加底色；文字色 inherit 自上层 ink-100，确保随主题变化 */
 .ref-mark {
   background: rgb(var(--amber) / 0.28);
   color: inherit;
   border-radius: 2px;
+}
+
+/* ---------- 3.9.2 统一叠层装饰样式（段落聚焦 / 听书高亮 / 批注锚点 / 文体提示） ---------- */
+.deco-dim {
+  color: rgb(var(--ink-100) / 0.35);
+  transition: color 120ms ease;
+}
+.deco-focus {
+  color: rgb(var(--ink-100));
+}
+.deco-tts {
+  background: rgb(var(--amber) / 0.20);
+  border-radius: 2px;
+}
+.deco-note {
+  border-bottom: 1.5px solid rgb(var(--amber) / 0.72);
+}
+.deco-style-warn {
+  text-decoration: underline wavy rgb(var(--amber) / 0.75);
+  text-underline-offset: 3px;
 }
 
 /* ---------- AI 伴写 ghost 建议（2.2.0） ---------- */
@@ -910,12 +983,6 @@ button:disabled { cursor: not-allowed; }
 .page-enter {
   animation: fadeInUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
-
-@keyframes pulseSoft {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
-.pulse-soft { animation: pulseSoft 2s ease-in-out infinite; }
 
 /* ---------- 状态徽章 ---------- */
 .badge {
@@ -963,7 +1030,7 @@ button:focus-visible, a:focus-visible, [tabindex='0']:focus-visible {
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .page-enter, .pulse-soft { animation: none; }
+  .page-enter { animation: none; }
   .card-hover { transition: none; }
   .card-hover:hover { transform: none; }
 }

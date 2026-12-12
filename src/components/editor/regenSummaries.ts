@@ -1,17 +1,5 @@
 /**
- * 批量重生成章节摘要 —— **逐章计账**的执行体（UX09 · 生成部分失败不再静默）。
- *
- * 【为什么单独成模块】
- *   ① 编辑器模型文件已贴 1200 行红线，这段编排本来就自成一体；
- *   ② 「部分失败怎么算」是纯记账，抽出来才能单测 —— 原实现 `catch {}` 直接跳过，
- *      结果只报 `{done,total}`，完成提示却说「全书…完成（共 total 章）」
- *      ⇒ **失败的书被说成成功**，作者不看章节总表根本发现不了。
- *
- * 【口径（与拆书批次一致）】
- *   · `succeeded` ＝ 摘要**确实写进了章节**（即便随后总表同步失败）；
- *   · `failed`     ＝ 逐条说明：模型没给摘要 / 写章节失败 / 总表没同步，三种都记，不合并；
- *   · 作者主动中止不算失败（那是他自己按的），中止后不再处理剩余章节；
- *   · 失败原因只留**一句**（截断 120 字），绝不把正文塞进提示。
+ * 批量重生成章节摘要 —— **逐章计账**的执行体（UX09 · 生成部分失败不再静默 + 3.9.2 内容指纹增量跳过与受限并发）。
  */
 import type { Chapter } from '@/lib/types'
 
@@ -25,12 +13,14 @@ export interface RegenFailure {
 }
 
 export interface RegenOutcome {
-  /** 有正文、被纳入本批的章节数 */
+  /** 本批纳入重生成的章节数 */
   total: number
   /** 真正处理过的章节数（含失败；中止后不再增长） */
   attempted: number
   /** 摘要确实写入成功的章节数 */
   succeeded: number
+  /** 内容未变且已有摘要而跳过的章节数（增量模式） */
+  skipped: number
   failed: RegenFailure[]
   aborted: boolean
 }
@@ -49,9 +39,28 @@ export interface RegenDeps {
   /** 每 N 章回调一次（批量提示用，缺省 8） */
   onBatch?: (attempted: number, total: number) => void
   batchEvery?: number
+  /** 已保存摘要对应正文指纹表（章 id → 指纹）；传了即默认仅重算变更或无摘要章 */
+  fingerprints?: Record<string, string>
+  /** true 时强制全量重算（忽略指纹表） */
+  forceAll?: boolean
+  /** 受限并发数（ACP 串行传 1，API 可传 3）；缺省 1 */
+  concurrency?: number
+  /** 单章摘要写回成功后回调记录正文指纹 */
+  onFingerprintSaved?: (chapterId: string, fingerprint: string) => void | Promise<void>
 }
 
 const REASON_MAX = 120
+
+/** 快速确定性正文指纹（长度 + FNV-1a 32 位哈希），用于增量判断章正文是否已变化 */
+export function chapterContentFingerprint(text: string): string {
+  const s = text.trim()
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return `${s.length}:${(h >>> 0).toString(16)}`
+}
 
 /** 把任意抛值压成一句可读原因（截断、去换行、不带正文） */
 export function regenFailureReason(error: unknown): string {
@@ -63,37 +72,51 @@ export function regenFailureReason(error: unknown): string {
   return oneLine.length > REASON_MAX ? oneLine.slice(0, REASON_MAX) + '…' : oneLine
 }
 
-/** 有正文才纳入本批（空章没有可压缩的内容，跳过不算失败） */
-export function regenTargets(chapters: readonly Chapter[]): Chapter[] {
-  return chapters.filter(chapter => (chapter.content ?? '').trim().length > 0)
+/** 有正文才纳入本批；提供指纹且非 forceAll 时跳过未变更且已有非空摘要的章节 */
+export function regenTargets(
+  chapters: readonly Chapter[],
+  opts?: { fingerprints?: Record<string, string>; forceAll?: boolean },
+): Chapter[] {
+  const nonEmpty = chapters.filter(chapter => (chapter.content ?? '').trim().length > 0)
+  if (!opts?.fingerprints || opts.forceAll) return nonEmpty
+  const fps = opts.fingerprints
+  return nonEmpty.filter(chapter => {
+    if (!(chapter.summary ?? '').trim()) return true
+    return fps[chapter.id] !== chapterContentFingerprint(chapter.content ?? '')
+  })
 }
 
 export async function runRegenSummaries(chapters: readonly Chapter[], deps: RegenDeps): Promise<RegenOutcome> {
-  const targets = regenTargets(chapters)
+  const nonEmpty = chapters.filter(chapter => (chapter.content ?? '').trim().length > 0)
+  const targets = regenTargets(nonEmpty, { fingerprints: deps.fingerprints, forceAll: deps.forceAll })
+  const skipped = Math.max(0, nonEmpty.length - targets.length)
   const total = targets.length
   const failed: RegenFailure[] = []
   const every = deps.batchEvery && deps.batchEvery > 0 ? deps.batchEvery : 8
+  const workers = Math.max(1, Math.min(4, Math.floor(deps.concurrency ?? 1)))
   let attempted = 0
   let succeeded = 0
   let aborted = false
+  let nextIdx = 0
 
-  for (const chapter of targets) {
-    if (deps.isAborted()) { aborted = true; break }
+  const processChapter = async (chapter: Chapter): Promise<void> => {
+    if (deps.isAborted()) { aborted = true; return }
     attempted += 1
     try {
       const summary = (await deps.summarize(chapter.content ?? '', { signal: deps.signal })).trim()
       if (!summary) {
-        // 模型正常返回但内容为空：这不算成功（旧实现会写一条空摘要并记「已完成」）
         failed.push({ id: chapter.id, title: chapter.title, reason: '模型没有返回摘要内容', summarySaved: false })
       } else {
         const next: Chapter = { ...chapter, summary }
         try {
           await deps.save(next)
           succeeded += 1
+          if (deps.onFingerprintSaved) {
+            await deps.onFingerprintSaved(chapter.id, chapterContentFingerprint(chapter.content ?? ''))
+          }
           try {
             await deps.syncMaster(next)
           } catch (error) {
-            // 摘要已经落库了，只是总表那句「一句话事件」没跟上 —— 单独记，别让作者以为摘要没变
             failed.push({ id: chapter.id, title: chapter.title, reason: '摘要已更新，但章节总表未同步：' + regenFailureReason(error), summarySaved: true })
           }
         } catch (error) {
@@ -101,29 +124,48 @@ export async function runRegenSummaries(chapters: readonly Chapter[], deps: Rege
         }
       }
     } catch (error) {
-      if (deps.isAborted()) { aborted = true; break }
+      if (deps.isAborted()) { aborted = true; return }
       failed.push({ id: chapter.id, title: chapter.title, reason: '生成失败：' + regenFailureReason(error), summarySaved: false })
     }
     deps.onProgress?.(attempted, total)
     if (deps.onBatch && attempted % every === 0) deps.onBatch(attempted, total)
   }
 
-  return { total, attempted, succeeded, failed, aborted }
+  if (workers === 1) {
+    for (const chapter of targets) {
+      if (deps.isAborted()) { aborted = true; break }
+      await processChapter(chapter)
+      if (aborted) break
+    }
+  } else {
+    await Promise.all(
+      Array.from({ length: Math.min(workers, targets.length) }, async () => {
+        while (!aborted && !deps.isAborted()) {
+          const i = nextIdx++
+          if (i >= targets.length) break
+          await processChapter(targets[i])
+        }
+        if (deps.isAborted()) aborted = true
+      }),
+    )
+  }
+
+  return { total, attempted, succeeded, skipped, failed, aborted }
 }
 
 /**
  * 完成提示的**唯一口径**：有失败就绝不写「全部完成」。
- * 返回 `kind` 沿用拆书批次的约定（全绿 success，有失败降级 info，绝不谎报 error/成功二选一）。
  */
 export function regenSummaryText(outcome: RegenOutcome): { text: string; kind: 'success' | 'info' } {
-  const { total, succeeded, failed, aborted } = outcome
+  const { total, succeeded, skipped, failed, aborted } = outcome
+  const skipNote = skipped > 0 ? `（跳过 ${skipped} 章未改动）` : ''
   if (aborted) {
     return {
       text: `批量重生成已中止 —— 已更新 ${succeeded}/${total} 章${failed.length ? `，${failed.length} 章有问题` : ''}；未处理的章节保持原摘要`,
       kind: 'info',
     }
   }
-  if (!failed.length) return { text: `全书摘要重生成完成（共 ${succeeded} 章）`, kind: 'success' }
+  if (!failed.length) return { text: `全书摘要重生成完成（共 ${succeeded} 章）${skipNote}`, kind: 'success' }
   const missing = failed.filter(item => !item.summarySaved).length
   const unsynced = failed.length - missing
   const parts = [

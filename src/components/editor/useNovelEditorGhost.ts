@@ -19,7 +19,8 @@
  *   `useNovelEditorModel` 持有并传进来 —— 它们同时被正文链路（光标同步、切章冲刷、Esc 抑制解除）
  *   使用，只能有一个所有者。
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type RefObject, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type RefObject, type SetStateAction } from 'react'
+import type { EditorSurface } from '@/lib/editor/editorSurface'
 import * as db from '@/lib/db'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { acpGatedText } from '@/lib/agentHost/acpGate'
@@ -46,9 +47,7 @@ type GhostArgs = {
   setCaret: Dispatch<SetStateAction<number>>
   /** 选区缓存（textarea 的 onSelect/onKeyUp 时同步，面板聚焦后仍可读取） */
   selRef: MutableRefObject<{ start: number; end: number } | null>
-  taRef: RefObject<HTMLTextAreaElement | null>
-  /** ghost 叠层容器（与高亮叠层同层，必须同步滚动） */
-  ghostRef: RefObject<HTMLDivElement | null>
+  taRef: RefObject<EditorSurface | null>
   /** Esc 抑制：记下「光标位置 + 当时正文长度」，只有真的动了才允许再次自动请求 */
   ghostDismissed: MutableRefObject<{ at: number; len: number } | null>
   /** 最新草稿镜像（ghost 取前文 / 记长度都读它，保证拿到本帧最新值） */
@@ -69,7 +68,7 @@ type GhostArgs = {
 }
 
 export function useNovelEditorGhost({
-  activeId, draftContent, aiReady, acp = null, caret, setCaret, selRef, taRef, ghostRef, ghostDismissed, draftRef, onContentChange, onAiAssist, prevChapterTail = '',
+  activeId, draftContent, aiReady, acp = null, caret, setCaret, selRef, taRef, ghostDismissed, draftRef, onContentChange, onAiAssist, prevChapterTail = '',
 }: GhostArgs) {
   /** 伴写就绪：API 模型已配置，或桌面 ACP 已连接 */
   const ready = aiReady || acp?.ready === true
@@ -349,24 +348,18 @@ export function useNovelEditorGhost({
     const produced = ghost.text.length   // 先取长度：下面 setGhost(null) 之后这个建议就没了
     const ghostText = ghost.text
     setGhost(null)
-    // 3.8.4：走 execCommand('insertText') 保留浏览器原生 Ctrl+Z 撤销栈
+    // 走 CM6 原生事务保留撤销栈
     const curTa = taRef.current
-    let inserted = false
     if (curTa) {
       curTa.focus()
-      curTa.setSelectionRange(at, at)
-      try { inserted = document.execCommand('insertText', false, ghostText) } catch { inserted = false }
+      curTa.replaceRange(at, at, ghostText, pos, pos)
+      onContentChange(curTa.value)
+    } else {
+      onContentChange(next)
     }
-    onContentChange(inserted && curTa ? curTa.value : next)
     onAiAssist?.(produced)
-    // 受控组件：要等 React 把新 value 写回 textarea 之后才能设光标位置
-    requestAnimationFrame(() => {
-      const ta = taRef.current
-      if (!ta) return
-      ta.setSelectionRange(pos, pos)
-      selRef.current = { start: pos, end: pos }
-      setCaret(pos)
-    })
+    selRef.current = { start: pos, end: pos }
+    setCaret(pos)
     return true
   }
 
@@ -393,13 +386,14 @@ export function useNovelEditorGhost({
   }
 
   /** 编辑器按键：先处理伴写的采纳/丢弃/手动触发，其余按键原样放行 */
-  const onEditorKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+  const onEditorKeyDown = (e: KeyboardEvent | ReactKeyboardEvent<HTMLElement>) => {
+    const isComposing = 'nativeEvent' in e ? e.nativeEvent.isComposing : e.isComposing
     if (e.key === 'Escape' && ghost) { dismissGhost(taRef.current?.selectionStart ?? caret); return }
     // Ctrl/Cmd+Enter 采纳建议（2.4.0 · A5：接手原 Tab 的职责 —— Tab 已让给缩进）
     // 必须 preventDefault：不让它落成换行。
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault()
-      if (e.nativeEvent.isComposing) return      // 输入法选字期间不抢键
+      if (isComposing) return      // 输入法选字期间不抢键
       if (ghost && acceptGhost()) return         // 有建议 → 采纳
       if (companion && ready) refreshGhost()   // 没建议 → 主动要一句（与 Alt+\ 同款手感）
       return
@@ -407,7 +401,7 @@ export function useNovelEditorGhost({
     // Alt+/ 换一句（原 Ctrl+Enter 让位给「采纳」；用 e.code 判键，避免不同键盘布局下 e.key 不一致）
     // 与 Ctrl+Enter / Alt+\ 同口径：输入法选字期间不抢键；未开启伴写/模型未就绪时不发请求
     if (e.altKey && (e.key === '/' || e.code === 'Slash')) {
-      if (e.nativeEvent.isComposing || !companion || !ready) return
+      if (isComposing || !companion || !ready) return
       e.preventDefault()
       refreshGhost()
       return
@@ -422,7 +416,7 @@ export function useNovelEditorGhost({
     // 手动触发 Alt+\（复刻 WPS 的手动伴写键）：重置熔断并立即请求，不等防抖
     if (e.altKey && (e.key === '\\' || e.code === 'Backslash')) {
       // 与 Ctrl+Enter 同口径：输入法选字期间不抢键；未开启伴写时不发请求
-      if (e.nativeEvent.isComposing || !companion || !ready) return
+      if (isComposing || !companion || !ready) return
       e.preventDefault()
       ghostFail.current = 0
       const at = taRef.current?.selectionStart ?? caret
@@ -431,16 +425,6 @@ export function useNovelEditorGhost({
       return
     }
   }
-
-  /**
-   * ghost 叠层是新挂载的 div，scrollTop 恒为 0 —— 不回填就会与正文错位。
-   * （原实现在编辑器的统一回填 effect 里、与高亮层共用一次 `syncHighlightScroll`；
-   *   D4-2 拆出后由本 hook 自己负责 ghost 这一半，两侧回填来源同为 `textarea.scrollTop`。）
-   */
-  useLayoutEffect(() => {
-    if (taRef.current && ghostRef.current) ghostRef.current.scrollTop = taRef.current.scrollTop
-    // companion 是叠层的条件渲染开关（deps 必须含开关变量——与 useNovelEditorHighlight 同一条红线）
-  }, [ghost, companion, taRef, ghostRef])
 
   return {
     companion, setCompanion, companionLen, setCompanionLen, companionDeAi, setCompanionDeAi,

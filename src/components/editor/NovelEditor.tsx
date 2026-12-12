@@ -1,8 +1,8 @@
 import '@/components/editor/editorMobile.css'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { foldVh, foldZoomLength } from '@/lib/settings/theme'
 
-import type { Chapter, Volume, ChapterStatus } from '@/lib/types'
+import type { Chapter, Volume } from '@/lib/types'
 import { useWordCountWithPunct } from '@/lib/editor/wordCountMode'
 import { auxiliaryLeaveGuardDirty, runAuxiliaryLeaveGuards } from '@/lib/editor/leaveBarrier'
 import { GlobalSearch } from '@/components/editor/EditorModals'
@@ -13,22 +13,17 @@ import { requestProofLocate, type ProofLocateTarget } from '@/components/editor/
 // 3.3.1 · P2：首次进入正文页的分步引导
 import { usePageGuide } from '@/components/help/usePageGuide'
 import { registerSelfGuide } from '@/lib/help/selfGuideRegistry'
-// 导出模块（zip/EPUB/DOCX 打包器较重）——改为按需动态导入，避免拖入首屏主包
-// 排版（含缩进单位设置）收进独立弹窗；缩进纯函数在 lib/indent.ts（有单测）
 import { INDENT_UNITS } from '@/lib/editor/indent'
-import { useEditorTextFormat, applyControlledInsert } from '@/components/editor/useEditorTextFormat'
+import { useEditorTextFormat } from '@/components/editor/useEditorTextFormat'
 import { useEditorMention } from '@/components/editor/useEditorMention'
 import { EditorMentionPopup } from '@/components/editor/EditorMentionPopup'
-// 3.2.0：中文标点自动配对（原先完全依赖输入法 ⇒ 微信有、搜狗没有，见 punctPair 文件头）
-import { planPunctPair, planPunctPairAtCaret, planPunctPairFromClose, planPunctPairFromCloseAtCaret } from '@/lib/editor/punctPair'
-import { nextVolumeNo } from '@/lib/outline/freeVolume'
+import { CodeMirrorProseEditor } from '@/components/editor/CodeMirrorProseEditor'
 import {
-  FolderPlus, Trash2, PenLine,
-  Save, ArrowLeft, ArrowRight, Maximize2, Minimize2, PanelRightClose, PanelRightOpen,
+  Trash2, Maximize2, Minimize2, PanelRightClose, PanelRightOpen,
   ShieldAlert, History, Search, Lock, AlignLeft,
   GitBranch, Link2, SpellCheck, Feather,
   Command, Highlighter, BookOpen, Users, Wand2,
-  Undo2, Redo2, FilePlus2, ChevronDown
+  Undo2, Redo2, ChevronDown
 } from 'lucide-react'
 import HelpPopover from '@/components/common/HelpPopover'
 import { showToast } from '@/components/dialogs/dialogs'
@@ -43,6 +38,11 @@ import { NovelEditorOverlays } from '@/components/editor/NovelEditorOverlays'
 import { NovelEditorSummaryBar } from '@/components/editor/NovelEditorSummaryBar'
 import { NovelEditorSidePanes } from '@/components/editor/NovelEditorSidePanes'
 import { NovelEditorWcpMenu } from '@/components/editor/NovelEditorWcpMenu'
+import { NovelEditorPrimaryBar, NovelEditorEmptyState } from '@/components/editor/NovelEditorToolbar'
+import { NovelEditorEnhancementSlot } from '@/components/editor/NovelEditorEnhancementSlot'
+import { useEditorEnhancements } from '@/components/editor/useEditorEnhancements'
+import { ChapterBeatsBar } from '@/components/editor/ChapterBeatsBar'
+import { EditorSplitReferencePane } from '@/components/editor/EditorSplitReferencePane'
 
 interface Props {
   onStatsChange?: () => void
@@ -62,18 +62,7 @@ interface Props {
   openOffset?: { offset: number; matchLength?: number; revision?: string } | null
 }
 
-const STATUS_META: Record<ChapterStatus, { label: string; cls: string }> = {
-  '构思': { label: '构思', cls: 'badge-gray' },
-  '细纲': { label: '细纲', cls: 'badge-blue' },
-  '草稿': { label: '草稿', cls: 'badge-amber' },
-  '修改': { label: '修改', cls: 'badge-amber' },
-  '完稿': { label: '完稿', cls: 'badge-green' },
-  '已发布': { label: '已发布', cls: 'badge-green' },
-}
-const STATUS_LIST = Object.keys(STATUS_META) as ChapterStatus[]
-
-
-/** HTML 转义（防止引用名高亮注入）。先探测再替换：绝大多数正文片段不含 <>&，可省掉多次全量 replace */
+// 状态常量已收口至 NovelEditorToolbar.tsx
 
 import { useNovelEditorModel } from '@/components/editor/useNovelEditorModel'
 import { useEditorWorkspaceView } from '@/components/editor/useEditorWorkspaceView'
@@ -95,10 +84,10 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     expanded, setExpanded, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态）
     draftContent, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
-    // 引用名高亮叠层（只走 scanRefHighlight，盒模型与 textarea 对齐）
-    highlightHTML, highlightDegraded, referenced, highlightRef, scheduleHighlightSync, refNames,
+    // 引用名高亮区间（Worker 扫描后直传 CM6）
+    refRanges, referenced, refNames,
     // 编辑区 refs 与光标同步
-    scrollRef, taRef, mirrorRef, ghostRef, selRef, syncSel, getSelText, syncTypewriter,
+    scrollRef, taRef, selRef, syncSel, getSelText, syncTypewriter,
     // AI 伴写（ghost 叠层 / 钢笔设置 / 采纳）
     companion, setCompanion, companionLen, setCompanionLen, companionDeAi, setCompanionDeAi, companionStyleNote, setCompanionStyleNote, companionStyleDims, setCompanionStyleDims, companionStyleSpec, setCompanionStyleSpec, ghost, ghostBusy, dismissGhost, onEditorKeyDown, insertAdvice, clearAdvice, openingText,
     // 摘要（本章摘要 / 批量重算）
@@ -243,21 +232,46 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
   const { replaceAllText, applyIndent, insertNewlineWithIndent, handlePaste } = useEditorTextFormat({
     taRef, selRef, indentUnit, pasteNormalize, updateContent, onContentChange,
   })
-  const mention = useEditorMention({ enabled: loaded, refNames, taRef, mirrorRef, selRef, onContentChange, chapterId: active?.id ?? null })
+  const mention = useEditorMention({ enabled: loaded, refNames, taRef, selRef, onContentChange, chapterId: active?.id ?? null })
+  const enhancements = useEditorEnhancements({
+    loaded, projectId: db.getCurrentProjectId(), activeId, chapters, draftContent, withPunct,
+    refNames, refRanges, highlightOn, taRef, selRef, onContentChange,
+    openChapter: treeOpenChapter, setShowRefs, setShowSearch, setJieWenJiOpen,
+    setModal: m => setModal(m), typewriter, setTypewriter, openWcpExport, wrapW, showRefs,
+  })
 
   if (!loaded) return <LoadingState />
 
   /**
    * 编辑器按键总入口：**伴写先挑**（采纳 / 丢弃 / 手动触发，它处理时会 preventDefault），
-   * 没被接手的键才轮到缩进。两层靠 `defaultPrevented` 分流，彼此不需要知道对方存在。
+   * 没被接手的键才轮到 `@` 补全 / `/` 斜杠命令，然后是快捷键与缩进。
    */
-  const handleEditorKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+  const handleEditorKeyDown = (e: KeyboardEvent) => {
     onEditorKeyDown(e)
     if (e.defaultPrevented) return
     mention.onKeyDown(e)
     if (e.defaultPrevented) return
+    enhancements.slash.onKeyDown(e)
+    if (e.defaultPrevented) return
     // 输入法选字期间不抢键（中文写作的常态，抢了会打断候选词上屏）
-    if (e.nativeEvent.isComposing) return
+    if (e.isComposing) return
+    if (e.key === 'Escape') {
+      if (enhancements.entityPeek) { e.preventDefault(); enhancements.closeEntityPeek(); return }
+      if (enhancements.selBar.bar) { e.preventDefault(); enhancements.selBar.close(); return }
+      if (enhancements.slash.nameGenOpen) { e.preventDefault(); enhancements.slash.setNameGenOpen(false); return }
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'i') {
+      e.preventDefault()
+      if (!enhancements.openEntityPeekAt(taRef.current?.selectionStart ?? 0)) {
+        showToast('当前光标处未命中已登记的角色或设定词条', 'info')
+      }
+      return
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === '[' || e.key === ']')) {
+      e.preventDefault()
+      enhancements.jumpRecent(e.key === '[' ? 1 : -1)
+      return
+    }
     if (e.key === 'Tab') {
       e.preventDefault()
       applyIndent(e.shiftKey ? 'out' : 'in')
@@ -269,61 +283,30 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     }
   }
 
-  /** 动作转发 / pane 引用稳定的说明见上方 hook 区（treeActionRef / treePane） */
+  const bodyPadBottom = chapterCompact ? '2rem' : foldVh('40vh')
+
   const chapterTree = (
-        <NovelEditorChapterTree
-          pane={treePane}
-          projectName={projectName}
-          volumes={volumes}
-          chapters={chapters}
-          expanded={expanded}
-          setExpanded={setExpanded}
-          overKey={overKey}
-          setOverKey={setOverKey}
-          dragKind={dragKind}
-          setDragKind={setDragKind}
-          setDragId={setDragId}
-          resetDrag={treeResetDrag}
-          handleDrop={treeHandleDrop}
-          moveByKeyboard={treeMoveByKeyboard}
-          setNamePrompt={setNamePrompt}
-          nextChapterNo={nextChapterNo}
-          latestTarget={latestTarget}
-          activeId={activeId}
-          openChapter={treeOpenChapter}
-          chapterSeqs={chapterSeqs}
-          removeVolume={treeRemoveVolume}
-          removeChapter={treeRemoveChapter}
-          toggleExcludeNumbering={treeToggleExcludeNumbering}
-          runExport={runExport}
-          exportOpen={exportOpen}
-          setExportOpen={setExportOpen}
-          setExportFormatTab={setExportFormatTab}
-          setImportOpen={setImportOpen}
-        />
+    <NovelEditorChapterTree
+      pane={treePane} projectName={projectName} volumes={volumes} chapters={chapters}
+      expanded={expanded} setExpanded={setExpanded} overKey={overKey} setOverKey={setOverKey}
+      dragKind={dragKind} setDragKind={setDragKind} setDragId={setDragId}
+      resetDrag={treeResetDrag} handleDrop={treeHandleDrop} moveByKeyboard={treeMoveByKeyboard}
+      setNamePrompt={setNamePrompt} nextChapterNo={nextChapterNo} latestTarget={latestTarget}
+      activeId={activeId} openChapter={treeOpenChapter} chapterSeqs={chapterSeqs}
+      removeVolume={treeRemoveVolume} removeChapter={treeRemoveChapter}
+      toggleExcludeNumbering={treeToggleExcludeNumbering} runExport={runExport}
+      exportOpen={exportOpen} setExportOpen={setExportOpen}
+      setExportFormatTab={setExportFormatTab} setImportOpen={setImportOpen}
+    />
   )
-  /**
-   * 🔴 2026-11-15：伴写从「工具 → 辅助创作」拆成**工具栏独立按钮**，位置在颉文姬右侧。
-   *   原因：作者反馈它藏在两层下拉里找不到；且「工具」里的分组也随之只剩
-   *   整理与检查 / 版本与检索 / 写作视图 三项。
-   *   能力不变：点开仍是 建议长度 / 去 AI 味 / 参考写作规范 / 文风补充 / 总开关。
-   */
   const companionTools = (
     <NovelEditorCompanionMenu
-      writingReady={writingReady}
-      acpWriting={acpWriting}
-      ghostBusy={ghostBusy}
-      companion={companion}
-      setCompanion={setCompanion}
-      dismissGhost={dismissGhost}
-      companionLen={companionLen}
-      setCompanionLen={setCompanionLen}
-      companionDeAi={companionDeAi}
-      setCompanionDeAi={setCompanionDeAi}
-      companionStyleSpec={companionStyleSpec}
-      setCompanionStyleSpec={setCompanionStyleSpec}
-      companionStyleNote={companionStyleNote}
-      companionStyleDims={companionStyleDims}
+      writingReady={writingReady} acpWriting={acpWriting} ghostBusy={ghostBusy}
+      companion={companion} setCompanion={setCompanion} dismissGhost={dismissGhost}
+      companionLen={companionLen} setCompanionLen={setCompanionLen}
+      companionDeAi={companionDeAi} setCompanionDeAi={setCompanionDeAi}
+      companionStyleSpec={companionStyleSpec} setCompanionStyleSpec={setCompanionStyleSpec}
+      companionStyleNote={companionStyleNote} companionStyleDims={companionStyleDims}
       setStyleNotePrompt={setStyleNotePrompt}
     />
   )
@@ -390,68 +373,26 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
           <>
             {/* 标题/状态/保存常驻；次工具按用途收纳，行高随实际内容分配。 */}
             <div className="shrink-0 border-b border-ink-700/70 bg-ink-900/75 backdrop-blur-sm" data-editor-toolbar data-guide="editor-toolbar">
-            <div className="flex flex-wrap items-center gap-2 px-4 min-h-12 py-1" data-editor-primary>
-              {chapterCompact && <Button variant="secondary" size="sm" className="shrink-0"
-                title="打开章节目录" onClick={() => setChapterDrawer(true)}><BookOpen size={14} />章节</Button>}
-              <div className="flex items-center gap-1">
-                <Button variant="ghost" disabled={activeIdx <= 0} onClick={() => openChapter(flat[activeIdx - 1].id)} iconOnly size="sm" className="p-1 disabled:opacity-30 transition-colors shrink-0" title="上一章">
-                  <ArrowLeft size={14} />
-                </Button>
-                <Button variant="ghost"
-                  disabled={activeIdx >= flat.length - 1}
-                  onClick={() => openChapter(flat[activeIdx + 1].id)}
-                  iconOnly size="sm"
-                  className="p-1 text-ink-400 hover:text-ink-100 disabled:opacity-30 transition-colors shrink-0"
-                  title="下一章"
-                >
-                  <ArrowRight size={14} />
-                </Button>
-              </div>
-              <input
-                value={active.title}
-                onChange={e => updateMeta({ title: e.target.value })}
-                // 🔴 3.2.2（审计 U2）：这里的标题**视觉上就是输入框本身**，没有 label 可关联 ——
-                //    给读屏软件一个准确名称，否则只念"编辑框"。
-                aria-label="章节标题"
-                className="!bg-transparent !border-transparent !px-1.5 text-15 font-semibold tracking-tight text-ink-50 flex-1 basis-40 min-w-32 hover:!border-ink-700 focus:!border-amber/50 font-serif"
-              />
-              <select
-                value={active.status}
-                onChange={e => updateMeta({ status: e.target.value as ChapterStatus })}
-                className="!h-8 min-h-[var(--ui-control-sm,2rem)] !py-0.5 !px-1.5 text-11 shrink-0"
-                aria-label="章节状态" title={`章节状态：${active.status}`}
-              >
-                {STATUS_LIST.map(s => <option key={s} value={s}>{s}</option>)}
-              </select>
-              {/* 保存始终在标题行可见，按钮条件与提交机制沿用原逻辑。 */}
-              <Button variant="primary" solid={draftContent !== active.content} size="sm" aria-label="保存正文"
-                onClick={() => commitContent()}
-                disabled={saving || draftContent === active.content}
-                className={`relative rounded-lg transition-all shrink-0
-                  ${draftContent !== active.content
-                    ? ''
-                    : '!bg-ink-800/50 !border-ink-700/60 !text-ink-500 cursor-not-allowed'}`}
-                title={diskError ? `尚未写入磁盘：${diskError}` : saving ? '保存中…' : diskPending ? '正在写入…' : draftContent !== active.content ? '保存（Ctrl+S）' : '当前正文无待保存改动'}
-              >
-                <Save size={14} /> {saving ? '保存中…' : '保存'}
-                {draftContent !== active.content && !saving && (
-                  <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-amber animate-pulse" />
-                )}
-              </Button>
-            </div>
+            <NovelEditorPrimaryBar
+              chapterCompact={chapterCompact} onOpenChapterDrawer={() => setChapterDrawer(true)}
+              flat={flat} activeIdx={activeIdx} active={active}
+              draftDirty={draftContent !== active.content} saving={saving}
+              diskError={diskError} diskPending={diskPending}
+              openChapter={openChapter} updateMeta={updateMeta} commitContent={() => commitContent()}
+              recentChapters={enhancements.recentChapters} chapters={chapters} chapterSeqs={chapterSeqs}
+              splitOpen={enhancements.splitOpen} onToggleSplit={enhancements.toggleSplit}
+            />
             <div className="flex flex-wrap items-center gap-1 border-t border-ink-700/70 px-4 py-1" data-editor-utilities>
-              {/* E1（2.6.2）撤销 / 恢复：直接调 execCommand 驱动**原生撤销栈** —— 与 Ctrl+Z / Ctrl+Y
-                  完全同一栈，不另建自绘撤销栈（AI 插入 / 一键排版 / 缩进都走 execCommand('insertText')，
-                  天然在栈里）。点击先把焦点还给正文 textarea：execCommand 的作用对象是聚焦的可编辑元素。 */}
+              {/* E1（2.6.2）撤销 / 恢复：直接驱动 CM6 原生撤销栈，与 Ctrl+Z / Ctrl+Y 同栈 */}
               <Button variant="bare" iconOnly size="sm"
-                onClick={() => { taRef.current?.focus(); document.execCommand('undo') }}
+                onClick={() => { taRef.current?.focus(); taRef.current?.undo() }}
                 className="text-ink-400 hover:text-ink-100 transition-colors shrink-0"
                 title="撤销（与 Ctrl+Z 同一撤销栈）"
               >
                 <Undo2 size={14} />
               </Button>
               <Button variant="bare" iconOnly size="sm"
-                onClick={() => { taRef.current?.focus(); document.execCommand('redo') }}
+                onClick={() => { taRef.current?.focus(); taRef.current?.redo() }}
                 className="text-ink-400 hover:text-ink-100 transition-colors shrink-0"
                 title="恢复（与 Ctrl+Y 同一撤销栈）"
               >
@@ -514,6 +455,15 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               regenFailures={regenFailures}
             />
 
+            <ChapterBeatsBar
+              open={enhancements.beatsOpen}
+              setOpen={enhancements.setBeatsOpen}
+              ctrl={enhancements.beatsCtrl}
+              writingReady={writingReady}
+              onExpandWithAi={enhancements.expandBeatWithAi}
+              onExpandWithWcp={enhancements.expandBeatWithWcp}
+            />
+
             {/* 3.3.1 · P7：刚把正文定位到某条校对结果时留下的返回入口（弹窗已为定位收起） */}
             {locatePrompt && (
               <ProofLocateReturnBar
@@ -535,7 +485,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                 🔴 窗口「又窄又矮」（如 1000×640 + 160% 缩放）时工具栏会换行成三排，正文区会被压到
                 几十像素且外面 overflow-hidden ⇒ 作者连滚都滚不到。此时改成正文壳可纵向滚动 + 正文保底。 */}
             <div className={`flex-1 min-h-0 flex flex-col ${shortBody ? 'overflow-y-auto' : 'overflow-hidden'}`} ref={scrollRef} data-guide="body-editor"
-              style={showRefs && refsDocked ? { paddingRight: foldZoomLength('26rem') } : undefined}>
+              style={(showRefs && refsDocked) || (enhancements.splitOpen && enhancements.splitDocked) ? { paddingRight: foldZoomLength('26rem') } : undefined}>
               {/* 页宽：默认铺满窗口；关闭"铺满"时回到舒适阅读宽度（隐藏检索栏/专注模式下更宽） */}
               <div
                 className={`${pageWide ? 'w-full' : focusMode || !showSearch || showRefs ? 'max-w-5xl' : 'max-w-3xl'} w-full mx-auto px-6 md:px-8 pt-6 pb-3 relative ${shortBody ? 'shrink-0' : 'flex-1 min-h-0'} flex flex-col overflow-hidden transition-[max-width] duration-300`}
@@ -558,133 +508,84 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                     />
                   </div>
                 )}
-                {/* 打字机模式测量层（不可见，用于计算光标纵向位置；内容起点与 textarea 严格一致：top-6 + px-6/8，无纵向 padding，否则光标纵向偏移） */}
-                <div
-                  ref={mirrorRef}
-                  aria-hidden
-                  className="novel-textarea absolute left-0 right-0 top-6 px-6 md:px-8 border border-transparent pointer-events-none"
-                  style={{ visibility: 'hidden', height: 'auto', overflow: 'hidden', fontSize: `${fontSize}px`, lineHeight: 1.9, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
-                />
-                {/* v1.3 引用名高亮叠层：与 textarea 内容区完全对齐（top-6/bottom-3 + px-6/8，无纵向 padding）；
-                    overflow 必须 hidden（inline 压制），否则会冒出一条不可操作的幽灵滚动条 */}
-                {/* 引用名高亮叠层：盒模型必须与 textarea 逐项一致（inset-0 + 同一套 px/pt/pb），否则两图层错位 */}
-                {highlightOn && active && (
-                  <div
-                    ref={highlightRef}
-                    aria-hidden
-                  className="novel-textarea absolute inset-0 z-0 overflow-hidden pointer-events-none border border-transparent pl-6 md:pl-8 pr-[calc(1.5rem+8px)] md:pr-[calc(2rem+8px)] pt-6"
-                  style={{ fontSize: `${fontSize}px`, lineHeight: 1.9, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'rgb(var(--ink-100))', paddingBottom: foldVh('40vh') }}
-                    dangerouslySetInnerHTML={{ __html: highlightHTML }}
-                  />
-                )}
-                {/* 2.2.0 AI 伴写 ghost 叠层：与高亮层同层（z-0）、盒模型逐项照抄（inset-0 + 同一套 px/pt/pb +
-                    同一字号行高），否则 ghost 文字会与光标位置错位。
-                    before / after 两段全透明（真字由上面的 textarea 或高亮层显色），只有建议段着色，
-                    因此**只在光标后无正文时显示** —— 否则建议会压到后面的字上糊成一片。 */}
-                {companion && ghost && (
-                  <div
-                    ref={ghostRef}
-                    aria-hidden
-                    className="novel-textarea absolute inset-0 z-0 overflow-hidden pointer-events-none border border-transparent pl-6 md:pl-8 pr-[calc(1.5rem+8px)] md:pr-[calc(2rem+8px)] pt-6"
-                    style={{ fontSize: `${fontSize}px`, lineHeight: 1.9, whiteSpace: 'pre-wrap', wordBreak: 'break-word', paddingBottom: foldVh('40vh') }}
-                  >
-                    {/* 三段必须分行写：JSX 会吃掉"含换行的空白"，不会插入多余空格而把 ghost 挤偏一个字宽 */}
-                    <span style={{ color: 'transparent' }}>{draftContent.slice(0, ghost.at)}</span>
-                    <span className="ai-ghost">{ghost.text}</span>
-                    <span style={{ color: 'transparent' }}>{draftContent.slice(ghost.at)}</span>
-                  </div>
-                )}
-                {/* textarea 绝对铺满编辑区（inset-0）：滚动条天然贴最外缘（铺满=窗口右缘 / 限宽=文本块右缘），
-                    自身 padding（pt-6 pb-[40vh] px-6/8）撑出死区，滚动条落在 padding 里不压文字；全编辑区唯一滚动元素。
-                    ⚠️ pb-[40vh] 是「滚过结尾」留白（2.0.1）：末尾留出约四成视口的可滚动空间，写最后一行时能把它
-                    推到屏幕中上部，不再被底边压掉半截——即老大反馈的「编辑页面不会自动延展」。
-                    高亮叠层必须用同一套 padding，否则两图层内容总高不一致，滚动同步必然错位。 */}
-                <textarea
-                  ref={taRef}
+                <CodeMirrorProseEditor
+                  surfaceRef={taRef}
+                  chapterKey={active.id}
                   value={draftContent}
-                  onChange={e => {
-                    const ta = e.currentTarget
-                    const next = ta.value
-                    const ev = e.nativeEvent as InputEvent
-                    // 🔴🔴 3.2.2（2026-10-23 读者反馈修复）：**组合态一律不碰 DOM**。
-                    //
-                    //    历史：3.2.1 的 T-13 为了修「搜狗/微软拼音打“不补右半边」，放行了组合态里的补标点。
-                    //    那个放行是错的 —— 组合期间的 `input` 事件里，`value` 是**未提交的预览串**；
-                    //    我们补上 `”` 并把光标移回中间后，输入法提交自己的 `“` 时会插到我们移动后的光标处。
-                    //    实测（CDP 模拟输入法）：`“` ⇒ `““”`，再按一下 ⇒ `“““”`，越打越多。
-                    //    正解不是"组合态也补"，而是**等提交之后再补**：提交那个 `input` 事件的
-                    //    `isComposing` 已经是 false，且 `data` 就是被提交的字符 ⇒ 走下面同一条判据即可。
-                    //    （这同时修好了 T-13 想修的问题，且不破坏输入法。）
-                    try {
-                      if (ev.isComposing) { onContentChange(next); return }
-                      // 判据看**这次输入事件自带的 data**，不再用「prev/next 长度差」——
-                      // 长度差在组合态下从来对不上，是上一个 bug 的根源。
-                      // 先按「左标点 ⇒ 补右」判；不成立再走**右标点兜底**——
-                      // 搜狗在 `，` 之后会把引号上屏成 `”`（智能收尾规则），只认左标点就永远不配对。
-                      const plan = planPunctPair(next, ta.selectionStart, ev.data)
-                        ?? planPunctPairFromClose(next, ta.selectionStart, ev.data)
-                      if (!plan) { onContentChange(next); return }
-                      applyControlledInsert(ta, plan.value, onContentChange)
-                      requestAnimationFrame(() => {
-                        const el = taRef.current
-                        if (el) el.setSelectionRange(plan.caret, plan.caret)
-                      })
-                    } finally { mention.onInput(ev.isComposing) }
-                  }}
-                  onCompositionEnd={e => {
-                    // 🔴 3.2.2：组合结束是**另一个合法时机**，必须也补 —— 有些输入法把字留在组合里
-                    //    就不再发提交 input 事件（实测 CDP 模拟如此），只靠 onChange 会一直不补。
-                    //    与 onChange 那条判据结果相同、且幂等（右侧已有右标点就返回 null）。
-                    const ta = e.currentTarget
-                    const plan = planPunctPairAtCaret(ta.value, ta.selectionStart)
-                      ?? planPunctPairFromCloseAtCaret(ta.value, ta.selectionStart)
-                    if (!plan) return
-                    applyControlledInsert(ta, plan.value, onContentChange)
-                    requestAnimationFrame(() => {
-                      const el = taRef.current
-                      if (el) el.setSelectionRange(plan.caret, plan.caret)
-                    })
-                  }}
-                  onKeyUp={() => { syncTypewriter(draftContent); syncSel() }}
+                  fontSize={fontSize}
+                  paddingBottom={bodyPadBottom}
+                  placeholder="开始写作…（自动保存 · Ctrl+S 立即保存 · 输入 / 唤起快捷命令）"
+                  ranges={enhancements.decorationRanges}
+                  focusDim={enhancements.focusDim}
+                  ghost={companion && ghost ? ghost : null}
+                  onChange={onContentChange}
                   onKeyDown={handleEditorKeyDown}
                   onPaste={handlePaste}
-                  onClick={() => { syncTypewriter(draftContent); syncSel() }}
-                  onSelect={syncSel}
-                  onMouseUp={syncSel}
-                  onScroll={scheduleHighlightSync}
-                  placeholder="开始写作…（自动保存 · Ctrl+S 立即保存）"
-                  className="novel-textarea absolute inset-0 z-10 overflow-y-auto px-6 md:px-8 pt-6"
-                  style={{ fontSize: `${fontSize}px`, lineHeight: 1.9, color: highlightOn ? 'transparent' : undefined, caretColor: highlightOn ? 'rgb(var(--amber))' : undefined, paddingBottom: chapterCompact ? '2rem' : foldVh('40vh') }}
-                  spellCheck={false}
+                  onSelectionChange={() => { syncSel(); enhancements.syncSelSpan() }}
+                  onCaretActivity={() => syncTypewriter(draftContent)}
+                  onCtrlClickCaret={offset => { enhancements.openEntityPeekAt(offset) }}
+                  onPlainClick={() => { if (enhancements.entityPeek) enhancements.closeEntityPeek() }}
+                  onAfterInputOrCompose={composing => {
+                    mention.onInput(composing)
+                    enhancements.slash.onInput(composing)
+                    if (enhancements.entityPeek) enhancements.closeEntityPeek()
+                  }}
                 />
                 {mention.popup && <EditorMentionPopup view={mention.popup} onPick={mention.pick} onHover={mention.hover} />}
+                <NovelEditorEnhancementSlot
+                  writingReady={writingReady}
+                  chapterNo={chapterSeqs.get(active.id) ?? 0}
+                  selBar={enhancements.selBar.bar}
+                  onCloseSelBar={enhancements.selBar.close}
+                  onSelectionRewrite={enhancements.triggerSelectionRewrite}
+                  onWcpPolish={range => { selRef.current = range; openWcpExport('chapter-polish') }}
+                  onReadSelection={enhancements.triggerReadSelection}
+                  onAddNoteFromSel={range => { selRef.current = range; enhancements.openContextTab('notes') }}
+                  onMoveToScratchpad={enhancements.triggerMoveToScratchpad}
+                  entityPeek={enhancements.entityPeek}
+                  onOpenRecord={ref => window.dispatchEvent(new CustomEvent('yfe:navigate', { detail: { tabId: ref.tabId, rowId: ref.id } }))}
+                  onPinRef={enhancements.pinRefToChapter}
+                  onCloseEntityPeek={enhancements.closeEntityPeek}
+                  slashPopup={enhancements.slash.popup}
+                  onPickSlash={enhancements.slash.pick}
+                  onHoverSlash={enhancements.slash.hover}
+                  nameGenOpen={enhancements.slash.nameGenOpen}
+                  existingEntityNames={enhancements.existingEntityNames}
+                  onInsertName={enhancements.slash.insertTextAtCaret}
+                  onCloseNameGen={() => enhancements.slash.setNameGenOpen(false)}
+                />
               </div>
             </div>
 
-            {highlightDegraded && active && (
-              <div role="status" aria-live="polite"
-                className="shrink-0 px-6 md:px-8 py-1 text-10 leading-relaxed text-amber/90 bg-amber/5 border-t border-amber/20">
-                本章正文已超过 6 万字，引用名高亮与提及扫描已自动暂停（避免长文逐键扫描卡顿）；正文编辑与保存不受影响。
-              </div>
-            )}
-
             <NovelEditorStatusBar
-              draftContent={draftContent}
-              withPunct={withPunct}
-              todayWords={todayWords}
-              diskError={diskError}
-              saving={saving}
-              diskPending={diskPending}
-              savedFlash={savedFlash}
-              showPageWide={showPageWide}
-              pageWide={pageWide}
-              setPageWide={setPageWide}
-              typewriter={typewriter}
-              setTypewriter={setTypewriter}
-              fontSize={fontSize}
-              changeFontSize={changeFontSize}
-              chapterId={active.id} taRef={taRef}
+              draftContent={draftContent} withPunct={withPunct} todayWords={todayWords}
+              diskError={diskError} saving={saving} diskPending={diskPending} savedFlash={savedFlash}
+              showPageWide={showPageWide} pageWide={pageWide} setPageWide={setPageWide}
+              typewriter={typewriter} setTypewriter={setTypewriter} fontSize={fontSize}
+              changeFontSize={changeFontSize} chapterId={active.id} taRef={taRef}
+              ttsOpen={enhancements.ttsOpen} setTtsOpen={enhancements.setTtsOpen}
+              ttsPlayRequest={enhancements.ttsPlayRequest} manualScrollPaused={enhancements.manualScrollPaused}
+              onActiveSegmentChange={enhancements.setTtsActiveSeg} selectedWords={enhancements.selectedWords}
+              chapterGoal={enhancements.chapterGoal} onCycleGoal={enhancements.cycleGoal}
+              wordsPerHour={enhancements.wordsPerHour} sessionNetWords={enhancements.sessionNetWords}
+              focusDim={enhancements.focusDim} setFocusDim={enhancements.setFocusDim}
+              telemetry={enhancements.telemetry} styleWarnOn={enhancements.styleWarnOn}
+              setStyleWarnOn={enhancements.setStyleWarnOn} onLocateRange={enhancements.locateRange}
             />
+
+            {enhancements.splitOpen && active && (
+              <EditorSplitReferencePane
+                open={enhancements.splitOpen}
+                docked={enhancements.splitDocked}
+                projectId={db.getCurrentProjectId()}
+                activeId={active.id}
+                volumes={volumes}
+                chapters={chapters}
+                chapterSeqs={chapterSeqs}
+                onOpenChapter={treeOpenChapter}
+                onClose={() => enhancements.setSplitOpen(false)}
+              />
+            )}
 
             {/* A1 本章资料抽屉复用原右侧栏位置；层号走 zLayer，不遮挡弹窗层。 */}
             {showRefs && active && (
@@ -698,6 +599,12 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                 referenced={referenced}
                 ctx={ctx}
                 docked={refsDocked}
+                tabRequest={enhancements.contextTabRequest}
+                notesCtrl={enhancements.notesCtrl}
+                scratchpadCtrl={enhancements.scratchpadCtrl}
+                getSelectionRange={() => selRef.current}
+                onLocateOffset={(offset, length) => enhancements.locateRange(offset, offset + length)}
+                onInsertAtCaret={enhancements.slash.insertTextAtCaret}
                 onClose={() => {
                   setShowRefs(false)
                   // 键盘用户收起后焦点回到「本章资料」入口，不被丢到页面顶部
@@ -711,20 +618,12 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
             )}
           </>
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center gap-4 text-ink-500">
-            <PenLine size={32} className="text-ink-700" />
-            <div className="text-sm">选择左侧章节，或新建一卷开始创作</div>
-            {volumes.length === 0 && (
-              <div className="flex items-center gap-2">
-                <Button variant="primary" onClick={() => setNamePrompt({ kind: 'addVol', title: '新建卷', def: `第${nextVolumeNo(volumes)}卷` })} className="transition-colors">
-                  <FolderPlus size={14} className="inline mr-1.5" />新建第一卷
-                </Button>
-                <Button variant="secondary" onClick={() => setNamePrompt({ kind: 'addFreeCh', title: '新建自由章节', def: `第${nextChapterNo}章` })} className="transition-colors">
-                  <FilePlus2 size={14} className="inline mr-1.5" />新建自由章节
-                </Button>
-              </div>
-            )}
-          </div>
+          <NovelEditorEmptyState
+            volumes={volumes}
+            nextChapterNo={nextChapterNo}
+            onAddVolume={def => setNamePrompt({ kind: 'addVol', title: '新建卷', def })}
+            onAddFreeChapter={def => setNamePrompt({ kind: 'addFreeCh', title: '新建自由章节', def })}
+          />
         )}
       </div>
 
@@ -740,57 +639,25 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
         />
       )}
       <NovelEditorOverlays
-        modal={modal}
-        setModal={setModal}
-        active={active}
-        draftContent={draftContent}
-        updateContent={updateContent}
-        restoreSnapshot={restoreSnapshot}
-        load={load}
-        onStatsChange={onStatsChange}
-        isLite={isLite}
-        onNavigate={onNavigate}
-        openChapter={openChapter}
-        locateToEditor={locateToEditor}
-        locateReturn={locateReturn}
-        indentUnit={indentUnit}
-        setIndentUnit={setIndentUnit}
-        pasteNormalize={pasteNormalize}
-        setPasteNormalize={setPasteNormalize}
-        indentGuides={indentGuides}
-        setIndentGuides={setIndentGuides}
-        replaceAllText={replaceAllText}
-        wcpExportOpen={wcpExportOpen}
-        setWcpExportOpen={setWcpExportOpen}
-        wcpImportOpen={wcpImportOpen}
-        setWcpImportOpen={setWcpImportOpen}
-        wcpScene={wcpScene}
-        wcpSelected={wcpSelected}
-        chapterSeqs={chapterSeqs}
-        selRef={selRef}
-        jieWenJiOpen={jieWenJiOpen}
-        setJieWenJiOpen={setJieWenJiOpen}
-        openingText={openingText}
-        getSelText={getSelText}
-        insertAdvice={insertAdvice}
-        clearAdvice={clearAdvice}
-        pageGuide={pageGuide}
-        namePrompt={namePrompt}
-        setNamePrompt={setNamePrompt}
-        submitNamePrompt={submitNamePrompt}
-        styleNotePrompt={styleNotePrompt}
-        setStyleNotePrompt={setStyleNotePrompt}
-        companionStyleDims={companionStyleDims}
-        setCompanionStyleDims={setCompanionStyleDims}
-        companionStyleNote={companionStyleNote}
-        setCompanionStyleNote={setCompanionStyleNote}
-        exportFormatTab={exportFormatTab}
-        setExportFormatTab={setExportFormatTab}
-        projectName={projectName}
-        volumes={volumes}
-        chapters={chapters}
-        importOpen={importOpen}
-        setImportOpen={setImportOpen}
+        modal={modal} setModal={setModal} active={active} draftContent={draftContent}
+        updateContent={updateContent} restoreSnapshot={restoreSnapshot} load={load}
+        onStatsChange={onStatsChange} isLite={isLite} onNavigate={onNavigate}
+        openChapter={openChapter} locateToEditor={locateToEditor} locateReturn={locateReturn}
+        indentUnit={indentUnit} setIndentUnit={setIndentUnit} pasteNormalize={pasteNormalize}
+        setPasteNormalize={setPasteNormalize} indentGuides={indentGuides} setIndentGuides={setIndentGuides}
+        replaceAllText={replaceAllText} wcpExportOpen={wcpExportOpen} setWcpExportOpen={setWcpExportOpen}
+        wcpImportOpen={wcpImportOpen} setWcpImportOpen={setWcpImportOpen} wcpScene={wcpScene}
+        wcpSelected={wcpSelected} chapterSeqs={chapterSeqs} selRef={selRef}
+        jieWenJiOpen={jieWenJiOpen} setJieWenJiOpen={setJieWenJiOpen}
+        jieWenJiAction={enhancements.jieWenJiAction} openingText={openingText} getSelText={getSelText}
+        insertAdvice={insertAdvice} clearAdvice={clearAdvice} pageGuide={pageGuide}
+        namePrompt={namePrompt} setNamePrompt={setNamePrompt} submitNamePrompt={submitNamePrompt}
+        styleNotePrompt={styleNotePrompt} setStyleNotePrompt={setStyleNotePrompt}
+        companionStyleDims={companionStyleDims} setCompanionStyleDims={setCompanionStyleDims}
+        companionStyleNote={companionStyleNote} setCompanionStyleNote={setCompanionStyleNote}
+        exportFormatTab={exportFormatTab} setExportFormatTab={setExportFormatTab}
+        projectName={projectName} volumes={volumes} chapters={chapters}
+        importOpen={importOpen} setImportOpen={setImportOpen}
       />
     </div>
   )

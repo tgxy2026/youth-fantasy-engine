@@ -85,7 +85,7 @@ export type RunApplyResult =
 export async function runApplyCandidate(
   candidate: RevisionCandidate,
   /** 章节可显式指定；不传就用候选自带的 `chapterId`（两者都没有 ⇒ 明确报错） */
-  opts: { chapterId?: string } = {},
+  opts: { chapterId?: string; overrideText?: string } = {},
 ): Promise<RunApplyResult> {
   candidate = structuredClone(candidate)
   const chapterId = opts.chapterId ?? candidate.chapterId ?? ''
@@ -124,6 +124,7 @@ export async function runApplyCandidate(
           lastPersisted = structuredClone(c)
         },
         siblings,
+        ...(opts.overrideText !== undefined ? { overrideText: opts.overrideText } : {}),
       }
       const job = jobForCandidate(candidate, chapterId)
       const out = await applyCandidate(job, candidate, deps)
@@ -139,7 +140,7 @@ export async function runApplyCandidate(
         }
         // 旁路自检不影响已经写入的正文及回执。
         try {
-          facts = await checkFactRetention(await loadRegistry(), candidate.beforeText ?? '', candidate.text ?? '')
+          facts = await checkFactRetention(await loadRegistry(), candidate.beforeText ?? '', opts.overrideText ?? candidate.text ?? '')
           if (!facts.summary) facts = undefined
         } catch (e) {
           console.warn('[candidateRunner] 实体保留自检没跑成（正文已落库）：', e)

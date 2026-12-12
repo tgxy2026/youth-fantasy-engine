@@ -1,10 +1,14 @@
-import { useState, type RefObject } from 'react'
-import { AlignCenter, Flame, Hash, Headphones, PanelsTopLeft, Save } from 'lucide-react'
+import type { RefObject } from 'react'
+import type { EditorSurface } from '@/lib/editor/editorSurface'
+import { Activity, AlignCenter, Eye, Flame, Gauge, Hash, Headphones, PanelsTopLeft, Save, Target } from 'lucide-react'
 import HelpPopover from '@/components/common/HelpPopover'
 import { Button } from '@/components/common/Button'
 import { countWords } from '@/lib/editor/textStats'
 import { wordCountModeOf } from '@/lib/editor/wordCountMode'
-import { TtsPlayerBar } from '@/components/editor/TtsPlayerBar'
+import { TtsPlayerBar, type TtsPlayRequest } from '@/components/editor/TtsPlayerBar'
+import type { TtsSegment } from '@/lib/editor/ttsReader'
+import { CHAPTER_GOAL_PRESETS, computeGoalProgress, estimateReadingMinutes } from '@/lib/editor/writingSpeed'
+import type { ProseTelemetryResult } from '@/lib/editor/proseTelemetry'
 
 interface Props {
   draftContent: string
@@ -22,23 +26,102 @@ interface Props {
   fontSize: number
   changeFontSize: (delta: number) => void
   chapterId: string
-  taRef: RefObject<HTMLTextAreaElement | null>
+  taRef: RefObject<EditorSurface | null>
+  /** 3.9.2 状态提升与增强项 */
+  ttsOpen: boolean
+  setTtsOpen: (v: boolean) => void
+  ttsPlayRequest?: TtsPlayRequest | null
+  manualScrollPaused?: boolean
+  onActiveSegmentChange?: (seg: TtsSegment | null) => void
+  selectedWords?: number
+  chapterGoal: number
+  onCycleGoal: () => void
+  wordsPerHour: number | null
+  sessionNetWords: number
+  focusDim: boolean
+  setFocusDim: (v: boolean) => void
+  telemetry?: ProseTelemetryResult | null
+  styleWarnOn: boolean
+  setStyleWarnOn: (v: boolean) => void
+  onLocateRange?: (start: number, end: number) => void
 }
 
-/** 编辑器底部状态栏：字数、今日码字、保存状态、听书、铺满/限宽、打字机模式、字号 */
+/** 编辑器底部状态栏：字数/目标进度/选中字数、时速、今日码字、保存状态、听书、遥测、段落聚焦、铺满/限宽、打字机、字号 */
 export function NovelEditorStatusBar({
   draftContent, withPunct, todayWords, diskError, saving, diskPending, savedFlash,
   showPageWide, pageWide, setPageWide, typewriter, setTypewriter, fontSize, changeFontSize,
-  chapterId, taRef,
+  chapterId, taRef, ttsOpen, setTtsOpen, ttsPlayRequest, manualScrollPaused, onActiveSegmentChange,
+  selectedWords = 0, chapterGoal, onCycleGoal, wordsPerHour, sessionNetWords,
+  focusDim, setFocusDim, telemetry, styleWarnOn, setStyleWarnOn, onLocateRange,
 }: Props) {
-  const [ttsOpen, setTtsOpen] = useState(false)
+  const mode = wordCountModeOf(withPunct)
+  const chapterWords = countWords(draftContent, mode)
+  const goal = computeGoalProgress(chapterWords, chapterGoal)
+  const readMins = estimateReadingMinutes(selectedWords > 0 ? selectedWords : chapterWords)
+
   return (
     <>
-    {ttsOpen && <TtsPlayerBar text={draftContent} chapterId={chapterId} taRef={taRef} onClose={() => setTtsOpen(false)} />}
-    <div className="h-10 shrink-0 border-t border-ink-700/60 bg-ink-900/80 flex items-center gap-3 px-4 text-11 text-ink-400 overflow-x-auto overflow-y-hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-      <span className="flex items-center gap-1" title={`本章字数（${withPunct ? '文字＋标点' : '文字'}口径 · 可在写作面板的「字数口径」里切换）`}>
-        <Hash size={10} /><span className="ws-num text-ink-200 font-medium">{countWords(draftContent, wordCountModeOf(withPunct))}</span> 字
+    {ttsOpen && (
+      <TtsPlayerBar
+        text={draftContent}
+        chapterId={chapterId}
+        taRef={taRef}
+        playRequest={ttsPlayRequest}
+        manualScrollPaused={manualScrollPaused}
+        onActiveSegmentChange={onActiveSegmentChange}
+        onClose={() => setTtsOpen(false)}
+      />
+    )}
+    <div className="h-10 shrink-0 border-t border-ink-700/60 bg-ink-900/80 flex items-center gap-2.5 px-4 text-11 text-ink-400 overflow-x-auto overflow-y-hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+      <span className="flex items-center gap-1" title={`本章字数（${withPunct ? '文字＋标点' : '文字'}口径 · 约需阅读 ${readMins} 分钟）`}>
+        <Hash size={10} />
+        {selectedWords > 0 ? (
+          <>
+            <span className="ws-num text-amber font-medium">已选 {selectedWords}</span>
+            <span className="text-ink-500">/</span>
+            <span className="ws-num text-ink-200 font-medium">{chapterWords}</span> 字
+          </>
+        ) : (
+          <><span className="ws-num text-ink-200 font-medium">{chapterWords}</span> 字</>
+        )}
+        <span className="text-10 text-ink-500">· 约 {readMins} 分</span>
       </span>
+
+      <button
+        type="button"
+        onClick={onCycleGoal}
+        className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded border transition-colors ${
+          goal.reached
+            ? 'border-success/40 bg-success/10 text-success'
+            : chapterGoal > 0
+              ? 'border-ink-700/75 text-ink-300 hover:border-amber/40'
+              : 'border-transparent text-ink-500 hover:text-ink-300'
+        }`}
+        title={`点击切换单章目标字数（${CHAPTER_GOAL_PRESETS.map(g => g || '关闭').join(' / ')}）`}
+      >
+        <Target size={10} />
+        {chapterGoal > 0 ? (
+          <span className="flex items-center gap-1.5 tabular-nums text-10">
+            <span>{chapterWords}/{chapterGoal}</span>
+            <span className="w-10 h-1 rounded-full bg-ink-800 overflow-hidden inline-block">
+              <span
+                className={`block h-full ${goal.reached ? 'bg-success' : 'bg-amber'}`}
+                style={{ width: `${goal.pct}%` }}
+              />
+            </span>
+          </span>
+        ) : (
+          <span className="text-10">目标</span>
+        )}
+      </button>
+
+      {wordsPerHour !== null && (
+        <span className="flex items-center gap-1 text-10 text-ink-300 tabular-nums"
+          title={`最近 10 分钟活跃码字时速（本会话净增 ${sessionNetWords >= 0 ? `+${sessionNetWords}` : sessionNetWords} 字）`}>
+          <Gauge size={10} className="text-amber/80" /> {wordsPerHour} 字/时
+        </span>
+      )}
+
       <span className="flex items-center gap-1 text-amber/80" title="今日码字量（按增删自动累计，固定「文字」口径 —— 它记的是当天净增量，换口径也无法重算历史）">
         <Flame size={10} />今日 <span className="ws-num font-medium">{todayWords}</span> 字
       </span>
@@ -52,12 +135,91 @@ export function NovelEditorStatusBar({
           : saving ? '保存中…' : diskPending ? '正在写入…' : savedFlash ? '已保存' : '自动保存已开启'}
       </span>
       <div className="flex-1" />
+
+      {telemetry && telemetry.totalChars > 0 && (
+        <HelpPopover
+          title="实时文体遥测（零 AI 消耗）"
+          width="22rem"
+          triggerVariant="bare"
+          triggerClassName="flex items-center gap-1 px-2 py-0.5 rounded-md border border-ink-700/75 text-ink-400 hover:text-ink-200 transition-colors whitespace-nowrap text-11"
+          trigger={<><Activity size={11} /> 对话 {telemetry.dialogueRatio}%{telemetry.longParagraphs.length > 0 ? ` · 长段 ${telemetry.longParagraphs.length}` : ''}</>}
+        >
+          {() => (
+            <div className="space-y-2.5 text-11">
+              <div className="flex items-center justify-between text-ink-300">
+                <span>对话占比：{telemetry.dialogueRatio}%（{telemetry.dialogueChars}/{telemetry.totalChars} 字）</span>
+                <span>共 {telemetry.paragraphCount} 段</span>
+              </div>
+              <div className="flex items-center justify-between border-t border-ink-700/60 pt-2">
+                <span className="text-ink-300">正文坏习惯词波浪标</span>
+                <Button variant="toggle" size="xs" selected={styleWarnOn} onClick={() => setStyleWarnOn(!styleWarnOn)}>
+                  {styleWarnOn ? '已开启' : '已关闭'}
+                </Button>
+              </div>
+              {telemetry.habitHits.length > 0 && (
+                <div className="border-t border-ink-700/60 pt-2 space-y-1">
+                  <div className="text-10 text-ink-400">坏习惯词 / 省略号命中</div>
+                  <div className="flex flex-wrap gap-1">
+                    {telemetry.habitHits.slice(0, 8).map(h => (
+                      <button
+                        key={h.word}
+                        type="button"
+                        onClick={() => h.ranges[0] && onLocateRange?.(h.ranges[0].start, h.ranges[0].end)}
+                        className="px-1.5 py-0.5 rounded border border-amber/30 bg-amber/10 text-10 text-amber hover:bg-amber/20"
+                        title="点击跳至第一处"
+                      >
+                        {h.word} ×{h.count}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {telemetry.longParagraphs.length > 0 && (
+                <div className="border-t border-ink-700/60 pt-2 space-y-1">
+                  <div className="text-10 text-ink-400">超长段提示（&gt;180 字，点击定位）</div>
+                  <div className="max-h-28 overflow-y-auto space-y-1">
+                    {telemetry.longParagraphs.slice(0, 8).map(p => (
+                      <button
+                        key={p.index}
+                        type="button"
+                        onClick={() => onLocateRange?.(p.start, p.end)}
+                        className="w-full text-left px-1.5 py-1 rounded hover:bg-ink-800 text-10 text-ink-300 flex items-center gap-1.5"
+                      >
+                        <span className="text-amber shrink-0">第{p.index}段({p.length}字)</span>
+                        <span className="truncate text-ink-500">{p.preview}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {telemetry.repeatedPhrases.length > 0 && (
+                <div className="border-t border-ink-700/60 pt-2">
+                  <div className="text-10 text-ink-400 mb-1">高频重复短语（≥5 次）</div>
+                  <div className="flex flex-wrap gap-1 text-10 text-ink-300">
+                    {telemetry.repeatedPhrases.map(r => (
+                      <span key={r.phrase} className="px-1.5 py-0.5 rounded bg-ink-800">{r.phrase} ×{r.count}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </HelpPopover>
+      )}
+
       <Button variant="bare" aria-pressed={ttsOpen}
-        onClick={() => setTtsOpen(value => !value)}
+        onClick={() => setTtsOpen(!ttsOpen)}
         className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
           ${ttsOpen ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
-        title="听书校对：用本机系统语音离线朗读本章，可暂停 / 倍速 / 从光标起读（不占流量，正文不上传）">
+        title="听书校对：用本机系统语音离线朗读本章，支持朗读段高亮与居中跟随">
         <Headphones size={11} /> 听书
+      </Button>
+      <Button variant="bare" aria-pressed={focusDim}
+        onClick={() => setFocusDim(!focusDim)}
+        className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
+          ${focusDim ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
+        title="段落聚焦：仅高亮当前光标所在自然段，淡化其余段落">
+        <Eye size={11} /> 聚焦段
       </Button>
       {showPageWide && (
         <Button variant="bare"
@@ -93,7 +255,7 @@ export function NovelEditorStatusBar({
         </Button>
       </div>
       <HelpPopover title="状态栏 · 码字体验设置" width="23rem" size={12} className="shrink-0">
-        {'左侧三项是实时状态：\n· 字数：本章当前字数（所有语言文字的字母、数字逐字符计）；跟随「字数口径」设置 —— 默认「文字」，可在写作面板切到「文字＋标点」（含所有标点符号）；\n· 今日 xx 字：今天的净产出，按增删自动累计（固定「文字」口径，历史增量无法换口径重算），写作面板的码字日历用的就是它；\n· 自动保存已开启：停止输入 2 秒自动保存，也可 Ctrl+S 立即保存。\n\n右侧四项是可调设置（本机记忆，换章不重置）：\n· 听书：用本机系统语音离线朗读本章，可暂停 / 倍速 / 选音色 / 从光标起读，正文不上传；\n· 铺满 / 限宽：铺满 = 码字区宽度跟随窗口铺满；限宽 = 回到舒适阅读宽度居中显示；\n· 打字机：开启后当前输入行始终保持在屏幕中部，眼睛不用一直往下追；\n· 字号 −/＋：正文字号 14–28px。'}
+        {'左侧显示实时字数、单章目标进度、10 分钟码字时速、今日净增与落盘状态。\n右侧提供零 AI 文体遥测（对话占比/超长段/坏习惯词）、听书校对（朗读段高亮居中跟随）、聚焦段（仅当前自然段全亮）、铺满/限宽、打字机模式与字号调节。'}
       </HelpPopover>
     </div>
     </>

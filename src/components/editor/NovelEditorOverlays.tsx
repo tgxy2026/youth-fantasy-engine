@@ -13,6 +13,7 @@ import WcpExportModal from '@/components/wcp/WcpExportModal'
 import WcpImportModal from '@/components/wcp/WcpImportModal'
 import { useWcpInboxOpenRequest } from '@/components/wcp/useWcpInboxWatch'
 import JieWenJi from '@/components/jiewenji/JieWenJi'
+import type { JieWenJiActionRequest } from '@/components/jiewenji/jieWenJiParts'
 import GuideOverlay from '@/components/help/GuideOverlay'
 import PromptModal from '@/components/dialogs/PromptModal'
 import { CompanionStyleDialog } from '@/components/tavern/CompanionStyleDialog'
@@ -55,6 +56,7 @@ interface Props {
   selRef: RefObject<{ start: number; end: number } | null>
   jieWenJiOpen: boolean
   setJieWenJiOpen: (v: boolean) => void
+  jieWenJiAction?: JieWenJiActionRequest | null
   openingText: string
   getSelText: () => string | null
   insertAdvice: (rewritten: string, sel: { start: number; end: number } | null) => void
@@ -85,7 +87,7 @@ export function NovelEditorOverlays(p: Props) {
     isLite, onNavigate, openChapter, locateToEditor, locateReturn,
     indentUnit, setIndentUnit, pasteNormalize, setPasteNormalize, indentGuides, setIndentGuides, replaceAllText,
     wcpExportOpen, setWcpExportOpen, wcpImportOpen, setWcpImportOpen, wcpScene, wcpSelected, chapterSeqs, selRef,
-    jieWenJiOpen, setJieWenJiOpen, openingText, getSelText, insertAdvice, clearAdvice,
+    jieWenJiOpen, setJieWenJiOpen, jieWenJiAction, openingText, getSelText, insertAdvice, clearAdvice,
     pageGuide, namePrompt, setNamePrompt, submitNamePrompt,
     styleNotePrompt, setStyleNotePrompt, companionStyleDims, setCompanionStyleDims, companionStyleNote, setCompanionStyleNote,
     exportFormatTab, setExportFormatTab, projectName, volumes, chapters, importOpen, setImportOpen,
@@ -186,6 +188,7 @@ export function NovelEditorOverlays(p: Props) {
           focusChapterId={active.id}
           summary={active?.summary ?? ''}
           chapterTitle={active?.title ?? ''}
+          actionRequest={jieWenJiAction}
           onClose={() => setJieWenJiOpen(false)}
           getSelectionText={getSelText}
           getSelectionRange={() => selRef.current}

@@ -12,6 +12,7 @@
  */
 import { useMemo, useState } from 'react'
 import { diffLines, diffStats, type DiffLine } from '@/lib/editor/textDiff'
+import { buildDiffHunks, type HunkedDiff } from '@/lib/editor/textDiffHunks'
 import { foldVh } from '@/lib/settings/theme'
 import { Button } from '@/components/common/Button'
 
@@ -62,12 +63,25 @@ interface Props {
   context?: number
   /** 列表最大高度（默认 60vh） */
   maxHeight?: string
+  /** 3.9.2 · C3：按分块勾选采纳模式 */
+  selectable?: boolean
+  precomputedHunks?: HunkedDiff
+  acceptedHunkIds?: ReadonlySet<string>
+  onToggleHunk?: (hunkId: string) => void
+  onToggleAllHunks?: (pickAll: boolean) => void
 }
 
-export default function DiffView({ before, after, context = 3, maxHeight = '60vh' }: Props) {
+export default function DiffView({
+  before, after, context = 3, maxHeight = '60vh',
+  selectable = false, precomputedHunks, acceptedHunkIds, onToggleHunk, onToggleAllHunks,
+}: Props) {
   const [showAll, setShowAll] = useState(false)
   const lines = useMemo(() => diffLines(before, after), [before, after])
   const stats = useMemo(() => diffStats(lines), [lines])
+  const hunked = useMemo(
+    () => (selectable ? (precomputedHunks ?? buildDiffHunks(before, after)) : null),
+    [selectable, precomputedHunks, before, after],
+  )
   // 「展开全文」时把上下文放到极大 ⇒ collapse 退化为「全显示」
   const rows = useMemo(() => collapse(lines, showAll ? lines.length : context), [lines, context, showAll])
 
@@ -81,16 +95,72 @@ export default function DiffView({ before, after, context = 3, maxHeight = '60vh
         <span className="text-10 text-ink-500">
           （配色为 diff 通用口径：新增＝绿、删除＝红，与行情涨跌红绿无关）
         </span>
-        <Button variant="secondary" size="xs" className="ml-auto"
-          onClick={() => setShowAll(v => !v)}
-          title={showAll ? '只显示改动附近的段落' : '展开整章（未改动的段落也会列出）'}>
-          {showAll ? '只看改动' : '展开全文'}
-        </Button>
+        {selectable && hunked && onToggleAllHunks && (
+          <div className="flex items-center gap-1 ml-auto">
+            <Button variant="secondary" size="xs" onClick={() => onToggleAllHunks(true)}>全选改动</Button>
+            <Button variant="secondary" size="xs" onClick={() => onToggleAllHunks(false)}>全保留原文</Button>
+          </div>
+        )}
+        {!selectable && (
+          <Button variant="secondary" size="xs" className="ml-auto"
+            onClick={() => setShowAll(v => !v)}
+            title={showAll ? '只显示改动附近的段落' : '展开整章（未改动的段落也会列出）'}>
+            {showAll ? '只看改动' : '展开全文'}
+          </Button>
+        )}
       </div>
 
       <div className="rounded-lg border border-ink-700 yfe-surface-3 overflow-auto font-mono text-11 leading-relaxed"
         style={{ maxHeight: foldVh(maxHeight) }}>
-        {rows.map((r, i) => r.kind === 'gap' ? (
+        {selectable && hunked ? (
+          hunked.hunks.length === 0 ? (
+            <div className="px-3 py-4 text-center text-ink-500">两版正文完全一致，没有差异分块。</div>
+          ) : (
+            hunked.segments.map((seg, idx) => {
+              if (seg.kind === 'same') {
+                const preview = seg.lines.length > 4
+                  ? [...seg.lines.slice(0, 2), `⋯ 未改动 ${seg.lines.length - 4} 行 ⋯`, ...seg.lines.slice(-2)]
+                  : seg.lines
+                return (
+                  <div key={`same-${idx}`} className="border-y border-ink-700/40 bg-ink-900/30">
+                    {preview.map((t, j) => (
+                      <div key={j} className="px-3 py-0.5 text-ink-500 whitespace-pre-wrap break-words">{t || ' '}</div>
+                    ))}
+                  </div>
+                )
+              }
+              const h = seg.hunk
+              const checked = acceptedHunkIds ? acceptedHunkIds.has(h.id) : true
+              return (
+                <div key={h.id} className={`border-y border-ink-700/80 ${checked ? 'bg-success/5' : 'bg-ink-950/60'}`}>
+                  <div className="px-3 py-1 bg-ink-900/80 flex items-center gap-2 text-10 border-b border-ink-700/70">
+                    <label className="flex items-center gap-1.5 cursor-pointer text-ink-200 select-none">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => onToggleHunk?.(h.id)}
+                        className="accent-amber"
+                      />
+                      <span>第 {h.index} 处改动：{checked ? '采纳新稿' : '保留原文'}</span>
+                    </label>
+                  </div>
+                  {h.delLines.map((t, j) => (
+                    <div key={`d-${j}`} className={`flex items-start gap-2 px-3 py-0.5 ${LINE_CLS.del} ${checked ? 'opacity-60' : ''}`}>
+                      <span className={`shrink-0 select-none ${MARK_CLS.del}`}>−</span>
+                      <span className="min-w-0 whitespace-pre-wrap break-words text-ink-400">{t || ' '}</span>
+                    </div>
+                  ))}
+                  {h.addLines.map((t, j) => (
+                    <div key={`a-${j}`} className={`flex items-start gap-2 px-3 py-0.5 ${LINE_CLS.add} ${checked ? '' : 'opacity-45'}`}>
+                      <span className={`shrink-0 select-none ${MARK_CLS.add}`}>+</span>
+                      <span className="min-w-0 whitespace-pre-wrap break-words text-ink-100">{t || ' '}</span>
+                    </div>
+                  ))}
+                </div>
+              )
+            })
+          )
+        ) : rows.map((r, i) => r.kind === 'gap' ? (
           <div key={`gap-${i}`} className="px-3 py-1 text-center text-10 text-ink-600 bg-ink-900/60 select-none">
             ⋯ 未改动 {r.count} 行 ⋯
           </div>

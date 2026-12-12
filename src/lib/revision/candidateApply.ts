@@ -45,6 +45,8 @@ export interface CandidateApplyDeps {
   readOutlineDigest?: () => Promise<string | undefined>
   /** 同一落点的其他候选（应用成功后要标为过期，避免旧候选再覆盖） */
   siblings?: RevisionCandidate[]
+  /** 3.9.2 · C3：分块挑选后的最终合成正文（未传则应用整份 `candidate.text`） */
+  overrideText?: string
 }
 
 export type ApplyFailureCode =
@@ -111,7 +113,8 @@ export async function applyCandidate(
         candidate,
       }
     }
-    const afterDigest = digest(candidate.text)
+    const expectText = deps.overrideText ?? candidate.text
+    const afterDigest = digest(expectText)
     // ① 磁盘已是"改后" ⇒ 写成功了，只是回执没落下 ⇒ 补回执（幂等，不再写）
     if (currentDigest === afterDigest) {
       const done = completeApplyCandidate(candidate, currentDigest, currentOutline)
@@ -127,7 +130,7 @@ export async function applyCandidate(
         ok: true,
         candidate: done.candidate,
         receipt: done.receipt,
-        diff: diffStats(candidate.beforeText, candidate.text),
+        diff: diffStats(candidate.beforeText, expectText),
         resumed: true,
         invalidated: invalidateSiblings(deps.siblings ?? [], done.candidate.id),
       }
@@ -178,7 +181,7 @@ async function doWrite(
   }
 
   // ③ 严格写盘：写入值必须与回读值一致（否则等于没写成）
-  const expect = candidate.text
+  const expect = deps.overrideText ?? candidate.text
   const written = await strictWrite<string>(
     async () => deps.writeBody(expect),
     async () => deps.readBack(),

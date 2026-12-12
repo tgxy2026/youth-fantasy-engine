@@ -1,11 +1,10 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
-import { isOverlayObscured, usePopupLayer } from '@/lib/app/overlayScope'
+import { selectMenuStyle, useSelectPopup } from '@/components/common/useDropdownReposition'
 import { Calendar } from 'lucide-react'
 import { todayKey } from '@/lib/app/date'
 import { Button } from '@/components/common/Button'
 import { Z } from '@/lib/app/zLayer'
-import { computeDropdownPos, type DropdownPos } from '@/lib/app/dropdownPos'
 
 /** 视图年月 + 日号 → YYYY-MM-DD（统一走 lib/date，与写作统计同口径） */
 const dayKey = (y: number, m: number, d: number) => todayKey(new Date(y, m - 1, d))
@@ -36,40 +35,11 @@ export default function CalendarPicker({ value, onChange }: Props) {
   const init = parseYMD(value)
   const today = new Date()
   const [view, setView] = useState({ y: init?.y ?? today.getFullYear(), m: init?.m ?? today.getMonth() + 1 })
-  const wrapRef = useRef<HTMLDivElement>(null)
-  const btnRef = useRef<HTMLButtonElement>(null)
-  const portalHost = usePopupLayer(open, () => setOpen(false), btnRef)
-  const dropRef = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<DropdownPos | null>(null)
-
-  useEffect(() => {
-    if (!open) { setPos(null); return }
-    const updatePos = () => {
-      const btn = btnRef.current
-      if (!btn) return
-      setPos(computeDropdownPos(btn.getBoundingClientRect(), { estH: 264, flipBelow: 248, minWidth: 180, minHeight: 208 }))
-    }
-    updatePos()
-    const onScroll = () => updatePos()
-    window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', onScroll)
-    return () => {
-      window.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', onScroll)
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent) => {
-      if (isOverlayObscured(btnRef.current)) return
-      const t = e.target as Node
-      if (wrapRef.current?.contains(t) || dropRef.current?.contains(t)) return
-      setOpen(false)
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [open])
+  const { wrapRef, btnRef, dropRef, pos, portalHost } = useSelectPopup(
+    open,
+    () => setOpen(false),
+    { estH: 264, flipBelow: 248, minWidth: 180, minHeight: 208 },
+  )
 
   const firstDay = new Date(view.y, view.m - 1, 1).getDay()
   const days = new Date(view.y, view.m, 0).getDate()
@@ -106,16 +76,9 @@ export default function CalendarPicker({ value, onChange }: Props) {
       {open && pos && createPortal(
         <div
           ref={dropRef}
-          style={{
-            zIndex: Z.dropdown,
-            left: pos.left,
-            top: pos.top,
-            minWidth: pos.minWidth,
-            maxHeight: pos.maxHeight,
-            transform: pos.flip ? 'translateY(-100%)' : undefined,
-          }}
+          style={selectMenuStyle(pos, Z.dropdown, false)}
           className="fixed overflow-y-auto rounded-lg yfe-surface-4-soft border border-ink-700 shadow-xl p-2.5"
-            data-touch-menu="1"
+          data-touch-menu="1"
         >
           <div className="flex items-center justify-between mb-2">
             <Button variant="bare" type="button" onClick={() => shiftMonth(-1)} className="px-2 py-0.5 text-ink-300 hover:text-amber text-14">‹</Button>

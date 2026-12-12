@@ -10,6 +10,7 @@
 //      并在工具弹窗被迫收起时留一个「返回校对结果」入口，结果列表与会话都不丢。
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { showToast } from '@/components/dialogs/dialogs'
+import type { EditorSurface } from '@/lib/editor/editorSurface'
 import { locateFailureText, locateQuote } from '@/lib/editor/proofLocate'
 import { measureCaretTop, scrollTopForOffset } from '@/components/editor/useEditorOpenOffset'
 import { subscribeProofLocate, type ProofLocateRequest, type ProofLocateReturnPrompt } from '@/components/editor/proofLocateChannel'
@@ -17,7 +18,7 @@ import { subscribeProofLocate, type ProofLocateRequest, type ProofLocateReturnPr
 export interface ProofLocateJumpArgs {
   /** 当前活动章节 ID；为空（未选章）时不接受定位 */
   chapterId: string | null
-  taRef: RefObject<HTMLTextAreaElement | null>
+  taRef: RefObject<EditorSurface | HTMLTextAreaElement | null>
   /** 定位成功后同步编辑器的选区状态（`selRef` / 伴写光标），与手工点击同口径 */
   onLocated?: (range: { start: number; end: number }) => void
 }
@@ -50,11 +51,14 @@ export function useProofLocateJump({ chapterId, taRef, onLocated }: ProofLocateJ
       }
       ta.focus({ preventScroll: true })
       ta.setSelectionRange(located.start, located.end, 'forward')
-      // 行高读实际样式、纵向位置用镜像实测：正中软换行与 80%～160% 缩放都不会偏
-      const lineHeight = Number.parseFloat(getComputedStyle(ta).lineHeight)
-      ta.scrollTop = scrollTopForOffset(
-        ta.value, located.start, lineHeight, ta.clientHeight, ta.scrollHeight, measureCaretTop(ta, located.start),
-      )
+      if ('scrollToOffset' in ta) {
+        ta.scrollToOffset(located.start, 'center')
+      } else {
+        const lineHeight = Number.parseFloat(getComputedStyle(ta).lineHeight)
+        ta.scrollTop = scrollTopForOffset(
+          ta.value, located.start, lineHeight, ta.clientHeight, ta.scrollHeight, measureCaretTop(ta, located.start),
+        )
+      }
       notify?.({ start: located.start, end: located.end })
       if (request.source === 'tool') {
         // 工具弹窗已为这次定位收起 ⇒ 必须留返回入口，否则作者回不到结果列表

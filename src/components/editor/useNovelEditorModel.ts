@@ -21,6 +21,7 @@
  */
 import { useEffect, useState, useCallback, useRef, useMemo, useLayoutEffect } from 'react'
 import type { Volume, Chapter } from '@/lib/types'
+import type { EditorSurface } from '@/lib/editor/editorSurface'
 import * as db from '@/lib/db'
 import { countWords } from '@/lib/editor/textStats'
 import { restoreChapter } from '@/components/editor/restoreChapter'
@@ -122,7 +123,6 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
 
   /** 光标位置（state 版）：点击/按键把光标挪到新位置时也要重新触发一次伴写 */
   const [caret, setCaret] = useState(0)
-  const ghostRef = useRef<HTMLDivElement>(null)
 
   /**
    * Esc 丢弃后记下「光标位置 + 当时正文长度」。
@@ -158,8 +158,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   const [pageWide, setPageWide] = useState(() => localStorage.getItem('novel-page-wide') !== '0')
   const [todayWords, setTodayWords] = useState(0)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const taRef = useRef<HTMLTextAreaElement>(null)
-  const mirrorRef = useRef<HTMLDivElement>(null)
+  const taRef = useRef<EditorSurface | null>(null)
   const typewriterRafRef = useRef<number | null>(null)
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -202,13 +201,11 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     chapterCompact, searchFits, searchPaneW, showPageWide,
   } = useEditorLayout(loaded, focusMode, showSearch, scrollRef)
 
-  // ---- 引用名内联高亮（D4-2 拆出，同名解构接回；下游代码一个字没改）----
+  // ---- 引用名内联高亮（D4-2 拆出 / CM6 单核接入）----
   const {
-    showRefs, setShowRefs, highlightOn, setHighlightOn, highlightRef, setDeferredContent,
-    highlightHTML, highlightDegraded, referenced, syncHighlightScroll, scheduleHighlightSync, refNames,
-  } = useNovelEditorHighlight({
-    draftContent, activeId, fontSize, pageWide, focusMode, showSearch, taRef, ghostRef, scrollRef,
-  })
+    showRefs, setShowRefs, highlightOn, setHighlightOn, setDeferredContent,
+    refRanges, referenced, refNames,
+  } = useNovelEditorHighlight({ draftContent })
 
   const { load, loadTodayWords } = useEditorVolumesLoad({
     lastChapterPrefKey, collapsedPrefKey, seenVolIdsRef, expandedRef,
@@ -437,24 +434,18 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     }
   }
 
-  // 打字机模式：用镜像层在 rAF 内测量光标纵向位置，合批高频击键的强制回流
-  const syncTypewriter = useCallback((text: string) => {
+  // 打字机模式：在 rAF 内通过 CM6 scrollIntoView 将光标行居中，合批高频击键
+  const syncTypewriter = useCallback((_text?: string) => {
     if (typewriterRafRef.current !== null) {
       cancelAnimationFrame(typewriterRafRef.current)
       typewriterRafRef.current = null
     }
-    if (!typewriter || !taRef.current || !mirrorRef.current) return
+    if (!typewriter || !taRef.current) return
     typewriterRafRef.current = requestAnimationFrame(() => {
       typewriterRafRef.current = null
       const ta = taRef.current
-      const mirror = mirrorRef.current
-      if (!ta || !mirror) return
-      const pos = ta.selectionStart ?? 0
-      mirror.textContent = text.slice(0, pos)
-      const marker = document.createElement('span')
-      marker.textContent = '\u200b'
-      mirror.appendChild(marker)
-      ta.scrollTop = Math.max(0, marker.offsetTop - ta.clientHeight / 2)
+      if (!ta) return
+      ta.scrollToOffset(ta.selectionStart ?? 0, 'center')
     })
   }, [typewriter])
 
@@ -474,7 +465,6 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     clearTimeout(autosaveTimer.current)
     autosaveTimer.current = setTimeout(() => commitContent(draftRef.current), 2000)
     syncTypewriter(v)
-    syncHighlightScroll()
   }
 
   /**
@@ -668,7 +658,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     companionStyleSpec, setCompanionStyleSpec,
     styleNotePrompt, setStyleNotePrompt, ghost, ghostBusy, dismissGhost, onEditorKeyDown,
   } = useNovelEditorGhost({
-    activeId, draftContent, aiReady, caret, setCaret, selRef, taRef, ghostRef, ghostDismissed, draftRef, onContentChange,
+    activeId, draftContent, aiReady, caret, setCaret, selRef, taRef, ghostDismissed, draftRef, onContentChange,
     // 3.5.5 · ACP 伴写：桌面 ACP 已连接时不必再配 API 模型
     acp: acpWriting ? { generation: acpWriting.generation, name: acpWriting.name, ready: acpWriting.ready } : null,
     // B3 补做：采纳即挂账一笔「续写」产出，随本章下次落库写进 aiAssist
@@ -765,10 +755,10 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     draftContent, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load,
     // 挂载捕获的存储归属：全文替换等编辑器内手动落库共用，迟到回执不得写进切换后的账号/存储
     storageOwner,
-    // 引用名高亮叠层（只走 scanRefHighlight，盒模型与 textarea 对齐）
-    highlightHTML, highlightDegraded, referenced, highlightRef, scheduleHighlightSync, refNames,
+    // 引用名高亮（Worker 扫描输出区间直接喂给 CM6 DecorationSet）
+    refRanges, referenced, refNames,
     // 编辑区 refs 与光标同步
-    scrollRef, taRef, mirrorRef, ghostRef, selRef, syncSel, getSelText, syncTypewriter,
+    scrollRef, taRef, selRef, syncSel, getSelText, syncTypewriter,
     // AI 伴写（ghost 叠层 / 钢笔设置 / 采纳）
     companion, setCompanion, companionLen, setCompanionLen, companionDeAi, setCompanionDeAi, companionStyleNote, setCompanionStyleNote, companionStyleDims, setCompanionStyleDims, companionStyleSpec, setCompanionStyleSpec, ghost, ghostBusy, dismissGhost, onEditorKeyDown, insertAdvice, clearAdvice, openingText,
     // 摘要（本章摘要 / 批量重算）
