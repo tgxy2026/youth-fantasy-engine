@@ -598,3 +598,85 @@ export function analysisCardsToArtefacts(
     updatedAt: now,
   }))
 }
+
+/**
+ * 3.9.2 · W1-2：把跨章聚合卡片转成作者成果（`kind: 'reference'`, `state: 'draft'`），零正式库写入。
+ */
+export function aggregateCardsToArtefacts(
+  agg: AnalysisAggregateResult,
+  projectId: string,
+  sourceTitle = '全书跨章归纳',
+  now = Date.now(),
+): ArtefactRecord[] {
+  return agg.cards.map(c => ({
+    id: uid(),
+    kind: 'reference' as const,
+    projectId,
+    source: {
+      chapterTitle: sourceTitle,
+      fingerprint: hashOf(`${c.dimension}::${c.title}::${c.content.slice(0, 120)}`),
+    },
+    deps: [],
+    state: 'draft' as const,
+    payload: {
+      dimension: c.dimension,
+      title: c.title,
+      content: c.basis.length ? `${c.content}\n（依据章节：${c.basis.join('、')}）` : c.content,
+      claim: c.claim,
+      evidenceVerified: c.basisVerified,
+    },
+    createdAt: now,
+    updatedAt: now,
+  }))
+}
+
+/**
+ * 3.9.2 · W1-2 Map-Reduce 总览蒸馏：将已验证分析卡与跨章归纳收敛为单张《全书拆解总览》参考卡（draft）。
+ * 保持只分析口径：纯内存转换，不触达任何存储层。
+ */
+export function buildBookOverviewArtefact(
+  result: AnalysisResult,
+  agg: AnalysisAggregateResult | null,
+  projectId: string,
+  sourceTitle = '全书拆解总览',
+  now = Date.now(),
+): ArtefactRecord | null {
+  const aggCards = agg?.cards ?? []
+  if (!result.cards.length && !aggCards.length) return null
+
+  const observed = result.cards.filter(c => c.claim === 'observed')
+  const sourceCards = observed.length ? observed : result.cards
+  const lines: string[] = [
+    `覆盖：已完成 ${result.coverage.completedUnits}/${result.coverage.plannedUnits} 单元（核实依据 ${observed.length}/${result.cards.length} 张）`,
+  ]
+  for (const dim of ANALYSIS_DIMENSIONS) {
+    const picks = sourceCards.filter(c => c.dimension === dim.id).slice(0, 2)
+    if (picks.length) lines.push(`【${dim.label}】` + picks.map(p => `${p.title}：${p.content.slice(0, 80)}`).join('；'))
+  }
+  for (const c of aggCards.slice(0, 3)) {
+    lines.push(`【跨章归纳·${c.title}】${c.content.slice(0, 120)}`)
+  }
+  const content = lines.join('\n').slice(0, 1180)
+  const hasVerified = observed.length > 0 || aggCards.some(c => c.basisVerified && c.claim === 'observed')
+
+  return {
+    id: uid(),
+    kind: 'reference' as const,
+    projectId,
+    source: {
+      chapterTitle: sourceTitle,
+      fingerprint: hashOf(`${sourceTitle}::${result.coverage.processedChars}::${content.slice(0, 160)}`),
+    },
+    deps: [],
+    state: 'draft' as const,
+    payload: {
+      dimension: 'book-overview',
+      title: sourceTitle,
+      content,
+      claim: hasVerified ? 'observed' : 'inferred',
+      evidenceVerified: hasVerified,
+    },
+    createdAt: now,
+    updatedAt: now,
+  }
+}

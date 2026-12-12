@@ -61,6 +61,10 @@ export interface CreativeInputs {
   structureId: string
   /** 3.6.0 · C：本次要带的创作参考（成果 id；**默认不勾选 = 不带**，启动时快照成提示词块） */
   referenceIds?: string[]
+  /** 3.9.2 · W2-1：场景节拍分段精写（目标 >= 2400 字时将单章细纲拆成 2–3 个节拍分段生成，默认关） */
+  beatMode?: boolean
+  /** 3.9.2 · W2-3：审稿角色 OOC / 设定冲突预检（默认关；本地快检恒免费开启） */
+  oocPrecheck?: boolean
 }
 
 export const DEFAULT_INPUTS: CreativeInputs = {
@@ -80,6 +84,8 @@ export const DEFAULT_INPUTS: CreativeInputs = {
   reviewEach: true,
   topUpLast: true,
   structureId: '',
+  beatMode: false,
+  oocPrecheck: false,
 }
 
 /** 结果摘要（落盘用；完整结果里的草稿行可达几十条，没必要存） */

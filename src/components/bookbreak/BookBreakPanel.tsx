@@ -182,6 +182,7 @@ function BookBreakWorkspace() {
   const [summarizeForms, setSummarizeForms] = usePersistedBool('bookbreak-summarize-forms', true)
   /** 末尾是否整理关系（人物关系 / 势力关系，两张表各一次调用）。默认开：关系是逐章抽取产不出来的那块。 */
   const [organizeRelations, setOrganizeRelations] = usePersistedBool('bookbreak-organize-relations', true)
+  const [extractOutlines, setExtractOutlines] = usePersistedBool('bookbreak-extract-outlines', false)
   /** 「整理关系」的材料上限（持久保存；见 lib/bookbreak/relationMaterial.ts 里每项为什么） */
   const [limits, setLimits] = useState<RelationMaterialLimits>(DEFAULT_RELATION_LIMITS)
   const [showLimits, setShowLimits] = useState(false)
@@ -297,20 +298,23 @@ function BookBreakWorkspace() {
    * · retry  「只重试失败单元」—— 只有作者点这个按钮才会对失败单元再发请求。
    * · fresh  「从头重跑」—— 先清本任务私有产物，所有单元重新抽。
    */
-  const start = (mode: 'normal' | 'retry' | 'fresh' = 'normal') => {
+  const start = (mode: 'normal' | 'retry' | 'fresh' | 'dry-run' = 'normal') => {
     if (!raw.trim()) { showToast('请先粘贴或导入原文', 'info'); return }
     const rawText = raw
-    const persistToChapters = writeToChapters
-    const formsOn = summarizeForms
-    const relationsOn = organizeRelations
+    const isDryRun = mode === 'dry-run'
+    const persistToChapters = isDryRun ? false : writeToChapters
+    const formsOn = isDryRun ? false : summarizeForms
+    const relationsOn = isDryRun ? false : organizeRelations
+    const outlinesOn = isDryRun ? false : extractOutlines
     const samples = titleSamples
     const material = limits
     const fromScratch = mode === 'fresh'
     const retryOnly = mode === 'retry'
     // 有台账时以台账为准（它按单元键判定，比"已完成 N 块"精确）。
     // 台账不可用（存储故障）或本次是降级模式时，仍旧走内存断点。
-    const useResume = (fromScratch || retryOnly || !!ledger) ? null : resume
+    const useResume = (fromScratch || retryOnly || isDryRun || !!ledger) ? null : resume
     const settings = { persistToChapters, summarizeForms: formsOn, organizeRelations: relationsOn,
+      ...(outlinesOn ? { extractOutlines: true } : {}),
       ...(samples.trim() ? { titleSamples: samples } : {}), relationMaterial: material }
     // ACP 只按「当前代次 + 接收方」快照进闭包：跑的过程中切 Agent / 停用连接，
     // 闸门会在发送前与落地后各校验一次代次，旧代次直接拒绝（与续跑判据无关）。
@@ -351,6 +355,7 @@ function BookBreakWorkspace() {
           } : {}),
           ...(retryOnly ? { retryFailed: true } : {}),
           ...(fromScratch ? { freshStart: true } : {}),
+          ...(isDryRun ? { dryRunUnits: 3 } : {}),
           ...(activeModel ? { modelTag: activeModel } : {}),
           // 续跑：把上次的断点原样传回（阶段内断点 + 已完成阶段的产物）
           ...(useResume ? { resume: useResume } : {}),
@@ -496,6 +501,8 @@ function BookBreakWorkspace() {
         setSummarizeForms={setSummarizeForms}
         organizeRelations={organizeRelations}
         setOrganizeRelations={setOrganizeRelations}
+        extractOutlines={extractOutlines}
+        setExtractOutlines={setExtractOutlines}
         limits={limits}
         setLimits={setLimits}
         showLimits={showLimits}
@@ -511,7 +518,7 @@ function BookBreakWorkspace() {
         ledgerFailed={ledgerFailed} ledgerHasProgress={ledgerHasProgress}
         ledger={ledger} resume={resume}
         task={task} progress={progress}
-        startError={startError} start={start}
+        startError={startError} previewCount={preview?.chapters.length ?? 0} start={start}
         onDiscardLedger={onDiscardLedger}
       />
       {!running && ledgerCounts && (

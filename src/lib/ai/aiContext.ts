@@ -444,46 +444,28 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
     push('本次附加文件', renderTempDocs(getTempDocs()), { whole: true })
   }
 
-  // 头部：项目基本信息 + 体量统计（几乎不占预算，但对模型判断"写到哪了"很关键）
+  // 头部：稳定作品身份（书名 / 类型 / 简介）置于前缀首部以最大化 LLM Prompt Cache 命中；
+  // 高频随保存变化的「体量」与「写作节奏」统一下沉到动态尾部（ordered 设定块之后）。
+  let dynamicVolumeLine = ''
   try {
     const pid = db.getCurrentProjectId()
     const proj = await db.getProject(pid)
     if (proj) {
       const st = await db.getProjectStats(pid).catch(() => ({ chapters: 0, words: 0, volumes: 0 }))
-      // 🔴 3.7.5：简介与首页卡片同源 —— 《作品信息》正式简介 → 一句话简介 → 旧 `intro`。
-      //    作者填在《作品信息》里的简介，AI 也该看得到（此前只有示范项目那条有值）。
-      //    ⚠️ 读表失败必须回退旧字段：`projectLevelQuery` 靠这段撑参考资料召回，
-      //    一旦这里抛错被外层 catch 吞掉，整段「作品概览」就没了、召回也跟着哑掉。
       const introText = await loadProjectIntroTexts([{ id: pid, intro: proj.intro }])
         .then(map => map[pid] ?? '')
         .catch(() => proj.intro ?? '')
       const head = [
         `书名：${proj.name}`,
-        // 类型＝题材包（2.7.1）：值就是四字包名 ⇒ 直接可读，无需额外映射。
-        // 老数据里的自由文本（'东方玄幻' 等）经别名表归位；为空则整行不输出（与改造前一致）。
-        //
-        // 🔴🔴 3.0（社区反馈）：这一行**默认不再注入** —— 题材最初的定位是
-        //    「只管开书定位组各页签的字段名与示例」，不该顺带影响 AI 生成的内容；
-        //    但它一直无条件出现在提示词里（模型看到「类型：都市异能」会照题材套路发挥）。
-        //    现改由项目级开关控制（**默认关**）：想让 AI 知道题材的作者在
-        //    「编辑项目」里打开它，或填《作品信息》页的「类型赛道」字段（那一路照旧发出）。
-        //    见 `lib/ai/aiGenreHint.ts`。
         await genreLineForAI(proj.genre),
         introText ? `简介：${clip(introText, 200)}` : '',
-        // 🔴 3.3.5：体量与写作节奏都是**每次保存都会变**的统计值。
-        //    续写要冻结预览快照并在发送前逐字比对（见 `creative/continuationPlan.ts`），
-        //    这类统计一抖就会让「资料或模型已变化」误报 —— 而这些数字对续写正文没有参考价值。
-        //    故新增 `includeWriterStats: false` 由续写链路显式关掉；其余入口默认仍带（行为不变）。
-        opts.includeWriterStats === false ? '' : `体量：${st.volumes} 卷 / ${st.chapters} 章 / ${st.words} 字`,
       ]
         .filter(Boolean)
         .join('\n')
       push('作品概览', head)
-      // 🆕 3.0.3 · 给〖参考资料〗当降级 query（没有焦点章时用）。
-      //   🔴 必须带上项目级 hint：只靠「书名 + 简介」命中率很低 —— 关键词降级按字面打分，
-      //      示范项目书名是玄幻爽文、资料讲「艾尔达/符文术」，一个 token 都匹配不上。
-      //      hint 会再拼五个核心设定页的前若干行，那才是「这个项目在写什么」的字面代理。
-      //      实现见 lib/ai/projectLevelHint.ts（含这次实测教训的完整说明）。
+      if (opts.includeWriterStats !== false) {
+        dynamicVolumeLine = `体量：${st.volumes} 卷 / ${st.chapters} 章 / ${st.words} 字`
+      }
       projectLevelQuery = [
         proj.name,
         introText ? clip(introText, 200) : '',
@@ -494,18 +476,6 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
     }
   } catch {
     // 拿不到项目信息也照常往下走
-  }
-
-  // 写作节奏摘要（2.9.1）：把写作的体量压成几行**统计值**注入。
-  // 🔴 为什么要有它：《写作进度》此前被完全排除在 AI 之外（下方兜底循环里的 `t.id === 'progress'`），
-  //    于是「创作健康诊断」拿不到真实更新节奏，只能凭设定与章数猜有没有断更。
-  //    ⚠️ 写入侧仍然不接 AI（那张表本就是纯统计流水，AI 无从代笔）—— 这里只做**只读**注入。
-  try {
-    // 3.3.5：同上 —— 码字节奏是统计值，续写链路关掉它（预览冻结快照不能因一次保存就失效）。
-    const digest = opts.includeWriterStats === false ? '' : await buildPaceDigest()
-    if (digest) push('写作节奏', digest)
-  } catch {
-    // 拿不到就少带一段，绝不阻断（与上面作品概览同一条纪律）
   }
 
   const byId = new Map(TABS.map(t => [t.id, t]))
@@ -553,6 +523,17 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
       ? renderTable(tab, await db.getAllChapterLedgerRows(), renderOpts)
       : await sectionOf(tab, opts.knowerName, renderOpts)
     push(tab.name, body)
+  }
+
+  // 动态写作状态（体量 + 写作节奏）：置于稳定设定前缀之后，确保静态世界/角色/术语前缀字节稳定、可命中缓存
+  if (opts.includeWriterStats !== false) {
+    try {
+      const digest = await buildPaceDigest()
+      const paceParts = [dynamicVolumeLine, digest].filter(Boolean).join('\n')
+      if (paceParts) push('写作节奏', paceParts)
+    } catch {
+      if (dynamicVolumeLine) push('写作节奏', dynamicVolumeLine)
+    }
   }
 
   // 3.9.0 · Phase A2：焦点章「关联实体图谱」—— 在相关章节召回之前注入，

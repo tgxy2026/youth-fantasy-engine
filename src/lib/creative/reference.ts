@@ -56,6 +56,7 @@ const DIM_LABEL: Record<string, string> = {
   'character-arc': '人物弧线',
   'pacing-curve': '节奏曲线',
   'clue-thread': '线索与回收',
+  'book-overview': '全书拆解总览',
 }
 
 export function dimensionLabelOf(dim: string): string {

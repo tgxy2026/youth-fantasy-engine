@@ -13,6 +13,7 @@ import { copyText } from '@/components/dialogs/dialogs'
 import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
 import InspirationPicker from '@/components/creative/InspirationPicker'
 import ReferencePicker from '@/components/creative/ReferencePicker'
+import RollingStateCard from '@/components/creative/RollingStateCard'
 import PlotCandidatePanel from '@/components/creative/PlotCandidatePanel'
 import { StyleProfilePicker } from '@/components/settings/StyleProfilePicker'
 import { clearCreativeSession, hydrateCreativeSession, saveInputsNow, startCreativeRun, stopCreativeRun, updateInputs } from '@/lib/creative/creativeSession'
@@ -264,6 +265,18 @@ export default function CreativeSetupSection({ m }: { m: CreativeWritingModel })
                 title="开启时：开写新章之前，若最后一章明显没写完（字数低于目标），先把它补到目标字数再往下写。只补最后一章，历史章一个字不动">
                 先补完最后一章：{inp.topUpLast ? '已开启' : '已关闭'}
               </Button>
+              <Button variant="toggle" selected={inp.beatMode === true} disabled={s.running}
+                onClick={() => updateInputs({ beatMode: !inp.beatMode })}
+                className="rounded-lg"
+                title="目标 >= 2400 字时将单章细纲拆成 2–3 个场景节拍分段写作，减少长章后半段失焦与注水，写完同步进正文节拍栏">
+                场景节拍分段精写：{inp.beatMode ? '已开启' : '已关闭'}
+              </Button>
+              <Button variant="toggle" selected={inp.oocPrecheck === true} disabled={s.running}
+                onClick={() => updateInputs({ oocPrecheck: !inp.oocPrecheck })}
+                className="rounded-lg"
+                title="初稿呈审前用审稿模型（review 角色）额外预检 OOC 与设定冲突；默认关闭以保持常规连写速度（本地快检始终开启）">
+                审稿模型 OOC 预检：{inp.oocPrecheck ? '已开启' : '已关闭'}
+              </Button>
               {/* 2.5.2 · A2：作者灵感（灵感夹只读勾选 → 注入本章提示词「作者灵感」段） */}
               <InspirationPicker disabled={s.running}
                 selected={inp.inspirations ?? []}
@@ -280,6 +293,7 @@ export default function CreativeSetupSection({ m }: { m: CreativeWritingModel })
                 剧情候选
               </Button>
             </div>
+            <RollingStateCard running={s.running} />
 
             {inp.deAiOn && (
               <div className="space-y-2">

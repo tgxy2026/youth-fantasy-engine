@@ -12,6 +12,7 @@
  */
 import { buildProjectContext, isPrunedForAI, loadCharacterNames } from '@/lib/ai/aiContext'
 import { aiOrganizeRows, keyRowToLine, type OrganizeColumn, type OrganizeResult } from '@/lib/ai/aiTasks'
+import type { TaskRole } from '@/lib/ai/aiRouting'
 import { writerBudgetFor } from '@/lib/ai/aiWriterBudget'
 import { resolveOptions } from '@/lib/settings/customOptions'
 import * as db from '@/lib/db'
@@ -62,6 +63,8 @@ export interface OrganizeRunOptions {
   allowedOverride?: Record<string, string[]>
   /** 额外要求模型输出的**校验字段**（如「依据」原文片段）—— 透传给 `aiOrganizeRows`，见那里的说明 */
   evidenceField?: string
+  /** 3.9.2 · W1-4：透传模型角色（拆书关系图谱显式用 `review`） */
+  role?: TaskRole
 }
 
 /** 该表用于判重的关键列（已按表内实际存在的列过滤）。界面要用它显示「判重依据」。 */
@@ -190,6 +193,7 @@ export async function organizeRows(tab: TabDef, o: OrganizeRunOptions): Promise<
     projectContext: ctx,
     maxRows: o.maxRows ?? 12,
     ...(o.evidenceField ? { evidenceField: o.evidenceField } : {}),
+    ...(o.role ? { role: o.role } : {}),
     ...(o.signal ? { signal: o.signal } : {}),
     ...(o.onToken ? { onToken: o.onToken } : {}),
     ...(o.acpText ? { acpText: o.acpText } : {}),

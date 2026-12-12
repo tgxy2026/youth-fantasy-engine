@@ -4,6 +4,7 @@
 // 🔴 只收「值确实是对象」的页签，**不在这里摊平**：模型按「页签 → 模块 → 字段」输出，
 //    这层拍平会把嵌套对象当空值全丢（2026-09-18 实测 5 张表全丢）。
 import { chat, requireProviderFor, CHAT_TIMEOUT_MS, composeSystemPrompt } from '@/lib/ai'
+import type { TaskRole } from '@/lib/ai/aiRouting'
 import { acpJsonInstruction } from '@/lib/agentHost/acpStructured'
 import { parseLooseObject } from '@/lib/ai/aiParse'
 import { formFieldsPrompt, summaryFormTabs } from '@/lib/flow/formMap'
@@ -54,10 +55,18 @@ export async function aiSummarizeFormSettings(
     onRaw?: (raw: string) => void
     /** 3.5.6 · ACP 分支：给了就只走 Agent，不要求 API 模型配置 */
     acpText?: (prompt: string, call?: { signal?: AbortSignal }) => Promise<string>
+    /** 3.9.2 · W1-4：角色分流（拆书全书设定汇聚传 `review`，默认保持 `utility`） */
+    role?: TaskRole
   } = {},
 ): Promise<Record<string, Record<string, unknown>>> {
-  // #014 用途路由：表单汇总属「整理」（ACP 分支不要 API 模型）
-  const cfg = opts.acpText ? null : await requireProviderFor('utility')
+  // #014 & W1-4：默认 `utility`（全书级设定汇总由拆书流水线显式传 `review`；ACP 分支不要 API 模型）
+  const cfg = opts.acpText
+    ? null
+    : opts.role === 'review'
+      ? await requireProviderFor('review')
+      : opts.role === 'create'
+        ? await requireProviderFor('create')
+        : await requireProviderFor('utility')
   const tabIds = summaryFormTabs()
   const fieldList = formFieldsPrompt(tabIds)
   const askOnce = async (tighten = false): Promise<Record<string, Record<string, unknown>>> => {

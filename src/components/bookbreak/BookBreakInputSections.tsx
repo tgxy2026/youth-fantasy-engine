@@ -39,6 +39,8 @@ interface BookBreakInputSectionsProps {
   setSummarizeForms: (v: boolean) => void
   organizeRelations: boolean
   setOrganizeRelations: (v: boolean) => void
+  extractOutlines: boolean
+  setExtractOutlines: (v: boolean) => void
   limits: RelationMaterialLimits
   setLimits: (v: RelationMaterialLimits) => void
   showLimits: boolean
@@ -50,7 +52,7 @@ interface BookBreakInputSectionsProps {
 export default function BookBreakInputSections({
   raw, setRaw, preview, advice, plan, running, fileRef, onFile, onClear,
   titleSamples, setTitleSamples, writeToChapters, setWriteToChapters,
-  summarizeForms, setSummarizeForms, organizeRelations, setOrganizeRelations,
+  summarizeForms, setSummarizeForms, organizeRelations, setOrganizeRelations, extractOutlines, setExtractOutlines,
   limits, setLimits, showLimits, setShowLimits, saveRelationLimits, resetRelationLimits,
 }: BookBreakInputSectionsProps) {
   return (
@@ -171,6 +173,19 @@ export default function BookBreakInputSections({
               要同时定住 A、B 两人并对齐已有条目（A→B 与 B→A 各算一条，同对还可并存多种关系类型），所以放到末尾整本看完再收一次。
               整理出的关系会并进下面草稿列表，与实体一起勾选、一次写入。
             </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-1.5 text-11 text-ink-300">
+          <input
+            type="checkbox"
+            checked={extractOutlines}
+            disabled={running}
+            onChange={e => setExtractOutlines(e.target.checked)}
+            className="mt-0.5"
+          />
+          <span>
+            同步逆向生成<b className="text-ink-100">章节细纲</b>（入草稿待审）
+            <span className="text-ink-500">—— 提炼每章核心事件、人物、章末钩子与情绪曲线，与实体一起勾选后写入《章节细纲》。</span>
           </span>
         </label>
         </div>

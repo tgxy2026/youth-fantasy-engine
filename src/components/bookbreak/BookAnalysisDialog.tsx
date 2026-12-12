@@ -16,7 +16,8 @@ import { showToast } from '@/components/dialogs/dialogs'
 import { abortTask, startTask, useAiTask } from '@/lib/ai/aiTaskCenter'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import {
-  AGGREGATE_DIMENSIONS, ANALYSIS_DIMENSIONS, aggregateAnalysis, analysisCardsToArtefacts, analyzeBook,
+  AGGREGATE_DIMENSIONS, ANALYSIS_DIMENSIONS, aggregateAnalysis, aggregateCardsToArtefacts,
+  analysisCardsToArtefacts, analyzeBook, buildBookOverviewArtefact,
   type AggregateCard, type AnalysisAggregateResult, type AnalysisDimension, type AnalysisResult,
 } from '@/lib/bookbreak/analysis'
 import { loadArtefacts, saveArtefacts, withUpserted } from '@/lib/artefacts/store'
@@ -117,7 +118,12 @@ export default function BookAnalysisDialog({ onClose }: { onClose: () => void })
         showToast(`成果记录当前不可写：${loaded.error ?? '未知原因'}`, 'error')
         return
       }
-      const records = analysisCardsToArtefacts(result, pid)
+      const records = [
+        ...analysisCardsToArtefacts(result, pid),
+        ...(aggregate?.cards.length ? aggregateCardsToArtefacts(aggregate, pid) : []),
+      ]
+      const overview = buildBookOverviewArtefact(result, aggregate, pid)
+      if (overview) records.unshift(overview)
       let store = loaded.store
       for (const r of records) store = withUpserted(store, r)
       const saved = await saveArtefacts(pid, store, undefined, records)

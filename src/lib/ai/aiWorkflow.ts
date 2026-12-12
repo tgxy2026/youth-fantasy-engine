@@ -181,6 +181,10 @@ export interface CreativeWritingOptions {
   deAi?: { enabled: boolean; prompt: string }
   /** 连写时是否按已落库的《章节细纲》写（默认是；没有细纲卡时自动退回自由发挥） */
   useOutline?: boolean
+  /** 3.9.2 · W2-1：场景节拍分段精写 */
+  beatMode?: boolean
+  /** 3.9.2 · W2-3：可选 review 角色 OOC / 设定冲突预检 */
+  oocPrecheck?: boolean
   /**
    * 本批选中的**作者灵感**（2.5.2 · A2，来自灵感夹；启动时快照的文本数组）。
    * 有则逐章 prompt 注入「作者灵感」段（供参考、不要求全部体现，细纲优先）。
@@ -556,6 +560,8 @@ export async function runCreativeWriting(
         // 🔴 正文缺口优先（默认开）：先把最后一章补到目标字数，再往下写新章。
         //    库里还没有正文时 `last` 为 null，那段自然跳过（从零创作不受影响）。
         ...(opts.topUpLast === false ? {} : { topUpLast: {} }),
+        ...(opts.beatMode ? { beatMode: true } : {}),
+        ...(opts.oocPrecheck ? { oocPrecheck: true } : {}),
       },
       {
         signal: ctx.signal,

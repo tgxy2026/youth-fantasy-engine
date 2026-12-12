@@ -507,6 +507,8 @@ export async function startCreativeRun(opts: { fromScratch?: boolean; forceCheck
         useOutline: inp.useOutline,
         topUpLast: inp.topUpLast,
         structureId: inp.structureId,
+        ...(inp.beatMode ? { beatMode: true } : {}),
+        ...(inp.oocPrecheck ? { oocPrecheck: true } : {}),
         ...(inp.inspirations?.length ? { inspirations: inp.inspirations } : {}),
         signal: ctl.signal,
         // 3.2.0 · WQ7：**显式归属**。建了账本就把 run id 交给下游，

@@ -25,13 +25,14 @@ interface BookBreakRunBarProps {
   task: { id: string; status: string; error?: string | null } | null
   progress: { message?: string } | null
   startError: string
-  start: (mode?: 'normal' | 'retry' | 'fresh') => void
+  previewCount?: number
+  start: (mode?: 'normal' | 'retry' | 'fresh' | 'dry-run') => void
   onDiscardLedger: () => void | Promise<void>
 }
 
 export default function BookBreakRunBar({
   ownerChanged, running, raw, writingReady, acpReady, ledgerCounts, ledgerRemaining,
-  ledgerFailed, ledgerHasProgress, ledger, resume, task, progress, startError, start, onDiscardLedger,
+  ledgerFailed, ledgerHasProgress, ledger, resume, task, progress, startError, previewCount = 0, start, onDiscardLedger,
 }: BookBreakRunBarProps) {
   return (
     <>
@@ -40,6 +41,11 @@ export default function BookBreakRunBar({
           {running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
           {running ? '抽取中…' : ledgerHasProgress ? (ledgerRemaining > 0 ? `继续抽取（只补剩余 ${ledgerRemaining}）` : ledgerFailed > 0 ? '没有待补单元' : '已完成（可从头重跑）') : resume ? '继续抽取' : '开始抽取'}
         </Button>
+        {!running && !ledgerHasProgress && !resume && previewCount > 3 && (
+          <Button size="sm" variant="secondary" disabled={ownerChanged || !raw.trim() || !writingReady} title="只试抽前 3 个单元，不写入正文与全书汇总，后续点继续抽取可直接复用" onClick={() => start('dry-run')}>
+            试抽前 3 章
+          </Button>
+        )}
         {!running && ledgerFailed > 0 && (
           <Button size="sm" variant="secondary" onClick={() => start('retry')}>
             只重试失败单元（{ledgerFailed}）

@@ -267,6 +267,7 @@ export async function buildRelationDrafts(opts: RelationDraftOptions): Promise<R
         maxRows: limits.maxRows,
         allowedOverride,
         evidenceField: EVIDENCE_FIELD,
+        role: 'review',
         ...(opts.signal ? { signal: opts.signal } : {}),
         ctx: { type: 'full', features: [] },
         // 🔴 这段约束是实测逼出来的（2026-09-19，本地 4B）：

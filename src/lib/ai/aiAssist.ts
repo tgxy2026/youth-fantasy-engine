@@ -42,7 +42,7 @@ export const AI_SOURCE_LABELS: Record<AiSourceKind, string> = {
 const AI_SOURCE_WHERE: Record<AiSourceKind, string> = {
   generated: '创意写作 / 从无到有产出正文草稿',
   rewritten: '对已有正文做整章改写',
-  continued: '在已有正文后自动续写',
+  continued: '在已有正文后 AI 续写',
   polished: '对选中段落做润色、改写等局部处理',
 }
 

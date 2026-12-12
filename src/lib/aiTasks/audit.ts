@@ -8,6 +8,7 @@ import { chat, requireProviderFor, CHAT_TIMEOUT_MS, composeSystemPrompt, isCance
 import { parseObjectArray, parseObjectArrayDetailed, asText, humanText } from '@/lib/ai/aiParse'
 import { newAuthorFence, authorBlock } from '@/lib/ai/promptGuard'
 import type { PromptDef } from '@/lib/ai/promptSettings'
+import { JSON_ARRAY_STRICT_TAIL, JSON_OBJECT_STRICT_TAIL } from '@/lib/aiCore/promptSnippets'
 import type { StepExecutionResult, StepResultState } from '@/lib/revision/revisionTypes'
 import { acpJsonInstruction } from '@/lib/agentHost/acpStructured'
 import { acpTextFor } from '@/lib/agentHost/acpRegistry'
@@ -22,7 +23,7 @@ let P_style_audit = `你是资深中文网文文风编辑。作者提供了《�
 4. 节奏：指出长段落不换行导致密集压抑、连续三句以上同构排比、大段空泛说教或用"感到十分愤怒"替代动作描写的机械行文，以及对话与叙述严重失衡（提示级）。
 5. 宁可少报，不可误报：只报确凿问题，不把正常叙述强行挑刺；没有问题时返回空数组 []。
 6. 返回 JSON 数组，元素形如 {"type":"坏习惯词|视角|标点|节奏|其他","quote":"命中原文（可空）","issue":"问题说明","suggestion":"具体修改建议","level":"严重|中等|提示"}。
-7. 只输出一个 JSON 数组，不要任何额外解释、不要 markdown 代码块标记。`
+7. 只输出一个 JSON 数组，${JSON_ARRAY_STRICT_TAIL}`
 
 /** 「术语去重」的可编辑正文（出厂默认；作者可在「模型设置 → AI 提示词」里改） */
 let P_term_dedup = `你是网络小说专有名词与设定管理助手。作者给出了一份「名词术语」列表，其中可能存在同义重复（同一概念的不同写法，如「灵气/灵元」「凝气期/练气期」）或概念换皮、跨类别重名等问题。请将它们聚类成「应合并」的术语组。
@@ -33,7 +34,7 @@ let P_term_dedup = `你是网络小说专有名词与设定管理助手。作者
 3. 规范建议：每组说明合并理由（reason）并给出最符合网文惯例或作者核心体系的标准推荐词（suggestion）。
 4. 没有重复项时返回 {"groups": []}。
 5. 返回 JSON 对象：{"groups":[{"terms":["词1","词2"],"reason":"合并依据","suggestion":"标准推荐名"}]}。
-6. 只输出一个 JSON 对象，不要任何解释说明、不要 markdown 代码块标记。`
+6. 只输出一个 JSON 对象，${JSON_OBJECT_STRICT_TAIL}`
 
 /** 「伏笔闭环审查」的可编辑正文（出厂默认；作者可在「模型设置 → AI 提示词」里改） */
 let P_foreshadow_review = `你是长篇连载小说伏笔管理与剧情闭环专家。作者提供了「伏笔追踪表」与「章节总表」（含每章已标记埋设与回收的伏笔编号），请对照两张表从全局视角审查伏笔生态的健康度。
@@ -47,7 +48,7 @@ let P_foreshadow_review = `你是长篇连载小说伏笔管理与剧情闭环�
 规则：
 - 只报有文本与数据可查的判断，没有问题时返回空数组 []。
 - 返回 JSON 数组，元素形如 {"level":"严重|中等|提示","title":"一句话结论","detail":"具体哪条伏笔、跨几章、为什么有问题","where":"涉及的伏笔编号或章节"}。
-- 只输出一个 JSON 数组，不要任何解释说明、不要 markdown 代码块标记。`
+- 只输出一个 JSON 数组，${JSON_ARRAY_STRICT_TAIL}`
 
 /** 「项目健康诊断」的可编辑正文（出厂默认；作者可在「模型设置 → AI 提示词」里改） */
 let P_project_diagnosis = `你是资深网络小说创作项目的全方位健康诊断助手。作者提供了当前项目的设定资料、章节清单与统计数据，请综合评估作品的创作健康度与商业连载潜力。
@@ -62,7 +63,7 @@ let P_project_diagnosis = `你是资深网络小说创作项目的全方位健�
    - 每条包含 level（严重|中等|提示）、title（简短问题）、detail（具体剖析）、where（涉及章节或设定分类）。
 4. 下一步建议（nextSteps）：3~5 条清晰、具体、可立刻动手的实操动作（如「先补齐第X卷卷终高潮的破局代价」），不给空泛口号。
 5. 返回 JSON 对象：{"score":85,"summary":"…","risks":[{"level":"严重|中等|提示","title":"…","detail":"…","where":"…"}],"nextSteps":["…"]}。
-6. 只输出一个 JSON 对象，不要任何解释说明、不要 markdown 代码块标记。`
+6. 只输出一个 JSON 对象，${JSON_OBJECT_STRICT_TAIL}`
 
 /** 「读者反馈分析」的可编辑正文（出厂默认；作者可在「模型设置 → AI 提示词」里改） */
 let P_feedback_analysis = `你是网络小说连载运营与读者留存分析专家。作者提供了一段时间的「读者反馈 / 运营数据」记录（如追读走势、均订留存、章评吐槽、流失点章节与读者反馈内容）。请站在资深责编视角进行深度归因与实操指导。
@@ -75,7 +76,7 @@ let P_feedback_analysis = `你是网络小说连载运营与读者留存分析�
 规则：
 - 坚持客观事实分析，绝不凭空臆造数据或虚假评论；若无有效数据，直接在 summary 明确写明「暂无可分析数据」。
 - 返回 JSON 对象：{"summary":"总体诊断","churnAttribution":"流失归因深度分析","suggestions":"可执行应对建议"}。
-- 只输出一个 JSON 对象，不要任何解释说明、不要 markdown 代码块标记。`
+- 只输出一个 JSON 对象，${JSON_OBJECT_STRICT_TAIL}`
 
 /** 「连续性校验」的可编辑正文（出厂默认；作者可在「模型设置 → AI 提示词」里改） */
 let P_continuity_audit = `你是长篇网络小说的设定校对与连续性审查专家。请对照作者的设定资料与前文事实，审查正文中出现的「前后矛盾、设定冲突、逻辑硬伤」。
@@ -91,7 +92,7 @@ let P_continuity_audit = `你是长篇网络小说的设定校对与连续性审
 - level 判定：严重=直接颠覆设定或读者完全看不懂的逻辑断裂；中等=具体细节或数值对不上；提示=存疑但尚能勉强圆回。
 - 最多返回 12 条，按严重程度从高到低排序；没有发现问题时返回空数组 []。
 - 返回 JSON 数组，元素形如 {"level":"严重|中等|提示","title":"一句话结论","detail":"具体冲突在哪、和哪条设定对不上","where":"涉及的章节或设定项"}。
-- 只输出一个 JSON 数组，不要任何解释说明、不要 markdown 代码块标记。`
+- 只输出一个 JSON 数组，${JSON_ARRAY_STRICT_TAIL}`
 
 // ---------- 一致性深度自查 ----------
 

@@ -35,12 +35,26 @@ export default function CreativeDialogs({ m }: { m: CreativeWritingModel }) {
           const ok = d.words >= lo && d.words <= hi
           return (
             <>
-              <div className="mb-3 flex items-center gap-3 text-12">
+              <div className="mb-3 flex flex-wrap items-center gap-2 text-12">
                 <span className={ok ? 'text-success' : 'text-amber'}>
                   {d.words} 字 {ok ? '· 已达标' : '· 超出容差'}
                 </span>
                 <span className="text-ink-500">目标 {d.target} ± {WORD_TOLERANCE}（{lo}~{hi}）</span>
                 {inp.deAiOn && <span className="text-ink-300 border border-ink-700 rounded px-1.5 py-0.5">已去 AI 味儿</span>}
+                {d.fastCheck && (
+                  <span className={`rounded border px-1.5 py-0.5 text-11 ${d.fastCheck.warnings.length ? 'border-amber/40 text-amber' : 'border-ink-700 text-ink-300'}`}>
+                    {d.fastCheck.warnings.length
+                      ? `本地快检：${d.fastCheck.warnings.join(' · ')}`
+                      : `本地快检通过（对话占比 ${d.fastCheck.dialogueRatio}%）`}
+                  </span>
+                )}
+                {d.oocCheck && d.oocCheck.status !== 'skipped' && (
+                  <span className={`rounded border px-1.5 py-0.5 text-11 ${d.oocCheck.status === 'warn' ? 'border-amber/40 text-amber' : 'border-emerald-700/60 text-success'}`}>
+                    {d.oocCheck.status === 'warn'
+                      ? `OOC 预检：${d.oocCheck.issues.join('；')}`
+                      : 'OOC 预检通过'}
+                  </span>
+                )}
               </div>
               <p className="text-12 text-ink-400 mb-3">
                 采纳后 AI 才会继续做编辑自检、修正与设定补登；点「重写本章」会丢弃本稿重新生成

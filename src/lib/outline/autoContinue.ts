@@ -51,6 +51,10 @@ import { activeFingerprintNote } from '@/lib/ai/styleFingerprint'
 import { syncChapterMaster } from '@/lib/outline/chapterMaster'
 import type { Chapter } from '@/lib/types'
 import { CreativeCheckpointError } from '@/lib/creative/checkpointError'
+import { mutateChapterBeats, buildSceneBeat } from '@/lib/editor/chapterBeats'
+import { generateChapterByBeats } from '@/lib/outline/sceneBeatDraft'
+import { mergeRollingStateIntoReference, recordChapterRollingStateSafe } from '@/lib/creative/rollingState'
+import { runDraftPrechecks, type DraftFastCheckResult, type DraftOocPrecheck } from '@/lib/creative/draftPrecheck'
 import {
   extractAndCommitSettings, settingsCommitState,
   type ContinueStrategy, type SettingsCommitReason, type SettingsCommitResult, type SettingsCommitState,
@@ -97,6 +101,8 @@ export interface ChapterDraft {
   body: string
   words: number
   target: number
+  fastCheck?: DraftFastCheckResult
+  oocCheck?: DraftOocPrecheck
 }
 export type DraftDecision = 'accept' | 'rewrite' | 'abort'
 
@@ -234,9 +240,35 @@ async function generateOneChapter(opts: {
    * 🔴 只在这一处拼进正文提示词；默认不传 ⇒ 与改造前逐字一致（不自动注入任何成果）。
    */
   referenceBlock?: string
-}): Promise<string> {
+  /** 3.9.2 · W2-1：场景节拍分段生成（targetWords >= 2400 时拆拍写作并同步章节节拍） */
+  beatMode?: boolean
+}): Promise<string | { body: string; beatTexts?: string[] }> {
   const cfg = opts.acpText ? null : await requireProviderFor('create')
   const sys = buildSysPrompt(opts.targetWords, opts.chapterNo, await activeFingerprintNote())
+  if (opts.beatMode && opts.targetWords >= 2400) {
+    const segRes = await generateChapterByBeats({
+      cfg, sys, ctx: opts.ctx, prevTail: opts.prevTail, targetWords: opts.targetWords,
+      ...(opts.intent !== undefined ? { intent: opts.intent } : {}),
+      ...(opts.recentSummaries !== undefined ? { recentSummaries: opts.recentSummaries } : {}),
+      ...(opts.referenceBlock ? { referenceBlock: opts.referenceBlock } : {}),
+      ...(opts.chapterNo !== undefined ? { chapterNo: opts.chapterNo } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.request ? { request: opts.request } : {}),
+      ...(opts.budget ? { budget: opts.budget } : {}),
+      ...(opts.onToken ? { onToken: opts.onToken } : {}),
+      ...(opts.onPhase ? { onPhase: opts.onPhase } : {}),
+      ...(opts.onBodyReplace ? { onBodyReplace: opts.onBodyReplace } : {}),
+      ...(opts.acpText ? { acpText: opts.acpText } : {}),
+    })
+    const calibrated = (await enforceWordRange({
+      cfg, body: segRes.body, target: opts.targetWords, sys, chapterNo: opts.chapterNo,
+      signal: opts.signal, onToken: opts.onToken,
+      ...(opts.request ? { request: opts.request } : {}),
+      ...(opts.acpText ? { acpText: opts.acpText } : {}),
+      onPhase: opts.onPhase, onBodyReplace: opts.onBodyReplace,
+    })).trim()
+    return { body: calibrated, beatTexts: segRes.beatTexts }
+  }
   const lo = opts.targetWords - WORD_TOLERANCE
   const hi = opts.targetWords + WORD_TOLERANCE
   // 作者内容是「不可信文本」：统一用同一边界语言包裹（内容一字不改，见 promptGuard 头部说明）
@@ -394,6 +426,10 @@ export async function runAutoContinue(
      * 🔴 一次连写只授权一次（调用方传 askOnce），否则每章每步都弹窗。
      */
     acpText?: (prompt: string) => Promise<string>
+    /** 3.9.2 · W2-1：场景节拍分段生成（目标 ≥ 2400 字时逐拍出稿并写入章节节拍） */
+    beatMode?: boolean
+    /** 3.9.2 · W2-3：初稿呈审前跑可选 `review` OOC/设定冲突预检 */
+    oocPrecheck?: boolean
   },
   cb: ContinueCallbacks = {},
 ): Promise<{ created: { id: string; title: string; no: number }[] }> {
@@ -509,15 +545,18 @@ export async function runAutoContinue(
         label: `第 ${ordered.length + i + 1} 章`,
         max: CHAPTER_ATTEMPT_BUDGET,
       })
+      const effectiveRef = await mergeRollingStateIntoReference(db.getCurrentProjectId(), opts.referenceBlock)
       let body = ''
+      let generatedBeats: string[] = []
       let decision: DraftDecision = 'accept'
       for (let attempt = 1; attempt <= MAX_DRAFT_ATTEMPTS; attempt++) {
         if (cb.signal?.aborted) { decision = 'abort'; break }
         cb.onBodyReplace?.('')
         cb.onPhase?.(`${tag}：AI 续写正文${attempt > 1 ? `（第 ${attempt} 稿）` : ''}`)
-        body = await generateOneChapter({
+        const draftOut = await generateOneChapter({
           ctx, prevTail, intent: opts.intent, recentSummaries, targetWords: opts.targetWords,
-          ...(opts.referenceBlock ? { referenceBlock: opts.referenceBlock } : {}),
+          ...(effectiveRef ? { referenceBlock: effectiveRef } : {}),
+          ...(opts.beatMode ? { beatMode: true } : {}),
           chapterNo: ordered.length + i + 1, // 🔴 范围限定：只写这一章，别把下一章的内容带进来（社区反馈）
           signal: cb.signal, onToken: cb.onBodyToken,
           ...(cb.request ? { request: cb.request } : {}),
@@ -527,6 +566,8 @@ export async function runAutoContinue(
           onLog: cb.onLog,
           ...(opts.acpText ? { acpText: opts.acpText } : {}),
         })
+        body = typeof draftOut === 'string' ? draftOut : draftOut.body
+        generatedBeats = typeof draftOut === 'string' ? [] : (draftOut.beatTexts ?? [])
         // 🔴 剥掉正文里的 markdown 标记（`**粗体**` / 行首 `#` / 整行 `---`）——
         //    模型偶尔把正文当文档写，落库后作者在「正文编辑」里看到的是星号而不是强调
         //    （实测 2026-09-20：`**"第九脉，已至。"**` 进了正文）。
@@ -569,11 +610,9 @@ export async function runAutoContinue(
         body = shownBody // 进入后续采纳/自检/落库的，是润色后的稿子（或异常时退回原稿）
 
         if (!cb.onChapterDraft) break
+        const pre = await runDraftPrechecks(shownBody, { enabled: !!opts.oocPrecheck, ctxText: ctx.text, referenceBlock: effectiveRef, signal: cb.signal, acpText: opts.acpText, budget })
         cb.onPhase?.(`${tag}：等待作者确认初稿（${shownWords} 字）`)
-        decision = await cb.onChapterDraft({
-          index: i + 1, total: opts.chapters, attempt,
-          body: shownBody, words: shownWords, target: opts.targetWords,
-        })
+        decision = await cb.onChapterDraft({ index: i + 1, total: opts.chapters, attempt, body: shownBody, words: shownWords, target: opts.targetWords, ...pre })
         if (decision !== 'rewrite') break
         cb.onLog?.(`${tag}第 ${attempt} 稿已弃用，重新生成`)
       }
@@ -662,6 +701,16 @@ export async function runAutoContinue(
         { plannedNo, ...(cb.request?.taskId ? { taskId: cb.request.taskId } : {}) },
       )
       const ch = saved.ch
+      if (generatedBeats.length > 0) {
+        const pid = db.getCurrentProjectId()
+        if (pid) {
+          await mutateChapterBeats(pid, ch.id, doc => ({
+            ...doc,
+            beats: generatedBeats.map(t => ({ ...buildSceneBeat(pid, ch.id, t), done: true })),
+            updatedAt: Date.now(),
+          })).catch(() => {})
+        }
+      }
       /**
        * 3.6.0 · D：自检发生在建章**之前**（那时只有计划章号），这里拿到真实 chapterId 再补绑。
        * 🔴 绑定会核对任务 id 与计划章号，对不上就**保留未绑定** —— 绝不按章号猜归属
@@ -693,6 +742,7 @@ export async function runAutoContinue(
       // 设定整理计入本章预算：由 `extractAndCommitSettings` 按**实际逻辑调用**逐次记账
       //（抽取 1 次；auto-update 再 +1 次变化检测），不再在这里笼统扣 1 次
       const r = await extractAndCommitSettings(body, ch.title, opts.strategy, cb.onSettingsCandidates, cb.signal, cb.request, budget, opts.acpText)
+      void recordChapterRollingStateSafe(db.getCurrentProjectId(), { chapterNo: no, chapterId: ch.id, chapterTitle: title, chapterSummary: sum })
       const dev = finalWords - opts.targetWords
       // 3.6.0 · E1：按**状态**措辞，不再一律说「设定新增 0 条」（那会把失败说成正常）
       const settingLine = r.state === 'done'

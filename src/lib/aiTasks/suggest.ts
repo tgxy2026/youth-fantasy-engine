@@ -6,6 +6,7 @@ import { acpJsonInstruction } from '@/lib/agentHost/acpStructured'
 import { acpTextFor } from '@/lib/agentHost/acpRegistry'
 import { parseObjectArray, asText } from '@/lib/ai/aiParse'
 import type { PromptDef } from '@/lib/ai/promptSettings'
+import { JSON_ARRAY_STRICT_TAIL } from '@/lib/aiCore/promptSnippets'
 
 /** 「敏感词复核」的可编辑正文（出厂默认；作者可在「模型设置 → AI 提示词」里改） */
 let P_sensitive_recheck = `你是网络文学平台经验丰富的资深审读编辑。作者用本地词库初筛出一批「疑似敏感词」命中，但机械匹配极易产生大量语境误报（例如正常的成语典故、武侠修仙打斗、历史官制名词被误击）。请结合具体上下文逐条进行准确的真实风险复核。
@@ -17,7 +18,7 @@ let P_sensitive_recheck = `你是网络文学平台经验丰富的资深审读�
 2. suggestion 处理建议：若判定为误报，suggestion 留空字符串 ""；若有真实风险，给出通顺自然、不破坏原意与文风的可替换表达。
 3. reason 简明扼要，控制在 25 字以内，点透语境判断依据。
 4. 返回 JSON 数组，元素形如 {"word":"命中词","risk":"误报|低|中|高","reason":"简短判断依据","suggestion":"若有风险，给出可直接替换的写法；误报则留空"}。
-5. 只输出一个 JSON 数组，不要任何解释说明、不要 markdown 代码块标记。`
+5. 只输出一个 JSON 数组，${JSON_ARRAY_STRICT_TAIL}`
 
 /** 「随机取名」的可编辑正文（出厂默认；作者可在「模型设置 → AI 提示词」里改） */
 let P_name_suggest = `你是资深中文网络小说取名顾问。按作者要求生成高质量、有辨识度、好读好记的候选名字，每个名字附一句简短寓意/来源说明。
@@ -31,7 +32,7 @@ let P_name_suggest = `你是资深中文网络小说取名顾问。按作者要�
 3. 严禁与【世界观上下文】已出现的实体同名或极易混淆；候选彼此之间风格协调但字面绝不雷同。
 4. meaning 控制在 30 字以内，说清字面由来、音韵意象或象征意义，不写空话。
 5. 返回 JSON 数组，元素形如 {"name":"名字","meaning":"一句话寓意或来源"}。
-6. 只输出一个 JSON 数组，不要任何解释说明、不要 markdown 代码块标记。`
+6. 只输出一个 JSON 数组，${JSON_ARRAY_STRICT_TAIL}`
 
 // ---------- AI 取名 ----------
 

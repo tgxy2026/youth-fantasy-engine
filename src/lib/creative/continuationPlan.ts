@@ -45,6 +45,7 @@ import { CONTINUE_PICKS } from '@/lib/editor/continuationPick'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 import { continuationPromptText } from '@/lib/aiTasks/jieWenJi'
 import { acpWrite } from '@/lib/agentHost/acpBridge'
+import { formatRollingStateBlock, loadRollingState } from '@/lib/creative/rollingState'
 
 export const CHAT_TIMEOUT_MS = 180_000
 export const CONT_BODY_TAIL_CHARS = 3000
@@ -237,9 +238,11 @@ export async function buildContinuationPlan(args: {
     focusChapterId: chapterId,
   })
 
-  // 3. 获取固定资料与文风
+  // 3. 获取固定资料与文风（并按需带入滚动状态矩阵）
   const pinned = wantPinned ? await getPinnedMaterialsForChapter(projectId, chapterId) : { text: '', count: 0, items: [] }
   const fpNote = wantFingerprint ? await activeFingerprintNote() : ''
+  const rollingDoc = await loadRollingState(projectId).catch(() => null)
+  const rollingText = formatRollingStateBlock(rollingDoc)
 
   // 4. 拼装资料文本块与清单项
   const blocks: string[] = []
@@ -344,6 +347,24 @@ export async function buildContinuationPlan(args: {
   }
 
   // 设定资料
+  if (rollingText) {
+    blocks.push(rollingText)
+    const est = estimateTokens(rollingText)
+    manifestEntries.push({
+      source: { kind: 'tab', ref: 'rollingState392', permissionBasis: 'rolling-state' },
+      includedChars: rollingText.length,
+      scope: 'full',
+    })
+    items.push({
+      id: 'rolling-state',
+      title: '滚动状态矩阵',
+      kind: 'tab',
+      ref: 'rollingState392',
+      includedChars: rollingText.length,
+      includedTokens: est.tokens,
+      scope: 'full',
+    })
+  }
   if (ctx.text) {
     blocks.push(`【设定资料】\n${ctx.text}`)
     const est = estimateTokens(ctx.text)

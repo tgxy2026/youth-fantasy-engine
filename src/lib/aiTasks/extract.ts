@@ -185,6 +185,8 @@ type ExtractionAiOpts = {
   request?: CallRequestContext
   /** 3.5.5 · ACP 分支：给了就只走 Agent，不要求 API 模型配置 */
   acpText?: (prompt: string) => Promise<string>
+  /** 3.9.2 · W1-1：前文已识别实体短名表（沿用规范名、降低别名碎片） */
+  knownNames?: readonly string[]
 }
 
 export async function aiExtractSettingEntities(
@@ -211,10 +213,13 @@ export async function aiExtractSettingEntitiesWithStatus(
   try {
     // 🔴 章题与正文都是**不可信文本**：包裹成边界块（内容一字不改，见 promptGuard 文件头）
     const fence = newAuthorFence()
+    const knownBlock = opts?.knownNames?.length
+      ? `\n\n【前文已识别专名参考（同一实体请沿用规范名，简称放 aliases）】\n${opts.knownNames.slice(0, 80).join('、')}`
+      : ''
     const user = `【章节】${chapterTitle.trim() ? authorBlock(fence, chapterTitle.trim()) : '（未命名章节）'}
 
 【本章正文】
-${chapterText.trim() ? authorBlock(fence, chapterText.trim()) : '（空白）'}
+${chapterText.trim() ? authorBlock(fence, chapterText.trim()) : '（空白）'}${knownBlock}
 
 请抽取本章出现的设定实体。`
     // 3.5.5 · ACP 分支：只抽候选，落库仍走 settingLedger 的确定性比对。

@@ -2,6 +2,7 @@
 // 2026-09-19 结构优化 D1：自 aiTasks.ts 拆出（原 #3 段）。
 // 提示词 ORGANIZE_SYS 就地声明在本文件（promptSettings 要求「提示词 ↔ 用法」同处）。
 import { chat, requireProviderFor, CHAT_TIMEOUT_MS, composeSystemPrompt } from '@/lib/ai'
+import type { TaskRole } from '@/lib/ai/aiRouting'
 import { parseObjectArrayDetailed, asText } from '@/lib/ai/aiParse'
 import { authorBlock, newAuthorFence } from '@/lib/ai/promptGuard'
 import type { PromptDef } from '@/lib/ai/promptSettings'
@@ -57,6 +58,8 @@ export interface OrganizeRequest {
   onToken?: (delta: string) => void
   /** 3.5.5 · ACP 分支：给了就只走 Agent，不要求 API 模型配置 */
   acpText?: (prompt: string) => Promise<string>
+  /** 3.9.2 · W1-4：角色分流（默认 `utility`；拆书末尾关系图谱汇总显式传 `review`） */
+  role?: TaskRole
 }
 
 export interface OrganizeResult {
@@ -197,7 +200,11 @@ ${req.sourceText.trim() ? authorBlock(newAuthorFence(), req.sourceText.trim()) :
     parseOutcome = 'valid'
     parseNotes = []
   } else {
-    const cfg = await requireProviderFor('utility')
+    const cfg = req.role === 'review'
+      ? await requireProviderFor('review')
+      : req.role === 'create'
+        ? await requireProviderFor('create')
+        : await requireProviderFor('utility')
     const text = await chat(
       cfg,
       [

@@ -26,8 +26,9 @@ import type { ExtractedEntity } from '@/lib/aiTasks/extract'
 import { writerBudgetFor } from '@/lib/ai/aiWriterBudget'
 import { getCurrentProjectId } from '@/lib/db'
 import { storageWriteContext } from '@/lib/storage/writeOwner'
-import { isCancelled } from '@/lib/ai'
+import { isCancelled, requireProviderFor } from '@/lib/ai'
 import { bookBreakIdentity, bookBreakUnitKey, openBookBreakTask, type BookBreakTaskHandle } from '@/lib/bookbreak/taskStore'
+import { collectKnownEntityNames, isRateLimitReason, resolveBookBreakConcurrency, runBoundedPool } from '@/lib/bookbreak/concurrency'
 import { countUnits, planUnitRun, textFingerprint, type TaskHeadStatus, type UnitPlan, type UnitRunMode } from '@/lib/tasks/unitLedger'
 import { buildDraftBundle, bundleOf, type EntityBatch } from '@/lib/flow/draft'
 import { formDraftRows } from '@/lib/flow/formMap'
@@ -39,6 +40,7 @@ import { buildRelationDrafts, type RelationDraftResult, type RelationTabOutcome 
 import type { RelationMaterialLimits } from '@/lib/bookbreak/relationMaterial'
 import { chunkText, splitNovelText, type RawChapter, type SplitResult } from '@/lib/bookbreak/split'
 import { applyAiSplit, sampleTextForSplit } from '@/lib/bookbreak/aiSplit'
+import { buildReverseOutlineDrafts } from '@/lib/bookbreak/reverseOutline'
 
 /** 阶段声明（weight 按实测耗时给：抽取占绝大部分；写入正文是纯 IO，给 1） */
 export const BOOKBREAK_STAGES: FlowStage[] = [
@@ -138,13 +140,16 @@ export interface BookBreakOptions {
    * 模型/提示来源的短标识（如「服务商名/模型名」），只记在任务头里供核对，**不含端点与密钥**。
    */
   modelTag?: string
-  /**
-   * 「只重试失败单元」（3.3.3 · A4）：已成功的照常复用，本次只对 failed 单元再发一次请求。
-   * 🔴 必须由作者显式触发 —— 自动重试等于替作者额外付费。
-   */
+  /** 「只重试失败单元」（3.3.3 · A4）：已成功的照常复用，本次只对 failed 单元再发一次请求。 */
   retryFailed?: boolean
   /** 「从头重跑」：先清本任务私有产物，所有单元重新抽（不沿用任何旧结果）。 */
   freshStart?: boolean
+  /** 3.9.2 · W1-1：云端抽取期望并发度（1–3，ACP 或本地端点自动锁 1） */
+  concurrency?: number
+  /** 3.9.2 · W1-3：试跑前 N 个未完成单元（保留全本单元台账以便后续无缝续跑） */
+  dryRunUnits?: number
+  /** 3.9.2 · W1-2：同步逆向生成章节细纲草稿（默认关，统一进 DraftBundle 经确认落库） */
+  extractOutlines?: boolean
   /** 进度回调 */
   onProgress?: (p: FlowProgress) => void
   /** 每抽完一个单元回调一次（界面即时显示抽到了什么） */
@@ -194,6 +199,8 @@ export interface BookBreakResult {
    * 单元台账的本次账目（3.3.3 · P1）。`attached=false` 表示存储不可用、本次进度不会留存 ——
    * 界面必须如实说明，不能显示成"可续跑"。
    */
+  /** 整理出的章节细纲草稿行（关闭或试跑时为空；同时已并入 `bundle.rows`） */
+  outlineRows?: DraftRow[]
   unitSummary: BookBreakUnitSummary
 }
 
@@ -220,6 +227,7 @@ export function bookBreakResumeKey(opts: BookBreakOptions): string {
     getCurrentProjectId(), storageWriteContext(), opts.maxChunks ?? null, opts.maxUnitChars ?? null,
     opts.maxUnits ?? null, opts.chunkTokens ?? null, opts.titleSamples ?? '', opts.volumeTitle ?? '',
     opts.persistToChapters ?? true, opts.summarizeForms ?? true, opts.organizeRelations ?? true,
+    ...(opts.extractOutlines ? [true] : []),
     limits ? [limits.perType ?? null, limits.perEntityChars ?? null, limits.rawHeadChars ?? null, limits.maxChars ?? null, limits.maxRows ?? null] : null,
   ])
 }
@@ -480,11 +488,15 @@ export async function runBookBreak(raw: string, opts: BookBreakOptions = {}): Pr
 
     // 同章被细分成多块时，合并进同一个 EntityBatch（章标题/章号一致）
     const perChapter = new Map<number, EntityBatch>()
+    let knownNamesCache: string[] = []
+    let knownNamesDirty = true
+    const sortedBatches = () => [...perChapter.values()].sort((a, b) => a.index - b.index)
     const pushEntities = (chapterIndex: number, title: string, entities: ExtractedEntity[]) => {
       if (!entities.length) return
       const b = perChapter.get(chapterIndex)
       if (b) b.entities.push(...entities)
       else perChapter.set(chapterIndex, { source: title, index: chapterIndex, entities: [...entities] })
+      if (knownNamesCache.length < 80) knownNamesDirty = true
       opts.onBatch?.(perChapter.get(chapterIndex) as EntityBatch)
     }
 
@@ -506,65 +518,85 @@ export async function runBookBreak(raw: string, opts: BookBreakOptions = {}): Pr
       for (const b of legacy.seedBatches) perChapter.set(b.index, b)
     }
     let entityCount = [...perChapter.values()].reduce((n, b) => n + b.entities.length, 0)
-    const runList = plan ? plan.run : Array.from({ length: Math.max(0, units.length - start) }, (_, k) => start + k)
+    const rawRunList = plan ? plan.run : Array.from({ length: Math.max(0, units.length - start) }, (_, k) => start + k)
+    const dryCap = opts.dryRunUnits && opts.dryRunUnits > 0 ? Math.trunc(opts.dryRunUnits) : 0
+    const runList = dryCap > 0 ? rawRunList.slice(0, dryCap) : rawRunList
     if (start > 0) {
       ctx.report(start / Math.max(1, units.length), `续跑：已完成 ${start}/${units.length} 块，从第 ${start + 1} 块接着抽`)
     }
 
+    const utilityProvider = opts.acpText ? null : await requireProviderFor('utility').catch(() => null)
+    const concurrency = resolveBookBreakConcurrency({
+      acp: Boolean(opts.acpText),
+      ...(utilityProvider?.baseUrl ? { baseUrl: utilityProvider.baseUrl } : {}),
+      ...(opts.concurrency !== undefined ? { requested: opts.concurrency } : {}),
+    })
+
+    let ledgerChain: Promise<void> = Promise.resolve()
+    const enqueueLedger = <R,>(fn: () => Promise<R>): Promise<R> => {
+      const p = ledgerChain.then(fn, fn)
+      ledgerChain = p.then(() => undefined, () => undefined)
+      return p
+    }
+
     /** 本次真正写成功的单元数（台账口径；不含复用） */
     let settledThisRun = 0
+    let finishedInBatch = 0
 
-    for (const i of runList) {
-      if (ctx.signal.aborted) break
+    try {
+      await runBoundedPool(runList, concurrency, async i => {
+      if (ctx.signal.aborted) return
       const u = units[i]
       const meta = { index: i, key: bookBreakUnitKey(identity, i, u.text), chapterTitle: u.chapterTitle }
-      ctx.report(i / Math.max(1, units.length), `${u.chapterTitle}（${i + 1}/${units.length}）`)
-      // 先记 running：进程在这里被强杀 ⇒ 重启后这一条是 interrupted，会被重新跑（结果本来就没落盘）
-      if (ledgerHandle) await ledgerHandle.beginUnit(meta)
-      // B2 全字段抽取的输出是 B1 的好几倍，必须走流式（否则撞 180s 总超时墙）；
-      // 这里把流式字节数做成「已收到 N 字」显示在节点时间线上，避免一行进度卡住不动。
-      // 节流到每 ~120 字报一次：逐 token 上报会把 React 重渲染拖垮。
+      ctx.report(
+        (plan ? plan.reuse.length + finishedInBatch : i) / Math.max(1, units.length),
+        `${u.chapterTitle}（${i + 1}/${units.length}${concurrency > 1 ? ` · ${concurrency}并发` : ''}）`,
+      )
+      if (ledgerHandle) await enqueueLedger(() => ledgerHandle!.beginUnit(meta))
       let got = 0
       let reported = 0
-      // 🔴 用**带状态**版本：空结果（合法）与请求失败必须分开。
-      //    旧实现用 aiExtractSettingEntities()，它把失败也返回 []，于是"失败"被当成"这章没有设定"。
+      if (knownNamesDirty && knownNamesCache.length < 80) {
+        knownNamesCache = collectKnownEntityNames(perChapter.values())
+        knownNamesDirty = false
+      }
       const step = await aiExtractSettingEntitiesWithStatus(u.text, u.chapterTitle, {
         signal: ctx.signal,
         ...(opts.acpText ? { acpText: opts.acpText } : {}),
+        ...(knownNamesCache.length ? { knownNames: knownNamesCache } : {}),
         onToken: d => {
           got += d.length
           if (got - reported < 120 && got < 4096) return
           reported = got
           ctx.report(
-            (i + 0.5) / Math.max(1, units.length),
+            ((plan ? plan.reuse.length + finishedInBatch : i) + 0.5) / Math.max(1, units.length),
             `${u.chapterTitle}（${i + 1}/${units.length}）· 已收到 ${got} 字`,
           )
         },
       })
       if (step.state === 'cancelled') {
-        if (ledgerHandle) await ledgerHandle.cancelUnit(meta)
+        if (ledgerHandle) await enqueueLedger(() => ledgerHandle!.cancelUnit(meta))
         throw abortError()
       }
+      finishedInBatch++
       if (step.state !== 'completed') {
         const reason = step.errorCode ?? step.state
-        // 单块失败不中断整本书，但不能伪装成「没有实体」。只存有限原因码，不回显原始异常/请求内容。
-        if (ledgerHandle) await ledgerHandle.failUnit(meta, reason)
+        if (ledgerHandle) await enqueueLedger(() => ledgerHandle!.failUnit(meta, reason))
         failedUnits.push({ unit: i + 1, chapterTitle: u.chapterTitle, reason })
-        continue
+        return { rateLimited: isRateLimitReason(reason) }
       }
       const entities = step.result?.data ?? []
-      // 🔴 先落盘（结果与 succeeded 同一条记录），写成功之后才算这个单元完成
-      if (ledgerHandle) await ledgerHandle.settleUnit(meta, entities)
+      if (ledgerHandle) await enqueueLedger(() => ledgerHandle!.settleUnit(meta, entities))
       settledThisRun++
       entityCount += entities.length
       pushEntities(u.chapterIndex, u.chapterTitle, entities)
-      // 阶段内断点：处理完一块就记一块 —— 中途被中止也能从下一块接着跑
-      doneUnits = plan ? (plan.reuse.length + settledThisRun) : i + 1
-      partialBatches = [...perChapter.values()].sort((a, b) => a.index - b.index)
+      doneUnits = plan ? (plan.reuse.length + settledThisRun) : (settledThisRun + start)
+      }, ctx.signal)
+    } finally {
+      partialBatches = sortedBatches()
     }
+    if (ctx.signal.aborted) throw abortError()
 
-    const batches = [...perChapter.values()].sort((a, b) => a.index - b.index)
-    partialBatches = batches
+    const batches = partialBatches
     if (ledgerHandle && plan) {
       const records = await ledgerHandle.units()
       const counts = countUnits(records, units.length)
@@ -620,6 +652,7 @@ export async function runBookBreak(raw: string, opts: BookBreakOptions = {}): Pr
     let got = 0
     let reported = 0
     const values = await aiSummarizeFormSettings(material, {
+      role: 'review',
       ...(opts.signal ? { signal: opts.signal } : {}),
       ...(opts.acpText ? { acpText: opts.acpText } : {}),
       // 收字回调同时就是**流式开关**（不传会撞 180s 总超时墙）
@@ -711,17 +744,27 @@ export async function runBookBreak(raw: string, opts: BookBreakOptions = {}): Pr
   const formRows = (res.bag.worldview as DraftRow[] | null) ?? []
   const relationRes = (res.bag.relations as RelationDraftResult | null) ?? null
   const relationRows = relationRes?.rows ?? []
-  const merged = [...base.rows, ...formRows, ...relationRows]
+  const splitRes = res.bag.split as SplitResult
+  let outlineRows: DraftRow[] = []
+  if (opts.extractOutlines && !opts.dryRunUnits && splitRes.chapters.length && !opts.signal?.aborted) {
+    outlineRows = await buildReverseOutlineDrafts({
+      units: splitRes.chapters.map(ch => ({ index: ch.index, title: ch.title, text: ch.text })),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.acpText ? { acpText: opts.acpText } : {}),
+    })
+  }
+  const merged = [...base.rows, ...formRows, ...relationRows, ...outlineRows]
   return {
-    split: res.bag.split as SplitResult,
+    split: splitRes,
     persist: (res.bag.persist as PersistResult | null) ?? null,
     batches: (res.bag.extract as EntityBatch[]) ?? [],
     failedUnits,
     // 汇总出的表单行与整理出的关系行**并进同一份 bundle**：作者在一个界面里勾选、确认、落库。
-    // 顺序＝界面分组顺序：实体 → 全书设定表单 → 人物关系/势力关系（关系天然排在最后读）。
+    // 顺序＝界面分组顺序：实体 → 全书设定表单 → 人物关系/势力关系 → 章节细纲。
     bundle: merged.length === base.rows.length ? base : bundleOf(merged),
     formRows,
     relationRows,
+    outlineRows,
     relationTabs: relationRes?.perTab ?? [],
     relationMaterialChars: relationRes?.materialChars ?? 0,
     unitSummary,
