@@ -29,6 +29,8 @@ const arg = name => {
   return value
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+/** `--headless`：仅对 `--base` 生效；桌面 exe 仍是真实窗口 */
+const headless = process.argv.includes('--headless')
 
 const checks = []
 const errors = []
@@ -98,7 +100,13 @@ async function main() {
       wire(page)
       await page.waitForFunction(() => (document.querySelector('#root')?.childElementCount ?? 0) > 0, null, { timeout: 90_000 })
     } else {
-      ctx = await chromium.launchPersistentContext(profile, { channel: 'msedge', viewport: { width: 1500, height: 940 }, args: ['--no-first-run', '--no-proxy-server'] })
+      // 🔴 3.9.1：`--headless` 只影响 `--base`（便携 / 网页）形态 —— 本机验收时避免抢占用户屏幕。
+      //    `--exe`（桌面）走真实 Electron，没有 headless 语义，仍然会拉起一次应用窗口。
+      ctx = await chromium.launchPersistentContext(profile, {
+        channel: 'msedge', viewport: { width: 1500, height: 940 },
+        ...(headless ? { headless: true } : {}),
+        args: ['--no-first-run', '--no-proxy-server'],
+      })
       page = ctx.pages()[0] ?? await ctx.newPage()
       wire(page)
       if (login) {
