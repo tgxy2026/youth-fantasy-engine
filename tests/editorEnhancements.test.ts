@@ -73,6 +73,19 @@ function ok(name: string, cond: boolean, extra = '') {
 
   const cross = normalizeChapterNotesDoc({ schema: 1, notes: [note] }, 'p2')
   ok('批注按 projectId 严格防串', cross.notes.length === 0)
+
+  // 长选区（>120 字）被 quote 截断时，suffix 必须紧接 quoteEnd 而不是原 end（否则前缀+引文+后缀有空洞）
+  const longBody = '前序。' + '甲'.repeat(160) + '后接独一无二尾巴'
+  const longNote = buildChapterNote({
+    projectId: 'p1', chapterId: 'ch1', text: longBody,
+    start: 3, end: 163, category: 'memo', body: '长选区备注',
+  })
+  const longTail = longBody.slice(3 + 120, 3 + 120 + 24)
+  const shiftedLong = '前置插段：' + longBody + '，中间补充甲字，再后段复现：' + '甲'.repeat(120)
+  const locLong = locateChapterNote(longNote, shiftedLong)
+  ok('长选区（>120字）suffix 紧接引文末尾并可准确重锚定',
+    longNote.suffix === longTail && locLong.status === 'reanchored' && locLong.offset === '前置插段：'.length + 3,
+    JSON.stringify({ suffix: longNote.suffix, longTail, locLong }))
 }
 
 // ---------- 5. chapterScratchpad & chapterBeats ----------

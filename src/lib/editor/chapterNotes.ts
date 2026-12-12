@@ -83,8 +83,9 @@ export function buildChapterNote(args: {
   const a = Math.max(0, Math.min(args.text.length, Math.min(args.start, args.end)))
   const b = Math.max(a, Math.min(args.text.length, Math.max(args.start, args.end)))
   const quote = args.text.slice(a, b).slice(0, 120)
+  const quoteEnd = a + quote.length
   const prefix = args.text.slice(Math.max(0, a - 24), a)
-  const suffix = args.text.slice(b, Math.min(args.text.length, b + 24))
+  const suffix = args.text.slice(quoteEnd, Math.min(args.text.length, quoteEnd + 24))
   return {
     id: uid(),
     projectId: args.projectId,

@@ -81,7 +81,7 @@ export async function runBoundedPool<T>(
       while (!signal?.aborted && nextIdx < items.length && inFlight < limit) {
         const item = items[nextIdx++]
         inFlight += 1
-        void Promise.resolve(worker(item)).then(
+        void Promise.resolve().then(() => worker(item)).then(
           res => {
             inFlight -= 1
             if (res && res.rateLimited && limit > 1) {

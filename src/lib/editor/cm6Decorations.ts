@@ -74,6 +74,7 @@ export function buildCm6DecorationSet(docLength: number, input: Cm6DecorationInp
 
   if (docLength > 0) {
     for (const r of input.ranges) {
+      if (!Number.isFinite(r.start) || !Number.isFinite(r.end)) continue
       const start = Math.max(0, Math.min(docLength, r.start))
       const end = Math.max(0, Math.min(docLength, r.end))
       if (end <= start) continue
@@ -116,7 +117,8 @@ export function buildCm6DecorationSet(docLength: number, input: Cm6DecorationInp
   }
 
   if (input.ghost?.text) {
-    const pos = Math.max(0, Math.min(docLength, input.ghost.at))
+    const rawPos = Number.isFinite(input.ghost.at) ? input.ghost.at : docLength
+    const pos = Math.max(0, Math.min(docLength, rawPos))
     items.push(Decoration.widget({ widget: new GhostWidget(input.ghost.text), side: 1 }).range(pos))
   }
 

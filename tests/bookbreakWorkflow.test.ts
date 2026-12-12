@@ -138,6 +138,19 @@ async function main() {
     ok('runBoundedPool 支持 AbortSignal 停止后续派发', started.length <= 2, JSON.stringify(started))
   }
 
+  {
+    let rejectedMsg = ''
+    try {
+      await runBoundedPool([0, 1], 2, item => {
+        if (item === 0) throw new Error('sync-boom')
+        return Promise.resolve()
+      })
+    } catch (e) {
+      rejectedMsg = e instanceof Error ? e.message : String(e)
+    }
+    ok('runBoundedPool 捕获 worker 同步异常并拒绝（不永久挂起）', rejectedMsg === 'sync-boom', rejectedMsg)
+  }
+
   // ---------- 4. W2-1 场景节拍拆分与字数守恒 ----------
   {
     const multi = planSceneBeats('1. 黑市暗探\n2. 街口围堵\n3. 断尾求生', 3001)

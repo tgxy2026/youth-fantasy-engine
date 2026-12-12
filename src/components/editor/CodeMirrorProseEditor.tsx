@@ -696,12 +696,14 @@ export function CodeMirrorProseEditor({
       chapterKeyRef.current = chapterKey
       clearScrollPin()
       isComposingRef.current = false
-      view.setState(buildState.current(value, fontSize, paddingBottom, placeholder))
+      const init = latestInitRef.current
+      view.setState(buildState.current(value, init.fontSize, init.paddingBottom, init.placeholder))
       view.dispatch({
         effects: setProseDecorations.of(decoRef.current),
       })
       return
     }
+    if (isComposingRef.current) return
     const currentDoc = view.state.doc.toString()
     const diff = computeMinimalDiff(currentDoc, value)
     if (diff) {
@@ -716,7 +718,7 @@ export function CodeMirrorProseEditor({
         annotations: syncFromPropsAnn.of(true),
       })
     }
-  }, [chapterKey, value, fontSize, paddingBottom, placeholder])
+  }, [chapterKey, value])
 
   // 主题字号与底部留白变化
   useEffect(() => {
