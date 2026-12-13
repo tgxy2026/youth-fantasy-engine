@@ -298,7 +298,7 @@ export default function CustomSelect({ tabId, colName, options, value, onChange,
         }}
         className={SELECT_TRIGGER_CLS}
       >
-        <span className={`min-w-0 truncate ${value ? 'text-ink-100' : 'text-ink-500'}`} title={value ? displayOf(value) : undefined}>{value ? displayOf(value) : '—'}</span>
+        <span className={`min-w-0 truncate ${value ? 'text-ink-100' : 'text-ink-500'}`} data-hover-detail={value ? '1' : undefined}>{value ? displayOf(value) : '—'}</span>
         <ChevronDown size={11} className="text-ink-500 shrink-0" />
       </Button>
       {open && pos && createPortal(

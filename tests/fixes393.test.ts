@@ -20,6 +20,7 @@ import { appendWorldSection, batchSetWorldSectionStates, EMPTY_WORLD_SETTING, ty
 import { inspectFreeRecall } from '@/lib/tavern/recall'
 import { buildPlotSystem } from '@/lib/tavern/enginePlot'
 import { DEFAULT_TAVERN_SETTINGS } from '@/lib/tavern/settings'
+import { computeHoverDetailPos, resolveHoverDetailContent } from '@/lib/ui/hoverDetail'
 import type { AIProvider } from '@/lib/aiCore/core'
 import type { CardRecord, Chapter, TableRow, Volume } from '@/lib/types'
 import type { FreeSession, TavernMessage, TavernSession } from '@/lib/tavern/types'
@@ -294,6 +295,48 @@ function ok(name: string, cond: boolean, extra = '') {
   ok('inspectFreeRecall keyword 模式返回来源片段并剔除近期重复',
     kwRes.mode === 'keyword' && kwRes.hits.length === 1 && kwRes.hits[0].title === '早先对话' && kwRes.block.includes('早年提到青铜剑阵'),
     JSON.stringify(kwRes))
+}
+
+// ---------- 12. 主题化长文本悬停详情浮层 ----------
+{
+  const shortRes = resolveHoverDetailContent('短文本', '', false)
+  ok('短文本且无提示时不弹出悬停详情', !shortRes.show && shortRes.body === '' && shortRes.hint === '')
+
+  const truncRes = resolveHoverDetailContent('  一段很长很长的角色经历描述  ', '', true)
+  ok('被裁切的长文本弹出详情并保留裁剪后正文',
+    truncRes.show && truncRes.body === '一段很长很长的角色经历描述' && truncRes.hint === '')
+
+  const hintOnlyRes = resolveHoverDetailContent('A001', '编号与同表其它行重复', false)
+  ok('未裁切但带错误提示时只显示提示而不重复正文',
+    hintOnlyRes.show && hintOnlyRes.body === '' && hintOnlyRes.hint === '编号与同表其它行重复')
+
+  const above = computeHoverDetailPos(
+    { left: 100, top: 200, bottom: 240 },
+    { width: 220, height: 80 },
+    { width: 1200, height: 800 },
+    1,
+  )
+  ok('悬停浮层默认摆在元素上方 6px', above.left === 100 && above.top === 114 && above.maxWidth === 560, JSON.stringify(above))
+
+  const flipped = computeHoverDetailPos(
+    { left: 1100, top: 30, bottom: 70 },
+    { width: 220, height: 80 },
+    { width: 1200, height: 800 },
+    1,
+  )
+  ok('上方空间不足时自动翻到下方并夹住右边界',
+    flipped.top === 76 && flipped.left === 1200 - 220 - 8,
+    JSON.stringify(flipped))
+
+  const zoomed = computeHoverDetailPos(
+    { left: 250, top: 375, bottom: 425 },
+    { width: 200, height: 60 },
+    { width: 1250, height: 1000 },
+    1.25,
+  )
+  ok('界面缩放下将视觉像素折回未缩放 CSS 坐标系',
+    zoomed.left === 200 && zoomed.top === 300 - 60 - 6 && zoomed.maxWidth === 560,
+    JSON.stringify(zoomed))
 }
 
 console.log(`\nSUMMARY pass=${pass} fail=${fail}`)

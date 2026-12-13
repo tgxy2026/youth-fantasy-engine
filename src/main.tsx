@@ -13,6 +13,8 @@ import { registerChangeWatch } from '@/lib/revision/changeWatch'
 // 3.9.1 · 投稿广场提醒：角标与 SSE 订阅都属于「全局后台任务」，与上面的 install* 同类，
 // 不能挂进 App.tsx（已 799 行、贴着结构闸 800）—— 这里装配，各处只读 badgeStore。
 import { installCommunityBadge } from '@/lib/community/badgeStore'
+// 3.9.4 · 表格长文本「悬停看全文」改用主题化浮层（原生 title 是浏览器白框，跟不了主题）
+import { installHoverDetail } from '@/lib/ui/hoverDetail'
 
 initializeAppearance()
 
@@ -43,6 +45,9 @@ installAuthNavigation()
 
 // 3.9.1 · 投稿广场提醒（只在登录且社区可用时真的发请求；游客/便携版零请求）
 installCommunityBadge()
+
+// 3.9.4 · 长文本悬停详情（表格 / 图鉴单元格）：全局单例 + 事件委托，零逐格成本
+installHoverDetail()
 
 // 3.7.0 · W1：db 变更事实 → 大纲级联影响标记 / 候选过期（消费在 revision/changeWatch，保存侧只发事实）
 registerChangeWatch()

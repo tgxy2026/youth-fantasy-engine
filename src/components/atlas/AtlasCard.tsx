@@ -88,7 +88,7 @@ export default function AtlasCard({ row, nameKey, badges, summaryFields, hiddenC
 
       {/* flex-1：同一排卡片等高（摘要条数不同的卡片不会被拉得参差不齐） */}
       <div className={`${d.pad} flex-1`}>
-        <div className={`${d.name} font-semibold text-ink-50 leading-snug line-clamp-2`} title={name}>
+        <div className={`${d.name} font-semibold text-ink-50 leading-snug line-clamp-2`} data-hover-detail="1">
           {name}
         </div>
         {badges.length > 0 && (
@@ -108,7 +108,7 @@ export default function AtlasCard({ row, nameKey, badges, summaryFields, hiddenC
             {summary.map(s => (
               <div key={s.key} className="text-11 leading-snug">
                 <dt className="text-ink-500">{s.label}</dt>
-                <dd className="text-ink-300 line-clamp-2" title={s.value}>{s.value}</dd>
+                <dd className="text-ink-300 line-clamp-2" data-hover-detail="1">{s.value}</dd>
               </div>
             ))}
           </dl>

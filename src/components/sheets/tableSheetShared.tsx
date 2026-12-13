@@ -52,7 +52,8 @@ export function rowBadgeClass(tabId: string, data: Record<string, string>): stri
 
 /**
  * 表格文本单元格：自动换行、随内容撑高，但最多约 3 行（≈78px）即封顶并裁切；
- * 超长内容通过原生 title 在悬停时以"小窗"展示全文，避免表格行高被无限撑大。
+ * 超长内容悬停时由**主题化浮层**（`lib/ui/hoverDetail.ts`）展示全文 —— 原先用原生
+ * `title`，那是浏览器画的白底黑框，跟不了 9 套主题（3.9.4 改）。
  */
 const CELL_MAX_H = 78
 
@@ -86,11 +87,12 @@ export function CellTextarea({ value, onChange, invalid, title, nowrap }: {
   value: string
   onChange: (v: string) => void
   invalid?: boolean
+  /** 短提示（如「编号重复」「字段说明」）—— 由主题化浮层在全文下方一并显示 */
   title?: string
   /**
    * 不折行（3.1.2 视觉巡检 G 条）：编号列（如 `G0001-001-001`）在窄列里会被折成 2-3 行，
    * 同一列各行高度参差不齐、看着像排版坏了。编号是**不可分割的标识**，折行没有任何可读性收益 ——
-   * 这里让它单行显示、超出部分裁掉（全文仍在 title 里悬停可见）。
+   * 这里让它单行显示、超出部分裁掉（全文仍可悬停查看）。
    */
   nowrap?: boolean
 }) {
@@ -108,7 +110,9 @@ export function CellTextarea({ value, onChange, invalid, title, nowrap }: {
       value={value}
       onChange={e => onChange(e.target.value)}
       rows={1}
-      title={title ?? value}
+      // 3.9.4：不再用原生 title（浏览器白框）；全文与提示交给主题化浮层
+      data-hover-detail="1"
+      data-hover-hint={title || undefined}
       className={`!py-1 text-12 w-full block ${nowrap ? 'whitespace-pre' : 'whitespace-pre-wrap break-words'} resize-none overflow-hidden bg-transparent ${invalid ? '!border-danger/60 text-danger' : ''}`}
     />
   )

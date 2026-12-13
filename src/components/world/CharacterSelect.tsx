@@ -91,7 +91,7 @@ export default function CharacterSelect({ value, onChange, multi = false, placeh
         onClick={() => setOpen(o => !o)}
         className={SELECT_TRIGGER_CLS}
       >
-        <span className={display ? 'text-ink-100 truncate' : 'text-ink-500 truncate'}>{display || placeholder}</span>
+        <span className={display ? 'text-ink-100 truncate' : 'text-ink-500 truncate'} data-hover-detail={display ? '1' : undefined}>{display || placeholder}</span>
         <ChevronDown size={11} className="text-ink-500 shrink-0" />
       </Button>
       {open && pos && createPortal(

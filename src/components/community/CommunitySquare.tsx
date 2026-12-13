@@ -84,6 +84,8 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   const [profile, setProfile] = useState<CommunityProfile | null>(null)
   const [signedIn, setSignedIn] = useState<boolean | null>(null)
   const [profileStatus, setProfileStatus] = useState<'loading' | 'signed-in' | 'unauthorized' | 'error'>('loading')
+  /** 是否正在重新检测（不改写 profileStatus，避免横幅被反复卸载/挂载） */
+  const [checking, setChecking] = useState(false)
   const [canAdmin, setCanAdmin] = useState(false)
   const [adminCount, setAdminCount] = useState(0)
   const [error, setError] = useState('')
@@ -101,10 +103,15 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   const [cloudAccountId, setCloudAccountId] = useState<string | undefined>(() => {
     try { return (window as unknown as { __YFE_USER__?: { id?: string } }).__YFE_USER__?.id } catch { return undefined }
   })
+  /** 账号 id 的即时副本：事件回调里要判「有没有真的换号」，不能等下一次渲染 */
+  const cloudAccountIdRef = useRef<string | undefined>(cloudAccountId)
+  cloudAccountIdRef.current = cloudAccountId
   useEffect(() => {
     if (WEB) return
     try {
-      setCloudAccountId(getSyncAccountId())
+      const id = getSyncAccountId()
+      cloudAccountIdRef.current = id
+      setCloudAccountId(id)
     } catch { /* 未登录或模块不可用：保持 undefined */ }
   }, [])
   const accountKey = accountKeyOf(cloudAccountId)
@@ -124,40 +131,72 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   const loadHeader = useCallback(async () => {
     if (portableUnavailable) return
     setError('')
-    setProfileStatus('loading')
+    /**
+     * 🔴 重检时**不再把 profileStatus 打回 `loading`**（2026-12-13 修复「广场疯狂闪烁」）。
+     *    原因：横幅分支按 `profileStatus === 'unauthorized'` 渲染，一回 `loading` 横幅就被卸载，
+     *    而横幅里挂着 `DesktopCloudAccount` —— 它挂载即读账号并广播 `DESKTOP_ACCOUNT_EVENT`，
+     *    外壳收到事件又调本函数 ⇒ 「loading → 卸载 → 重挂 → 广播 → loading」无限循环。
+     *    首次进入时初值本来就是 `loading`，所以首屏体验不变；重检过程用 `checking` 表达。
+     */
+    setChecking(true)
     try {
-      const s = await fetchSquare()
-      setSquare(s)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    }
-    try {
-      const p = (await fetchProfile()).profile
-      setProfile(p); setSignedIn(true); setProfileStatus('signed-in')
-    } catch (e) {
-      const unauthorized = e instanceof CommunityError && e.status === 401
-      setSignedIn(unauthorized ? false : null)
-      setProfileStatus(unauthorized ? 'unauthorized' : 'error')
-      setProfile(null)
+      try {
+        const s = await fetchSquare()
+        setSquare(s)
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e))
+      }
+      try {
+        const p = (await fetchProfile()).profile
+        setProfile(p); setSignedIn(true); setProfileStatus('signed-in')
+      } catch (e) {
+        const unauthorized = e instanceof CommunityError && e.status === 401
+        setSignedIn(unauthorized ? false : null)
+        setProfileStatus(unauthorized ? 'unauthorized' : 'error')
+        setProfile(null)
+      }
+    } finally {
+      setChecking(false)
     }
   }, [portableUnavailable])
 
   useEffect(() => { void loadHeader() }, [loadHeader])
 
   useEffect(() => {
-    const retry = () => {
-      setEndpointReady(communityEndpointReady())
-      if (!WEB) {
-        try { setCloudAccountId(getSyncAccountId()) } catch { setCloudAccountId(undefined) }
-      }
+    /**
+     * 事件分两种，处理方式不同（2026-12-13 · 同一次闪烁修复）：
+     * · `online`：网络恢复 ⇒ 重读登录态 + **重建列表**（老列表可能是失败的半截）；
+     * · 账号变化：重读登录态；**只有账号 id 真的换了才重建列表** ——
+     *   否则「账号组件重挂 → 广播 → feedKey+1 → FeedPanel 重建」会放大成可见的闪烁。
+     */
+    const syncEndpoint = () => setEndpointReady(communityEndpointReady())
+    const syncAccount = (): boolean => {
+      if (WEB) return false
+      const prev = cloudAccountIdRef.current
+      let next: string | undefined
+      try { next = getSyncAccountId() } catch { next = undefined }
+      cloudAccountIdRef.current = next
+      setCloudAccountId(next)
+      return prev !== next
+    }
+    const onOnline = () => {
+      syncEndpoint()
+      syncAccount()
       void loadHeader()
       setFeedKey((key) => key + 1)
-      // 联网恢复 / 换号后立刻校正一次角标（不要等下一个 90 秒窗口）
+      // 联网恢复后立刻校正一次角标（不要等下一个 90 秒窗口）
       refreshCommunityBadgeNow()
     }
-    window.addEventListener('online', retry)
-    window.addEventListener(DESKTOP_ACCOUNT_EVENT, retry)
-    return () => { window.removeEventListener('online', retry); window.removeEventListener(DESKTOP_ACCOUNT_EVENT, retry) }
+    const onAccount = () => {
+      syncEndpoint()
+      const changed = syncAccount()
+      void loadHeader()
+      if (changed) setFeedKey((key) => key + 1)
+      refreshCommunityBadgeNow()
+    }
+    window.addEventListener('online', onOnline)
+    window.addEventListener(DESKTOP_ACCOUNT_EVENT, onAccount)
+    return () => { window.removeEventListener('online', onOnline); window.removeEventListener(DESKTOP_ACCOUNT_EVENT, onAccount) }
   }, [loadHeader])
 
   /**
@@ -240,7 +279,7 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
       setNotice('游客数据只在本机，无法参与社区。注册后即可投稿、评论与参与排行（本地游客项目仍保留在此浏览器）。')
       return
     }
-    if (profileStatus === 'loading') {
+    if (profileStatus === 'loading' || checking) {
       setNotice('正在校验社区登录状态，请稍候再试。')
       return
     }
@@ -323,7 +362,9 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
             ? '社区会话已失效：可以继续浏览广场，重新登录后即可投稿、评论或参与排行。'
             : '你现在未登录：可以浏览广场，但不能投稿、评论或参与排行。'}
           {(endpointReady || !!cloudAccountId) && (
-            <Button size="sm" variant="secondary" className="ml-2" onClick={() => void loadHeader()}>重新检测</Button>
+            <Button size="sm" variant="secondary" className="ml-2" disabled={checking} onClick={() => void loadHeader()}>
+              {checking ? '检测中…' : '重新检测'}
+            </Button>
           )}
           {DESKTOP ? <DesktopCloudAccount communityTrigger /> : <Button size="sm" variant="secondary" className="ml-2" onClick={() => void navigateAuth('/login')}>登录</Button>}
         </Notice>

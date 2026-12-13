@@ -12,12 +12,22 @@
  *    面板就是「账号 + 密码 + 登录」两栏。服务器地址由主进程的 `YFE_CLOUD_BASE`
  *    决定（默认线上地址），界面上只在已登录时用一行小字显示"连的是哪台"。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Cloud, ShieldCheck } from 'lucide-react'
 import { readStringPref, writeStringPref } from '@/lib/settings/uiPrefs'
 
 /** 上次登录成功的账号名（只用于界面显示「登的是哪个号」；不是秘密，也不随同步走） */
 const NAME_KEY = 'desktop-cloud-name'
+
+/**
+ * 账号事件去重（2026-12-13 · 修复 3.9.3「广场疯狂闪烁」）。
+ *
+ * 🔴 这个组件会被「广场横幅」等条件分支**反复挂载/卸载**：原来每个实例用 `useRef` 记
+ *    「上次的登录态」，卸载就丢了，重挂时 `prev === null` ⇒ 又广播一次账号事件；
+ *    而外壳收到事件会重新检测登录态、把状态打回 loading ⇒ 横幅再次卸载 ⇒ 死循环。
+ * 改为**模块级**判重：只有登录态真的变化（或本进程首次拿到「已登录」状态）才广播一次。
+ */
+let lastAnnouncedSignedIn: boolean | null = null
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
@@ -47,7 +57,6 @@ export default function DesktopCloudAccount({ communityTrigger = false }: { comm
   const [lastName, setLastName] = useState(() => readStringPref(NAME_KEY) || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const prevSignedInRef = useRef<boolean | null>(null)
 
   const refresh = useCallback(async () => {
     const st = await desktopAuthStatus()
@@ -57,9 +66,10 @@ export default function DesktopCloudAccount({ communityTrigger = false }: { comm
     setReady(true)
     // 冷启动时 bootSync 可能还没跑；这里顺手保证通道与登录态一致
     const configured = await configureDesktopTransportIfSignedIn()
-    const prev = prevSignedInRef.current
-    prevSignedInRef.current = st.signedIn
-    if (prev !== st.signedIn || (prev === null && (st.signedIn || configured))) {
+    const changed = lastAnnouncedSignedIn !== null && lastAnnouncedSignedIn !== st.signedIn
+    const firstAnnounce = lastAnnouncedSignedIn === null && (st.signedIn || configured)
+    if (changed || firstAnnounce) {
+      lastAnnouncedSignedIn = st.signedIn
       window.dispatchEvent(new CustomEvent(DESKTOP_ACCOUNT_EVENT))
     }
   }, [])
@@ -84,6 +94,7 @@ export default function DesktopCloudAccount({ communityTrigger = false }: { comm
       if (who) { writeStringPref(NAME_KEY, who); setLastName(who) }
       showToast(r.message, 'success', 6000)
       await refresh()
+      lastAnnouncedSignedIn = true
       window.dispatchEvent(new CustomEvent(DESKTOP_ACCOUNT_EVENT))
       setOpen(false)
     } catch (e) {
@@ -106,6 +117,7 @@ export default function DesktopCloudAccount({ communityTrigger = false }: { comm
     setLastName('')
     await configureDesktopTransportIfSignedIn()
     await refresh()
+    lastAnnouncedSignedIn = false
     window.dispatchEvent(new CustomEvent(DESKTOP_ACCOUNT_EVENT))
     showToast('已退出云端账号', 'success')
   }

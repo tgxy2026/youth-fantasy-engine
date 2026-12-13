@@ -258,7 +258,7 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
           if (!columnIsLive(colIndex, liveColumns)) {
             return (
               <td key={col.name} data-col-light className="px-2 py-1.5 align-middle border-r border-ink-700/20 last:border-r-0 text-ink-500" style={{ width: widthOf(col.name) }}>
-                <div className="text-12 whitespace-pre-wrap break-words leading-relaxed overflow-hidden" style={{ maxHeight: 78 }}>
+                <div className="text-12 whitespace-pre-wrap break-words leading-relaxed overflow-hidden" style={{ maxHeight: 78 }} data-hover-detail={val ? '1' : undefined}>
                   {val ? val : <span className="text-ink-600">—</span>}
                 </div>
               </td>
