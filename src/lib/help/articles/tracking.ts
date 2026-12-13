@@ -138,15 +138,15 @@ export const TRACKING_ARTICLES: HelpArticle[] = [
         id: 'style',
         heading: '写作规范：文风宪法',
         body: [
-          '人称视角、句式偏好、标点格式、个人坏习惯清单写在这一页。百万字连载文风漂移是大概率事件，先立法后写作。',
+          '人称视角、叙事节奏、对话质感、章末钩子、标点规范、禁忌红线与个人坏习惯清单已扩充为 4 模块 20 项，写在这一页。百万字连载文风漂移是大概率事件，先立法后写作。',
           '文风体检（编辑器「工具」里）读的就是这里的坏习惯词与视角规则。',
         ],
       },
     ],
     related: ['tracking-foreshadow', 'editor-tools'],
     actions: [{ label: '打开设定变更', tabId: 'changelog' }],
-    verifiedAgainst: '3.3.1',
-    reviewedAt: '2026-10-29',
+    verifiedAgainst: '3.9.3',
+    reviewedAt: '2026-12-13',
   },
   {
     id: 'tracking-ideas',

@@ -26,7 +26,7 @@ import {
   Undo2, Redo2, ChevronDown
 } from 'lucide-react'
 import HelpPopover from '@/components/common/HelpPopover'
-import { showToast } from '@/components/dialogs/dialogs'
+import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { type VisCtx, EDITOR_ID } from '@/lib/schema'
 import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
@@ -200,7 +200,35 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
 
   // 字数口径（#004）：面板与编辑器**共用同一份偏好**（`lib/wordCountMode` 是单一来源）——
   // 在写作面板切了口径，这里立刻跟着变。只影响显示，落库 `wordCount` 不受影响。
-  const [withPunct] = useWordCountWithPunct()
+  const [withPunct, setWithPunct] = useWordCountWithPunct()
+  const [orphanChapters, setOrphanChapters] = useState<Chapter[]>([])
+  useEffect(() => {
+    if (!loaded || chapters.length > 0) { setOrphanChapters([]); return }
+    let alive = true
+    void db.findOrphanChapters().then(list => {
+      if (alive) setOrphanChapters(list)
+    }).catch(() => { if (alive) setOrphanChapters([]) })
+    return () => { alive = false }
+  }, [loaded, chapters.length])
+
+  const handleReattachOrphans = async () => {
+    const pid = db.getCurrentProjectId()
+    if (!pid || orphanChapters.length === 0) return
+    const ok = await confirmDialog({
+      title: '补挂未归属的旧章节记录',
+      message: `检测到 ${orphanChapters.length} 条未归属任何现存项目的章节记录（包含 ${orphanChapters.filter(c => (c.content ?? '').trim().length > 0).length} 章非空正文）。确认将其归属到当前项目「${projectName}」吗？操作仅补写项目归属，不改动正文内容。`,
+      confirmText: '确认补挂',
+    })
+    if (!ok) return
+    try {
+      const n = await db.reattachOrphanChapters(pid, orphanChapters.map(c => c.id))
+      setOrphanChapters([])
+      await load()
+      showToast(n > 0 ? `已恢复并补挂 ${n} 章到当前项目` : '未发现可补挂的孤儿章节', n > 0 ? 'success' : 'info')
+    } catch {
+      showToast('补挂失败，原记录未受影响', 'error')
+    }
+  }
   // 段首缩进参考线的间距：按当前单位换算（全角 ≈ 1em / 半角 ≈ 0.5em / Tab ≈ 2em）
   const indentUnitEm = INDENT_UNITS.find(u => u.id === indentUnit)?.emWidth ?? 2
 
@@ -430,12 +458,12 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               <Button variant="bare" aria-pressed={focusMode}
                 onClick={() => afterSearchSubmit(() => setFocusMode(!focusMode))}
                 className={`h-8 px-3 text-12 border shrink-0 ${focusMode ? 'bg-amber/12 text-amber border-amber/30' : 'border-transparent text-ink-300 hover:text-ink-100 hover:bg-ink-800/70'}`}
-                title={focusMode ? '退出专注模式' : '专注模式'}>
-                {focusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />} {focusMode ? '退出专注' : '专注'}
+                title={focusMode ? '退出专注布局' : '专注布局：隐藏目录与检索栏，扩大正文区'}>
+                {focusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />} {focusMode ? '退出专注布局' : '专注布局'}
               </Button>
               {/* 工具栏总说明：逐个按钮讲清用途 */}
               <HelpPopover title="工具栏按钮速查" width="27rem" size={14} className="shrink-0">
-                {'标题行保留章节导航、标题、状态与保存。\n工具行保留撤销/恢复、颉文姬、AI 伴写、本章资料、设定检索与专注以及 WCP 接力（「本页指引」在左下角侧栏）。其余操作在「工具」中按整理与检查、版本与检索、写作视图分组；都可点击或用键盘进入。\n\n【导航】← →：上一章 / 下一章（切章会先自动保存当前草稿）。\n【标题】中间输入框：改本章标题；右侧下拉：章节状态（构思/细纲/草稿/修改/完稿/已发布），会同步到章节总表与写作面板统计。\n\n【整理与检查】（「工具」菜单第一组）\n· ↶ / ↷：撤销 / 恢复 —— 与 Ctrl+Z / Ctrl+Y 同一个原生撤销栈（AI 插入、一键排版、缩进都可撤销）；点击会把焦点交回正文；\n· 敏感词检测（本章），命中可直接替换；\n· 排版与缩进：可设缩进单位，一键排版默认「保留你已有的缩进」、只清理多余空行与行尾空白（另有「统一为段首缩进」用于整章版面严格对齐）；\n· 校对（本章）：本地错别字直接查；AI 校对分「查错别字与语病」与「查逻辑与设定矛盾」两块，需配置模型或连接 ACP。\n· 伏笔闭环看板 / 连续性校验 / 文风体检（仅完整项目）：查全书伏笔闭环、时间线与设定冲突、本章坏习惯词与省略号。\n\n【AI 与接力】\n· 颉文姬：AI 编辑（校对·文字层/校对·逻辑层/综合诊断/选区改稿/审读/简报/设定补登/章后整理，需配置模型或连接 ACP）；\n· AI 伴写（颉文姬右侧，默认关闭）：停笔会在光标处透出一句浅灰续写建议（Ctrl+Enter 采纳、继续打字 / Esc / 移动光标即忽略、Alt+/ 换一句、Alt+\\ 手动触发，需配置模型或连接 ACP）；\n· WCP 接力：不用 API Key，导出本章续写 / 润色资料包给网页模型或本地 Agent，或粘贴回复 / 扫描 outbox 回流正文与候选。\n\n【导出】（2.8.0 起不在工具行）\n· 全书导出的唯一入口是左侧「章节」栏右上角的「导出」图标：本章 / 全本 TXT / Markdown / EPUB / DOCX / 平台粘贴版 / 按卷 / 按章节逐一导出；其中 DOCX 在弹窗里可选排版预设（字号 / 对齐 / 首行缩进 / 行距 / 字体，或「跟随默认」保持原样），也能一键导出投稿稿件（书名大号居中 + 简介 + 选定章节，简介默认取〈作品信息〉的「正式简介」）。\n\n【资料、版本与检索】\n· 保存：手动保存（Ctrl+S），有未保存的改动时高亮并带呼吸圆点；\n· 本章资料：展开右侧面板查看本章细纲、固定资料与正文引用（可就地跳转）；\n· 时光机 / 回收站（在「工具」菜单）：按时间点回滚或存命名快照 / 恢复误删的卷章；\n· 全文检索（Ctrl/Cmd+K 或「工具」菜单）：搜章节正文 / 角色 / 设定；\n· 搜索替换（在「工具」菜单）：先选模式 —— 「仅搜索」查本章或全书（正文与章名），点结果跳转，不改动任何正文；批量改写再切到「搜索并替换」；\n· 引用名内联高亮 / 前往本章细纲 / 小黑屋强制码字（在「工具」菜单写作视图组）。\n\n【视图】\n· 设定检索：显示 / 隐藏右侧或抽屉设定检索栏；\n· 专注：隐藏目录与检索栏只留正文。'}
+                {'标题行保留章节导航、标题、状态与保存。\n工具行保留撤销/恢复、颉文姬、AI 伴写、本章资料、设定检索与专注以及 WCP 接力（「本页指引」在左下角侧栏）。其余操作在「工具」中按整理与检查、版本与检索、写作视图分组；都可点击或用键盘进入。\n\n【导航】← →：上一章 / 下一章（切章会先自动保存当前草稿）。\n【标题】中间输入框：改本章标题；右侧下拉：章节状态（构思/细纲/草稿/修改/完稿/已发布），会同步到章节总表与写作面板统计。\n\n【整理与检查】（「工具」菜单第一组）\n· ↶ / ↷：撤销 / 恢复 —— 与 Ctrl+Z / Ctrl+Y 同一个原生撤销栈（AI 插入、一键排版、缩进都可撤销）；点击会把焦点交回正文；\n· 敏感词检测（本章），命中可直接替换；\n· 排版与缩进：可设缩进单位，一键排版默认「保留你已有的缩进」、只清理多余空行与行尾空白（另有「统一为段首缩进」用于整章版面严格对齐）；\n· 校对（本章）：本地错别字直接查；AI 校对分「查错别字与语病」与「查逻辑与设定矛盾」两块，需配置模型或连接 ACP。\n· 伏笔闭环看板 / 连续性校验 / 文风体检（仅完整项目）：查全书伏笔闭环、时间线与设定冲突、本章坏习惯词与省略号。\n\n【AI 与接力】\n· 颉文姬：AI 编辑（校对·文字层/校对·逻辑层/综合诊断/选区改稿/审读/简报/设定补登/章后整理，需配置模型或连接 ACP）；\n· AI 伴写（颉文姬右侧，默认关闭）：停笔会在光标处透出一句浅灰续写建议（Ctrl+Enter 采纳、继续打字 / Esc / 移动光标即忽略、Alt+/ 换一句、Alt+\\ 手动触发，需配置模型或连接 ACP）；\n· WCP 接力：不用 API Key，导出本章续写 / 润色资料包给网页模型或本地 Agent，或粘贴回复 / 扫描 outbox 回流正文与候选。\n\n【导出】（2.8.0 起不在工具行）\n· 全书导出的唯一入口是左侧「章节」栏右上角的「导出」图标：本章 / 全本 TXT / Markdown / EPUB / DOCX / 平台粘贴版 / 按卷 / 按章节逐一导出；其中 DOCX 在弹窗里可选排版预设（字号 / 对齐 / 首行缩进 / 行距 / 字体，或「跟随默认」保持原样），也能一键导出投稿稿件（书名大号居中 + 简介 + 选定章节，简介默认取〈作品信息〉的「正式简介」）。\n\n【资料、版本与检索】\n· 保存：手动保存（Ctrl+S），有未保存的改动时高亮并带呼吸圆点；\n· 本章资料：展开右侧面板查看本章细纲、固定资料与正文引用（可就地跳转）；\n· 时光机 / 回收站（在「工具」菜单）：按时间点回滚或存命名快照 / 恢复误删的卷章；\n· 全文检索（Ctrl/Cmd+K 或「工具」菜单）：搜章节正文 / 角色 / 设定；\n· 搜索替换（在「工具」菜单）：先选模式 —— 「仅搜索」查本章或全书（正文与章名），点结果跳转，不改动任何正文；批量改写再切到「搜索并替换」；\n· 引用名内联高亮 / 前往本章细纲 / 小黑屋强制码字（在「工具」菜单写作视图组）。\n\n【视图】\n· 设定检索：显示 / 隐藏右侧或抽屉设定检索栏；\n· 专注布局：隐藏目录与检索栏只留正文。'}
               </HelpPopover>
             </div>
             </div>
@@ -558,7 +586,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
             </div>
 
             <NovelEditorStatusBar
-              draftContent={draftContent} withPunct={withPunct} todayWords={todayWords}
+              draftContent={draftContent} withPunct={withPunct} onToggleWithPunct={() => setWithPunct(!withPunct)} todayWords={todayWords}
               diskError={diskError} saving={saving} diskPending={diskPending} savedFlash={savedFlash}
               showPageWide={showPageWide} pageWide={pageWide} setPageWide={setPageWide}
               typewriter={typewriter} setTypewriter={setTypewriter} fontSize={fontSize}
@@ -566,7 +594,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               ttsOpen={enhancements.ttsOpen} setTtsOpen={enhancements.setTtsOpen}
               ttsPlayRequest={enhancements.ttsPlayRequest} manualScrollPaused={enhancements.manualScrollPaused}
               onActiveSegmentChange={enhancements.setTtsActiveSeg} selectedWords={enhancements.selectedWords}
-              chapterGoal={enhancements.chapterGoal} onCycleGoal={enhancements.cycleGoal}
+              chapterGoal={enhancements.chapterGoal} onSetChapterGoal={enhancements.setChapterGoalValue}
               wordsPerHour={enhancements.wordsPerHour} sessionNetWords={enhancements.sessionNetWords}
               focusDim={enhancements.focusDim} setFocusDim={enhancements.setFocusDim}
               telemetry={enhancements.telemetry} styleWarnOn={enhancements.styleWarnOn}
@@ -618,12 +646,20 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
             )}
           </>
         ) : (
-          <NovelEditorEmptyState
-            volumes={volumes}
-            nextChapterNo={nextChapterNo}
-            onAddVolume={def => setNamePrompt({ kind: 'addVol', title: '新建卷', def })}
-            onAddFreeChapter={def => setNamePrompt({ kind: 'addFreeCh', title: '新建自由章节', def })}
-          />
+          <div className="flex-1 min-h-0 flex flex-col">
+            {orphanChapters.length > 0 && (
+              <div role="status" className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2 text-12 text-amber">
+                <span>检测到 {orphanChapters.length} 条未归属任何现存项目的旧章节记录，可能因旧版迁移归属为空而未能显示。</span>
+                <Button variant="secondary" size="xs" onClick={() => void handleReattachOrphans()}>一键补挂到本项目</Button>
+              </div>
+            )}
+            <NovelEditorEmptyState
+              volumes={volumes}
+              nextChapterNo={nextChapterNo}
+              onAddVolume={def => setNamePrompt({ kind: 'addVol', title: '新建卷', def })}
+              onAddFreeChapter={def => setNamePrompt({ kind: 'addFreeCh', title: '新建自由章节', def })}
+            />
+          </div>
         )}
       </div>
 

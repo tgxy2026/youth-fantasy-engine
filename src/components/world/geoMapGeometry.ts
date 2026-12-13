@@ -48,6 +48,29 @@ export function parseCells(s: string | undefined): Set<string> {
 export function serializeCells(set: Set<string>): string {
   return [...set].join(';')
 }
+
+/**
+ * 计算格子集合的紧凑外轮廓 SVG 路径（仅输出外边界边段，跳过内部相邻边）：
+ * cellPx 为单个底层 1km 格在世界坐标系中的像素边长（即 `G / cellKm`）。
+ */
+export function computeCellOutlinePath(cells: ReadonlySet<string>, cellPx = G): string {
+  if (!cells.size || cellPx <= 0) return ''
+  const segs: string[] = []
+  const fmt = (n: number) => Number(n.toFixed(2))
+  for (const k of cells) {
+    const [gx, gy] = k.split(',').map(Number)
+    if (!Number.isFinite(gx) || !Number.isFinite(gy)) continue
+    const x0 = fmt(gx * cellPx)
+    const y0 = fmt(gy * cellPx)
+    const x1 = fmt((gx + 1) * cellPx)
+    const y1 = fmt((gy + 1) * cellPx)
+    if (!cells.has(`${gx},${gy - 1}`)) segs.push(`M${x0} ${y0} L${x1} ${y0}`)
+    if (!cells.has(`${gx},${gy + 1}`)) segs.push(`M${x0} ${y1} L${x1} ${y1}`)
+    if (!cells.has(`${gx - 1},${gy}`)) segs.push(`M${x0} ${y0} L${x0} ${y1}`)
+    if (!cells.has(`${gx + 1},${gy}`)) segs.push(`M${x1} ${y0} L${x1} ${y1}`)
+  }
+  return segs.join(' ')
+}
 /** 空间形状：绝对格坐标集合 + 包围盒（逻辑像素） */
 export interface SpaceShape { cells: Set<string>; bbox: { x: number; y: number; w: number; h: number } }
 export function shapeOf(row: TableRow | undefined): SpaceShape {

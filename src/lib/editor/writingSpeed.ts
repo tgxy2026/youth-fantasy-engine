@@ -4,6 +4,16 @@
  */
 
 export const CHAPTER_GOAL_PRESETS = [0, 2000, 3000, 4000] as const
+export const DEFAULT_CHAPTER_GOAL = 3000
+export const MAX_CHAPTER_GOAL = 20000
+export const CHAPTER_GOAL_EVENT = 'yfe:chapter-goal-changed'
+
+/** 规范化单章目标字数：钳制在 0..20000 整数，非法值回退默认值 3000。 */
+export function normalizeChapterGoal(v: unknown, fallback = DEFAULT_CHAPTER_GOAL): number {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n) || n < 0) return fallback
+  return Math.min(MAX_CHAPTER_GOAL, Math.round(n))
+}
 
 /** 阅读速度估算基准：中文网文平均约 450 字/分钟 */
 export const READING_WORDS_PER_MIN = 450

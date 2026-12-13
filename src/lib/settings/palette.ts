@@ -80,6 +80,12 @@ export const PLOT_TYPE_COLORS: { foreshadow: string; hook: string; character: st
   idea: '#7fd18b',
 }
 
+/** 情节画布 · 连线逻辑关系语义色（因果走主题 --graph-edge-label，分支/回环沿用画布柔色系） */
+export const PLOT_EDGE_COLORS = {
+  branch: '#e8b36a',
+  loop: '#8fd0c4',
+} as const
+
 /** 结构节奏面板 · 节拍色板（半透明叠在暗底上；与情节画布 beat 卡同族的柔和色） */
 export const BEAT_COLORS = ['#b9a7e8', '#8fb8e8', '#8fd0b0', '#e0c987', '#e0a5a5', '#a5d5e0', '#c9b0d8', '#b8d0a0']
 

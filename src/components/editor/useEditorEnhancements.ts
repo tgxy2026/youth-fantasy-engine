@@ -12,7 +12,10 @@ import { wordCountModeOf } from '@/lib/editor/wordCountMode'
 import { type TextDecorationRange } from '@/lib/editor/decorations'
 import type { EditorSurface } from '@/lib/editor/editorSurface'
 import { getParagraphRangeForSelection } from '@/lib/editor/paragraphRange'
-import { CHAPTER_GOAL_PRESETS, computeWordsPerHour, createSpeedTracker, recordWordSample } from '@/lib/editor/writingSpeed'
+import {
+  CHAPTER_GOAL_EVENT, CHAPTER_GOAL_PRESETS, DEFAULT_CHAPTER_GOAL,
+  computeWordsPerHour, createSpeedTracker, normalizeChapterGoal, recordWordSample,
+} from '@/lib/editor/writingSpeed'
 import { findEntityAtOffset } from '@/lib/editor/entityAtCaret'
 import { locateChapterNote } from '@/lib/editor/chapterNotes'
 import { parseBadHabitWords, type ProseTelemetryResult } from '@/lib/editor/proseTelemetry'
@@ -66,19 +69,43 @@ export function useEditorEnhancements(args: Args) {
     openWcpExport, wrapW, showRefs,
   } = args
 
-  // ---- A1: 单章目标字数 & 码字时速 & 选中字数 ----
+  // ---- A1: 单章目标字数（项目级 settingsKV 真源，兼容旧 localStorage） & 码字时速 & 选中字数 ----
   const [chapterGoal, setChapterGoal] = useState<number>(() => {
-    const raw = Number(localStorage.getItem('novel-chapter-goal'))
-    return Number.isFinite(raw) && raw >= 0 ? raw : 3000
+    const raw = localStorage.getItem('novel-chapter-goal')
+    return raw !== null ? normalizeChapterGoal(raw) : DEFAULT_CHAPTER_GOAL
   })
+  useEffect(() => {
+    if (!projectId) return
+    let alive = true
+    const legacy = localStorage.getItem('novel-chapter-goal')
+    const fallback = legacy !== null ? normalizeChapterGoal(legacy) : DEFAULT_CHAPTER_GOAL
+    void db.getSettingFor<number>(projectId, 'goalChapter', fallback).then(val => {
+      if (alive) setChapterGoal(normalizeChapterGoal(val, fallback))
+    }).catch(() => undefined)
+    const onGoalChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ projectId?: string; value?: number }>).detail
+      if (!detail || (detail.projectId && detail.projectId !== projectId)) return
+      if (typeof detail.value === 'number') setChapterGoal(normalizeChapterGoal(detail.value))
+    }
+    window.addEventListener(CHAPTER_GOAL_EVENT, onGoalChanged)
+    return () => { alive = false; window.removeEventListener(CHAPTER_GOAL_EVENT, onGoalChanged) }
+  }, [projectId])
+
+  const setChapterGoalValue = useCallback((value: number) => {
+    const next = normalizeChapterGoal(value)
+    setChapterGoal(next)
+    localStorage.setItem('novel-chapter-goal', String(next))
+    if (projectId) {
+      void db.setSettingFor(projectId, 'goalChapter', next)
+      window.dispatchEvent(new CustomEvent(CHAPTER_GOAL_EVENT, { detail: { projectId, value: next } }))
+    }
+  }, [projectId])
+
   const cycleGoal = useCallback(() => {
-    setChapterGoal(prev => {
-      const idx = CHAPTER_GOAL_PRESETS.indexOf(prev as (typeof CHAPTER_GOAL_PRESETS)[number])
-      const next = CHAPTER_GOAL_PRESETS[(idx + 1) % CHAPTER_GOAL_PRESETS.length]
-      localStorage.setItem('novel-chapter-goal', String(next))
-      return next
-    })
-  }, [])
+    const idx = CHAPTER_GOAL_PRESETS.indexOf(chapterGoal as (typeof CHAPTER_GOAL_PRESETS)[number])
+    const next = CHAPTER_GOAL_PRESETS[(idx + 1) % CHAPTER_GOAL_PRESETS.length]
+    setChapterGoalValue(next)
+  }, [chapterGoal, setChapterGoalValue])
 
   const [speedTracker, setSpeedTracker] = useState(createSpeedTracker)
   const wordMode = wordCountModeOf(withPunct)
@@ -346,7 +373,7 @@ export function useEditorEnhancements(args: Args) {
   }, [syncSelSpan, taRef])
 
   return {
-    chapterGoal, cycleGoal, wordsPerHour, sessionNetWords: speedTracker.sessionNetWords,
+    chapterGoal, setChapterGoalValue, cycleGoal, wordsPerHour, sessionNetWords: speedTracker.sessionNetWords,
     selectedWords, syncSelSpan,
     ttsOpen, setTtsOpen, ttsPlayRequest, manualScrollPaused, setTtsActiveSeg,
     focusDim, setFocusDim,

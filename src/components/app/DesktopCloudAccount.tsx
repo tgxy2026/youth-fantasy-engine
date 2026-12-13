@@ -12,7 +12,7 @@
  *    面板就是「账号 + 密码 + 登录」两栏。服务器地址由主进程的 `YFE_CLOUD_BASE`
  *    决定（默认线上地址），界面上只在已登录时用一行小字显示"连的是哪台"。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Cloud, ShieldCheck } from 'lucide-react'
 import { readStringPref, writeStringPref } from '@/lib/settings/uiPrefs'
 
@@ -47,6 +47,7 @@ export default function DesktopCloudAccount({ communityTrigger = false }: { comm
   const [lastName, setLastName] = useState(() => readStringPref(NAME_KEY) || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const prevSignedInRef = useRef<boolean | null>(null)
 
   const refresh = useCallback(async () => {
     const st = await desktopAuthStatus()
@@ -55,7 +56,12 @@ export default function DesktopCloudAccount({ communityTrigger = false }: { comm
     setServerBase(st.base)
     setReady(true)
     // 冷启动时 bootSync 可能还没跑；这里顺手保证通道与登录态一致
-    await configureDesktopTransportIfSignedIn()
+    const configured = await configureDesktopTransportIfSignedIn()
+    const prev = prevSignedInRef.current
+    prevSignedInRef.current = st.signedIn
+    if (prev !== st.signedIn || (prev === null && (st.signedIn || configured))) {
+      window.dispatchEvent(new CustomEvent(DESKTOP_ACCOUNT_EVENT))
+    }
   }, [])
 
   /**

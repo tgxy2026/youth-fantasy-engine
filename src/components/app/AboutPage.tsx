@@ -195,21 +195,22 @@ export default function AboutPage() {
               </div>
             </section>
 
-            {/* 联系方式（flex-1 撑满左列剩余高度） */}
+            {/* 联系方式 */}
             <section className="rounded-xl yfe-surface-2 border border-ink-700/75 p-6 ws-surface">
               <SectionTitle icon={<Globe size={15} className="text-amber" />}>联系方式</SectionTitle>
-              <ul className="space-y-3">
-                {CONTACT_LINKS.map(l => (
-                  <li key={l.label} className="flex flex-col">
-                    <span className="text-11 text-ink-500">{l.label}</span>
-                    <span className="text-sm text-ink-200">{l.value}</span>
-                  </li>
-                ))}
-              </ul>
+              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-6 lg:items-start">
+                <ul className="space-y-3">
+                  {CONTACT_LINKS.map(l => (
+                    <li key={l.label} className="flex flex-col">
+                      <span className="text-11 text-ink-500">{l.label}</span>
+                      <span className="text-sm text-ink-200">{l.value}</span>
+                    </li>
+                  ))}
+                </ul>
 
-              {/* 诊断信息（2026-10-06 补；3.6.2 拆成两个出口）：反馈问题时附上这段，
-                  省去来回问「什么系统 / 多少章 / 哪个版本」 */}
-              <div className="mt-4 pt-4 border-t border-ink-700">
+                {/* 诊断信息（2026-10-06 补；3.6.2 拆成两个出口）：反馈问题时附上这段，
+                    省去来回问「什么系统 / 多少章 / 哪个版本」 */}
+                <div className="mt-4 pt-4 border-t border-ink-700 lg:mt-0 lg:pt-0 lg:border-t-0 lg:border-l lg:pl-6">
                 <div className="flex flex-wrap items-center gap-2">
                   <Button variant="secondary" size="sm" disabled={diagBusy} onClick={() => void copyDiag()} className="gap-1.5">
                     <Copy size={13} />
@@ -241,6 +242,7 @@ export default function AboutPage() {
                     <span className="text-ink-500"> —— 仅本次运行有效，重启回到关闭</span>
                   </span>
                 </label>
+                </div>
               </div>
             </section>
 

@@ -82,7 +82,7 @@ async function main() {
     }
     ok('🔴 ② 每个注入点都套了归属包装（漏一个就有一整条链串账）',
       unwrapped.length === 0, unwrapped.join(' | '))
-    ok(`② 覆盖 16 处注入点（实测 ${sites}）`, sites === 16, String(sites))
+    ok(`② 覆盖 17 处注入点（实测 ${sites}）`, sites === 17, String(sites))
 
     /**
      * 🔴 3.5.5：注入点不允许再直接 `?? chat` —— 必须经 `pickTavernChat`。

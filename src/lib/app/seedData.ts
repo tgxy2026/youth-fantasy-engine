@@ -84,6 +84,19 @@ function rectCells(gx: number, gy: number, w: number, h: number): string {
 /** 并发去重（single-flight）：同一时刻只允许有一次示范项目创建在跑（防 StrictMode 双触发 / 连点重复建项）。 */
 let demoInflight: Promise<string> | null = null
 
+/** 校验示范正文种子完整性（CH1..CH30），缺失或为空时报错中止，避免重建留下空壳。 */
+export function validateDemoSeedContent(contentMap: Record<string, string>, expectedCount = 30): void {
+  const missing: string[] = []
+  for (let i = 1; i <= expectedCount; i++) {
+    const key = `CH${i}`
+    const val = contentMap[key]
+    if (typeof val !== 'string' || val.trim().length === 0) missing.push(key)
+  }
+  if (missing.length > 0) {
+    throw new Error(`示范项目种子数据不完整（缺失：${missing.slice(0, 6).join('、')}${missing.length > 6 ? ' 等' : ''}），已中止重建，原项目未动。`)
+  }
+}
+
 export function createDemoProject(): Promise<string> {
   if (!demoInflight) {
     demoInflight = doCreateDemoProject().finally(() => { demoInflight = null })
@@ -114,10 +127,13 @@ async function doCreateDemoProject(): Promise<string> {
   } = seedInstMod as unknown as SeedInstitutionsJson
 
   vol3CharOverrides = VOL3_CHAR_OVERRIDES
+  validateDemoSeedContent(contentMap, 30)
+  const old = (await db.getAllProjects()).find(x => x.name === '吞天神脉（示范）')
+  const prevPid = db.getCurrentProjectId()
+  let createdProjectId = ''
   try {
-    const old = (await db.getAllProjects()).find(x => x.name === '吞天神脉（示范）')
-    if (old) await db.deleteProject(old.id)
     const p = await db.createProject('吞天神脉（示范）', '东方修真', '废脉？我吞的就是天！', './demo-cover.webp', 'full')
+    createdProjectId = p.id
     db.setCurrentProject(p.id)
 
     // 1) 表单型页签（3.7.5：正式简介留空，首页简介才显示招牌句）
@@ -167,10 +183,10 @@ async function doCreateDemoProject(): Promise<string> {
     })
     const chs: Chapter[] = [
       ...BASE_CHAPTERS.map(([volIdx, ord, title, summary, status], idx) =>
-        mkChapter(volumes[volIdx].id, ord, title, contentMap[`CH${idx + 1}`] ?? '', summary, status),
+        mkChapter(volumes[volIdx].id, ord, title, contentMap[`CH${idx + 1}`], summary, status),
       ),
       ...VOL3_CHAPTER_META.map((m, idx) =>
-        mkChapter(volumes[2].id, idx + 1, m.title, contentMap[`CH${22 + idx}`] ?? '', m.summary, '完稿'),
+        mkChapter(volumes[2].id, idx + 1, m.title, contentMap[`CH${22 + idx}`], m.summary, '完稿'),
       ),
     ]
     await withRankSuppressed(async () => { for (const ch of chs) await db.saveChapter(ch) })
@@ -317,7 +333,22 @@ async function doCreateDemoProject(): Promise<string> {
       await seedDemoBiographies(bioCardIds, chs.map(c => c.id))
     } catch (e) { console.warn('[seed] 示范人物小传播种失败：', e) }
 
+    // 事务化收口：校验新项目章节已完整落盘后才删除旧示范项目；失败则回滚清理半成品并保留原项目
+    const writtenChs = await db.getChaptersFor(p.id)
+    if (writtenChs.length !== chs.length || writtenChs.some(c => !c.content.trim())) {
+      throw new Error('示范项目章节校验未通过，已回滚重建并保留原项目。')
+    }
+    if (old && old.id !== p.id) await db.deleteProject(old.id)
+    db.setCurrentProject(p.id)
+
     return p.id
+  } catch (err) {
+    if (createdProjectId) {
+      await db.deleteProject(createdProjectId).catch(() => undefined)
+    }
+    if (old) db.setCurrentProject(old.id)
+    else if (prevPid) db.setCurrentProject(prevPid)
+    throw new Error(`示范项目重建失败，原项目未动：${err instanceof Error ? err.message : String(err)}`)
   } finally {
     vol3CharOverrides = {}
   }

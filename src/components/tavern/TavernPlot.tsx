@@ -31,6 +31,7 @@ import TavernPlotSetup, { type TavernDraft } from '@/components/tavern/TavernPlo
 import TavernCastSetting from '@/components/tavern/TavernCastSetting'
 import TavernCastDirector from '@/components/tavern/TavernCastDirector'
 import PromptModal from '@/components/dialogs/PromptModal'
+import { Modal } from '@/components/dialogs/Modal'
 import TavernEchoHints from '@/components/tavern/TavernEchoHints'
 import TavernExportDialog from '@/components/tavern/TavernExportDialog'
 import TavernUsageDialog from '@/components/tavern/TavernUsageDialog'
@@ -42,6 +43,8 @@ import { plotDocModel } from '@/lib/tavern/exportDoc'
 import { messagesLen } from '@/lib/tavern/budget'
 import { uid } from '@/lib/app/id'
 import { hasCastSetting } from '@/lib/tavern/types'
+import { appendWorldSection, getWorldSetting, saveWorldSetting } from '@/lib/tavern/world'
+import type { EntryState } from '@/lib/tavern/worldBook'
 import { useTavernReady } from '@/components/tavern/useTavernReady'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { getTavernSettings, DEFAULT_TAVERN_SETTINGS, type TavernSettings } from '@/lib/tavern/settings'
@@ -72,6 +75,11 @@ export default function TavernPlot() {
 
   /** 「在场调度」弹窗（静音 / 健谈度，A6） */
   const [directorOpen, setDirectorOpen] = useState(false)
+  /** 多角色同场：指定下一位发言的 AI 角色 cardId（空 = 由语境决定） */
+  const [speakNext, setSpeakNext] = useState('')
+  /** 收入背景设定（世界书）确认弹窗 */
+  const [worldDraft, setWorldDraft] = useState<{ title: string; body: string; keys: string; state: EntryState } | null>(null)
+  const [savingWorld, setSavingWorld] = useState(false)
   /** 导出文档弹窗（B5） */
   const [exportOpen, setExportOpen] = useState(false)
   /** 用量明细弹窗（额度怎么分的） */
@@ -124,6 +132,7 @@ export default function TavernPlot() {
     setStreaming(false)
     setStreamText('')
     setPhase('')
+    setSpeakNext('')
     if (!activeId) { setSession(null); return }
     void store.getSession(activeId).then(s => { if (alive) setSession(s) })
     return () => { alive = false }
@@ -218,7 +227,7 @@ export default function TavernPlot() {
         signal: ac.signal,
         onToken: d => setStreamText(t => t + d),
         onPhase: setPhase,
-      })
+      }, speakNext ? { speakNextId: speakNext } : {})
       if (res.cancelled && !res.reply.trim()) {
         if (abortRef.current === ac && !preset) setInput(cur => (cur.trim() ? cur : text))
         return
@@ -235,6 +244,7 @@ export default function TavernPlot() {
       //    saveSession / refreshList 这两个 await 期间切走仍会 setSession 覆盖新会话。
       if (abortRef.current !== ac) return
       setSession(res.session)
+      setSpeakNext('')
       setStreamText('')
       setPostNotice({ applied: res.postApplied, errors: res.postErrors })
       if (res.fellBack) {
@@ -282,6 +292,39 @@ export default function TavernPlot() {
     })
   }
 
+  const openSaveToWorld = (excerpt: string) => {
+    const clean = excerpt.trim()
+    if (!clean) return
+    const firstLine = clean.split('\n')[0]?.replace(/^[（(]|[）)]$/g, '').trim() ?? ''
+    setWorldDraft({
+      title: firstLine.slice(0, 14) || '推演摘录设定',
+      body: clean,
+      keys: '',
+      state: 'on',
+    })
+  }
+
+  const commitSaveToWorld = async () => {
+    if (!worldDraft || !worldDraft.body.trim() || savingWorld) return
+    setSavingWorld(true)
+    try {
+      const cur = await getWorldSetting()
+      const keys = worldDraft.keys.split(/[、,，\s]+/).map(s => s.trim()).filter(Boolean)
+      const next = appendWorldSection(cur, {
+        title: worldDraft.title,
+        body: worldDraft.body,
+        keys,
+        state: worldDraft.state,
+      })
+      await saveWorldSetting(next)
+      setWorldDraft(null)
+      showToast('已收入本场背景设定（世界书）', 'success')
+    } catch (e) {
+      showToast(`保存背景设定失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setSavingWorld(false)
+    }
+  }
   const saveEdited = (id: string, text: string) => {
     if (!session) return
     void commit(store.patchMessage(session, id, { content: text, edited: true }))
@@ -566,6 +609,14 @@ export default function TavernPlot() {
             branchAt={branchAt}
             selectVariant={selectVariant}
             applyDirectorNote={applyDirectorNote}
+            speakNext={speakNext}
+            onPickNext={id => {
+              setSpeakNext(prev => prev === id ? '' : id)
+              const nm = castNameOf(id)
+              if (nm) showToast(speakNext === id ? '已取消指定' : `下一位由 ${nm} 接话`, 'info')
+            }}
+            onOpenDirector={() => setDirectorOpen(true)}
+            onSaveToWorld={openSaveToWorld}
             send={send}
             stop={stop}
             setUsageOpen={setUsageOpen}
@@ -603,11 +654,80 @@ export default function TavernPlot() {
         rows={directorRows}
         muted={session?.muted ?? []}
         talkativity={session?.talkativity ?? {}}
-        onToggleMute={(id, next) => { if (session) void applyDirection(store.setMuted(session, id, next)) }}
+        showNext={casts.ai.length > 1}
+        nextId={speakNext}
+        onPickNext={id => setSpeakNext(prev => prev === id ? '' : id)}
+        onToggleMute={(id, next) => {
+          if (next && speakNext === id) setSpeakNext('')
+          if (session) void applyDirection(store.setMuted(session, id, next))
+        }}
         onSetTalkativity={(id, v) => { if (session) void applyDirection(store.setTalkativity(session, id, v)) }}
         onClose={() => setDirectorOpen(false)}
-        note="只影响这一场：不改角色卡、不删记忆 —— 静音的人依然在场，只是这轮不发言。「下一位」点名在自由对话里。"
+        note="只影响这一场：不改角色卡、不删记忆 —— 静音的人依然在场，只是这轮不发言；多角色同场时可点「下一位」指定下轮优先接话的角色。"
       />
+
+      <Modal
+        open={!!worldDraft}
+        onClose={() => !savingWorld && setWorldDraft(null)}
+        title="收入背景设定（世界书）"
+        width="md"
+        footer={(
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="secondary" disabled={savingWorld} onClick={() => setWorldDraft(null)}>取消</Button>
+            <Button variant="primary" disabled={savingWorld || !worldDraft?.body.trim()} onClick={() => void commitSaveToWorld()}>
+              {savingWorld ? '保存中…' : '确认收入'}
+            </Button>
+          </div>
+        )}
+      >
+        {worldDraft && (
+          <div className="space-y-3 text-12">
+            <label className="block">
+              <div className="text-11 text-ink-400 mb-1">词条标题</div>
+              <input
+                value={worldDraft.title}
+                onChange={e => setWorldDraft({ ...worldDraft, title: e.target.value })}
+                className="w-full rounded border border-ink-700 bg-ink-900 px-2.5 py-1.5 text-ink-100 outline-none focus:border-amber/50"
+              />
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="block">
+                <div className="text-11 text-ink-400 mb-1">触发关键词（可选，逗号或顿号分隔）</div>
+                <input
+                  value={worldDraft.keys}
+                  placeholder="留空则默认常驻"
+                  onChange={e => {
+                    const keys = e.target.value
+                    setWorldDraft({ ...worldDraft, keys, state: keys.trim() ? 'hit' : worldDraft.state })
+                  }}
+                  className="w-full rounded border border-ink-700 bg-ink-900 px-2.5 py-1.5 text-ink-100 outline-none focus:border-amber/50"
+                />
+              </label>
+              <label className="block">
+                <div className="text-11 text-ink-400 mb-1">四色灯状态</div>
+                <select
+                  value={worldDraft.state}
+                  onChange={e => setWorldDraft({ ...worldDraft, state: e.target.value as EntryState })}
+                  className="w-full rounded border border-ink-700 bg-ink-900 px-2.5 py-1.5 text-ink-100 outline-none focus:border-amber/50"
+                >
+                  <option value="on">常驻（每轮必带）</option>
+                  <option value="hit">触发（命中关键词才带）</option>
+                  <option value="ref">引荐（被其他词条提及才带）</option>
+                </select>
+              </label>
+            </div>
+            <label className="block">
+              <div className="text-11 text-ink-400 mb-1">设定正文（可精简后再保存）</div>
+              <textarea
+                rows={4}
+                value={worldDraft.body}
+                onChange={e => setWorldDraft({ ...worldDraft, body: e.target.value })}
+                className="w-full rounded border border-ink-700 bg-ink-900 px-2.5 py-1.5 text-ink-100 outline-none focus:border-amber/50 resize-y"
+              />
+            </label>
+          </div>
+        )}
+      </Modal>
 
       {/* 检查点命名：留空就用「第 N 条」（allowEmpty 让它能直接回车） */}
       <PromptModal

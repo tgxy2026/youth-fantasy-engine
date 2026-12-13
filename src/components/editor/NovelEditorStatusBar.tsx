@@ -1,4 +1,4 @@
-import type { RefObject } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
 import type { EditorSurface } from '@/lib/editor/editorSurface'
 import { Activity, AlignCenter, Eye, Flame, Gauge, Hash, Headphones, PanelsTopLeft, Save, Target } from 'lucide-react'
 import HelpPopover from '@/components/common/HelpPopover'
@@ -7,12 +7,15 @@ import { countWords } from '@/lib/editor/textStats'
 import { wordCountModeOf } from '@/lib/editor/wordCountMode'
 import { TtsPlayerBar, type TtsPlayRequest } from '@/components/editor/TtsPlayerBar'
 import type { TtsSegment } from '@/lib/editor/ttsReader'
-import { CHAPTER_GOAL_PRESETS, computeGoalProgress, estimateReadingMinutes } from '@/lib/editor/writingSpeed'
+import {
+  CHAPTER_GOAL_PRESETS, MAX_CHAPTER_GOAL, computeGoalProgress, estimateReadingMinutes, normalizeChapterGoal,
+} from '@/lib/editor/writingSpeed'
 import type { ProseTelemetryResult } from '@/lib/editor/proseTelemetry'
 
 interface Props {
   draftContent: string
   withPunct: boolean
+  onToggleWithPunct?: () => void
   todayWords: number
   diskError: string | null
   saving: boolean
@@ -35,7 +38,7 @@ interface Props {
   onActiveSegmentChange?: (seg: TtsSegment | null) => void
   selectedWords?: number
   chapterGoal: number
-  onCycleGoal: () => void
+  onSetChapterGoal: (v: number) => void
   wordsPerHour: number | null
   sessionNetWords: number
   focusDim: boolean
@@ -48,16 +51,18 @@ interface Props {
 
 /** 编辑器底部状态栏：字数/目标进度/选中字数、时速、今日码字、保存状态、听书、遥测、段落聚焦、铺满/限宽、打字机、字号 */
 export function NovelEditorStatusBar({
-  draftContent, withPunct, todayWords, diskError, saving, diskPending, savedFlash,
+  draftContent, withPunct, onToggleWithPunct, todayWords, diskError, saving, diskPending, savedFlash,
   showPageWide, pageWide, setPageWide, typewriter, setTypewriter, fontSize, changeFontSize,
   chapterId, taRef, ttsOpen, setTtsOpen, ttsPlayRequest, manualScrollPaused, onActiveSegmentChange,
-  selectedWords = 0, chapterGoal, onCycleGoal, wordsPerHour, sessionNetWords,
+  selectedWords = 0, chapterGoal, onSetChapterGoal, wordsPerHour, sessionNetWords,
   focusDim, setFocusDim, telemetry, styleWarnOn, setStyleWarnOn, onLocateRange,
 }: Props) {
   const mode = wordCountModeOf(withPunct)
   const chapterWords = countWords(draftContent, mode)
   const goal = computeGoalProgress(chapterWords, chapterGoal)
   const readMins = estimateReadingMinutes(selectedWords > 0 ? selectedWords : chapterWords)
+  const [goalDraft, setGoalDraft] = useState(String(chapterGoal))
+  useEffect(() => { setGoalDraft(String(chapterGoal)) }, [chapterGoal])
 
   return (
     <>
@@ -84,36 +89,105 @@ export function NovelEditorStatusBar({
         ) : (
           <><span className="ws-num text-ink-200 font-medium">{chapterWords}</span> 字</>
         )}
+        <button
+          type="button"
+          onClick={onToggleWithPunct}
+          disabled={!onToggleWithPunct}
+          title="点击切换字数口径（文字 / 文字＋标点）；与数据看板同步"
+          className="px-1 py-0.5 rounded border border-ink-700/75 text-9 text-ink-400 hover:text-amber hover:border-amber/40 transition-colors"
+        >
+          {withPunct ? '文字+标点' : '文字'}
+        </button>
         <span className="text-10 text-ink-500">· 约 {readMins} 分</span>
       </span>
 
-      <button
-        type="button"
-        onClick={onCycleGoal}
-        className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded border transition-colors ${
+      <HelpPopover
+        title="单章目标字数"
+        width="18rem"
+        side="right"
+        pin
+        focusOnOpen
+        triggerVariant="bare"
+        triggerTitle="点击自定义单章目标字数（0–20000，与工作面板同步）"
+        triggerClassName={`flex items-center gap-1.5 px-1.5 py-0.5 rounded border transition-colors ${
           goal.reached
             ? 'border-success/40 bg-success/10 text-success'
             : chapterGoal > 0
               ? 'border-ink-700/75 text-ink-300 hover:border-amber/40'
               : 'border-transparent text-ink-500 hover:text-ink-300'
         }`}
-        title={`点击切换单章目标字数（${CHAPTER_GOAL_PRESETS.map(g => g || '关闭').join(' / ')}）`}
-      >
-        <Target size={10} />
-        {chapterGoal > 0 ? (
-          <span className="flex items-center gap-1.5 tabular-nums text-10">
-            <span>{chapterWords}/{chapterGoal}</span>
-            <span className="w-10 h-1 rounded-full bg-ink-800 overflow-hidden inline-block">
-              <span
-                className={`block h-full ${goal.reached ? 'bg-success' : 'bg-amber'}`}
-                style={{ width: `${goal.pct}%` }}
-              />
-            </span>
-          </span>
-        ) : (
-          <span className="text-10">目标</span>
+        trigger={(
+          <>
+            <Target size={10} />
+            {chapterGoal > 0 ? (
+              <span className="flex items-center gap-1.5 tabular-nums text-10">
+                <span>{chapterWords}/{chapterGoal}</span>
+                <span className="w-10 h-1 rounded-full bg-ink-800 overflow-hidden inline-block">
+                  <span
+                    className={`block h-full ${goal.reached ? 'bg-success' : 'bg-amber'}`}
+                    style={{ width: `${goal.pct}%` }}
+                  />
+                </span>
+              </span>
+            ) : (
+              <span className="text-10">目标</span>
+            )}
+          </>
         )}
-      </button>
+      >
+        {close => (
+          <div className="space-y-2.5 text-11">
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={0}
+                max={MAX_CHAPTER_GOAL}
+                step={500}
+                value={goalDraft}
+                onChange={e => setGoalDraft(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    const v = normalizeChapterGoal(goalDraft, chapterGoal)
+                    onSetChapterGoal(v)
+                    setGoalDraft(String(v))
+                    close()
+                  }
+                }}
+                aria-label="自定义单章目标字数"
+                className="min-w-0 flex-1 rounded border border-ink-700 bg-ink-900 px-2 py-1 text-11 text-ink-100 outline-none focus:border-amber/50"
+              />
+              <Button
+                variant="secondary"
+                size="xs"
+                onClick={() => {
+                  const v = normalizeChapterGoal(goalDraft, chapterGoal)
+                  onSetChapterGoal(v)
+                  setGoalDraft(String(v))
+                  close()
+                }}
+              >
+                应用
+              </Button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {CHAPTER_GOAL_PRESETS.map(p => (
+                <Button
+                  key={p}
+                  variant="toggle"
+                  size="xs"
+                  selected={chapterGoal === p}
+                  onClick={() => { onSetChapterGoal(p); setGoalDraft(String(p)); close() }}
+                >
+                  {p === 0 ? '关闭' : `${p} 字`}
+                </Button>
+              ))}
+            </div>
+            <p className="text-10 text-ink-500 leading-relaxed">
+              与「工作面板 → 写作目标」共享本项目单章目标；当前按状态栏「{withPunct ? '文字+标点' : '文字'}」口径同步计算（0–{MAX_CHAPTER_GOAL}）。
+            </p>
+          </div>
+        )}
+      </HelpPopover>
 
       {wordsPerHour !== null && (
         <span className="flex items-center gap-1 text-10 text-ink-300 tabular-nums"
@@ -124,6 +198,7 @@ export function NovelEditorStatusBar({
 
       <span className="flex items-center gap-1 text-amber/80" title="今日码字量（按增删自动累计，固定「文字」口径 —— 它记的是当天净增量，换口径也无法重算历史）">
         <Flame size={10} />今日 <span className="ws-num font-medium">{todayWords}</span> 字
+        <span className="text-9 text-ink-500">(文字)</span>
       </span>
       <span
         className={`flex items-center gap-1 transition-colors ${diskError ? 'text-red-400' : savedFlash ? 'text-success' : ''}`}
@@ -147,7 +222,7 @@ export function NovelEditorStatusBar({
           {() => (
             <div className="space-y-2.5 text-11">
               <div className="flex items-center justify-between text-ink-300">
-                <span>对话占比：{telemetry.dialogueRatio}%（{telemetry.dialogueChars}/{telemetry.totalChars} 字）</span>
+                <span>对话占比（按引号估算）：{telemetry.dialogueRatio}%（{telemetry.dialogueChars}/{telemetry.totalChars} 字）</span>
                 <span>共 {telemetry.paragraphCount} 段</span>
               </div>
               <div className="flex items-center justify-between border-t border-ink-700/60 pt-2">
@@ -218,8 +293,8 @@ export function NovelEditorStatusBar({
         onClick={() => setFocusDim(!focusDim)}
         className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
           ${focusDim ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
-        title="段落聚焦：仅高亮当前光标所在自然段，淡化其余段落">
-        <Eye size={11} /> 聚焦段
+        title="段落聚焦：仅高亮当前光标所在自然段，淡化其余段落（只改明暗，不居中）">
+        <Eye size={11} /> 段落聚焦
       </Button>
       {showPageWide && (
         <Button variant="bare"
@@ -235,7 +310,7 @@ export function NovelEditorStatusBar({
         onClick={() => { const v = !typewriter; setTypewriter(v); localStorage.setItem('novel-typewriter', v ? '1' : '0') }}
         className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
           ${typewriter ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
-        title="打字机模式：输入行自动保持在屏幕中部"
+        title="打字机模式：输入行自动保持在屏幕中部（只改滚动，不改明暗）"
       >
         <AlignCenter size={11} /> 打字机
       </Button>
@@ -255,7 +330,7 @@ export function NovelEditorStatusBar({
         </Button>
       </div>
       <HelpPopover title="状态栏 · 码字体验设置" width="23rem" size={12} className="shrink-0">
-        {'左侧显示实时字数、单章目标进度、10 分钟码字时速、今日净增与落盘状态。\n右侧提供零 AI 文体遥测（对话占比/超长段/坏习惯词）、听书校对（朗读段高亮居中跟随）、聚焦段（仅当前自然段全亮）、铺满/限宽、打字机模式与字号调节。'}
+        {'左侧显示实时字数、单章目标进度、10 分钟码字时速、今日净增与落盘状态。\n右侧提供零 AI 文体遥测（对话占比/超长段/坏习惯词）、听书校对（朗读段高亮居中跟随）、段落聚焦（仅当前自然段全亮，不居中）、铺满/限宽、打字机模式（输入行保持居中，不改明暗）与字号调节。'}
       </HelpPopover>
     </div>
     </>

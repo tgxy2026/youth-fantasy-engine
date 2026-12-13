@@ -14,21 +14,22 @@
  *    提示用 `showToast`；重命名走**行内编辑**。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Loader2, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Copy, Loader2, Plus, Trash2 } from 'lucide-react'
 import * as db from '@/lib/db'
 import {
   listRuns, getRun, saveRun, deleteRun, renameRun, newRun, addRunCheckpoint,
   dropRunCheckpoint, rollbackRunToCheckpoint, undoRunRollback,
   type RunSessionWithUndo,
 } from '@/lib/run/store'
-import { addCompanion, dropCompanion, clueStats, pendingClues } from '@/lib/run/clues'
-import { evalEndings, lockedSecrets } from '@/lib/run/endings'
+import { acquireClue, addCompanion, dropCompanion, clueStats, pendingClues, plantClue } from '@/lib/run/clues'
+import { applyEndings, evalEndings, lockedSecrets } from '@/lib/run/endings'
+import { difficultyFor, kindOf } from '@/lib/run/kp'
 import { runKpTurn, type KpCheck } from '@/lib/run/turn'
 import { uid } from '@/lib/app/id'
-import type { RunIndexItem, RunSession } from '@/lib/run/runTypes'
+import type { RunActionKind, RunClueSource, RunEnding, RunIndexItem, RunSecret, RunSession } from '@/lib/run/runTypes'
 import type { WorldStoredRecord } from '@/lib/world/worldTypes'
 import { Button } from '@/components/common/Button'
-import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
+import { confirmDialog, copyText, showToast } from '@/components/dialogs/dialogs'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_BLOCK_CLASS, PAGE_TITLE_CLASS } from '@/components/common/PageHeader'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
@@ -58,6 +59,9 @@ export default function RunPanel() {
   const [actionText, setActionText] = useState('')
   const [lastCheck, setLastCheck] = useState<KpCheck | null>(null)
   const [comp, setComp] = useState({ name: '', stance: '', knows: '', canHelp: true })
+  const [clueDraft, setClueDraft] = useState<{ text: string; source: RunClueSource; hidden: boolean }>({ text: '', source: '取证', hidden: false })
+  const [secretDraft, setSecretDraft] = useState('')
+  const [endingDraft, setEndingDraft] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -175,6 +179,64 @@ export default function RunPanel() {
     try { await persist(next) } catch (e) { showToast('添加同伴失败：' + errText(e)) }
   }, [session, comp, persist])
 
+  const doAddClue = useCallback(async () => {
+    if (!session || !clueDraft.text.trim()) return
+    const next = clueDraft.hidden
+      ? plantClue(session, { text: clueDraft.text, source: clueDraft.source })
+      : acquireClue(session, { text: clueDraft.text, source: clueDraft.source }).session
+    setClueDraft(prev => ({ ...prev, text: '' }))
+    try { await persist(applyEndings(next)) } catch (e) { showToast('添加线索失败：' + errText(e)) }
+  }, [session, clueDraft, persist])
+
+  const doAddSecret = useCallback(async () => {
+    const text = secretDraft.trim()
+    if (!session || !text) return
+    const sec: RunSecret = {
+      id: `sec_${uid()}`,
+      text,
+      unlocked: false,
+      ...(session.clues.length > 0 ? { revealOn: { clueIds: [session.clues[session.clues.length - 1].id] } } : {}),
+    }
+    setSecretDraft('')
+    try { await persist({ ...session, secrets: [...session.secrets, sec], updatedAt: Date.now() }) }
+    catch (e) { showToast('添加秘密失败：' + errText(e)) }
+  }, [session, secretDraft, persist])
+
+  const doAddEnding = useCallback(async () => {
+    const name = endingDraft.trim()
+    if (!session || !name) return
+    const lastSec = session.secrets[session.secrets.length - 1]
+    const lastClue = session.clues[session.clues.length - 1]
+    const ending: RunEnding = {
+      id: `end_${uid()}`,
+      name,
+      reached: false,
+      condition: lastSec ? { secretIds: [lastSec.id] } : lastClue ? { clueIds: [lastClue.id] } : {},
+    }
+    setEndingDraft('')
+    try { await persist(applyEndings({ ...session, endings: [...session.endings, ending], updatedAt: Date.now() })) }
+    catch (e) { showToast('添加结局失败：' + errText(e)) }
+  }, [session, endingDraft, persist])
+
+  const doCopyReport = useCallback(() => {
+    if (!session) return
+    const lines = [
+      `# 跑团战报：${session.title}`,
+      session.worldRef ? `- 引用世界：${session.worldRef.worldName ?? '世界'} v${session.worldRef.version}` : '',
+      `- 线索：${session.clues.filter(c => c.acquired).length}/${session.clues.length}`,
+      `- 秘密：${session.secrets.filter(s => s.unlocked).length}/${session.secrets.length}`,
+      '',
+      '## 行动流水',
+      ...(session.actions.length
+        ? session.actions.map((a, idx) => `${idx + 1}. [${a.kind}] ${a.text}${typeof a.roll === 'number' ? `（掷 ${a.roll}/${a.difficulty} ⇒ ${a.outcome}）` : ''}${a.consequence ? `\n   ↳ ${a.consequence}` : ''}`)
+        : ['（暂无行动）']),
+    ].filter(Boolean)
+    void copyText(lines.join('\n'), '已复制跑团战报')
+  }, [session])
+
+  const previewKind: RunActionKind = actionText.trim() ? kindOf(actionText) : '观察'
+  const previewDiff = difficultyFor(previewKind)
+
   const ends = session ? evalEndings(session) : []
   const stats = session ? clueStats(session) : { acquired: 0, total: 0 }
 
@@ -286,6 +348,7 @@ export default function RunPanel() {
                   )}
                   <span className="text-10 text-ink-500">线索 {stats.acquired}/{stats.total} · 秘密已揭 {session.secrets.filter(x => x.unlocked).length}/{session.secrets.length}</span>
                   <div className="ml-auto flex items-center gap-1.5">
+                    <Button variant="secondary" size="sm" onClick={doCopyReport} title="复制本局行动、线索与结局战报"><Copy size={12} /> 复制战报</Button>
                     <Button variant="secondary" size="sm" onClick={() => void doCheckpoint()}>存档</Button>
                     {(session.undoSnapshot) && <Button variant="secondary" size="sm" onClick={() => void doUndo()}>撤销回滚</Button>}
                   </div>
@@ -305,9 +368,21 @@ export default function RunPanel() {
 
               {/* 行动 */}
               <div data-guide="run-action" className="rounded-lg border border-ink-700 bg-ink-850/30 p-3">
-                <div className="mb-1.5 flex items-center gap-2">
+                <div className="mb-1.5 flex flex-wrap items-center gap-2">
                   <span className="text-12 font-semibold text-ink-200">你的行动</span>
-                  <span className="text-10 text-ink-500">观察 / 交谈 / 取证…成败由系统掷定，KP 照结果演</span>
+                  {(['观察', '交谈', '取证'] as const).map(k => (
+                    <Button
+                      key={k}
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => setActionText(prev => prev.trim() ? prev : (k === '观察' ? '我观察四周环境与异常' : k === '交谈' ? '我向在场人打听细节' : '我搜查现场并收集物证'))}
+                    >
+                      {k}
+                    </Button>
+                  ))}
+                  <span className="text-10 text-ink-500">
+                    {actionText.trim() ? `预判：${previewKind} · 难度 ${previewDiff}` : '成败由系统掷定，KP 照结果演'}
+                  </span>
                   {lastCheck && (
                     <span className="ml-auto text-11 text-ink-400">
                       本轮：{lastCheck.kind} · 难度 {lastCheck.difficulty} · 掷 {lastCheck.roll} ⇒
@@ -318,7 +393,7 @@ export default function RunPanel() {
                 <div className="flex items-end gap-2">
                   <textarea
                     className="flex-1 min-h-[56px] bg-ink-900 border border-ink-700 rounded-lg px-3 py-2 text-13 text-ink-100 outline-none focus:border-amber/50 resize-y"
-                    placeholder="我搜查抽屉 / 我问他昨晚在哪 / 我观察四周…"
+                    placeholder="我搜查抽屉 / 我问他昨晚在哪 / 我观察四周…（Ctrl+Enter 发送）"
                     value={actionText}
                     onChange={e => setActionText(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) void doAction() }} />
@@ -326,6 +401,26 @@ export default function RunPanel() {
                     {busy ? <Loader2 size={14} className="animate-spin" /> : '开始 KP 一轮'}
                   </Button>
                 </div>
+              </div>
+
+              {/* KP 叙事剧情流 */}
+              <div className="rounded-lg border border-ink-700 bg-ink-850/30 p-3">
+                <div className="mb-1.5 flex items-center justify-between text-12 font-semibold text-ink-200">
+                  <span>KP 剧情记录</span>
+                  <span className="text-10 font-normal text-ink-500">{session.messages.length} 条对话</span>
+                </div>
+                {session.messages.length === 0 ? (
+                  <div className="text-11 text-ink-500">输入你的首个行动，KP 会在此持续演进剧情与裁决结果。</div>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                    {session.messages.map(m => (
+                      <div key={m.id} className={`rounded-md px-2.5 py-2 text-12 leading-relaxed whitespace-pre-wrap ${m.role === 'user' ? 'bg-amber/10 border border-amber/25 text-ink-100' : 'bg-ink-900/80 border border-ink-700/70 text-ink-200'}`}>
+                        <span className="text-10 font-medium text-ink-400 mr-1.5">{m.role === 'user' ? '你' : 'KP'}：</span>
+                        {m.content}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* 同伴 */}
@@ -375,6 +470,22 @@ export default function RunPanel() {
                 {pendingClues(session).length > 0 && (
                   <div className="mt-1 text-10 text-ink-500">○ 表示开局先埋、还没发现的线索（{pendingClues(session).length} 条）。</div>
                 )}
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <select className="h-8 bg-ink-900 border border-ink-700 rounded px-2 text-11 text-ink-200 outline-none"
+                    value={clueDraft.source} onChange={e => setClueDraft(prev => ({ ...prev, source: e.target.value as RunClueSource }))}>
+                    {(['取证', '观察', '交谈', '其他'] as const).map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                  <input className="h-8 flex-1 min-w-[10rem] bg-ink-900 border border-ink-700 rounded px-2 text-12 text-ink-100 outline-none focus:border-amber/50"
+                    placeholder="补充或预埋一条线索…" value={clueDraft.text}
+                    onChange={e => setClueDraft(prev => ({ ...prev, text: e.target.value }))}
+                    onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void doAddClue() }} />
+                  <label className="flex items-center gap-1 text-11 text-ink-400">
+                    <input type="checkbox" checked={clueDraft.hidden} onChange={e => setClueDraft(prev => ({ ...prev, hidden: e.target.checked }))} />先埋待寻
+                  </label>
+                  <Button variant="secondary" size="sm" disabled={!clueDraft.text.trim()} onClick={() => void doAddClue()}>
+                    <Plus size={13} /> 添加线索
+                  </Button>
+                </div>
               </div>
 
               {/* 秘密 */}
@@ -389,6 +500,15 @@ export default function RunPanel() {
                   ))}
                 </div>
                 {lockedSecrets(session).length > 0 && <div className="mt-1 text-10 text-ink-500">未揭 {lockedSecrets(session).length} 条。</div>}
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <input className="h-8 flex-1 min-w-[12rem] bg-ink-900 border border-ink-700 rounded px-2 text-12 text-ink-100 outline-none focus:border-amber/50"
+                    placeholder="预设本局秘密（自动关联上一条线索或由 KP 揭晓）…" value={secretDraft}
+                    onChange={e => setSecretDraft(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void doAddSecret() }} />
+                  <Button variant="secondary" size="sm" disabled={!secretDraft.trim()} onClick={() => void doAddSecret()}>
+                    <Plus size={13} /> 添加秘密
+                  </Button>
+                </div>
               </div>
 
               {/* 结局 */}
@@ -407,6 +527,15 @@ export default function RunPanel() {
                     ))}
                   </div>
                 )}
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <input className="h-8 flex-1 min-w-[12rem] bg-ink-900 border border-ink-700 rounded px-2 text-12 text-ink-100 outline-none focus:border-amber/50"
+                    placeholder="添加结局分支（默认挂接最新秘密或线索）…" value={endingDraft}
+                    onChange={e => setEndingDraft(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void doAddEnding() }} />
+                  <Button variant="secondary" size="sm" disabled={!endingDraft.trim()} onClick={() => void doAddEnding()}>
+                    <Plus size={13} /> 添加结局
+                  </Button>
+                </div>
               </div>
 
               {/* 行动流水 */}

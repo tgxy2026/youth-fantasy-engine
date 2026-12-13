@@ -1,6 +1,6 @@
 // ============ 存储层 · 章（含时光机快照与回收站）============
 // 2026-09-19 结构优化 D2：自 db.ts 拆出。
-import type { Volume, Chapter, TableRow } from '@/lib/types'
+import type { Volume, Chapter, TableRow, Project } from '@/lib/types'
 import { uid } from '@/lib/app/id'
 import { countWords } from '@/lib/editor/textStats'
 import { ops, currentProjectId, touchProject } from '@/lib/db/core'
@@ -399,4 +399,39 @@ export async function searchAllByNativeFts(
   } catch {
     return null
   }
+}
+
+/**
+ * #2 只读孤儿章自检：仅找出 projectId 为空或不属于任何现存项目的章节记录，绝不触碰其他正常项目。
+ */
+export async function findOrphanChapters(): Promise<Chapter[]> {
+  const [allChapters, allProjects] = await Promise.all([
+    ops.getAll<Chapter>('chapters'),
+    ops.getAll<Project>('projects'),
+  ])
+  const validPids = new Set(allProjects.map(p => p.id).filter(Boolean))
+  return allChapters
+    .filter(c => !c.projectId || !validPids.has(c.projectId))
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+}
+
+/**
+ * #2 用户显式确认后的孤儿章补挂：二次校验仍为孤儿后再将 projectId 补挂到目标项目，不改正文/标题/字数。
+ */
+export async function reattachOrphanChapters(targetProjectId: string, chapterIds: readonly string[]): Promise<number> {
+  if (!targetProjectId || chapterIds.length === 0) return 0
+  const allProjects = await ops.getAll<Project>('projects')
+  const validPids = new Set(allProjects.map(p => p.id).filter(Boolean))
+  if (!validPids.has(targetProjectId)) return 0
+  const idSet = new Set(chapterIds)
+  const allChapters = await ops.getAll<Chapter>('chapters')
+  let count = 0
+  for (const ch of allChapters) {
+    if (!idSet.has(ch.id)) continue
+    if (ch.projectId && validPids.has(ch.projectId)) continue
+    await ops.put('chapters', { ...ch, projectId: targetProjectId })
+    count++
+  }
+  if (count > 0) await touchProject(targetProjectId)
+  return count
 }

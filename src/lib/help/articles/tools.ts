@@ -30,7 +30,7 @@ export const TOOLS_ARTICLES: HelpArticle[] = [
         heading: 'AI 辅助规划：对话式脑暴',
         body: [
           '多轮对话讨论剧情 / 人物 / 世界观 / 一致性自查（需模型）。它给的是**建议**，不会自动写进设定表 —— 觉得有用就自己回表登记。',
-          '这里的对话与创作无关的软件答疑是两件事：问「这个功能怎么用」请到「使用指南」里的手册检索。',
+          '灵感窗口顶部支持按项目独立自选模型，不会改动全局默认模型配置（所选模型不可用时会直接提示报错，不静默回退）。这里的对话与创作无关的软件答疑是两件事：问「这个功能怎么用」请到「使用指南」里的手册检索。',
         ],
       },
       {
@@ -44,8 +44,8 @@ export const TOOLS_ARTICLES: HelpArticle[] = [
     ],
     related: ['start-without-ai'],
     actions: [{ label: '打开灵感启发', tabId: 'inspire-tools' }],
-    verifiedAgainst: '3.3.1',
-    reviewedAt: '2026-10-29',
+    verifiedAgainst: '3.9.3',
+    reviewedAt: '2026-12-13',
   },
   {
     id: 'tools-bookbreak',

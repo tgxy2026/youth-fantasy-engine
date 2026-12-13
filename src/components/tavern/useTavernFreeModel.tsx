@@ -214,7 +214,7 @@ export function useTavernFreeModel() {
     varKeys, tavernSettings, summaryProviderId, nameOf, refreshSessions,
   })
   const {
-    streaming, streamText, setStreamText, phase, assistBusy,
+    streaming, streamText, setStreamText, phase, assistBusy, choices, choicesBusy, clearChoices,
     send, stop, reroll, quickActions, fillInput, inputRef, lastAiId, selectVariant,
     cancelInFlight, persistCharVars,
   } = turn
@@ -537,7 +537,7 @@ export function useTavernFreeModel() {
     // 左栏检索与新建
     q, setQ, input, setSetupOpen, setupOpen,
     // 消息与输入
-    inputRef, setInput, fillInput, send, stop, streaming, phase, streamText, assistBusy, quickActions, applyDirectorNote, directorRows,
+    inputRef, setInput, fillInput, send, stop, streaming, phase, streamText, assistBusy, choices, choicesBusy, clearChoices, quickActions, applyDirectorNote, directorRows,
     // 消息操作（编辑 / 重生成 / 隐藏 / 删除）
     saveEdited, toggleHidden, removeMsg, reroll, lastAiId, selectVariant, saveTitle, editingTitle, setEditingTitle, titleDraft, setTitleDraft, removeSession, updateAtBottom,
     // 检查点 / 回滚（F1）

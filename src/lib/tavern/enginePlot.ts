@@ -60,6 +60,10 @@ export type PlotSystemResult = {
   worldChars: number
   /** 被预算丢弃的段落名 */
   dropped: string[]
+  /** ⑤ 世界书本轮命中的词条（仅元数据，供用量明细预览） */
+  worldHits?: Array<{ id: string; title: string; chars: number }>
+  /** ⑤ 世界书因动态额度被取舍的词条名 */
+  worldDropped?: string[]
 }
 
 /**
@@ -73,6 +77,7 @@ export async function buildPlotSystem(
   /** 当前模型的上下文窗口（tokens）。给了就按 `quotas.fixedQuotaOf/dynamicQuotaOf` 算注入额度；
    *  不给 ⇒ 兜底 32K 档（老调用点 / 单测不必改）。 */
   windowTokens?: number | null,
+  opts?: { speakNextId?: string },
 ): Promise<PlotSystemResult> {
   const st = settings ?? await getTavernSettings()
   // 参数优先级：会话参数 → 控制面板（通用层 + 模式层）→ TAVERN_DEFAULTS 兜底
@@ -152,10 +157,18 @@ export async function buildPlotSystem(
   )
   // 两层额度一次算清（见 quotas.ts）：固定层给一句话总纲，动态层给各节词条。
   const wQuota = quotaProfileOf(windowTokens, st.dynamicQuotaPct)
-  const worldText = contextSource !== 'raw'
+  const worldBookRes = contextSource !== 'raw'
     ? buildPlotWorldBook(worldSetting, worldHay, {
       maxChars: wQuota.dynamic, fixedMaxChars: wQuota.fixed,
-    }).text
+    })
+    : { text: '', hits: [], skippedByProb: [], dropped: [] }
+  const worldText = worldBookRes.text
+
+  const pickedSpeaker = opts?.speakNextId
+    ? speakingAi.find(c => c.cardId === opts.speakNextId)
+    : undefined
+  const speakNextHint = pickedSpeaker
+    ? `\n\n【本轮点名】请优先由「${pickedSpeaker.name}」回应这一轮，其他在场角色自然配合即可，不要抢戏。`
     : ''
 
   const system = buildSystemPrompt({
@@ -170,9 +183,20 @@ export async function buildPlotSystem(
     commonExtra: st.common.extraPrompt,
     modeExtra: st.plot.extraPrompt.trim() ? `〖本场补充要求〗\n${st.plot.extraPrompt.trim()}` : '',
     protocol: st.protocol,
-  })
+  }) + speakNextHint
 
-  return { system, settingChars: ctx.chars, worldChars: worldText.length, dropped: ctx.dropped }
+  return {
+    system,
+    settingChars: ctx.chars,
+    worldChars: worldText.length,
+    dropped: ctx.dropped,
+    worldHits: worldBookRes.hits.map(e => ({
+      id: e.id,
+      title: e.title || (e.id === 'world-brief' ? '一句话总纲' : '未命名词条'),
+      chars: e.body.length,
+    })),
+    worldDropped: worldBookRes.dropped.map(e => e.title || '未命名词条'),
+  }
 }
 
 /** 逐个读取扮演设定并渲染（无任何填写时返回空串 → 整层跳过） */
@@ -233,7 +257,7 @@ export async function runPlotTurn(
   /** 用户这轮的输入；**null = 重说**（不追加用户消息，并先丢掉末尾那条 assistant） */
   userText: string | null,
   cb: PlotTurnCallbacks = {},
-  deps: { chatFn?: ChatFn; settings?: TavernSettings } = {},
+  deps: { chatFn?: ChatFn; settings?: TavernSettings; speakNextId?: string } = {},
 ): Promise<PlotTurnResult> {
   const runChat = withIndependentAttribution(
     deps.chatFn ?? await pickTavernChat('tavern-reply', '本场剧情对话与角色设定', '生成剧情回复'),
@@ -260,7 +284,16 @@ export async function runPlotTurn(
   // 🔴 组装 system 放在这里（2026-09-23 六维审计）：它内部按「最近 6 条消息」抽背景设定的**注入关键词**，
   //    原先在本轮输入并进历史**之前**调用 ⇒ 关键词漏掉本轮 user 输入，一个新关键词要等下一轮才生效。
   //    把 withUser 交给它即可，无需改签名（内部仍是 session.messages.slice(-6)）。
-  const { system } = await buildPlotSystem({ ...session, messages: withUser }, st, provider?.contextWindow ?? runChat.acp?.windowTokens)
+  const mutedSet = new Set(session.muted ?? [])
+  const pickedSpeaker = deps.speakNextId
+    ? splitCast(session.cast).ai.find(c => c.cardId === deps.speakNextId && !mutedSet.has(c.cardId))
+    : undefined
+  const { system } = await buildPlotSystem(
+    { ...session, messages: withUser },
+    st,
+    provider?.contextWindow ?? runChat.acp?.windowTokens,
+    pickedSpeaker ? { speakNextId: pickedSpeaker.cardId } : undefined,
+  )
 
   // 🔴 记忆**已经拼在 system 里**了（buildSystemPrompt 干的）—— 所以这里**没有也不该有**
   //    「记忆长度」参数：historyBudget 早把那形参删了（2026-10-02 六维审计待办），
@@ -310,7 +343,13 @@ export async function runPlotTurn(
   }
 
   const kept: TavernMessage[] = reply.trim()
-    ? [...withUser, { id: uid(), role: 'assistant' as const, content: reply.trim(), at: Date.now() }]
+    ? [...withUser, {
+        id: uid(),
+        role: 'assistant' as const,
+        content: reply.trim(),
+        at: Date.now(),
+        ...(pickedSpeaker ? { speakerId: pickedSpeaker.cardId } : {}),
+      }]
     : (userText === null ? session.messages : withUser)
   // B2：成功产出才倒计时（取消/报错不扣轮次）
   const directorNote = reply.trim() && !cancelled ? tickDirectorNote(session.directorNote) : session.directorNote

@@ -32,14 +32,14 @@ export const TAVERN_ARTICLES: HelpArticle[] = [
         heading: '背景设定：按需注入',
         body: [
           '可以根据项目资料和你提供的参考信息提炼背景，也可以手动填写。总纲每轮注入；分节可设置常驻、触发、引荐或休眠，并受关键词、概率与动态额度影响。',
-          '「模型好像不知道我的世界」时，检查分节状态、关键词、概率和注入预览。背景只用于剧情推演；自由对话使用故事和角色卡的资料。',
+          '「模型好像不知道我的世界」时，检查分节状态、关键词、概率和注入预览；世界书支持「批量切灯」一键调整四色灯注入状态，并内置「命中模拟」输入试跑片段实时查看哪些条目会被触发或弃置。背景只用于剧情推演；自由对话使用故事和角色卡的资料。',
         ],
       },
     ],
     related: ['tavern-session', 'tavern-free'],
     actions: [{ label: '打开控制面板', tabId: 'tavern-control' }],
-    verifiedAgainst: '3.3.1',
-    reviewedAt: '2026-10-29',
+    verifiedAgainst: '3.9.3',
+    reviewedAt: '2026-12-13',
   },
   {
     id: 'tavern-session',
@@ -59,6 +59,7 @@ export const TAVERN_ARTICLES: HelpArticle[] = [
         heading: '剧情推演',
         body: [
           '选叙事锚点、分配角色，试演一场戏，看角色反应是否合理 —— 它是「排练」不是「写正文」，产出不会自动进章节。',
+          '输入框上方支持生成 3 条动态「下一步行动建议」（一键填入、不自动发送）；单条剧情消息可一键「收入世界书」；多角色同场时还能点击指定「下一位优先接话角色」。用量弹窗可随时回看本轮世界书命中与弃置明细。',
         ],
       },
       {
@@ -72,15 +73,15 @@ export const TAVERN_ARTICLES: HelpArticle[] = [
         id: 'run',
         heading: '跑团互动',
         body: [
-          'AI 当 KP（守秘人）主持一局：你写行动，系统掷检定，KP 照结果演 —— 有线索板、同伴、秘密与结局，可存档回滚。',
+          'AI 当 KP（守秘人）主持一局：你写行动，系统掷检定，KP 照结果演 —— 面板展示 KP 战报日志时间线，支持快捷动作按钮与实时动作类型 / 检定难度预览、内联新增线索 / 秘密 / 结局、一键「复制战报」与存档回滚。',
           '它适合试「如果这样走会怎样」，不适合直接产出成稿；觉得好的走向自己写进大纲。',
         ],
       },
     ],
     related: ['tavern-overview'],
     actions: [{ label: '打开剧情推演', tabId: 'tavern-plot' }],
-    verifiedAgainst: '3.3.1',
-    reviewedAt: '2026-10-29',
+    verifiedAgainst: '3.9.3',
+    reviewedAt: '2026-12-13',
   },
   {
     id: 'tavern-free',
@@ -99,8 +100,8 @@ export const TAVERN_ARTICLES: HelpArticle[] = [
         id: 'free',
         heading: '自由对话',
         body: [
-          '与自建角色的长期对话：有记忆、有日记、有本场状态，也可以选一份剧本开一场戏。',
-          '记忆只在点「结束本轮对话」时整理 —— 聊天过程不会被打断，但也意味着中途的记忆还没落盘。',
+          '与自建角色的长期对话：有记忆、有日记、有本场状态，也可以选一份剧本开一场戏；输入框上方支持动态「下一步回应建议」，单条回复支持一键「收入世界书」。',
+          '记忆只在点「结束本轮对话」时整理 —— 聊天过程不会被打断，但也意味着中途的记忆还没落盘；点开用量统计抽屉可查看长期记忆与检定记忆的实时召回明细。',
         ],
       },
       {
@@ -114,8 +115,8 @@ export const TAVERN_ARTICLES: HelpArticle[] = [
     ],
     related: ['tavern-script'],
     actions: [{ label: '打开自由对话', tabId: 'tavern-free' }],
-    verifiedAgainst: '3.3.1',
-    reviewedAt: '2026-10-29',
+    verifiedAgainst: '3.9.3',
+    reviewedAt: '2026-12-13',
   },
   {
     id: 'tavern-script',

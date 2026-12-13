@@ -30,7 +30,7 @@ import { RefsField, SearchPlanLine, DraftSourceLine, useSearchSettings } from '@
 import { buildProjectContext } from '@/lib/ai/aiContext'
 import {
   getWorldSetting, saveWorldSetting, draftWorldSetting, worldToText,
-  isEmptyWorld, worldEntriesOf, buildPlotWorldBook,
+  isEmptyWorld, worldEntriesOf, buildPlotWorldBook, batchSetWorldSectionStates,
   type WorldSetting,
 } from '@/lib/tavern/world'
 import { entryStateOf, type EntryState } from '@/lib/tavern/worldBook'
@@ -49,6 +49,7 @@ export default function TavernWorld() {
   /** 起草的参考素材（可空）与上一次的素材来源 */
   const [refs, setRefs] = useState('')
   const [lastSource, setLastSource] = useState<DraftSource | null>(null)
+  const [previewHay, setPreviewHay] = useState('')
   const search = useSearchSettings()
 
   const load = useCallback(async () => {
@@ -83,6 +84,10 @@ export default function TavernWorld() {
     return buildPlotWorldBook(w, '', { maxChars: 0, fixedMaxChars: 0 }).text.length
   }, [w])
   const overLimit = hitChars > quota.dynamic
+  const previewResult = useMemo(
+    () => (w ? buildPlotWorldBook(w, previewHay, { maxChars: quota.dynamic, fixedMaxChars: quota.fixed }) : null),
+    [w, previewHay, quota.dynamic, quota.fixed],
+  )
 
   const save = async () => {
     if (!w) return
@@ -193,17 +198,62 @@ export default function TavernWorld() {
             </div>
 
             <div className="rounded-lg border border-ink-700 bg-ink-850/30 p-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-12 text-ink-200">分节（{w.sections.length}）</div>
-                <Button variant="secondary" size="xs"
-                  onClick={() => edit(prev => ({ ...prev, sections: [...prev.sections, { id: uid(), title: '', body: '' }] }))}
-                >
-                  ＋ 加一节
-                </Button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {w.sections.length > 0 && (
+                    <>
+                      <Button variant="secondary" size="xs" title="把全部小节设为常驻（每轮必带）"
+                        onClick={() => edit(prev => batchSetWorldSectionStates(prev, 'all-on'))}>全部常驻</Button>
+                      <Button variant="secondary" size="xs" title="有触发词的小节改「触发」、无触发词改「常驻」"
+                        onClick={() => edit(prev => batchSetWorldSectionStates(prev, 'keys-hit'))}>有词改触发</Button>
+                      <Button variant="secondary" size="xs" title="把全部小节暂设为休眠"
+                        onClick={() => edit(prev => batchSetWorldSectionStates(prev, 'all-off'))}>全部休眠</Button>
+                    </>
+                  )}
+                  <Button variant="secondary" size="xs"
+                    onClick={() => edit(prev => ({ ...prev, sections: [...prev.sections, { id: uid(), title: '', body: '' }] }))}
+                  >
+                    ＋ 加一节
+                  </Button>
+                </div>
               </div>
               <p className="mt-0.5 mb-2 text-11 text-ink-500 leading-relaxed">
                 建议 3–6 节、每节一百多字。只留会影响人物言行的内容，背景板式的描述删掉。
               </p>
+
+              {w.sections.length > 0 && previewResult && (
+                <div className="mb-2.5 rounded-md border border-ink-700/80 bg-ink-900/50 p-2.5 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-11 text-ink-300 shrink-0">命中预览</span>
+                    <input
+                      value={previewHay}
+                      onChange={e => setPreviewHay(e.target.value)}
+                      placeholder="输入模拟台词测试关键词触发（留空 = 检测常驻基线）…"
+                      className="min-w-0 flex-1 rounded border border-ink-700 bg-ink-900 px-2 py-1 text-11 text-ink-100 outline-none focus:border-amber/50"
+                    />
+                    <span className="text-10 text-ink-500 shrink-0">
+                      预计注入 {previewResult.text.length} 字 · 命中 {previewResult.hits.length} 条
+                    </span>
+                  </div>
+                  {previewResult.hits.length > 0 ? (
+                    <div className="flex flex-wrap gap-1 text-10">
+                      {previewResult.hits.map(h => (
+                        <span key={h.id} className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-amber">
+                          {h.title || '一句话总纲'}（{h.body.length}字）
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-10 text-ink-500">当前文本下未命中任何词条（仅在命中整份与词条关键词时注入）。</div>
+                  )}
+                  {previewResult.dropped.length > 0 && (
+                    <div className="text-10 text-ink-500">
+                      受动态额度（{quota.dynamic} 字）限制未带入：{previewResult.dropped.map(d => d.title || '未命名').join('、')}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {w.sections.length === 0 ? (
                 <p className="rounded border border-dashed border-ink-700 p-3 text-center text-11 text-ink-500">

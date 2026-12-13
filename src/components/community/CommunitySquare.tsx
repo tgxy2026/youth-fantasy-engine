@@ -83,6 +83,7 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   const [square, setSquare] = useState<CommunitySquareState | null>(null)
   const [profile, setProfile] = useState<CommunityProfile | null>(null)
   const [signedIn, setSignedIn] = useState<boolean | null>(null)
+  const [profileStatus, setProfileStatus] = useState<'loading' | 'signed-in' | 'unauthorized' | 'error'>('loading')
   const [canAdmin, setCanAdmin] = useState(false)
   const [adminCount, setAdminCount] = useState(0)
   const [error, setError] = useState('')
@@ -93,7 +94,7 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   const [wide, setWide] = useState(forceLayout === 'wide')
   const hostRef = useRef<HTMLDivElement | null>(null)
 
-  const endpointReady = communityEndpointReady()
+  const [endpointReady, setEndpointReady] = useState(() => communityEndpointReady())
   const guest = WEB_GUEST
   const portableUnavailable = PORTABLE && !WEB_CLOUD && !WEB_GUEST
 
@@ -123,6 +124,7 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   const loadHeader = useCallback(async () => {
     if (portableUnavailable) return
     setError('')
+    setProfileStatus('loading')
     try {
       const s = await fetchSquare()
       setSquare(s)
@@ -131,9 +133,11 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
     }
     try {
       const p = (await fetchProfile()).profile
-      setProfile(p); setSignedIn(true)
+      setProfile(p); setSignedIn(true); setProfileStatus('signed-in')
     } catch (e) {
-      setSignedIn(e instanceof CommunityError && e.status === 401 ? false : null)
+      const unauthorized = e instanceof CommunityError && e.status === 401
+      setSignedIn(unauthorized ? false : null)
+      setProfileStatus(unauthorized ? 'unauthorized' : 'error')
       setProfile(null)
     }
   }, [portableUnavailable])
@@ -142,6 +146,7 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
 
   useEffect(() => {
     const retry = () => {
+      setEndpointReady(communityEndpointReady())
       if (!WEB) {
         try { setCloudAccountId(getSyncAccountId()) } catch { setCloudAccountId(undefined) }
       }
@@ -231,9 +236,23 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
   }
 
   function requireLogin() {
-    setNotice(guest
-      ? '游客数据只在本机，无法参与社区。注册后即可投稿、评论与参与排行（本地游客项目仍保留在此浏览器）。'
-      : '请先登录云端账号（桌面版在「设置 → 云端账号」登录），本地写作不受影响。')
+    if (guest) {
+      setNotice('游客数据只在本机，无法参与社区。注册后即可投稿、评论与参与排行（本地游客项目仍保留在此浏览器）。')
+      return
+    }
+    if (profileStatus === 'loading') {
+      setNotice('正在校验社区登录状态，请稍候再试。')
+      return
+    }
+    if (profileStatus === 'unauthorized' && (endpointReady || !!cloudAccountId)) {
+      setNotice('社区会话已失效，请重新登录云端账号（桌面版在左下角「云端账号」重新登录），本地写作不受影响。')
+      return
+    }
+    if (profileStatus === 'error') {
+      setNotice('暂时无法连接社区服务，请稍后重试，本地写作不受影响。')
+      return
+    }
+    setNotice('请先登录云端账号（桌面版在左下角「云端账号」登录），本地写作不受影响。')
   }
 
   function goTab(next: Tab) {
@@ -298,9 +317,14 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
         <Notice kind="error">{error}</Notice>
       ) : notice ? (
         <Notice kind="warn">{notice}</Notice>
-      ) : signedIn === false && tab === 'feed' ? (
+      ) : profileStatus === 'unauthorized' && tab === 'feed' ? (
         <Notice>
-          你现在未登录：可以浏览广场，但不能投稿、评论或参与排行。
+          {(endpointReady || !!cloudAccountId)
+            ? '社区会话已失效：可以继续浏览广场，重新登录后即可投稿、评论或参与排行。'
+            : '你现在未登录：可以浏览广场，但不能投稿、评论或参与排行。'}
+          {(endpointReady || !!cloudAccountId) && (
+            <Button size="sm" variant="secondary" className="ml-2" onClick={() => void loadHeader()}>重新检测</Button>
+          )}
           {DESKTOP ? <DesktopCloudAccount communityTrigger /> : <Button size="sm" variant="secondary" className="ml-2" onClick={() => void navigateAuth('/login')}>登录</Button>}
         </Notice>
       ) : null}

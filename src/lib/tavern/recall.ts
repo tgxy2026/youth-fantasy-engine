@@ -173,31 +173,36 @@ const FREE_RECALL_HEADER =
 const FREE_RECALL_KEYWORD_HEADER =
   '（下面是从**本场早先的对话**里按**字面用词**匹配到的片段 —— 当前是本地关键词降级，换种说法就匹配不到。它可能已经被预算裁掉，但确实发生过。用它保持前后一致，不要当作新发生的事。）'
 
+export interface FreeRecallInspection {
+  mode: 'off' | 'semantic' | 'keyword'
+  hits: Array<{ title: string; snippet: string; score?: number }>
+  block: string
+}
+
 /**
- * 构造〖相关对话召回〗段。**永不抛**、拿不到东西返回空串 —— 调用方只管"空就不 push"。
- *
- * 静默跳过的四种情况（都是常态，不是错误）：
- *   ① 没配嵌入模型；② 本场还没建过索引（或索引为空）；③ 查询文本拿不出（消息太少）；
- *   ④ 嵌入或检索失败。
+ * 探测并构造〖相关对话召回〗段：返回实际召回模式、命中片段来源与渲染文本。
+ * **永不抛**，静态跳过/未命中时 `hits: [], block: ''`。
  */
-export async function buildFreeRecallBlock(opts: FreeRecallOptions): Promise<string> {
+export async function inspectFreeRecall(opts: FreeRecallOptions): Promise<FreeRecallInspection> {
+  const empty: FreeRecallInspection = { mode: 'off', hits: [], block: '' }
   try {
     const s = opts.session
-    if (!s?.id) return ''
+    if (!s?.id) return empty
 
     // 3.5.5：ACP 模式下嵌入发不出去，改走本地词面匹配（否则本段会静默消失）
     const cap = await (opts.deps?.capability ?? semanticCapability)()
-    if (cap.mode === 'off') return ''
+    if (cap.mode === 'off') return empty
     const byKeyword = cap.mode === 'keyword'
+    const mode: FreeRecallInspection['mode'] = byKeyword ? 'keyword' : 'semantic'
 
     let cfg = null as Awaited<ReturnType<typeof resolveEmbedConfig>>
     if (!byKeyword) {
       cfg = await (opts.deps?.resolveConfig ?? resolveEmbedConfig)().catch(() => null)
-      if (!cfg) return ''
+      if (!cfg) return { mode, hits: [], block: '' }
     }
 
     const query = freeRecallQuery(s.messages)
-    if (!query) return ''
+    if (!query) return { mode, hits: [], block: '' }
 
     const shared = {
       projectId: TAVERN_VEC_PROJECT,
@@ -213,7 +218,7 @@ export async function buildFreeRecallBlock(opts: FreeRecallOptions): Promise<str
     const hits = byKeyword
       ? await (opts.deps?.keywordRecall ?? keywordRecallRelevant)(query, { ...shared })
       : await (opts.deps?.recall ?? recallRelevant)(query, { ...shared, cfg: cfg! })
-    if (hits.length === 0) return ''
+    if (hits.length === 0) return { mode, hits: [], block: '' }
 
     // 🔴 剔掉「召回回来了、但其实还在上下文里」的命中：最近这些条本来就在提示中，
     //    再塞一遍既占预算、又会让模型以为那是"另一次的对话"。
@@ -222,12 +227,32 @@ export async function buildFreeRecallBlock(opts: FreeRecallOptions): Promise<str
       const head = (h.text ?? '').trim().slice(0, 60)
       return head.length > 0 && !recent.includes(head)
     })
-    if (fresh.length === 0) return ''
+    if (fresh.length === 0) return { mode, hits: [], block: '' }
 
-    return byKeyword
+    const block = byKeyword
       ? renderRecallHits(fresh, FREE_RECALL_KEYWORD_HEADER, '匹配度')
       : renderRecallHits(fresh, FREE_RECALL_HEADER)
+    return {
+      mode,
+      hits: fresh.map(h => ({
+        title: (h.title || '早先对话').trim(),
+        snippet: (h.text || '').trim().slice(0, 100),
+        ...(typeof h.score === 'number' ? { score: h.score } : {}),
+      })),
+      block,
+    }
   } catch {
-    return ''
+    return empty
   }
+}
+
+/**
+ * 构造〖相关对话召回〗段。**永不抛**、拿不到东西返回空串 —— 调用方只管"空就不 push"。
+ *
+ * 静默跳过的四种情况（都是常态，不是错误）：
+ *   ① 没配嵌入模型；② 本场还没建过索引（或索引为空）；③ 查询文本拿不出（消息太少）；
+ *   ④ 嵌入或检索失败。
+ */
+export async function buildFreeRecallBlock(opts: FreeRecallOptions): Promise<string> {
+  return (await inspectFreeRecall(opts)).block
 }

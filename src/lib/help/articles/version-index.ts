@@ -20,6 +20,7 @@ import { VERSION_385_ARTICLES } from '@/lib/help/articles/version-385'
 import { VERSION_390_ARTICLES } from '@/lib/help/articles/version-390'
 import { VERSION_391_ARTICLES } from '@/lib/help/articles/version-391'
 import { VERSION_392_ARTICLES } from '@/lib/help/articles/version-392'
+import { VERSION_393_ARTICLES } from '@/lib/help/articles/version-393'
 
 /**
  * 全部版本变化篇（按版本号升序）。
@@ -41,4 +42,5 @@ export const ALL_VERSION_NOTES: HelpArticle[] = [
   ...VERSION_390_ARTICLES,
   ...VERSION_391_ARTICLES,
   ...VERSION_392_ARTICLES,
+  ...VERSION_393_ARTICLES,
 ]

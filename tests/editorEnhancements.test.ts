@@ -108,6 +108,14 @@ function ok(name: string, cond: boolean, extra = '') {
   ok('遥测统计对话占比、超长段与坏习惯词',
     tel.dialogueRatio > 0 && tel.longParagraphs.length === 1 && tel.habitHits.some(h => h.word === '顿时') && tel.habitHits.some(h => h.word === '...'),
     JSON.stringify({ r: tel.dialogueRatio, lp: tel.longParagraphs.length, hh: tel.habitHits.map(h => h.word) }))
+
+  // #8: 支持 ASCII 直引号与直角双引号『…』，并过滤短于 4 字且无标点的强调词
+  const asciiSample = '"哥！哥！"\n陈渊抬头看着"青岚宗"三个金字，又听妹妹低声说："瑶瑶，一会儿不管台上喊出什么字眼，你都别哭，听见没？"\n『这就开始了。』'
+  const asciiTel = computeProseTelemetry(asciiSample)
+  const emphasizedOnly = computeProseTelemetry('牌匾上刻着"青岚宗"三个大字。')
+  ok('遥测支持 ASCII 直引号与直角双引号且过滤短强调词',
+    asciiTel.dialogueRatio > 0 && asciiTel.dialogueChars > 20 && emphasizedOnly.dialogueChars === 0,
+    JSON.stringify({ asciiTel, emphasizedOnly }))
 }
 
 // ---------- 7. offlineNameGen & slashCore ----------

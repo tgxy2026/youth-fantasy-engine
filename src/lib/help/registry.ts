@@ -53,10 +53,11 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 //   新增 whats-new-391 接入 version-index。**跨两个口径一次到位**（正文改过就必须 +1，
 //   否则网页版老用户缓存里的旧索引仍被认为有效，搜不到新篇）。
 // 49（2026-12-12 · 3.9.2）：升级发版口径至 3.9.2，新增 whats-new-392 接入 version-index。
-export const CONTENT_VERSION = 50
+// 51（2026-12-13 · 3.9.3）：升级发版口径至 3.9.3，新增 whats-new-393 接入 version-index。
+export const CONTENT_VERSION = 51
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '3.9.2'
+export const SUPPORTED_APP_VERSION = '3.9.3'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [

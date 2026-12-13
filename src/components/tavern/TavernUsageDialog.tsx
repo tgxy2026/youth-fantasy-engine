@@ -15,6 +15,7 @@ import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import { buildPlotSystem, buildFreeSystem } from '@/lib/tavern/engine'
 import { summarizeUsage, type UsagePart, type UsageSummary } from '@/lib/tavern/budget'
+import { inspectFreeRecall, type FreeRecallInspection } from '@/lib/tavern/recall'
 import { getTavernSettings, effectiveContextBudget } from '@/lib/tavern/settings'
 import { dynamicQuotaOf, fmtWindow } from '@/lib/tavern/quotas'
 import type { FreeCharacter, FreeSession, TavernSession } from '@/lib/tavern/types'
@@ -34,6 +35,11 @@ export default function TavernUsageDialog({ open, onClose, mode, session, chars 
   const [error, setError] = useState('')
   const [summary, setSummary] = useState<UsageSummary | null>(null)
   const [tone, setTone] = useState('')
+  const [worldHits, setWorldHits] = useState<Array<{ id: string; title: string; chars: number }>>([])
+  const [worldDropped, setWorldDropped] = useState<string[]>([])
+  const [plotMemory, setPlotMemory] = useState('')
+  const [recallInfo, setRecallInfo] = useState<{ enabled: boolean; inspection: FreeRecallInspection | null }>({ enabled: false, inspection: null })
+  const [showMemoryDetail, setShowMemoryDetail] = useState(false)
   // 🔴 注入额度按**当前模型窗口**算（2026-10-05）—— 与引擎侧同源，不再用写死的 2400。
   const sessionProviderId = session && 'model' in session ? session.model?.providerId : undefined
   const quota = useTavernQuota(sessionProviderId, undefined)
@@ -56,6 +62,10 @@ export default function TavernUsageDialog({ open, onClose, mode, session, chars 
         systemChars = r.system.length
         total = effectiveContextBudget('plot', st, s.params)
         label = s.mode === 'immersive' ? '沉浸推演' : '导演推演'
+        setWorldHits(r.worldHits ?? [])
+        setWorldDropped(r.worldDropped ?? [])
+        setPlotMemory((s.memory ?? '').trim())
+        setRecallInfo({ enabled: false, inspection: null })
         parts.push({ key: 'setting', label: '项目资料（②层设定）', chars: r.settingChars, note: '世界观 / 人物 / 关系 / 名词表等，按视角与锚点裁剪后' })
         parts.push({ key: 'world', label: '本场背景设定', chars: r.worldChars, note: '作者提炼的那份；命中关键词才注入，未命中即 0' })
         parts.push({ key: 'memory', label: '本场记忆', chars: (s.memory ?? '').length, note: '这一场推演的记忆 —— 一段文字，随会话走（与自由对话那种按角色存的六栏记忆不是一套）' })
@@ -73,6 +83,15 @@ export default function TavernUsageDialog({ open, onClose, mode, session, chars 
         systemChars = r.system.length
         total = effectiveContextBudget('free', st, s.params)
         label = '自由对话'
+        setWorldHits([])
+        setWorldDropped([])
+        setPlotMemory('')
+        if (st.free?.semanticRecall) {
+          const inspection = await inspectFreeRecall({ session: s }).catch(() => null)
+          setRecallInfo({ enabled: true, inspection })
+        } else {
+          setRecallInfo({ enabled: false, inspection: null })
+        }
         // 🔴 固定注入的四块分开量（老大反馈 #5）：此前只有「角色卡」与「长期记忆」两行，
         //    协议那 3.5KB 被并进「其他固定部分」，作者根本看不出格式要求本身花掉多少。
         parts.push({ key: 'setting', label: '角色卡（人设说明书）', chars: r.settingChars, note: `${list.length} 位在场角色；这一层不做预算裁剪（砍了会「设定性失忆」）` })
@@ -210,6 +229,72 @@ export default function TavernUsageDialog({ open, onClose, mode, session, chars 
               ⚠️ {w}
             </div>
           ))}
+
+          {mode === 'plot' && (worldHits.length > 0 || worldDropped.length > 0 || plotMemory) && (
+            <div className="rounded-lg border border-ink-700 bg-ink-850/30 p-3 space-y-2 text-11">
+              {(worldHits.length > 0 || worldDropped.length > 0) && (
+                <div>
+                  <div className="text-ink-200 font-medium mb-1">本轮世界书命中预览</div>
+                  {worldHits.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {worldHits.map(h => (
+                        <span key={h.id} className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-10 text-amber">
+                          {h.title}（{fmt(h.chars)} 字）
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-10 text-ink-500">本轮未命中具体词条。</div>
+                  )}
+                  {worldDropped.length > 0 && (
+                    <div className="mt-1 text-10 text-ink-500">超出动态额度未注入：{worldDropped.join('、')}</div>
+                  )}
+                </div>
+              )}
+              {plotMemory && (
+                <div className="border-t border-ink-700/60 pt-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-ink-200 font-medium">本场阶段记忆摘要（{fmt(plotMemory.length)} 字）</span>
+                    <Button variant="secondary" size="xs" onClick={() => setShowMemoryDetail(v => !v)}>
+                      {showMemoryDetail ? '收起' : '展开查看'}
+                    </Button>
+                  </div>
+                  {showMemoryDetail && (
+                    <pre className="mt-1.5 max-h-36 overflow-y-auto whitespace-pre-wrap rounded bg-ink-900/70 p-2 text-10 text-ink-300 leading-relaxed">{plotMemory}</pre>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {mode === 'free' && (
+            <div className="rounded-lg border border-ink-700 bg-ink-850/30 p-3 space-y-1.5 text-11">
+              <div className="flex items-center justify-between">
+                <span className="text-ink-200 font-medium">长程记忆召回来源</span>
+                <span className="text-10 text-ink-500">
+                  {!recallInfo.enabled
+                    ? '未开启（可在控制面板开启「语义召回」）'
+                    : recallInfo.inspection?.mode === 'semantic'
+                      ? '向量语义召回'
+                      : recallInfo.inspection?.mode === 'keyword'
+                        ? '本地词面降级召回'
+                        : '暂未命中或尚未建索引'}
+                </span>
+              </div>
+              {recallInfo.enabled && recallInfo.inspection && recallInfo.inspection.hits.length > 0 ? (
+                <ul className="space-y-1">
+                  {recallInfo.inspection.hits.slice(0, 5).map((h, idx) => (
+                    <li key={idx} className="rounded bg-ink-900/60 px-2 py-1 text-10 text-ink-300 leading-relaxed">
+                      <span className="text-amber mr-1">[{h.title}]</span>
+                      {h.snippet}{h.snippet.length >= 100 ? '…' : ''}
+                    </li>
+                  ))}
+                </ul>
+              ) : recallInfo.enabled ? (
+                <div className="text-10 text-ink-500">最近对话均在当前上下文窗口内，或尚无达到阈值的早先历史片段。</div>
+              ) : null}
+            </div>
+          )}
 
           <div className="border-t border-ink-700 pt-2 text-10 text-ink-500 leading-relaxed">
             某一层没填内容就是 0 字，不会预留 —— 省下来的额度自动归到对话历史

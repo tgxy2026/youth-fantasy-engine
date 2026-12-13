@@ -156,6 +156,53 @@ export async function saveWorldSetting(w: WorldSetting): Promise<WorldSetting> {
   return next
 }
 
+/** 追加一条背景设定词条（纯函数：不改原对象，自动按是否有触发词推导四色灯初始态）。 */
+export function appendWorldSection(
+  world: WorldSetting,
+  input: { title: string; body: string; keys?: readonly string[]; state?: EntryState },
+): WorldSetting {
+  const title = input.title.trim() || '对话摘录设定'
+  const body = input.body.trim()
+  if (!body) return world
+  const keys = (input.keys ?? []).map(k => k.trim()).filter(Boolean)
+  const state: EntryState = input.state ?? (keys.length > 0 ? 'hit' : 'on')
+  const section: WorldSection = {
+    id: uid(),
+    title,
+    body,
+    order: world.sections.length,
+    state,
+    ...(keys.length > 0 ? { keys } : {}),
+  }
+  return {
+    ...world,
+    sections: [...world.sections, section],
+    updatedAt: Date.now(),
+  }
+}
+
+/** 批量切换世界书分节四色灯状态（纯函数：不动存储结构）。 */
+export function batchSetWorldSectionStates(
+  world: WorldSetting,
+  mode: 'all-on' | 'keys-hit' | 'all-off',
+): WorldSetting {
+  return {
+    ...world,
+    sections: world.sections.map(s => {
+      const hasKeys = (s.keys ?? []).some(k => k.trim().length > 0)
+      const state: EntryState = mode === 'all-on'
+        ? 'on'
+        : mode === 'all-off'
+          ? 'off'
+          : (hasKeys ? 'hit' : 'on')
+      const next: WorldSection = { ...s, state }
+      if ('off' in next) delete next.off
+      return next
+    }),
+    updatedAt: Date.now(),
+  }
+}
+
 /** 渲染成注入用的一段文本（超上限截断并注明，别悄悄吞掉） */
 export function worldToText(w: WorldSetting | null | undefined): string {
   if (!w || isEmptyWorld(w)) return ''

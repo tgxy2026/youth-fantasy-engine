@@ -10,7 +10,7 @@ import { Button } from '@/components/common/Button'
 import { useImageDrop, DropOverlay } from '@/components/common/ImageDropZone'
 import { useGeoMapModel } from '@/components/world/useGeoMapModel'
 import { GeoMapList, DrawDialog, AddMarkerForm, DetailPanel } from '@/components/world/GeoMapParts'
-import { LAYER_COLORS, G, CELL_KM_STEPS } from '@/components/world/geoMapGeometry'
+import { LAYER_COLORS, G, CELL_KM_STEPS, computeCellOutlinePath } from '@/components/world/geoMapGeometry'
 import { useMonoTheme } from '@/lib/settings/useMonoTheme'
 import { monoDashLookup, MONO_DASHES } from '@/lib/settings/monoMarks'
 import * as db from '@/lib/db'
@@ -347,30 +347,48 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                 )
               })()}
 
-              {/* 关联高亮框（贴合格子风格，挂在格子包围盒外圈） */}
+              {/* 关联高亮轮廓（紧贴实际格子外边界描边 + 多图层角标，避免大正方形框压图） */}
               {markers.map(mk => {
                 if (!drawnIds.has(mk.id)) return null
                 const lk = linked.get(mk.id)
                 if (!lk) return null
                 const vs = viewShapes.get(mk.id)
-                if (!vs) return null
-                const cx = vs.bbox.x + vs.bbox.w / 2, cy = vs.bbox.y + vs.bbox.h / 2
-                const rr = Math.max(vs.bbox.w, vs.bbox.h) / 2
-                const rings: { key: 'foreshadow' | 'character' | 'timeline'; color: string }[] = []
-                if (layers.foreshadow && lk.foreshadow.length) rings.push({ key: 'foreshadow', color: LAYER_COLORS.foreshadow })
-                if (layers.character && lk.character.length) rings.push({ key: 'character', color: LAYER_COLORS.character })
-                if (layers.timeline && lk.timeline.length) rings.push({ key: 'timeline', color: LAYER_COLORS.timeline })
+                const shape = spaceShapes.get(mk.id)
+                if (!vs || !shape?.cells.size) return null
+                const rings: { key: 'foreshadow' | 'character' | 'timeline'; label: string; color: string }[] = []
+                if (layers.foreshadow && lk.foreshadow.length) rings.push({ key: 'foreshadow', label: '伏', color: LAYER_COLORS.foreshadow })
+                if (layers.character && lk.character.length) rings.push({ key: 'character', label: '角', color: LAYER_COLORS.character })
+                if (layers.timeline && lk.timeline.length) rings.push({ key: 'timeline', label: '时', color: LAYER_COLORS.timeline })
                 if (rings.length === 0) return null
+                const outlineD = computeCellOutlinePath(shape.cells, G / cellKm)
+                if (!outlineD) return null
+                const primary = rings[0]
+                const kSafe = Math.max(view.k, 0.05)
+                const sw = Math.max(1.5, 2.4 / kSafe)
+                const haloSw = Math.max(3, 4.4 / kSafe)
+                const dash = mono ? (monoLayerDash(primary.key) || undefined) : (rings.length > 1 ? `${6 / kSafe} ${3 / kSafe}` : undefined)
+                const badgeX = vs.bbox.x + vs.bbox.w
+                const badgeY = vs.bbox.y
+                const dotR = 3.5 / kSafe
                 return (
                   <g key={`ring-${mk.id}`} pointerEvents="none">
-                    {rings.map((ring, ri) => {
-                      const pad = 6 + ri * 4
-                      return (
-                        <rect key={ri} x={cx - rr - pad} y={cy - rr - pad} width={(rr + pad) * 2} height={(rr + pad) * 2} rx={4}
-                          fill="none" style={{ stroke: mono ? monoInk : ring.color }} strokeWidth={2} strokeOpacity={mono ? 1 : 0.85}
-                          strokeDasharray={mono ? (monoLayerDash(ring.key) || undefined) : undefined} />
+                    <path d={outlineD} fill="none" strokeLinecap="square" strokeLinejoin="miter"
+                      style={{ stroke: mono ? 'rgb(var(--graph-halo))' : 'rgb(var(--ink-900))' }} strokeWidth={haloSw} strokeOpacity={mono ? 1 : 0.78} />
+                    <path d={outlineD} fill="none" strokeLinecap="square" strokeLinejoin="miter"
+                      style={{ stroke: mono ? monoInk : primary.color }} strokeWidth={sw} strokeOpacity={1}
+                      strokeDasharray={dash} />
+                    {rings.length > 1 && rings.map((ring, ri) => (
+                      mono ? (
+                        <text key={ring.key} x={badgeX - ri * (10 / kSafe)} y={badgeY - 2 / kSafe} textAnchor="end"
+                          fontSize={10 / kSafe} fontWeight={700}
+                          style={{ fill: monoInk, paintOrder: 'stroke', stroke: 'rgb(var(--graph-halo))', strokeWidth: 2.5 / kSafe }}>
+                          {ring.label}
+                        </text>
+                      ) : (
+                        <circle key={ring.key} cx={badgeX - (rings.length - 1 - ri) * (dotR * 2.4)} cy={badgeY - dotR * 1.4} r={dotR}
+                          style={{ fill: ring.color, stroke: 'rgb(var(--ink-900))' }} strokeWidth={1.2 / kSafe} />
                       )
-                    })}
+                    ))}
                   </g>
                 )
               })}

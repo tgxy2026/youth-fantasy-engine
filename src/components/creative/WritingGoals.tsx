@@ -2,6 +2,9 @@ import { useEffect, useState, useMemo } from 'react'
 import * as db from '@/lib/db'
 import { todayKey } from '@/lib/app/date'
 import { projectGoal } from '@/lib/stats/goalPace'
+import {
+  CHAPTER_GOAL_EVENT, DEFAULT_CHAPTER_GOAL, MAX_CHAPTER_GOAL, normalizeChapterGoal,
+} from '@/lib/editor/writingSpeed'
 import NumberField from '@/components/common/NumberField'
 import { GOAL_ACTUAL_COLOR } from '@/lib/settings/palette'
 import { useMonoTheme } from '@/lib/settings/useMonoTheme'
@@ -21,19 +24,33 @@ export default function WritingGoals({ totalWords, dailyStats }: Props) {
   const mono = useMonoTheme()
   const ink = 'rgb(var(--ink-100))'
   const [daily, setDaily] = useState(2000)
+  const [chapterGoal, setChapterGoal] = useState(DEFAULT_CHAPTER_GOAL)
   const [total, setTotal] = useState(0)
   const [deadline, setDeadline] = useState('')
   const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
     (async () => {
-      const [d, t, dl] = await Promise.all([
+      const legacyGoal = localStorage.getItem('novel-chapter-goal')
+      const fallbackChapter = legacyGoal !== null ? normalizeChapterGoal(legacyGoal) : DEFAULT_CHAPTER_GOAL
+      const [d, ch, t, dl] = await Promise.all([
         db.getSetting('goalDaily', 2000),
+        db.getSetting('goalChapter', fallbackChapter),
         db.getSetting('goalTotal', 0),
         db.getSetting('goalDeadline', ''),
       ])
-      setDaily(d); setTotal(t); setDeadline(dl); setLoaded(true)
+      setDaily(d); setChapterGoal(normalizeChapterGoal(ch, fallbackChapter)); setTotal(t); setDeadline(dl); setLoaded(true)
     })()
+  }, [])
+
+  useEffect(() => {
+    const onGoalChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ projectId?: string; value?: number }>).detail
+      if (!detail || (detail.projectId && detail.projectId !== db.getCurrentProjectId())) return
+      if (typeof detail.value === 'number') setChapterGoal(normalizeChapterGoal(detail.value))
+    }
+    window.addEventListener(CHAPTER_GOAL_EVENT, onGoalChanged)
+    return () => window.removeEventListener(CHAPTER_GOAL_EVENT, onGoalChanged)
   }, [])
 
   /**
@@ -75,8 +92,16 @@ export default function WritingGoals({ totalWords, dailyStats }: Props) {
   const estDate = projection.estDate
   const totalPct = total > 0 ? Math.min(100, Math.round((totalWords / total) * 100)) : 0
 
-  const save = async (patch: Partial<{ daily: number; total: number; deadline: string }>) => {
+  const save = async (patch: Partial<{ daily: number; chapter: number; total: number; deadline: string }>) => {
     if (patch.daily !== undefined) { setDaily(patch.daily); await db.setSetting('goalDaily', patch.daily) }
+    if (patch.chapter !== undefined) {
+      const next = normalizeChapterGoal(patch.chapter)
+      setChapterGoal(next)
+      await db.setSetting('goalChapter', next)
+      window.dispatchEvent(new CustomEvent(CHAPTER_GOAL_EVENT, {
+        detail: { projectId: db.getCurrentProjectId(), value: next },
+      }))
+    }
     if (patch.total !== undefined) { setTotal(patch.total); await db.setSetting('goalTotal', patch.total) }
     if (patch.deadline !== undefined) { setDeadline(patch.deadline); await db.setSetting('goalDeadline', patch.deadline) }
   }
@@ -85,12 +110,20 @@ export default function WritingGoals({ totalWords, dailyStats }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <label className="block">
           <div className="text-11 text-ink-400 mb-1">每日目标字数</div>
           <NumberField
             value={daily} min={0} max={100000} step={100}
             onChange={v => save({ daily: v ?? 0 })}
+            className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-13 text-ink-100 outline-none focus:border-amber/50"
+          />
+        </label>
+        <label className="block">
+          <div className="text-11 text-ink-400 mb-1">单章目标字数</div>
+          <NumberField
+            value={chapterGoal} min={0} max={MAX_CHAPTER_GOAL} step={500}
+            onChange={v => save({ chapter: v ?? 0 })}
             className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-13 text-ink-100 outline-none focus:border-amber/50"
           />
         </label>

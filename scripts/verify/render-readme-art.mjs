@@ -119,7 +119,8 @@ const stages = [
       ['3.8.5', '热修：老库 snapshots 升级兼容性恢复 + 外置退役闭环'],
       ['3.9.0', '三档开书预设 + @ / [[ 补全 + 听书校对 + 模型体检 + HTML 设定百科', 'hi'],
       ['3.9.1', '投稿广场「新内容提醒」：增量角标 + SSE 实时推送'],
-      ['3.9.2', 'CodeMirror 6 正文内核 + 拆书 / 创意写作工作流 + 全链瘦身 ◀ 当前', 'now'],
+      ['3.9.2', 'CodeMirror 6 正文内核 + 拆书 / 创意写作工作流 + 全链瘦身', 'hi'],
+      ['3.9.3', '18 项反馈精修 + 树形选章 / 正交画布 + 酒馆模式升级 ◀ 当前', 'now'],
     ],
   },
 ]
@@ -146,12 +147,12 @@ li.now .dot{background:#ffd166;box-shadow:0 0 0 3px rgba(244,185,66,.22);transfo
 li.now .v,li.now .t{color:#ffd166;font-weight:700}
 .foot{margin-top:22px;padding-top:15px;border-top:1px solid #33363c;color:#7b828c;font-size:11.5px;line-height:1.7}
 </style></head><body>
-<h1>版本演进 · 1.0.0 → 3.9.2</h1>
+<h1>版本演进 · 1.0.0 → 3.9.3</h1>
 ${stages.map(s => `<div class="stage">
 <div class="stage-head"><div class="stage-line"><span class="tag">${s.tag}</span><span class="stage-title">${s.title}</span></div><span class="stage-note">${s.note}</span></div>
 <ul class="track">${s.rows.map(([v, t, cls]) => `<li class="${cls || ''}"><span class="dot"></span><span class="v">${v}</span><span class="t">${t}</span></li>`).join('')}</ul>
 </div>`).join('\n')}
-<div class="foot">从 29 个页签起步，到 10 大板块 58 个页签 ——<br>世界观、角色、大纲、正文，串成一条线。<br>3.9.2：CodeMirror 6 正文内核 · 拆书与创意写作闭环 · 全链瘦身。</div>
+<div class="foot">从 29 个页签起步，到 10 大板块 58 个页签 ——<br>世界观、角色、大纲、正文，串成一条线。<br>3.9.3：18 项使用精修 · 树形选章与正交画布 · 酒馆模式升级。</div>
 </body></html>`
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true })

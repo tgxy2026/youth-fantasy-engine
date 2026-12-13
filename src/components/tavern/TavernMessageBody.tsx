@@ -45,6 +45,8 @@ export type MessageOps = {
   onDelete?: () => void
   /** 从这一条分支（不传 = 这个页面没有分支功能，按钮不渲染） */
   onBranch?: () => void
+  /** 一键收入背景设定（世界书）：传入选区文本或整条消息正文 */
+  onSaveToWorld?: (excerpt: string) => void
   /**
    * 🔴 整条工具条锁住（自由对话「结束本轮对话」归档之后）。
    *    为什么不是「把按钮 disabled」：归档之后**这些操作根本不存在**，
@@ -162,6 +164,18 @@ export function TavernMessageBody({ content, hidden, edited, ops }: {
                 onClick={ops.onBranch}
               >
                 分支
+              </Button>
+            )}
+            {ops.onSaveToWorld && (
+              <Button
+                variant="secondary" size="xs" disabled={ops.busy}
+                title="把当前选中的片段（未选中则整条）收入本场背景设定（世界书）"
+                onClick={() => {
+                  const sel = typeof window !== 'undefined' ? window.getSelection()?.toString().trim() : ''
+                  ops.onSaveToWorld?.(sel || content)
+                }}
+              >
+                收入世界书
               </Button>
             )}
             {ops.onDelete && (

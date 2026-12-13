@@ -29,6 +29,7 @@ import { showToast } from '@/components/dialogs/dialogs'
 import { type QuickAction } from '@/components/tavern/TavernQuickBar'
 import * as store from '@/lib/tavern/store'
 import { runFreeTurn, runFreeAssist, applyPostRulesForPreview, varsEnabledKeys } from '@/lib/tavern/engine'
+import { suggestTavernChoices } from '@/lib/tavern/choices'
 import { isCancelled } from '@/lib/ai'
 import { refreshSessionVars } from '@/lib/tavern/varsRefresh'
 import { primaryAiCharId } from '@/lib/tavern/primaryChar'
@@ -108,9 +109,12 @@ export function useFreeTurn({
   /** 润色/自动回复生成中（与 streaming 互斥但同属「正在生成」，期间禁用快捷条与发送） */
   const [assistBusy, setAssistBusy] = useState(false)
   const [assistMode, setAssistMode] = useState<'polish' | 'auto' | null>(null)
+  const [choices, setChoices] = useState<string[]>([])
+  const [choicesBusy, setChoicesBusy] = useState(false)
   const [streamText, setStreamText] = useState('')
   const [phase, setPhase] = useState('')
   const abortRef = useRef<AbortController | null>(null)
+  const choicesAbortRef = useRef<AbortController | null>(null)
   /**
    * 🔴 审计 2026-09-18（P1-2）：切走会话前**中止在途生成**并复位流式状态。
    *    置空 abortRef 兼作「代次令牌」：在途的 send / reroll / assist 发现自己的 ctrl
@@ -121,11 +125,15 @@ export function useFreeTurn({
   const cancelInFlight = useCallback(() => {
     abortRef.current?.abort()
     abortRef.current = null
+    choicesAbortRef.current?.abort()
+    choicesAbortRef.current = null
     setStreaming(false)
     setStreamText('')
     setPhase('')
     setAssistBusy(false)
     setAssistMode(null)
+    setChoices([])
+    setChoicesBusy(false)
   }, [])
   /**
    * 「生成中又按了一次发送」的提示节流（反馈 #13）。
@@ -175,6 +183,7 @@ export function useFreeTurn({
     }
     if (!preset) {
       setInput('')
+      setChoices([])
       // 发送后把光标留在（已清空的）输入框里：沉浸聊天时下一句直接打，
       // 不用每轮再抬手点一次框（老大 2026-09-16 反馈 #13）。
       // ⚠️ 必须等 React 把空值渲染进去再聚焦 —— 同步 setState 后立刻 focus 会跟重渲染打架。
@@ -427,6 +436,37 @@ export function useFreeTurn({
     }
   }, [streaming, assistBusy, session, input, castCards, charCard, tavernSettings, setInput])
 
+  const requestChoices = useCallback(async () => {
+    if (!session || streaming || assistBusy || choicesBusy || !readyNow || session.endedAt) return
+    choicesAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    choicesAbortRef.current = ctrl
+    setChoicesBusy(true)
+    try {
+      const castNames = castCards.length > 0 ? castCards.map(c => c.name) : (charCard ? [charCard.name] : [])
+      const list = await suggestTavernChoices({
+        messages: session.messages,
+        castNames,
+        mode: 'free',
+        modelRef: session.model,
+        signal: ctrl.signal,
+        settings: tavernSettings ?? DEFAULT_TAVERN_SETTINGS,
+      })
+      if (choicesAbortRef.current !== ctrl) return
+      setChoices(list)
+      if (list.length === 0) showToast('暂未生成有效建议，请再试一次或直接输入', 'info')
+    } catch (e) {
+      if (choicesAbortRef.current === ctrl && !isCancelled(e)) {
+        showToast(`生成方向建议失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+      }
+    } finally {
+      if (choicesAbortRef.current === ctrl) {
+        setChoicesBusy(false)
+        choicesAbortRef.current = null
+      }
+    }
+  }, [session, streaming, assistBusy, choicesBusy, readyNow, castCards, charCard, tavernSettings])
+
   /** 只要有历史消息（非首轮），润色/自动回复即可用。自由对话中用户用「我的档案」扮演（无角色卡）亦可用 */
   const canAssist = !!session && session.messages.length > 0
 
@@ -435,6 +475,13 @@ export function useFreeTurn({
     { key: 'env', label: '补环境', hint: '先补一句（ ）里的环境（光、声、气味），再接着说', text: '「先说一句（ ）里的环境（光、声、气味），再继续。」' },
     { key: 'time', label: '推进时间', hint: '把时间往前推 —— 填进输入框后自己改成需要的时长', text: '「把时间往前推进 半小时，然后继续。」', slot: '半小时' },
     { key: 'mind', label: 'Ta 在想什么', hint: '用一个动作或细节透出心里的想法，不直接写心理', text: '「用一个动作或细节写出 Ta 此刻心里在想什么，不要直接写心理。」' },
+    {
+      key: 'choices',
+      label: choicesBusy ? '构思中…' : '帮我想 3 个方向',
+      hint: '结合最近 6 轮对话动态生成 3 条可填入输入框的回应方向（不自动发送）',
+      run: () => void requestChoices(),
+      disabled: !readyNow || choicesBusy,
+    },
     { key: 'reroll', label: '重说', hint: '用同一段历史让 Ta 重说这一条（只出一个结果，说话人不变）', run: () => void reroll() },
     {
       key: 'polish',
@@ -489,7 +536,7 @@ export function useFreeTurn({
 
   return {
     // 流式状态（页面直接读；setStreamText 是 openSession 切会话后的兜底清屏）
-    streaming, streamText, setStreamText, phase, assistBusy,
+    streaming, streamText, setStreamText, phase, assistBusy, choices, choicesBusy, clearChoices: () => setChoices([]),
     // 三个生成入口 + 输入框
     send, stop, reroll, quickActions, fillInput, inputRef, lastAiId, selectVariant,
     // 会话切换要用的流式复位 + 数值回写卡（openSession / createFromDraft / setVar 系列都用）

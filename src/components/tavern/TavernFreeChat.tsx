@@ -4,7 +4,7 @@
  * 场次标题栏 / 在场调度入口 / 这几天的生活 / 消息流 / 回到底部 / 输入与发送。
  * 所有状态与动作来自 model（useTavernFreeModel），这里只负责渲染。
  */
-import { ChevronDown, Clapperboard, Pencil } from 'lucide-react'
+import { ChevronDown, Clapperboard, Pencil, X } from 'lucide-react'
 import { Z } from '@/lib/app/zLayer'
 import { showToast } from '@/components/dialogs/dialogs'
 import { Button } from '@/components/common/Button'
@@ -24,7 +24,7 @@ export default function TavernFreeChat({ model }: { model: TavernFreeModel }) {
     selectVariant, editingTitle, setEditingTitle, titleDraft, setTitleDraft, saveTitle,
     streaming, phase, streamText, updateAtBottom, scrollRef, atBottom, scrollToBottom,
     setSpeakNext, speakNext, setDirectorOpen, showDaily, daily, ending, endStage, greeting,
-    setGreeting, postNotice, applyDirectorNote, quickActions, fillInput, assistBusy, input,
+    setGreeting, postNotice, applyDirectorNote, quickActions, fillInput, assistBusy, choices, choicesBusy, clearChoices, input,
     inputRef, setInput, usedChars, setUsageOpen, send, stop, aiReady, aiReadyLabel, setSetupOpen,
   } = model
 
@@ -266,7 +266,26 @@ export default function TavernFreeChat({ model }: { model: TavernFreeModel }) {
           onSave={n => void applyDirectorNote(n)}
           onClear={() => void applyDirectorNote(null)}
         />
-        <TavernQuickBar actions={quickActions} disabled={streaming || assistBusy} onFill={fillInput} className="mb-2" />
+        <TavernQuickBar actions={quickActions} disabled={streaming || assistBusy || choicesBusy} onFill={fillInput} className="mb-2" />
+        {choices.length > 0 && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-md border border-ink-700 bg-ink-900/60 p-2">
+            <span className="text-10 text-ink-500 shrink-0">可选方向（点按填入）：</span>
+            {choices.map((c, idx) => (
+              <Button
+                key={idx}
+                variant="secondary"
+                size="xs"
+                onClick={() => { fillInput(c); clearChoices() }}
+                className="text-left whitespace-normal h-auto py-1"
+              >
+                {c}
+              </Button>
+            ))}
+            <Button variant="bare" iconOnly size="xs" onClick={clearChoices} aria-label="收起方向建议" className="ml-auto text-ink-500 hover:text-ink-200">
+              <X size={12} />
+            </Button>
+          </div>
+        )}
         {/* 自动延展：默认 3 行，写长了自己长高，超过 200px 才内部滚动 */}
         {/* 按键：Enter 发送、Shift+Enter 换行（与「对话引导」一致）。
             🔴 必须挡 isComposing —— 中文输入法里 Enter 是**选字确认键**，

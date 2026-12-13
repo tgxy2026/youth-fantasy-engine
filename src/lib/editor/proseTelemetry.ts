@@ -2,7 +2,7 @@
  * 零 AI 消耗实时文体遥测（3.9.2 · Stage 0 / Phase C2）。
  *
  * 客观统计当前章节正文结构与坏习惯词命中，不生成虚构评分：
- *   ① 对话占比（中文双引号 “…” / 直角引号 「…」 字符比例）
+ *   ① 对话占比（中文双引号 “…”、直角引号 「…」/『…』、ASCII 直引号 "…" 字符比例）
  *   ② 超长段落列表（默认 > 180 字，便于移动端阅读节奏核对与定位）
  *   ③ 《写作规范》坏习惯词 + 英文省略号 `...` 命中位置与计数
  *   ④ 局部高频重复短语（2–3 字非虚词重复，Top 5）
@@ -42,7 +42,8 @@ export interface ProseTelemetryResult {
 
 export const DEFAULT_LONG_PARA_LIMIT = 180
 
-const DIALOGUE_RE = /[“「][^”」\n]{1,600}[”」]/g
+const DIALOGUE_RE = /“[^”\n]{1,600}”|「[^」\n]{1,600}」|『[^』\n]{1,600}』|"([^"\n]{1,600})"/g
+const DIALOGUE_PUNCT_RE = /[，。！？、…,.!?：:；;]/
 const ONE_LETTER_NUM_RE = /^[\p{L}\p{N}]$/u
 const HAN_RUN_RE = /[\u4e00-\u9fff]{2,}/g
 
@@ -119,6 +120,11 @@ export function computeProseTelemetry(
   DIALOGUE_RE.lastIndex = 0
   let dm: RegExpExecArray | null
   while ((dm = DIALOGUE_RE.exec(text)) !== null) {
+    // ASCII 直引号常用于强调词（如 "青岚宗"）：短于 4 字且不含句读/标点时按引用跳过，避免误计
+    if (dm[1] !== undefined) {
+      const inner = dm[1]
+      if (countLetters(inner) < 4 && !DIALOGUE_PUNCT_RE.test(inner)) continue
+    }
     dialogueChars += countLetters(dm[0])
   }
   const dialogueRatio = totalChars > 0 ? Math.min(100, Math.round((dialogueChars / totalChars) * 100)) : 0

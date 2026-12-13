@@ -1,10 +1,15 @@
 /** A1 · 正文编辑器内的章节资料抽屉。数据只读呈现，细纲编辑仍走原页面。 */
-import { useEffect, useRef, useState } from 'react'
-import { BookOpen, FileText, Pin, PinOff, RefreshCw, Search, Users, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { BookOpen, ChevronDown, FileText, Pin, PinOff, RefreshCw, Search, Sparkles, Users, X } from 'lucide-react'
 import type { RecordRef } from '@/lib/revision/revisionTypes'
+import type { Chapter, Volume } from '@/lib/types'
 import type { VisCtx } from '@/lib/schema'
 import { getTab } from '@/lib/schema'
-import { chapterContextRefKey, locateBodyQuote } from '@/lib/revision/chapterContext'
+import * as db from '@/lib/db'
+import { chapterContextRefKey, chapterContextSettingKey, normalizeChapterContextBinding, locateBodyQuote } from '@/lib/revision/chapterContext'
+import { buildOutlineTreeGroups, planBatchOutlineBindings, suggestOutlineForChapter, type BatchOutlinePlanRow } from '@/lib/outline/chapterTreePicker'
+import { ChapterTreePicker } from '@/components/common/ChapterTreePicker'
+import { Modal } from '@/components/dialogs/Modal'
 import type { RefName } from '@/components/editor/novelEditorHelpers'
 import { Button } from '@/components/common/Button'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
@@ -85,6 +90,12 @@ export default function ChapterContextPanel({
   /** 3.2.1 · T-09：正文与细纲对照的即时结果（落档另存检查报告，这里只做当次展示） */
   const [planBusy, setPlanBusy] = useState(false)
   const [planReview, setPlanReview] = useState<PlanCompareReview | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [volumes, setVolumes] = useState<Volume[]>([])
+  const [chapters, setChapters] = useState<Chapter[]>([])
+  const [batchOpen, setBatchOpen] = useState(false)
+  const [batchRows, setBatchRows] = useState<BatchOutlinePlanRow[]>([])
+  const [batchBusy, setBatchBusy] = useState(false)
   const panelRef = useRef<HTMLElement>(null)
   const {
     binding, bindingLoaded, bindingStatus, bindingError, retryBinding,
@@ -94,6 +105,76 @@ export default function ChapterContextPanel({
   const outlineTab = getTab('chapter-outline')
   // 3.5.6：ACP 就绪时「正文与细纲对照」走 Agent（判据不变：引文必须逐字落在正文里）
   const acpWriting = useAcpWriting()
+
+  useEffect(() => {
+    let alive = true
+    void Promise.all([
+      db.getVolumesFor(projectId),
+      db.getChapterSummariesFor(projectId),
+    ]).then(([vols, chs]) => {
+      if (!alive) return
+      setVolumes(vols)
+      setChapters(chs)
+    }).catch(() => undefined)
+    return () => { alive = false }
+  }, [projectId])
+
+  const currentVolumeId = useMemo(
+    () => chapters.find(c => c.id === chapterId)?.volumeId ?? '',
+    [chapters, chapterId],
+  )
+  const outlineTreeGroups = useMemo(
+    () => buildOutlineTreeGroups(
+      outlineCards,
+      volumes,
+      chapters,
+      binding.outlineId ? { [binding.outlineId]: chapterId } : {},
+    ),
+    [outlineCards, volumes, chapters, binding.outlineId, chapterId],
+  )
+  const suggestedOutline = useMemo(
+    () => (!binding.outlineId && bindingLoaded ? suggestOutlineForChapter(chapterNo, outlineCards) : null),
+    [binding.outlineId, bindingLoaded, chapterNo, outlineCards],
+  )
+
+  const openBatchModal = async () => {
+    setBatchOpen(true)
+    setBatchBusy(true)
+    try {
+      const existing: Record<string, string | undefined> = {}
+      await Promise.all(chapters.map(async ch => {
+        const raw = await db.getSettingFor<unknown>(projectId, chapterContextSettingKey(ch.id), null)
+        const norm = normalizeChapterContextBinding(raw, projectId)
+        if (norm.outlineId) existing[ch.id] = norm.outlineId
+      }))
+      setBatchRows(planBatchOutlineBindings(chapters, volumes, outlineCards, existing))
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
+  const applyBatchBindings = async () => {
+    const readyRows = batchRows.filter(r => r.status === 'ready' && r.outlineId)
+    if (readyRows.length === 0) { setBatchOpen(false); return }
+    setBatchBusy(true)
+    try {
+      for (const row of readyRows) {
+        const raw = await db.getSettingFor<unknown>(projectId, chapterContextSettingKey(row.chapterId), null)
+        const prev = normalizeChapterContextBinding(raw, projectId)
+        if (prev.outlineId) continue
+        await db.setSettingFor(projectId, chapterContextSettingKey(row.chapterId), {
+          ...prev, outlineId: row.outlineId, updatedAt: Date.now(),
+        })
+        if (row.chapterId === chapterId) selectOutline(row.outlineId!)
+      }
+      showToast(`已按章号批量补绑 ${readyRows.length} 章细纲`, 'success')
+      setBatchOpen(false)
+    } catch {
+      showToast('批量绑定过程中出现保存失败，已停止后续写入', 'error')
+    } finally {
+      setBatchBusy(false)
+    }
+  }
 
   // Esc = 收起抽屉（与弹窗同一习惯）；焦点与正文不受影响，作者接着写
   useEffect(() => {
@@ -156,19 +237,65 @@ export default function ChapterContextPanel({
 
       {activeTab === 'outline' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          <div className="flex items-center gap-2">
-            <label className="text-10 text-ink-400 shrink-0" htmlFor="chapter-outline-binding">绑定细纲</label>
-            <select id="chapter-outline-binding" value={binding.outlineId ?? ''} onChange={e => selectOutline(e.target.value)}
-              disabled={!bindingLoaded || !outlineTab}
-              aria-busy={bindingStatus === 'loading'}
-              className="min-w-0 flex-1 rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-11 text-ink-100">
-              <option value="">{bindingStatus === 'loading' ? '正在读取…' : bindingStatus === 'failed' ? '读取失败（已停用编辑）' : '未绑定'}</option>
-              {outlineCards.map(card => <option key={card.id} value={card.id}>{card.name}</option>)}
-            </select>
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <span className="text-10 text-ink-400 shrink-0">绑定细纲</span>
+              <button
+                id="chapter-outline-binding"
+                type="button"
+                disabled={!bindingLoaded || !outlineTab}
+                aria-busy={bindingStatus === 'loading'}
+                aria-expanded={pickerOpen}
+                onClick={() => setPickerOpen(v => !v)}
+                className="min-w-0 flex-1 flex items-center justify-between gap-1.5 rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-left text-11 text-ink-100 hover:border-amber/40 disabled:opacity-50"
+              >
+                <span className="truncate">
+                  {bindingStatus === 'loading'
+                    ? '正在读取…'
+                    : bindingStatus === 'failed'
+                      ? '读取失败（已停用编辑）'
+                      : outline?.name ?? '未绑定（点击搜索或按卷选择）'}
+                </span>
+                <ChevronDown size={12} className={`shrink-0 text-ink-500 transition-transform ${pickerOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {binding.outlineId && bindingLoaded && (
+                <Button variant="secondary" size="xs" onClick={() => { selectOutline(''); setPickerOpen(false) }} title="解除本章细纲绑定">解绑</Button>
+              )}
+            </div>
+
+            {pickerOpen && bindingLoaded && (
+              <div className="rounded-lg border border-ink-700 bg-ink-900/95 overflow-hidden">
+                <ChapterTreePicker
+                  mode="single"
+                  groups={outlineTreeGroups}
+                  selectedIds={new Set(binding.outlineId ? [binding.outlineId] : [])}
+                  defaultExpandedGroupId={currentVolumeId}
+                  emptyText="暂无细纲卡"
+                  placeholder="搜索细纲名称或卷名…"
+                  maxHeightClass="max-h-60"
+                  onSelectSingle={id => { selectOutline(id); setPickerOpen(false) }}
+                />
+              </div>
+            )}
+
+            {suggestedOutline && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-amber/30 bg-amber/10 px-2 py-1 text-10 text-amber">
+                <span className="truncate">按章号匹配到「{suggestedOutline.name}」</span>
+                <Button variant="secondary" size="xs" onClick={() => selectOutline(suggestedOutline.id)}>确认绑定</Button>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-9 text-ink-500 leading-relaxed flex-1">
+                绑定与固定只作用于<b className="text-ink-400">当前这一章</b>；共用的细纲内容仍在「章节细纲」页编辑。
+              </p>
+              {chapters.length > 0 && outlineCards.length > 0 && (
+                <Button variant="secondary" size="xs" disabled={!bindingLoaded} onClick={() => void openBatchModal()} className="shrink-0 text-10 text-amber">
+                  <Sparkles size={10} className="mr-0.5" /> 批量补绑
+                </Button>
+              )}
+            </div>
           </div>
-          <p className="text-9 text-ink-500 leading-relaxed">
-            绑定与固定都只作用于<b className="text-ink-400">当前这一章</b>（切换章节会换成该章自己的记录）；共用的细纲内容仍在「章节细纲」页编辑。
-          </p>
           {bindingStatus === 'loading' && <p className="text-11 text-ink-500">正在读取本章绑定…</p>}
           {outline ? (
             <>
@@ -383,6 +510,44 @@ export default function ChapterContextPanel({
         <span className="mt-1 block">固定只方便本章查看；续写是否带入固定资料，仍按「续写计划」里你勾选的来源，不因打开这个抽屉而改变；导出 WCP 网页资料包时会自动带入这些固定资料。</span>
         {!docked && <span className="mt-1 block text-ink-600">窄窗口下抽屉浮在正文右侧，按 Esc 或右上角 × 收起，快捷键与工具栏都仍可用。</span>}
       </footer>
+      <Modal
+        open={batchOpen}
+        onClose={() => !batchBusy && setBatchOpen(false)}
+        title="按章号批量补绑细纲（预览确认）"
+        width="lg"
+        footer={(
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="secondary" disabled={batchBusy} onClick={() => setBatchOpen(false)}>取消</Button>
+            <Button
+              variant="primary"
+              disabled={batchBusy || batchRows.filter(r => r.status === 'ready').length === 0}
+              onClick={() => void applyBatchBindings()}
+            >
+              {batchBusy ? '处理中…' : `确认批量绑定（${batchRows.filter(r => r.status === 'ready').length} 章）`}
+            </Button>
+          </div>
+        )}
+      >
+        <div className="space-y-2 text-11">
+          <p className="text-ink-400 leading-relaxed">
+            仅对「未绑定」且「恰好存在唯一一张同章号细纲卡」的章节执行补绑；已绑定、重号冲突或无匹配项不会改动。
+          </p>
+          <div className="max-h-72 overflow-y-auto border border-ink-700 rounded-lg divide-y divide-ink-700/60">
+            {batchRows.map(row => (
+              <div key={row.chapterId} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                <span className="truncate text-ink-200">第{row.chapterNo}章 {row.chapterTitle}</span>
+                {row.status === 'ready' && <span className="text-success shrink-0">→ {row.outlineName}</span>}
+                {row.status === 'already-bound' && <span className="text-ink-500 shrink-0">已绑定：{row.outlineName}</span>}
+                {row.status === 'ambiguous' && <span className="text-amber shrink-0">重号冲突（{row.candidateNames?.length ?? 0} 张），需人工选择</span>}
+                {row.status === 'unmatched' && <span className="text-ink-500 shrink-0">未找到同章号细纲</span>}
+              </div>
+            ))}
+            {batchRows.length === 0 && !batchBusy && (
+              <div className="px-3 py-4 text-center text-ink-500">暂无章节可分析</div>
+            )}
+          </div>
+        </div>
+      </Modal>
     </section>
   )
 }

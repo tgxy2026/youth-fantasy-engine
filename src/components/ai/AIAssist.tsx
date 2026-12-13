@@ -17,6 +17,8 @@ import {
   chat, loadProviders, loadActiveId, saveActiveId, typeLabel,
   requireActiveProvider, composeSystemPrompt, protocolOf,
 } from '@/lib/ai'
+import { assistModelPrefKey, resolveAssistModel, type AssistModelChoice } from '@/lib/ai/aiAssistModel'
+import { readStringPref, writeStringPref } from '@/lib/settings/uiPrefs'
 import { useAIReady } from '@/lib/ai/useAIReady'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
@@ -24,7 +26,7 @@ import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
 import { useTaskRunner } from '@/lib/ai/aiTaskCenter'
 import { buildProjectContext } from '@/lib/ai/aiContext'
 import { authorBlock, newAuthorFence } from '@/lib/ai/promptGuard'
-import { getSetting, setSetting } from '@/lib/db'
+import { getCurrentProjectId, getSetting, setSetting } from '@/lib/db'
 import { uid } from '@/lib/app/id'
 import { Button } from '@/components/common/Button'
 import { clipText } from '@/lib/editor/textClip'
@@ -65,6 +67,7 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
   const writingReady = acpWriting?.ready || aiReady
   const [providers, setProviders] = useState<AIProvider[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
+  const [modelChoice, setModelChoice] = useState<AssistModelChoice>(() => readStringPref(assistModelPrefKey(getCurrentProjectId())) ?? '')
 
   const [sessions, setSessions] = useState<ChatSession[]>([])
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
@@ -91,6 +94,19 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
 
   const active = providers.find(p => p.id === activeId) ?? null
   const activeSession = sessions.find(s => s.id === activeSessionId) ?? null
+  const resolvedPreview = resolveAssistModel({
+    choice: modelChoice,
+    providers,
+    activeId,
+    acpReady: !!acpWriting?.ready,
+  })
+  const canSendNow = resolvedPreview.kind !== 'error' || writingReady
+
+  const onChangeModelChoice = (next: string) => {
+    setModelChoice(next)
+    writeStringPref(assistModelPrefKey(getCurrentProjectId()), next)
+    setLocalError('')
+  }
 
   const reload = useCallback(async () => {
     const list = await loadProviders()
@@ -157,9 +173,15 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
   }
 
   const send = async () => {
-    if (!writingReady || !prompt.trim() || loading) return
-    // 3.5.6：ACP 就绪时不需要 API 模型；未连接 ACP 才回退原来的 provider 解析。
-    const acpSend = acpWriting?.ready
+    if (!prompt.trim() || loading) return
+    const resolved = resolveAssistModel({
+      choice: modelChoice,
+      providers,
+      activeId,
+      acpReady: !!acpWriting?.ready,
+    })
+    if (resolved.kind === 'error') { setLocalError(resolved.message); return }
+    const acpSend = resolved.kind === 'acp' && acpWriting?.ready
       ? acpGatedText({
           task: 'ai-assist',
           generation: acpWriting.generation,
@@ -170,7 +192,9 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
           askOnce: true,
         })
       : null
-    const cfg = acpSend ? null : await requireActiveProvider().catch(() => null)
+    const cfg = modelChoice
+      ? (resolved.kind === 'api' ? resolved.provider : null)
+      : (acpSend ? null : await requireActiveProvider().catch(() => null))
     if (!acpSend && !cfg) { setLocalError('尚未配置可用模型，请先到「工作面板 → 模型设置」里添加，或连接 ACP Agent。'); return }
     const text0 = prompt.trim()
     const userMsg: ChatMsg = { id: uid(), role: 'user', content: text0, ts: Date.now() }
@@ -271,30 +295,57 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
         </HelpPopover>
       </div>
 
-      {/* 当前模型状态条 */}
-      {active ? (
-        <div className="flex items-center gap-2 mb-3 px-3 py-2 rounded-lg bg-ink-800/70 border border-ink-700/70 text-12">
-          <span className={`px-1.5 py-0.5 rounded text-10 ${protocolOf(active) === 'ollama' || active.local ? 'bg-success/15 text-success' : 'bg-info/15 text-info'}`}>
-            {typeLabel(active)}
+      {/* 当前模型状态条 + 窗口独立模型选择（全局默认 < 窗口指定） */}
+      <div className="flex flex-wrap items-center gap-2 mb-3 px-3 py-2 rounded-lg bg-ink-800/70 border border-ink-700/70 text-12">
+        {resolvedPreview.kind === 'api' ? (
+          <>
+            <span className={`px-1.5 py-0.5 rounded text-10 ${protocolOf(resolvedPreview.provider) === 'ollama' || resolvedPreview.provider.local ? 'bg-success/15 text-success' : 'bg-info/15 text-info'}`}>
+              {typeLabel(resolvedPreview.provider)}
+            </span>
+            <span className="text-ink-200">{resolvedPreview.provider.name}</span>
+            <span className="text-ink-500">·</span>
+            <span className="text-ink-300 font-mono truncate">{resolvedPreview.provider.model || '（未选模型）'}</span>
+          </>
+        ) : resolvedPreview.kind === 'acp' && acpWriting?.ready ? (
+          <>
+            <span className="px-1.5 py-0.5 rounded text-10 bg-success/15 text-success">ACP</span>
+            <span className="text-ink-200">{acpWriting.name}</span>
+            <span className="text-ink-500">·</span>
+            <span className="text-ink-300 truncate">勾选的资料与对话内容会发送给它</span>
+          </>
+        ) : (
+          <span className="flex items-center gap-1.5 text-amber min-w-0">
+            <AlertCircle size={13} className="shrink-0" />
+            <span className="truncate">{modelChoice && resolvedPreview.kind === 'error' ? resolvedPreview.message : AI_DISABLED_HINT}</span>
           </span>
-          <span className="text-ink-200">{active.name}</span>
-          <span className="text-ink-500">·</span>
-          <span className="text-ink-300 font-mono">{active.model || '（未选模型）'}</span>
+        )}
+        <div className="ml-auto flex items-center gap-1.5 shrink-0">
+          <span className="text-10 text-ink-500">窗口模型</span>
+          <select
+            aria-label="AI 辅助规划模型"
+            value={modelChoice}
+            onChange={e => onChangeModelChoice(e.target.value)}
+            disabled={!canSendNow && providers.length === 0 && !acpWriting?.ready}
+            className="rounded border border-ink-700 bg-ink-900 px-2 py-1 text-11 text-ink-200 outline-none focus:border-amber/50 max-w-[14rem]"
+          >
+            <option value="">
+              {acpWriting?.ready
+                ? `跟随全局（ACP · ${acpWriting.name}）`
+                : active
+                  ? `跟随全局（${active.name} · ${active.model || '未选模型'}）`
+                  : '跟随全局（未配置）'}
+            </option>
+            {providers.map(p => (
+              <option key={p.id} value={p.id}>
+                {p.name}{p.model ? ` · ${p.model}` : ''}
+              </option>
+            ))}
+            {acpWriting?.ready && (
+              <option value="acp">ACP · {acpWriting.name}</option>
+            )}
+          </select>
         </div>
-      ) : acpWriting?.ready ? (
-        // 3.5.6：桌面 ACP 模式下没有 API 活动模型，但对话照样能跑 —— 不能显示「尚未配置模型」。
-        // 🔴 结构与上面那张模型卡**逐类对齐**（标签 + 名称 + 分隔点 + 说明），否则两条状态条一高一矮。
-        <div className="flex items-center gap-2 mb-3 px-3 py-2 rounded-lg bg-ink-800/70 border border-ink-700/70 text-12">
-          <span className="px-1.5 py-0.5 rounded text-10 bg-success/15 text-success">ACP</span>
-          <span className="text-ink-200">{acpWriting.name}</span>
-          <span className="text-ink-500">·</span>
-          <span className="text-ink-300">勾选的资料与对话内容会发送给它</span>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 mb-3 px-3 py-2 rounded-lg bg-amber/10 border border-amber/25 text-12 text-amber">
-          <AlertCircle size={13} /> {AI_DISABLED_HINT}
-        </div>
-      )}
+      </div>
 
       {/* 双栏：左历史会话 / 右多轮对话 */}
       <div className="flex gap-3 min-h-[420px]"

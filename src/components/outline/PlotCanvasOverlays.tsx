@@ -1,17 +1,22 @@
 import { GitBranch, X } from 'lucide-react'
 import { Button } from '@/components/common/Button'
+import {
+  CONN_KIND_META, CONN_KIND_ORDER, buildOrthogonalEdgePath, computeConnOffsets, connKindOf,
+  type PlotConn,
+} from '@/lib/outline/plotEdgeRoute'
 
 interface PlotCanvasEdgesProps {
   width: number
   height: number
-  conns: [string, string][]
+  conns: PlotConn[]
   mono: boolean
   connectMode: boolean
   cardCenter: (id: string) => { x: number; y: number }
   onRemoveConn: (idx: number) => void
+  onCycleConnKind?: (idx: number) => void
 }
 
-/** 推演画布的 SVG 连线箭头层 */
+/** 推演画布的 SVG 正交圆角连线箭头层（按因果 / 分支 / 回环区分配色与线型） */
 export function PlotCanvasSvgEdges({
   width,
   height,
@@ -19,27 +24,47 @@ export function PlotCanvasSvgEdges({
   mono,
   cardCenter,
 }: Pick<PlotCanvasEdgesProps, 'width' | 'height' | 'conns' | 'mono' | 'cardCenter'>) {
+  const offsets = computeConnOffsets(conns)
   return (
     <svg className="absolute inset-0 pointer-events-none" width={width} height={height}>
       <defs>
-        <marker id="pc-arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
-          {/* 主题化连线色（表现属性不解析 var()，故走 style） */}
-          <path d="M0,0 L8,3 L0,6 Z" style={{ fill: 'rgb(var(--graph-edge-label))' }} />
-        </marker>
+        {CONN_KIND_ORDER.map(kind => {
+          const fill = mono ? 'rgb(var(--ink-100))' : CONN_KIND_META[kind].color
+          return (
+            <marker
+              key={kind}
+              id={`pc-arrow-${kind}`}
+              markerWidth="10"
+              markerHeight="10"
+              refX="8"
+              refY="3"
+              orient="auto"
+              markerUnits="strokeWidth"
+            >
+              {/* 主题化连线色（表现属性不解析 var()，故走 style） */}
+              <path d="M0,0 L8,3 L0,6 Z" style={{ fill }} />
+            </marker>
+          )
+        })}
       </defs>
-      {conns.map(([a, b], i) => {
+      {conns.map((conn, i) => {
+        const [a, b] = conn
+        const kind = connKindOf(conn)
+        const meta = CONN_KIND_META[kind]
         const pa = cardCenter(a)
         const pb = cardCenter(b)
-        const mx = (pa.x + pb.x) / 2
+        const { d } = buildOrthogonalEdgePath(pa, pb, offsets[i] ?? 0)
+        const stroke = mono ? 'rgb(var(--ink-100))' : meta.color
         return (
           <path
             key={i}
-            d={`M ${pa.x} ${pa.y} C ${mx} ${pa.y}, ${mx} ${pb.y}, ${pb.x} ${pb.y}`}
-            style={{ stroke: 'rgb(var(--graph-edge-label))' }}
+            d={d}
+            style={{ stroke }}
             strokeWidth={2}
+            strokeDasharray={meta.dash}
             fill="none"
-            markerEnd="url(#pc-arrow)"
-            strokeOpacity={mono ? 1 : 0.7}
+            markerEnd={`url(#pc-arrow-${kind})`}
+            strokeOpacity={mono ? 1 : 0.85}
           />
         )
       })}
@@ -47,31 +72,51 @@ export function PlotCanvasSvgEdges({
   )
 }
 
-/** 推演画布连线中点删除按钮（悬停显示；连接模式下常显） */
+/** 推演画布连线中点手柄：悬停或连接模式下显示逻辑关系切换徽章与删除按钮 */
 export function PlotCanvasConnHandles({
   conns,
   connectMode,
   cardCenter,
   onRemoveConn,
-}: Pick<PlotCanvasEdgesProps, 'conns' | 'connectMode' | 'cardCenter' | 'onRemoveConn'>) {
+  onCycleConnKind,
+}: Pick<PlotCanvasEdgesProps, 'conns' | 'connectMode' | 'cardCenter' | 'onRemoveConn' | 'onCycleConnKind'>) {
+  const offsets = computeConnOffsets(conns)
   return (
     <>
-      {conns.map(([a, b], i) => {
+      {conns.map((conn, i) => {
+        const [a, b] = conn
+        const kind = connKindOf(conn)
+        const meta = CONN_KIND_META[kind]
         const pa = cardCenter(a)
         const pb = cardCenter(b)
-        const mx = (pa.x + pb.x) / 2
-        const my = (pa.y + pb.y) / 2
+        const { mx, my } = buildOrthogonalEdgePath(pa, pb, offsets[i] ?? 0)
         return (
-          <Button
-            variant="bare"
-            key={`del-${i}`}
-            onPointerDown={e => { e.stopPropagation(); onRemoveConn(i) }}
-            title="取消这条推演链"
-            className={`absolute w-5 h-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink-800 border border-ink-600 text-ink-300 hover:text-danger hover:border-red-400 flex items-center justify-center ${connectMode ? 'opacity-100' : 'opacity-0 hover:opacity-100'}`}
+          <div
+            key={`edge-ctrl-${i}`}
+            className={`group/edge absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 transition-opacity ${connectMode ? 'opacity-100' : 'opacity-0 hover:opacity-100 focus-within:opacity-100'}`}
             style={{ left: mx, top: my, pointerEvents: 'auto' }}
           >
-            <X size={11} />
-          </Button>
+            {onCycleConnKind && (
+              <button
+                type="button"
+                onPointerDown={e => { e.stopPropagation(); onCycleConnKind(i) }}
+                title="点击切换连线逻辑关系（因果 → 分支 → 回环）"
+                className="px-1.5 py-0.5 rounded bg-ink-850/95 border border-ink-600 text-9 text-ink-200 hover:border-amber/60 whitespace-nowrap shadow-sm"
+                style={{ color: meta.color }}
+              >
+                {meta.label}
+              </button>
+            )}
+            <Button
+              variant="bare"
+              onPointerDown={e => { e.stopPropagation(); onRemoveConn(i) }}
+              title="取消这条推演链"
+              aria-label="取消这条推演链"
+              className="w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-300 hover:text-danger hover:border-red-400 flex items-center justify-center"
+            >
+              <X size={11} />
+            </Button>
+          </div>
         )
       })}
     </>
