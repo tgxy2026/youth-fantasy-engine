@@ -564,6 +564,18 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
 //   · 搜索的语料 = 正文 + 章名（章名便于定位）；
 //   · 替换只改**正文** —— 章名不参与替换。只命中章名的条目会标出来，
 //     并**不计入**可替换数量，避免「提示替换 3 处、实际只改了 2 处」。
+/**
+ * 命中列表首屏最多渲染多少章。
+ *
+ * 🔴 为什么要限：`hits` 是**每章一条 + 每章最多 5 段上下文**。一本 300 章的书搜「剑」
+ *    命中 300 章就是 300 条卡片、约 1500 个 DOM 节点，一次性挂载会明显掉帧；
+ *    三千章的长篇更甚。**替换数量不受影响** —— `replaceTargets(hits)` 用的仍是完整
+ *    命中集，这里只限制「渲染多少」。
+ */
+export const MAX_RENDER_HITS = 40
+/** 每次「展开更多」追加多少章（分批，避免一次展开又把列表拉爆） */
+export const RENDER_HITS_STEP = 100
+
 export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplaced, onClose, owner }: {
   chapters: Chapter[]
   /** 当前打开的章。没有打开章时「本章」范围不可选（只能全书） */
@@ -583,6 +595,8 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
   const [replacement, setReplacement] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   const [searched, setSearched] = useState(false)
+  /** 命中列表当前渲染到第几章（分批展开；重搜 / 换范围时复位） */
+  const [visibleCount, setVisibleCount] = useState(MAX_RENDER_HITS)
   const [replacing, setReplacing] = useState<{ done: number; total: number } | null>(null)
   const cancelReplaceRef = useRef(false)
   const isReplace = mode === 'replace'
@@ -591,18 +605,22 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
    * 换范围就清空结果。
    * 🔴 必须清：拿「全书」的命中结果去点「替换」，等于绕过了范围选择。
    */
-  useEffect(() => { setSearched(false); setHits([]) }, [scope])
+  useEffect(() => { setSearched(false); setHits([]); setVisibleCount(MAX_RENDER_HITS) }, [scope])
 
   /** 交给纯函数的语料：本章 = 只当前章，全书 = 全部章 */
   const corpus: Chapter[] = scope === 'chapter' ? (activeChapter ? [activeChapter] : []) : chapters
   /** 可替换处数（只算正文；章名命中不计） */
   const replaceable = replaceableCount(hits)
   const scopeLabel = scope === 'chapter' ? '本章' : '全书'
+  /** 实际渲染的命中（分批；替换不看这个，见 MAX_RENDER_HITS 说明） */
+  const visibleHits = hits.slice(0, visibleCount)
+  const hiddenCount = hits.length - visibleHits.length
 
   const doSearch = () => {
     if (!q.trim()) return
     setHits(searchChapters(corpus, q))
     setSearched(true)
+    setVisibleCount(MAX_RENDER_HITS)
   }
 
   const replaceAll = async () => {
@@ -647,6 +665,7 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
     // 不清结果就是假象：重搜会拿到旧的 props 快照，看起来"还在"。改成清空让作者再搜一次核对。
     setSearched(false)
     setHits([])
+    setVisibleCount(MAX_RENDER_HITS)
   }
 
   return (
@@ -733,7 +752,7 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
                 只命中章名 —— 章名不参与替换，所以「全部替换」不可用。要改章名请回左侧章节列表或本章标题框改。
               </div>
             )}
-            {hits.map(hit => (
+            {visibleHits.map(hit => (
               <div key={hit.chapter.id} className="bg-ink-800 border border-ink-700 rounded-lg p-3">
                 <Button variant="bare" onClick={() => { onOpenChapter(hit.chapter.id); onClose() }} className="text-12 font-semibold text-amber hover:underline text-left">
                   {hit.chapter.title}（{hit.count > 0 ? `${hit.count} 处` : '仅章名命中'}）→ 点击跳转
@@ -746,6 +765,17 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
                 </div>
               </div>
             ))}
+            {hiddenCount > 0 && (
+              <div className="flex items-center justify-between rounded-lg border border-ink-700 bg-ink-800/40 px-3 py-2">
+                <span className="text-11 text-ink-400">
+                  还有 {hiddenCount} 章命中未展开（只影响显示，「全部替换」仍按完整命中集执行）
+                </span>
+                <Button variant="secondary" size="sm"
+                  onClick={() => setVisibleCount(c => c + RENDER_HITS_STEP)}>
+                  再显示 {Math.min(RENDER_HITS_STEP, hiddenCount)} 章
+                </Button>
+              </div>
+            )}
           </div>
         )
       )}

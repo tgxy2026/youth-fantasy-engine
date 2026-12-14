@@ -83,7 +83,8 @@ function main() {
     ok('可替换数用 replaceableCount', modals.includes('replaceableCount(hits)'))
     ok('替换走 replaceAllInContent', modals.includes('replaceAllInContent('))
     ok('默认范围是「本章」（误点也伤不到全书）', /useState<Scope>\('chapter'\)/.test(modals))
-    ok('换范围会清空上一次结果', /useEffect\(\(\) => \{ setSearched\(false\); setHits\(\[\]\) \}, \[scope\]\)/.test(modals))
+    // 允许在清空之后追加复位（如分批渲染游标），但「清空」两句必须在、且仍挂在 [scope] 上
+    ok('换范围会清空上一次结果', /useEffect\(\(\) => \{ setSearched\(false\); setHits\(\[\]\)[^}]*\}, \[scope\]\)/.test(modals))
     ok('两种范围的确认文案都在', modals.includes("'本章替换'") && modals.includes("'全书替换'"))
     ok('只命中章名时明说不可替换', modals.includes('只命中章名'))
     ok('菜单入口保留「搜索替换」', editor.includes('<Search size={14} /> 搜索替换</Button>'))
@@ -94,6 +95,11 @@ function main() {
     ok('替换输入只在替换模式渲染', /\{isReplace && \([\s\S]{0,400}替换为…/.test(modals))
     ok('替换按钮只在替换模式渲染', /\{isReplace && \([\s\S]{0,800}全部替换/.test(modals))
     ok('弹窗标题固定为「搜索替换」', modals.includes('title="搜索替换"'))
+    // 分批渲染：长书命中几百章时不一次挂满 DOM；但**替换必须仍按完整命中集**，
+    // 否则「只显示 40 章」会悄悄变成「只替换 40 章」（少改正文且不报错）。
+    ok('命中列表分批渲染（长书不一次挂满）',
+      modals.includes('hits.slice(0, visibleCount)') && modals.includes('MAX_RENDER_HITS'))
+    ok('替换按完整命中集执行，不受渲染分批影响', /replaceTargets\(hits\)/.test(modals))
   }
 
   console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'} searchReplaceScope ${pass}/${pass + fail}`)
