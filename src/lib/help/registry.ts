@@ -23,6 +23,7 @@ import { WORLD_EXTRA_ARTICLES } from '@/lib/help/articles/world-extra'
 import { TRACKING_ARTICLES } from '@/lib/help/articles/tracking'
 import { TOOLS_ARTICLES } from '@/lib/help/articles/tools'
 import { TOOLS_EXTRA_ARTICLES } from '@/lib/help/articles/tools-extra'
+import { IMAGE_SPEC_ARTICLES } from '@/lib/help/articles/image-spec'
 import { TAVERN_ARTICLES } from '@/lib/help/articles/tavern'
 import { MISC_PAGE_ARTICLES } from '@/lib/help/articles/misc-pages'
 import { ALL_VERSION_NOTES } from '@/lib/help/articles/version-index'
@@ -55,10 +56,12 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 49（2026-12-12 · 3.9.2）：升级发版口径至 3.9.2，新增 whats-new-392 接入 version-index。
 // 51（2026-12-13 · 3.9.3）：升级发版口径至 3.9.3，新增 whats-new-393 接入 version-index。
 // 52（2026-12-13 · 3.9.4）：升级发版口径至 3.9.4，新增 whats-new-394 接入 version-index。
-export const CONTENT_VERSION = 52
+// 53（2026-12-13 · 3.9.5）：新增 image-spec-guide（插图规格与 AI 生图提示词）并接入注册表与检索；
+//   发版口径同步到 3.9.5。
+export const CONTENT_VERSION = 53
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '3.9.4'
+export const SUPPORTED_APP_VERSION = '3.9.5'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [
@@ -74,6 +77,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
   ...TRACKING_ARTICLES,
   ...TOOLS_ARTICLES,
   ...TOOLS_EXTRA_ARTICLES,
+  ...IMAGE_SPEC_ARTICLES,
   ...TAVERN_ARTICLES,
   ...MISC_PAGE_ARTICLES,
   ...PLOT_ARTICLES,

@@ -118,7 +118,37 @@ export function tokenizeHelpQuery(raw: string): Map<string, number> {
 }
 
 /**
- * 词区分度（简化 IDF）：一个词在越多篇里出现，越不说明问题。
+ * 每篇文章的**合并文本**（标题 + 别名 + 关键词 + 各段标题与正文）。
+ *
+ * 🔴 DF 必须以「文章」为单位，不能按段落累加：索引是**一段一条**，一篇长文提到某个词
+ *    7 次就会被算 7 篇 —— 结果是「常用词被自己的长文过度降权」。实测 2026-12-13：
+ *    新增一篇提到「角色」的手册后，《主要角色》的得分从 2.4 掉到 2.16，跌出 2.5 门槛，
+ *    「角色」这个泛词搜不到主文章。改成按文章计 DF 后，长文只算一次。
+ */
+/**
+ * 🔴 缓存以 **entries 引用** 为 key（WeakMap），不是「第一次算完就永久返回」：
+ *    当前只有 `HELP_INDEX` 一个语料，但函数签名收下 entries 就得对着 entries 算 ——
+ *    否则将来任何一处传子集索引（如轻量问答索引）进来，都会静默拿到全局文章的 DF，
+ *    分数看着正常、其实错了，而且极难查。
+ */
+const articleDocsCache = new WeakMap<HelpIndexEntry[], Array<{ id: string; text: string }>>()
+
+function articleDocs(entries: HelpIndexEntry[]): Array<{ id: string; text: string }> {
+  const cached = articleDocsCache.get(entries)
+  if (cached) return cached
+  const byArticle = new Map<string, string[]>()
+  for (const entry of entries) {
+    const parts = byArticle.get(entry.articleId) ?? []
+    parts.push(entry.titleText, entry.keywordText, entry.heading, entry.text)
+    byArticle.set(entry.articleId, parts)
+  }
+  const docs = [...byArticle].map(([id, parts]) => ({ id, text: parts.join('\n') }))
+  articleDocsCache.set(entries, docs)
+  return docs
+}
+
+/**
+ * 词区分度（简化 IDF）：一个词在越多**篇**里出现，越不说明问题。
  *
  * 🔴 为什么必须有它：「时间」「开始」「保存」这类词几乎每篇都有，靠它们命中的文章
  *    和「酒馆」「拆书」这种只在一两篇里出现的专有词，权重不该一样。
@@ -126,15 +156,34 @@ export function tokenizeHelpQuery(raw: string): Map<string, number> {
  *    而「酒馆怎么开始」又会被《第一次打开》抢走 —— 两头都不对。
  */
 function tokenIdf(token: string, entries: HelpIndexEntry[]): number {
+  const docs = articleDocs(entries)
   let df = 0
-  for (const entry of entries) {
-    if (entry.titleText.includes(token) || entry.keywordText.includes(token)
-      || entry.heading.includes(token) || entry.text.includes(token)) df++
+  for (const doc of docs) {
+    if (doc.text.includes(token)) df++
   }
   // 越少见越接近 1；到处都是的词掉到 0.1 以下（平方放大差距）
-  const idf = Math.log(1 + entries.length / (1 + df))
-  const max = Math.log(1 + entries.length / 2)
+  const idf = Math.log(1 + docs.length / (1 + df))
+  const max = Math.log(1 + docs.length / 2)
   return Math.pow(Math.min(1, idf / max), 2)
+}
+
+/**
+ * 一次检索内按 token 记忆化的 IDF。
+ *
+ * 🔴 为什么要记忆化：`scoreEntry` 对**每个条目**都要求一次 IDF，而 IDF 只取决于
+ *    （token × 语料），与条目无关 —— 不缓存的话，同一个词会被重复扫几百遍全量文章。
+ *    实测（2026-12-14，A/B 交替各 5 轮取中位）：3.94ms → 3.19ms，约 −19%。
+ *    缓存生命周期 = 一次 `searchHelp` 调用，不跨查询，语料变化天然失效。
+ */
+function makeIdf(entries: HelpIndexEntry[]): (token: string) => number {
+  const cache = new Map<string, number>()
+  return (token: string): number => {
+    const hit = cache.get(token)
+    if (hit !== undefined) return hit
+    const value = tokenIdf(token, entries)
+    cache.set(token, value)
+    return value
+  }
 }
 
 /**
@@ -151,7 +200,7 @@ const GENERIC_TOKENS = new Set([
 ])
 
 /** 单条索引项的得分 */
-function scoreEntry(entry: HelpIndexEntry, tokens: Map<string, number>, currentTabId: string | null, entries: HelpIndexEntry[]): number {
+function scoreEntry(entry: HelpIndexEntry, tokens: Map<string, number>, currentTabId: string | null, idf: (token: string) => number): number {
   if (tokens.size === 0) return 0
   const title = normalizeHelpText(entry.titleText)
   const keywords = normalizeHelpText(entry.keywordText)
@@ -171,7 +220,7 @@ function scoreEntry(entry: HelpIndexEntry, tokens: Map<string, number>, currentT
     if (inHeading) hit += WEIGHT.heading
     if (body.includes(token)) hit += WEIGHT.text
     if (hit > 0) {
-      raw += hit * weight * tokenIdf(token, entries)
+      raw += hit * weight * idf(token)
       matched++
       if (!GENERIC_TOKENS.has(token) && (inTitle || inKeywords || inHeading)) strong = true
     }
@@ -210,8 +259,9 @@ export function searchHelp(raw: string, options: { currentTabId?: string | null;
   if (tokens.size === 0) return []
   const currentTabId = options.currentTabId ?? null
   const limit = options.limit ?? MAX_HITS
+  const idf = makeIdf(HELP_INDEX)
   const scored = HELP_INDEX
-    .map(entry => ({ entry, score: scoreEntry(entry, tokens, currentTabId, HELP_INDEX) }))
+    .map(entry => ({ entry, score: scoreEntry(entry, tokens, currentTabId, idf) }))
     .filter(item => item.score >= MIN_HIT_SCORE)
     .sort((a, b) => b.score - a.score)
   const hits: HelpHit[] = []
