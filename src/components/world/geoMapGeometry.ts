@@ -1,6 +1,12 @@
 /**
- * 地图编辑的几何与纯工具（2026-09-19 从 GeoMapEditor.tsx 抽出，D4 组件拆分收尾）。
- * 纯搬家：语句一字未改，只给原本私有的工具与类型补了 export。无 React 依赖，可单独测。
+ * 地图编辑的几何与纯工具（2026-12-15 地图模块重写 · 统一度量单位）。
+ *
+ * 🔴 统一口径：**1 格 = 1 公里** —— 恒 1km，不再有「精 / 粗」两档、也不再有聚合大格。
+ *    · 底层「地图格子」仍是 1km 绝对格坐标 `"gx,gy;gx,gy;…"`（数据格式与旧版完全一致）；
+ *    · 世界坐标 = 格坐标 × G（G 为每格世界边长）。
+ *    · 《地图》表的「每格公里」列作为历史字段保留（旧项目照常打开），渲染与绘制不再读取它。
+ *
+ * 无 React / DOM 依赖，可单独测。
  */
 import type { CardRecord, TableRow } from '@/lib/types'
 import { MAP_LAYER_COLORS } from '@/lib/settings/palette'
@@ -30,11 +36,16 @@ export function cardLocEquals(data: Record<string, string>, name: string): boole
   }
   return false
 }
+
 // ---------- 格子地图几何 ----------
-/** 每个格子的屏幕边长（逻辑像素）。格子档位（每格代表多少公里）由右上角切换。 */
+/** 每个 1km 格子的世界坐标边长（逻辑像素） */
 export const G = 36
-/** 格子档位：每格边长代表的公里数（1km 精细 / 10km 快速铺大块） */
-export const CELL_KM_STEPS = [1, 10]
+
+/** 单格的规范 key：逗号分隔的整数格坐标 */
+export function cellKey(gx: number, gy: number): string {
+  return `${gx},${gy}`
+}
+
 /** 「地图格子」列的序列化格式：绝对格坐标 "gx,gy;gx,gy;…"。空 = 尚未绘制。 */
 export function parseCells(s: string | undefined): Set<string> {
   const out = new Set<string>()
@@ -45,13 +56,14 @@ export function parseCells(s: string | undefined): Set<string> {
   }
   return out
 }
-export function serializeCells(set: Set<string>): string {
+export function serializeCells(set: ReadonlySet<string>): string {
   return [...set].join(';')
 }
 
 /**
- * 计算格子集合的紧凑外轮廓 SVG 路径（仅输出外边界边段，跳过内部相邻边）：
- * cellPx 为单个底层 1km 格在世界坐标系中的像素边长（即 `G / cellKm`）。
+ * 计算格子集合的**散边** SVG 路径（仅输出外边界边段，跳过内部相邻边）：
+ * 每段是独立的 `M…L` —— 只适合描边；要填充请用 `computeCellFillPath`（闭环）。
+ * cellPx 为单个 1km 格在世界坐标系中的像素边长（默认 G）。
  */
 export function computeCellOutlinePath(cells: ReadonlySet<string>, cellPx = G): string {
   if (!cells.size || cellPx <= 0) return ''
@@ -71,21 +83,20 @@ export function computeCellOutlinePath(cells: ReadonlySet<string>, cellPx = G): 
   }
   return segs.join(' ')
 }
+
+type GridPt = [number, number]
+
 /**
- * 计算格子集合的**封闭**填充路径（可用于 fill 与 stroke）。
+ * 把格子集合的边界拼成**有向闭环**（格坐标整数）。
  *
- * 🔴 与 `computeCellOutlinePath` 的区别：后者输出的是散开的边段（每段一个 M…L），
- *    只适合描边 —— 拿它去 fill，每段都是零面积线段，**填充什么也看不到**（渲染出来是空框）。
- *    这里把每条外边界统一绕向（上→右→下→左），再首尾相接拼成闭环，才能形成实心区域。
- *    · 父范围内的洞会自然得到相反绕向 → `fillRule="evenodd"` 下正确留空；
- *    · 对角相接的格子可能在顶点处接成 8 字形 → evenodd 下填色仍等价。
+ * 每条外边界统一绕向（上→右→下→左）后首尾相接：
+ *   · 父范围内的洞会自然得到相反绕向 → `fillRule="evenodd"` 下正确留空；
+ *   · 对角相接的格子可能在顶点处接成 8 字形 → evenodd 下填色仍等价。
+ * 边界图每个顶点入度 = 出度，从任一边出发都能回到起点（环路闭合）。
  */
-export function computeCellFillPath(cells: ReadonlySet<string>, cellPx = G): string {
-  if (!cells.size || cellPx <= 0) return ''
-  type Pt = [number, number]
+function cellLoops(cells: ReadonlySet<string>): GridPt[][] {
   const keyOf = (x: number, y: number) => `${x},${y}`
-  /** 顶点 → 从该顶点出发的有向边终点列表 */
-  const out = new Map<string, Pt[]>()
+  const out = new Map<string, GridPt[]>()
   const add = (x0: number, y0: number, x1: number, y1: number) => {
     const k = keyOf(x0, y0)
     const arr = out.get(k)
@@ -100,12 +111,11 @@ export function computeCellFillPath(cells: ReadonlySet<string>, cellPx = G): str
     if (!cells.has(keyOf(gx, gy + 1))) add(gx + 1, gy + 1, gx, gy + 1)
     if (!cells.has(keyOf(gx - 1, gy))) add(gx, gy + 1, gx, gy)
   }
-  const scaled = (n: number) => Number((n * cellPx).toFixed(2))
-  const loops: string[] = []
+  const loops: GridPt[][] = []
   while (out.size > 0) {
     const startKey = out.keys().next().value as string
     const [sx, sy] = startKey.split(',').map(Number)
-    const pts: Pt[] = [[sx, sy]]
+    const pts: GridPt[] = [[sx, sy]]
     let cx = sx, cy = sy
     for (let guard = 0; guard < 200000; guard++) {
       const arr = out.get(keyOf(cx, cy))
@@ -116,52 +126,94 @@ export function computeCellFillPath(cells: ReadonlySet<string>, cellPx = G): str
       pts.push([nx, ny])
       cx = nx; cy = ny
     }
-    if (pts.length >= 3) loops.push('M' + pts.map(([x, y]) => `${scaled(x)} ${scaled(y)}`).join(' L') + ' Z')
+    if (pts.length >= 3) loops.push(pts)
   }
-  return loops.join(' ')
+  return loops
+}
+
+/** 去掉直线上多余的共线折点（圆角化前需要知道真正的拐角） */
+function simplifyLoop(pts: GridPt[]): GridPt[] {
+  const n = pts.length
+  const out: GridPt[] = []
+  for (let i = 0; i < n; i++) {
+    const a = pts[(i - 1 + n) % n], p = pts[i], b = pts[(i + 1) % n]
+    const collinear = (a[0] === p[0] && p[0] === b[0]) || (a[1] === p[1] && p[1] === b[1])
+    if (!collinear) out.push(p)
+  }
+  return out
+}
+
+/**
+ * 闭环 → 圆角 SVG 路径：每个真拐角用二次贝塞尔（Q）倒角。
+ *
+ * 半径 `corner` 是**世界坐标**长度；每处再按相邻边长夹到一半以内（短边不会被吃没）。
+ * 只有 ≥4 个真拐角的闭环才圆角化（单格 / 退化形状走直角路径，避免半径大于半格时画歪）。
+ */
+function roundedLoopPath(pts: GridPt[], cellPx: number, corner: number): string | null {
+  const simp = simplifyLoop(pts)
+  const n = simp.length
+  if (n < 4) return null
+  const fmt = (n2: number) => Number(n2.toFixed(2))
+  const W: GridPt[] = simp.map(([x, y]) => [fmt(x * cellPx), fmt(y * cellPx)])
+  const cmds: string[] = []
+  for (let i = 0; i < n; i++) {
+    const cur = W[i], prev = W[(i - 1 + n) % n], next = W[(i + 1) % n]
+    const lenP = Math.hypot(cur[0] - prev[0], cur[1] - prev[1])
+    const lenN = Math.hypot(next[0] - cur[0], next[1] - cur[1])
+    if (lenP === 0 || lenN === 0) return null
+    const d = Math.min(corner, lenP / 2, lenN / 2)
+    const p1x = cur[0] + ((prev[0] - cur[0]) / lenP) * d
+    const p1y = cur[1] + ((prev[1] - cur[1]) / lenP) * d
+    const p2x = cur[0] + ((next[0] - cur[0]) / lenN) * d
+    const p2y = cur[1] + ((next[1] - cur[1]) / lenN) * d
+    cmds.push(`${i === 0 ? 'M' : 'L'}${fmt(p1x)} ${fmt(p1y)} Q${fmt(cur[0])} ${fmt(cur[1])} ${fmt(p2x)} ${fmt(p2y)}`)
+  }
+  return cmds.join(' ') + ' Z'
+}
+
+/**
+ * 把格子集合拼成**封闭**填充路径（可 fill 也可 stroke）。
+ *
+ * 🔴 与 `computeCellOutlinePath` 的区别：后者是散开的边段（每段一个 M…L），只适合描边 ——
+ *    拿它去 fill，每段都是零面积线段，**填充什么也看不到**（渲染出来是空框）。
+ * 第三参 `corner`（世界坐标长度，默认 0）> 0 时给真拐角加圆角（Q）；默认保持直角闭环。
+ */
+export function computeCellFillPath(cells: ReadonlySet<string>, cellPx = G, corner = 0): string {
+  if (!cells.size || cellPx <= 0) return ''
+  const scaled = (n: number) => Number((n * cellPx).toFixed(2))
+  const paths: string[] = []
+  for (const pts of cellLoops(cells)) {
+    if (corner > 0) {
+      const rounded = roundedLoopPath(pts, cellPx, corner)
+      if (rounded) { paths.push(rounded); continue }
+    }
+    paths.push('M' + pts.map(([x, y]) => `${scaled(x)} ${scaled(y)}`).join(' L') + ' Z')
+  }
+  return paths.join(' ')
 }
 
 /** 空间形状：绝对格坐标集合 + 包围盒（逻辑像素） */
 export interface SpaceShape { cells: Set<string>; bbox: { x: number; y: number; w: number; h: number } }
-export function shapeOf(row: TableRow | undefined): SpaceShape {
-  const cells = parseCells(row?.data['地图格子'])
+
+/** 由格子集合直接算形状（画布即时草稿 / 渲染共用；统一 1 格 = 1 公里） */
+export function shapeOfCells(cells: ReadonlySet<string>): SpaceShape {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (const k of cells) {
     const [gx, gy] = k.split(',').map(Number)
+    if (!Number.isFinite(gx) || !Number.isFinite(gy)) continue
     minX = Math.min(minX, gx); minY = Math.min(minY, gy)
     maxX = Math.max(maxX, gx); maxY = Math.max(maxY, gy)
   }
-  return { cells, bbox: { x: minX * G, y: minY * G, w: (maxX - minX + 1) * G, h: (maxY - minY + 1) * G } }
+  if (!Number.isFinite(minX)) return { cells: new Set(cells), bbox: { x: 0, y: 0, w: 0, h: 0 } }
+  return {
+    cells: new Set(cells),
+    bbox: { x: minX * G, y: minY * G, w: (maxX - minX + 1) * G, h: (maxY - minY + 1) * G },
+  }
 }
 
-/** 按档位 n（每格 = n 公里）聚合格子：
- * 满 n×n 的块 → 一个大格（块索引坐标，渲染尺寸 G）；零散格保持 1km 格（渲染尺寸 G/n）。
- * 底层数据始终是 1km 格集合，档位只影响显示聚合与涂格笔刷大小——比例尺真实。 */
-export function aggregateCells(cells: Set<string>, n: number): { full: [number, number][]; rest: [number, number][] } {
-  const full: [number, number][] = []
-  const rest: [number, number][] = []
-  if (n <= 1) {
-    for (const k of cells) { const [gx, gy] = k.split(',').map(Number); rest.push([gx, gy]) }
-    return { full, rest }
-  }
-  const visited = new Set<string>()
-  for (const k of cells) {
-    if (visited.has(k)) continue
-    const [gx, gy] = k.split(',').map(Number)
-    const bx = Math.floor(gx / n) * n, by = Math.floor(gy / n) * n
-    let ok = true
-    for (let dx = 0; dx < n; dx++) {
-      for (let dy = 0; dy < n; dy++) {
-        if (!cells.has(`${bx + dx},${by + dy}`)) { ok = false; break }
-      }
-      if (!ok) break
-    }
-    if (ok) {
-      full.push([bx / n, by / n])
-      for (let dx = 0; dx < n; dx++) for (let dy = 0; dy < n; dy++) visited.add(`${bx + dx},${by + dy}`)
-    } else rest.push([gx, gy])
-  }
-  return { full, rest }
+/** 从《地理风物》行读「地图格子」列 → 形状 */
+export function shapeOf(row: TableRow | undefined): SpaceShape {
+  return shapeOfCells(parseCells(row?.data['地图格子']))
 }
 
 export interface Marker { id: string; name: string; category: string; parent: string }

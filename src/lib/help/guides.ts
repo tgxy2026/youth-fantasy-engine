@@ -155,7 +155,7 @@ export const PAGE_GUIDES: PageGuide[] = [
   },
   {
     id: 'geography-map-basics',
-    revision: 1,
+    revision: 2,
     tabId: 'geography-map',
     articleId: 'world-misc-engine-map',
     steps: [
@@ -163,7 +163,7 @@ export const PAGE_GUIDES: PageGuide[] = [
         id: 'start',
         anchor: 'page-header',
         title: '在地理风物上叠一层地图',
-        body: '每张地图都是独立画布；可按层级归属把多个范围叠起来。可以在「精 / 粗」之间切换格子档位（1 公里或 10 公里），画大陆用粗档、画城池切回精档。',
+        body: '每张地图都是独立画布；可按层级归属把多个范围叠起来。统一 1 格 = 1 公里：用画笔 / 橡皮涂格或拖框批量涂擦，左侧范围树选范围，Ctrl+Z 可撤销。',
       },
       {
         id: 'maps',
@@ -175,7 +175,7 @@ export const PAGE_GUIDES: PageGuide[] = [
         id: 'canvas',
         anchor: 'geo-map-canvas',
         title: '绘制范围与标记地点',
-        body: '点「绘制地图」选一个范围后用左键涂格、右键退出；子范围必须完全画在父范围之内。也可以上传图片作为底图，或叠加伏笔 / 角色 / 时间脉络关联。',
+        body: '点「绘制地图」选一个范围进入画笔：单击涂格、拖动框选批量涂，切「橡皮」擦格；子范围必须完全画在父范围之内。也可以上传图片作为底图，或叠加伏笔 / 角色 / 时间脉络关联。',
       },
     ],
   },

@@ -174,6 +174,20 @@ function ok(name: string, cond: boolean, extra = '') {
   ok('#12b 空集合返回空串（不产畸形 path）', computeCellFillPath(new Set(), 10) === '')
 }
 
+// ---------- 5c. 圆角闭环（2026-12-15 重写：外轮廓圆角化；默认直角不变） ----------
+{
+  const sq = new Set(['0,0', '1,0', '0,1', '1,1'])
+  const r = computeCellFillPath(sq, 10, 2)
+  ok('#12c 2×2 圆角闭环：1 条 M、4 个 Q、结尾 Z',
+    r.split('M').filter(Boolean).length === 1 && (r.match(/Q/g) ?? []).length === 4 && r.endsWith(' Z'), r)
+  const ring = new Set(['0,0', '1,0', '2,0', '0,1', '2,1', '0,2', '1,2', '2,2'])
+  const rr = computeCellFillPath(ring, 10, 2)
+  ok('#12c 环形空洞圆角：2 条闭环 + 2 个 Z + 无 NaN',
+    rr.split('M').filter(Boolean).length === 2 && (rr.match(/Z/g) ?? []).length === 2 && !/NaN/.test(rr), rr)
+  ok('#12c 圆角为 0 时与默认直角闭环逐字一致（默认行为不变）',
+    computeCellFillPath(sq, 10, 0) === computeCellFillPath(sq, 10))
+}
+
 // ---------- 6. #17 推演画布正交圆角连线与关系类型 ----------
 {
   ok('#17 connKindOf 缺省兼容旧二元组为 cause',
