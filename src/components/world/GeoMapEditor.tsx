@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { Z } from '@/lib/app/zLayer'
 import type { PointerEvent as RPointerEvent } from 'react'
-import { Maximize2, ZoomIn, ZoomOut, MapPin, Pencil, ImagePlus, X, Plus, Minus } from 'lucide-react'
+import { Maximize2, ZoomIn, ZoomOut, MapPin, Pencil, ImagePlus, X, Plus, Minus, Layers } from 'lucide-react'
 import type { TabDef } from '@/lib/types'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS } from '@/components/common/PageHeader'
@@ -10,7 +10,7 @@ import { Button } from '@/components/common/Button'
 import { useImageDrop, DropOverlay } from '@/components/common/ImageDropZone'
 import { useGeoMapModel } from '@/components/world/useGeoMapModel'
 import { GeoMapList, DrawDialog, AddMarkerForm, DetailPanel } from '@/components/world/GeoMapParts'
-import { LAYER_COLORS, G, CELL_KM_STEPS, computeCellOutlinePath } from '@/components/world/geoMapGeometry'
+import { LAYER_COLORS, G, CELL_KM_STEPS, computeCellOutlinePath, computeCellFillPath } from '@/components/world/geoMapGeometry'
 import { useMonoTheme } from '@/lib/settings/useMonoTheme'
 import { monoDashLookup, MONO_DASHES } from '@/lib/settings/monoMarks'
 import * as db from '@/lib/db'
@@ -40,12 +40,29 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
     exitPaint, onPointerDown, onPointerMove, onPointerUp, createMarker, updateSelected,
     clearCoords, deleteMarker, gotoTable, selMarker, selLinked, anyLayerOn,
     allRows, maps, mapId, setMapId, loading, view,
-    hover, setHover, selected, addPos, setAddPos, layers,
+    hover, setHover, selected, selectMarker, addPos, setAddPos, layers,
     setLayers, cellKm, painting, selRect, drawDialogOpen, setDrawDialogOpen,
     vp,
     // 🔴 B8：图片底图
     mapMode, mapImage, mapImageSize, setMapImageSize,
   } = useGeoMapModel()
+
+  /**
+   * 各空间的**封闭**外轮廓 path（按当前档位缩放后的世界坐标）—— 非绘制态用「整块填充 + 外轮廓」
+   * 代替逐格描边（逐格小方框会把一块大陆画成 Excel 表格）。
+   * 🔴 必须用 computeCellFillPath（闭环）而不是 computeCellOutlinePath（散边）：
+   *    后者给 fill 是零面积线段，填不出颜色（实测就是一圈空框）；闭环路径 fill 与 stroke 都可。
+   * 纯派生、不存状态；拖动时 spaceShapes 含 dragOverride，轮廓会跟着走。
+   */
+  const outlines = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const mk of markers) {
+      const shape = spaceShapes.get(mk.id)
+      if (!shape || shape.cells.size === 0) continue
+      m.set(mk.id, computeCellFillPath(shape.cells, G / cellKm))
+    }
+    return m
+  }, [markers, spaceShapes, cellKm])
 
   /**
    * 🔴 B8：上传 / 更换 / 清除底图。
@@ -120,84 +137,100 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
           </HelpPopover>
         </div>
         <div className="flex items-center gap-1.5 ml-auto flex-wrap">
-          {(['foreshadow', 'character', 'timeline'] as const).map(key => (
-            <Button variant="bare"
-              key={key}
-              onClick={() => setLayers(l => ({ ...l, [key]: !l[key] }))}
-              className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md border text-11 transition-colors ${layers[key] ? 'border-amber/40 text-amber bg-amber/15' : 'border-ink-700 text-ink-400 hover:text-ink-200'}`}
-              title={key === 'foreshadow' ? '叠加伏笔关联' : key === 'character' ? '叠加角色关联' : '叠加时间脉络关联'}
+          {/* 叠层开关：三类关联，同一组 */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-10 text-ink-500 select-none">叠加</span>
+            {(['foreshadow', 'character', 'timeline'] as const).map(key => (
+              <Button variant="bare"
+                key={key}
+                onClick={() => setLayers(l => ({ ...l, [key]: !l[key] }))}
+                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border text-11 transition-colors ${layers[key] ? 'border-amber/40 text-amber bg-amber/15' : 'border-ink-700 text-ink-400 hover:text-ink-200 hover:border-ink-600'}`}
+                title={key === 'foreshadow' ? '叠加伏笔关联' : key === 'character' ? '叠加角色关联' : '叠加时间脉络关联'}
+              >
+                {mono
+                  ? <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="none" style={{ stroke: monoInk }} strokeWidth="1.6" strokeDasharray={monoLayerDash(key) || undefined} /></svg>
+                  : <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: LAYER_COLORS[key] }} />}
+                {key === 'foreshadow' ? '伏笔' : key === 'character' ? '角色' : '时间脉络'}
+              </Button>
+            ))}
+          </div>
+
+          <span className="w-px h-4 bg-ink-700/80" aria-hidden="true" />
+
+          {/* 绘制 / 底图 */}
+          <div className="flex items-center gap-1.5">
+            {painting && (
+              <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-amber/50 bg-amber/10 text-11 text-amber">
+                <Pencil size={11} /> 正在绘制：{byId.get(painting)?.name}
+                <Button variant="bare" onClick={exitPaint} className="ml-0.5 text-ink-300 hover:text-ink-100" title="右键画布也可取消">完成</Button>
+              </span>
+            )}
+            {/* 🔴 B8：图片底图 —— 只保留格子模式下可用的「绘制地图」；
+                图片模式下改成「换底图 / 切回格子」，两种模式互斥（不能在图上叠加涂格）。 */}
+            {mapMode === '格子' ? (
+              <Button variant="bare" onClick={() => setDrawDialogOpen(true)} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors" title="选择一个地理范围，用格子画出它的形状">
+                <Pencil size={11} /> 绘制地图
+              </Button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-amber/40 bg-amber/10 text-11 text-amber" title="当前为图片底图模式：滚轮缩放、拖动平移；地点标记照常可加">
+                图片底图
+              </span>
+            )}
+            <label
+              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors cursor-pointer"
+              title={MAP_IMAGE_HINT_SPEC}
             >
-              {mono
-                ? <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="none" style={{ stroke: monoInk }} strokeWidth="1.6" strokeDasharray={monoLayerDash(key) || undefined} /></svg>
-                : <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: LAYER_COLORS[key] }} />}
-              {key === 'foreshadow' ? '伏笔' : key === 'character' ? '角色' : '时间脉络'}
-            </Button>
-          ))}
-          {painting && (
-            <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-amber/50 bg-amber/10 text-11 text-amber">
-              <Pencil size={11} /> 正在绘制：{byId.get(painting)?.name}
-              <Button variant="bare" onClick={exitPaint} className="ml-0.5 text-ink-300 hover:text-ink-100" title="右键画布也可取消">完成</Button>
+              <input
+                type="file"
+                accept={MAP_IMAGE_ACCEPT}
+                className="hidden"
+                onChange={e => {
+                  const f = e.target.files?.[0]
+                  if (f) void onPickMapImage(f)
+                  e.currentTarget.value = ''
+                }}
+              />
+              <ImagePlus size={11} /> {mapMode === '图片' ? '换底图' : '上传底图'}
+            </label>
+            {mapMode === '图片' && (
+              <Button
+                variant="bare"
+                onClick={() => void onPickMapImage(null)}
+                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors"
+                title="清掉底图，回到用格子画地图的模式"
+              >
+                <X size={11} /> 切回格子
+              </Button>
+            )}
+          </div>
+
+          <span className="w-px h-4 bg-ink-700/80" aria-hidden="true" />
+
+          {/* 档位 + 视图：档位读数在前，精/粗在旁，缩放归到最右 */}
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-ink-700 text-11 text-ink-400 select-none" title="当前格子档位：每个格子的边长所代表的真实公里数（1 公里 = 精细 / 10 公里 = 粗略）。用旁边的「精 / 粗」按钮切换。">
+              <span className="text-ink-500">每格</span>
+              <span className="text-amber font-medium">{cellKm} 公里</span>
             </span>
-          )}
-          {/* 🔴 B8：图片底图 —— 只保留格子模式下可用的「绘制地图」；
-              图片模式下改成「换底图 / 切回格子」，两种模式互斥（不能在图上叠加涂格）。 */}
-          {mapMode === '格子' ? (
-            <Button variant="bare" onClick={() => setDrawDialogOpen(true)} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors" title="选择一个地理范围，用格子画出它的形状">
-              <Pencil size={11} /> 绘制地图
-            </Button>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-amber/40 bg-amber/10 text-11 text-amber" title="当前为图片底图模式：滚轮缩放、拖动平移；地点标记照常可加">
-              图片底图
-            </span>
-          )}
-          <label
-            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors cursor-pointer"
-            title={MAP_IMAGE_HINT_SPEC}
-          >
-            <input
-              type="file"
-              accept={MAP_IMAGE_ACCEPT}
-              className="hidden"
-              onChange={e => {
-                const f = e.target.files?.[0]
-                if (f) void onPickMapImage(f)
-                e.currentTarget.value = ''
-              }}
-            />
-            <ImagePlus size={11} /> {mapMode === '图片' ? '换底图' : '上传底图'}
-          </label>
-          {mapMode === '图片' && (
-            <Button
-              variant="bare"
-              onClick={() => void onPickMapImage(null)}
-              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors"
-              title="清掉底图，回到用格子画地图的模式"
-            >
-              <X size={11} /> 切回格子
-            </Button>
-          )}
-          <span className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-ink-700 text-11 text-ink-400 select-none" title="当前格子档位：每个格子的边长所代表的真实公里数（1 = 精细 / 10 = 粗略）。用旁边的「精 / 粗」按钮切换。">
-            <span className="text-ink-500">每格</span>
-            <span className="text-amber font-medium">1:{cellKm}</span>
-            <span className="text-ink-500">公里</span>
-          </span>
-          <span className="flex items-center gap-1">
-            <Button variant="bare" onClick={() => stepCellKm(-1)} disabled={cellKm === CELL_KM_STEPS[0]} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors disabled:opacity-40" title="提高精度：每格边长 ÷10（1 公里格，画小范围用）"><ZoomIn size={11} />精</Button>
-            <Button variant="bare" onClick={() => stepCellKm(1)} disabled={cellKm === CELL_KM_STEPS[CELL_KM_STEPS.length - 1]} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors disabled:opacity-40" title="降低精度：每格边长 ×10（10 公里格，画大范围快速铺格子）"><ZoomOut size={11} />粗</Button>
-            <Button variant="bare" onClick={fitView} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors" title="重置视图（内容居中）"><Maximize2 size={11} />重置</Button>
+            <Button variant="bare" onClick={() => stepCellKm(-1)} disabled={cellKm === CELL_KM_STEPS[0]} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors disabled:opacity-40" title="提高精度：每格边长 ÷10（1 公里格，画小范围用）"><ZoomIn size={11} />精</Button>
+            <Button variant="bare" onClick={() => stepCellKm(1)} disabled={cellKm === CELL_KM_STEPS[CELL_KM_STEPS.length - 1]} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors disabled:opacity-40" title="降低精度：每格边长 ×10（10 公里格，画大范围快速铺格子）"><ZoomOut size={11} />粗</Button>
+            <Button variant="bare" onClick={fitView} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors" title="重置视图（内容居中）"><Maximize2 size={11} />重置</Button>
+          </div>
+
+          <div className="flex items-center gap-1">
             {/* 3.3.4 · P2（规划 §3.2「画布/地图」）：触摸设备没有滚轮、画布又 touchAction:none，
                 只给滚轮缩放等于手机上没有任何缩放入口 ⇒ 补一对点击键，算式与滚轮同一套。 */}
             <Button variant="bare" iconOnly size="xs" aria-label="放大画面" title="放大画面（手机 / 平板没有滚轮时用）"
               onClick={() => zoomBy(1.25)}
-              className="rounded-md border border-ink-700 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors">
+              className="rounded-lg border border-ink-700 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors">
               <Plus size={12} />
             </Button>
             <Button variant="bare" iconOnly size="xs" aria-label="缩小画面" title="缩小画面（手机 / 平板没有滚轮时用）"
               onClick={() => zoomBy(0.8)}
-              className="rounded-md border border-ink-700 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors">
+              className="rounded-lg border border-ink-700 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors">
               <Minus size={12} />
             </Button>
-</span>
+          </div>
         </div>
         </div>
         <p className={PAGE_DESCRIPTION_CLASS}>手绘格子地图，标注范围与地点，按层级自动分层。</p>
@@ -238,9 +271,9 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
             onContextMenu={e => e.preventDefault()}
           >
             <defs>
-              <pattern id="gm-dots" width="26" height="26" patternUnits="userSpaceOnUse">
+              <pattern id="gm-dots" width="22" height="22" patternUnits="userSpaceOnUse">
                 {/* 主题化网格（表现属性不解析 var()，故走 style） */}
-                <circle cx="1.4" cy="1.4" r="1" style={{ fill: 'rgb(var(--graph-grid))' }} opacity={mono ? 1 : (painting ? 0.32 : 0.22)} />
+                <circle cx="1.2" cy="1.2" r="0.85" style={{ fill: 'rgb(var(--graph-grid))' }} opacity={mono ? 1 : (painting ? 0.34 : 0.18)} />
               </pattern>
             </defs>
             <rect width="100%" height="100%" fill="url(#gm-dots)" pointerEvents="none" />
@@ -279,7 +312,12 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                   const depth = depthMap.get(mk.id) ?? 0
                   // 层级线型：必须在 depth 之后算
                   const colDash = mono ? (MONO_DASHES[depth % MONO_DASHES.length] || undefined) : undefined
-                  const fillOp = depth === 0 ? 0.16 : depth === 1 ? 0.30 : 0.42
+                  const fillOp = depth === 0 ? 0.22 : depth === 1 ? 0.34 : 0.46
+                  const kSafe = Math.max(view.k, 0.05)
+                  /** 只有正在绘制的那个范围显示逐格（方便看格涂 / 擦）；其余一律走整块轮廓 */
+                  const cellView = painting === mk.id
+                  /** 外轮廓 path（按当前档位缩放） */
+                  const oc = outlines.get(mk.id)
                   // 🔴 字号按精度档位分档（主人 2026-10-17，OPT-006/007）：
                   //    原实现字号只随层级深度递减、与精度档位无关 ⇒ 主人实测
                   //    「粗精度模式文字太大 / 精精度模式文字太小」两种观感同时命中。
@@ -291,7 +329,6 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                   //    标签在 <g scale(view.k)> 里 ⇒ 原来的 fs 是**视图单位**，屏幕字号 = fs × k。
                   //    缩小后文字跟着变小（近看还嫌小），放大后又会盖住整块区域（挤成一团）。
                   //    这里先定屏幕目标字号（10~24px），再除回视图单位 —— 远看近看屏幕上都一样大。
-                  const kSafe = Math.max(view.k, 0.05)
                   // 屏幕目标字号收敛在 11~16px：地图上的注释不该跟正文抢，太大反而互相压住。
                   const fsScreen = Math.min(16, Math.max(11, fs * 0.75))
                   const fsView = fsScreen / kSafe
@@ -310,16 +347,31 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                       onMouseEnter={() => setHover(mk.id)} onMouseLeave={() => setHover(null)}
                       onPointerDown={e => onPointerDown(e, 'node', mk)}
                       style={{ cursor: painting ? 'cell' : (selected === mk.id ? 'pointer' : 'grab') }}>
-                      {vs.full.map(([bx, by]) => (
-                        <rect key={`f${bx},${by}`} x={bx * G + 0.7} y={by * G + 0.7} width={G - 1.4} height={G - 1.4} rx={1.5}
-                          fillOpacity={mono ? 1 : fillOp} strokeOpacity={mono ? 1 : (active ? 0.95 : 0.45)} strokeWidth={active ? 1.4 : 0.8} strokeDasharray={colDash}
+                      {cellView ? (
+                        <>
+                          {vs.full.map(([bx, by]) => (
+                            <rect key={`f${bx},${by}`} x={bx * G + 0.7} y={by * G + 0.7} width={G - 1.4} height={G - 1.4} rx={1.5}
+                              fillOpacity={mono ? 1 : fillOp} strokeOpacity={mono ? 1 : (active ? 0.95 : 0.5)} strokeWidth={active ? 1.4 : 0.8} strokeDasharray={colDash}
+                              style={{ fill: fillCol, stroke: col }} />
+                          ))}
+                          {vs.rest.map(([gx, gy]) => (
+                            <rect key={`r${gx},${gy}`} x={(gx / cellKm) * G + 0.3} y={(gy / cellKm) * G + 0.3} width={G / cellKm - 0.5} height={G / cellKm - 0.5} rx={G / cellKm / 5}
+                              fillOpacity={mono ? 1 : fillOp} strokeOpacity={mono ? 1 : (active ? 0.9 : 0.4)} strokeWidth={active ? 1 : 0.5} strokeDasharray={colDash}
+                              style={{ fill: fillCol, stroke: col }} />
+                          ))}
+                        </>
+                      ) : oc ? (
+                        /* 整块渲染：一块范围 = 一条外轮廓 + 一份填充。
+                           🔴 不再逐格描边：1km 档下一块 5×4 的区域是 20 个小方框，
+                              看上去像打了格的 Excel；轮廓把内部格线全删掉（computeCellOutlinePath
+                              本来就跳过内部边），只剩外边界，才像一张「地图」而不像表格。 */
+                        <path d={oc} fillRule="evenodd"
+                          fillOpacity={mono ? 1 : (active ? Math.min(0.7, fillOp + 0.16) : fillOp)}
+                          strokeOpacity={mono ? 1 : (active ? 1 : 0.82)}
+                          strokeWidth={(active ? 2.4 : 1.2) / kSafe}
+                          strokeLinejoin="round" strokeDasharray={colDash}
                           style={{ fill: fillCol, stroke: col }} />
-                      ))}
-                      {vs.rest.map(([gx, gy]) => (
-                        <rect key={`r${gx},${gy}`} x={(gx / cellKm) * G + 0.3} y={(gy / cellKm) * G + 0.3} width={G / cellKm - 0.5} height={G / cellKm - 0.5} rx={G / cellKm / 5}
-                          fillOpacity={mono ? 1 : fillOp} strokeOpacity={mono ? 1 : (active ? 0.9 : 0.4)} strokeWidth={active ? 1 : 0.5} strokeDasharray={colDash}
-                          style={{ fill: fillCol, stroke: col }} />
-                      ))}
+                      ) : null}
                       {/* 🔴 标签格式两档统一（主人 2026-10-17 澄清）：单行「名称（类别）」，
                           不显示格数 —— 「格是很好数的一个东西」，画布上数格子不如看面板。
                           格数仍在右侧详情面板（「当前形状：N 格」）与左栏树列表里可查。 */}
@@ -395,6 +447,13 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
 
             </g>
           </svg>
+          {/* 比例尺：1 格在屏幕上的像素宽 = (G / cellKm) × view.k；和上方档位读数同一口径 */}
+          {!loading && (
+            <div className="absolute left-3 bottom-3 flex items-center gap-2 pointer-events-none select-none" style={{ zIndex: Z.pageHandle }}>
+              <span className="h-1.5 rounded-full" style={{ width: Math.max(10, Math.min(140, (G / cellKm) * view.k)), background: 'rgb(var(--amber))' }} />
+              <span className="text-10 text-ink-400">1 格 = {cellKm} 公里</span>
+            </div>
+          )}
         </div>
 
         {/* 右侧详情 / 新增面板：高度与画布严格一致 */}
@@ -423,9 +482,10 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
               />
             ) : (
               <div className="text-12 text-ink-400 space-y-3">
-                <div className="flex items-center gap-2 text-ink-200">
-                  <MapPin size={14} className="text-amber shrink-0" />
-                  <span className="truncate">{curMapName || '地图'} · 说明</span>
+                <div className="flex items-center gap-2 text-ink-100">
+                  <MapPin size={15} className="text-amber shrink-0" />
+                  <span className="truncate text-13 font-medium">{curMapName || '地图'}</span>
+                  <span className="ml-auto shrink-0 text-10 text-ink-500">{markers.length} 个范围</span>
                 </div>
                 {mapNote ? (
                   <p className="whitespace-pre-wrap text-ink-300 leading-relaxed">{mapNote}</p>
@@ -434,6 +494,34 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                     这张地图还没写说明。点左侧列表里该地图右端的<strong className="text-ink-300">地图信息</strong>按钮，
                     可以补一段 —— 比如它画的是哪片区域、有哪些约定、画到哪一步了。
                   </p>
+                )}
+                {/* 本图范围图例：把「颜色 → 名称」摆到眼前，点一行就选中它看详情
+                    （原先要凭颜色猜是谁、只能到画布上找——找不着就点不到） */}
+                {markers.length > 0 && (
+                  <div className="pt-3 border-t border-ink-700/70">
+                    <div className="flex items-center gap-1.5 text-11 text-ink-500 mb-1.5">
+                      <Layers size={11} /> 本图范围
+                      <span className="ml-auto text-10 text-ink-600">点一行看详情</span>
+                    </div>
+                    <div className="space-y-0.5 -mx-1">
+                      {markers.map(mk => {
+                        const n = spaceShapes.get(mk.id)?.cells.size ?? 0
+                        const col = spaceColors.get(mk.id) || MAP_SPACE_FALLBACK
+                        return (
+                          <button type="button" key={mk.id} onClick={() => selectMarker(mk.id)}
+                            onMouseEnter={() => setHover(mk.id)} onMouseLeave={() => setHover(null)}
+                            className={'w-full flex items-center gap-2 px-1.5 py-1.5 rounded-lg text-left transition-colors ' + (selected === mk.id ? 'bg-amber/10' : 'hover:bg-ink-800/70')}
+                            title={`查看「${mk.name}」`}>
+                            {/* 未绘制的范围颜色点调淡：说明它在画布上暂时看不到（别以为画丢了） */}
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: mono ? monoInk : col, opacity: n > 0 ? 1 : 0.32 }} />
+                            <span className="text-12 text-ink-200 truncate">{mk.name}</span>
+                            <span className="shrink-0 text-10 text-ink-500">{mk.category}</span>
+                            <span className="ml-auto shrink-0 text-10 tabular-nums text-ink-500">{n > 0 ? `${n} 格` : '未绘制'}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
                 )}
                 <p className="text-ink-500 leading-relaxed pt-2 border-t border-ink-700/70">
                   操作指引见右上角问号；点画布上的范围查看详情、继续绘制或跳转表格，点空白处可就地新增地点。

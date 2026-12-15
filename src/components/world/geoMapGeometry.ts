@@ -71,6 +71,56 @@ export function computeCellOutlinePath(cells: ReadonlySet<string>, cellPx = G): 
   }
   return segs.join(' ')
 }
+/**
+ * 计算格子集合的**封闭**填充路径（可用于 fill 与 stroke）。
+ *
+ * 🔴 与 `computeCellOutlinePath` 的区别：后者输出的是散开的边段（每段一个 M…L），
+ *    只适合描边 —— 拿它去 fill，每段都是零面积线段，**填充什么也看不到**（渲染出来是空框）。
+ *    这里把每条外边界统一绕向（上→右→下→左），再首尾相接拼成闭环，才能形成实心区域。
+ *    · 父范围内的洞会自然得到相反绕向 → `fillRule="evenodd"` 下正确留空；
+ *    · 对角相接的格子可能在顶点处接成 8 字形 → evenodd 下填色仍等价。
+ */
+export function computeCellFillPath(cells: ReadonlySet<string>, cellPx = G): string {
+  if (!cells.size || cellPx <= 0) return ''
+  type Pt = [number, number]
+  const keyOf = (x: number, y: number) => `${x},${y}`
+  /** 顶点 → 从该顶点出发的有向边终点列表 */
+  const out = new Map<string, Pt[]>()
+  const add = (x0: number, y0: number, x1: number, y1: number) => {
+    const k = keyOf(x0, y0)
+    const arr = out.get(k)
+    if (arr) arr.push([x1, y1])
+    else out.set(k, [[x1, y1]])
+  }
+  for (const k of cells) {
+    const [gx, gy] = k.split(',').map(Number)
+    if (!Number.isInteger(gx) || !Number.isInteger(gy)) continue
+    if (!cells.has(keyOf(gx, gy - 1))) add(gx, gy, gx + 1, gy)
+    if (!cells.has(keyOf(gx + 1, gy))) add(gx + 1, gy, gx + 1, gy + 1)
+    if (!cells.has(keyOf(gx, gy + 1))) add(gx + 1, gy + 1, gx, gy + 1)
+    if (!cells.has(keyOf(gx - 1, gy))) add(gx, gy + 1, gx, gy)
+  }
+  const scaled = (n: number) => Number((n * cellPx).toFixed(2))
+  const loops: string[] = []
+  while (out.size > 0) {
+    const startKey = out.keys().next().value as string
+    const [sx, sy] = startKey.split(',').map(Number)
+    const pts: Pt[] = [[sx, sy]]
+    let cx = sx, cy = sy
+    for (let guard = 0; guard < 200000; guard++) {
+      const arr = out.get(keyOf(cx, cy))
+      if (!arr || arr.length === 0) break
+      const [nx, ny] = arr.pop()!
+      if (arr.length === 0) out.delete(keyOf(cx, cy))
+      if (nx === sx && ny === sy) break
+      pts.push([nx, ny])
+      cx = nx; cy = ny
+    }
+    if (pts.length >= 3) loops.push('M' + pts.map(([x, y]) => `${scaled(x)} ${scaled(y)}`).join(' L') + ' Z')
+  }
+  return loops.join(' ')
+}
+
 /** 空间形状：绝对格坐标集合 + 包围盒（逻辑像素） */
 export interface SpaceShape { cells: Set<string>; bbox: { x: number; y: number; w: number; h: number } }
 export function shapeOf(row: TableRow | undefined): SpaceShape {

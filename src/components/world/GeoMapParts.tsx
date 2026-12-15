@@ -98,30 +98,33 @@ export function GeoMapList({ maps, mapId, onPick, rowCountOf, onChanged, disable
   }
 
   return (
-    <aside data-guide="geo-map-list" className="w-40 shrink-0 border-r border-ink-700 flex flex-col min-h-0">
-      <div className="flex items-center gap-1.5 px-2.5 py-2 border-b border-ink-700 shrink-0">
+    <aside data-guide="geo-map-list" className="w-40 sm:w-44 shrink-0 border-r border-ink-700/70 bg-ink-900/60 flex flex-col min-h-0">
+      <div className="flex items-center gap-1.5 px-3 py-2.5 border-b border-ink-700/70 shrink-0">
         <Layers size={12} className="text-amber" />
         <span className="text-11 font-medium text-ink-200">地图</span>
+        <span className="text-10 text-ink-600">{maps.length}</span>
         <button type="button" disabled={disabled || busy} onClick={() => setAsk({ mode: 'add' })}
           title="新建一张独立画布"
           data-touch-target="1"
-          className="ml-auto inline-flex items-center justify-center h-6 w-6 rounded-md border border-ink-700 text-ink-300 hover:text-amber hover:border-amber/40 disabled:opacity-40 transition-colors">
+          className="ml-auto inline-flex items-center justify-center h-6 w-6 rounded-lg border border-ink-700 text-ink-300 hover:text-amber hover:border-amber/40 disabled:opacity-40 transition-colors">
           <Plus size={11} />
         </button>
       </div>
-      <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+      <div className="flex-1 overflow-y-auto p-2 space-y-1">
         {maps.map(m => {
           const nm = m.data['名称'] || '未命名'
           const on = m.id === mapId
+          const places = rowCountOf(nm)
           return (
             <div key={m.id}
-              className={'group flex items-center gap-0.5 rounded-md border px-1.5 py-1 transition-colors ' + (on ? 'border-amber/40 bg-amber/15' : 'border-ink-700 hover:border-ink-600')}
+              className={'group relative flex items-center gap-0.5 rounded-lg border px-2 py-1.5 transition-colors ' + (on ? 'border-amber/40 bg-amber/10' : 'border-transparent hover:border-ink-700 hover:bg-ink-800/50')}
               data-touch-row>
+              {on && <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-amber" aria-hidden="true" />}
               <button type="button" onClick={() => onPick(m.id)}
-                title={'切到「' + nm + '」（' + rowCountOf(nm) + ' 个地点）'}
-                className={'flex-1 min-w-0 text-left text-11 truncate ' + (on ? 'text-amber' : 'text-ink-300')}>
-                {nm}
-                <span className="ml-1 text-10 text-ink-500">{rowCountOf(nm)}</span>
+                title={'切到「' + nm + '」（' + places + ' 个地点）'}
+                className="flex-1 min-w-0 text-left pl-1">
+                <span className={'block text-12 truncate ' + (on ? 'text-amber font-medium' : 'text-ink-200')}>{nm}</span>
+                <span className="block text-10 text-ink-500">{places} 个地点</span>
               </button>
               <button type="button" disabled={busy} onClick={() => setAsk({ mode: 'rename', target: m })}
                 title="地图信息：改名称与说明（改名会连带更新地点的归属）"

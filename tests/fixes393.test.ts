@@ -11,7 +11,7 @@ import {
 } from '@/lib/outline/chapterTreePicker'
 import { assistModelPrefKey, resolveAssistModel } from '@/lib/ai/aiAssistModel'
 import { normalizeChapterGoal, MAX_CHAPTER_GOAL } from '@/lib/editor/writingSpeed'
-import { computeCellOutlinePath } from '@/components/world/geoMapGeometry'
+import { computeCellOutlinePath, computeCellFillPath } from '@/components/world/geoMapGeometry'
 import { buildOrthogonalEdgePath, computeConnOffsets, connKindOf, nextConnKind } from '@/lib/outline/plotEdgeRoute'
 import { TABS } from '@/lib/schema'
 import { findOrphanChapters, reattachOrphanChapters } from '@/lib/db/chapters'
@@ -147,6 +147,31 @@ function ok(name: string, cond: boolean, extra = '') {
 
   const single = new Set(['2,3'])
   ok('#12 单格输出完整 4 条外边界', computeCellOutlinePath(single, 10).split('M').filter(Boolean).length === 4)
+}
+
+// ---------- 5b. 格子集合的封闭填充路径（整块填充替代逐格描边） ----------
+{
+  // 散边（computeCellOutlinePath）每段都是独立 M…L，直接拿去 fill 是零面积 —— 必须拼成闭环
+  const square = new Set(['0,0', '1,0', '0,1', '1,1'])
+  const sqFill = computeCellFillPath(square, 10)
+  const sqLoops = sqFill.split('M').filter(Boolean).length
+  ok('#12b 2×2 方块拼成 1 条闭环（8 个折点，结尾 Z）',
+    sqLoops === 1 && sqFill.endsWith(' Z') && sqFill.split(' L').length === 8, sqFill)
+
+  const lFill = computeCellFillPath(new Set(['0,0', '1,0', '0,1']), 10)
+  ok('#12b L 形三格拼成 1 条闭环（8 条边）',
+    lFill.split('M').filter(Boolean).length === 1 && lFill.split(' L').length === 8, lFill)
+
+  const ring = new Set(['0,0', '1,0', '2,0', '0,1', '2,1', '0,2', '1,2', '2,2'])
+  const ringFill = computeCellFillPath(ring, 10)
+  ok('#12b 3×3 环形（中心空洞）拼成外、内 2 条闭环（evenodd 下镂空）',
+    ringFill.split('M').filter(Boolean).length === 2, ringFill)
+
+  const one = computeCellFillPath(new Set(['2,3']), 10)
+  ok('#12b 单格按 cellPx 缩放并闭合（M20 30 → … → Z）',
+    one === 'M20 30 L30 30 L30 40 L20 40 Z', one)
+
+  ok('#12b 空集合返回空串（不产畸形 path）', computeCellFillPath(new Set(), 10) === '')
 }
 
 // ---------- 6. #17 推演画布正交圆角连线与关系类型 ----------

@@ -15,6 +15,14 @@ import { CUSTOM_OPTIONS_EVENT, resolveOptions, type ResolvedOption } from '@/com
 import { BUILTIN_CATEGORIES, G, CELL_KM_STEPS, hashNum, locEquals, cardLocEquals, parseCells, serializeCells, shapeOf, aggregateCells, buildChildMap, subtreeIds } from '@/components/world/geoMapGeometry'
 import type { SpaceShape, Marker, Linked } from '@/components/world/geoMapGeometry'
 
+/**
+ * 顶层色相环：固定、分散的 10 个色相。
+ * 🔴 原来直接 `hashNum(id) % 360` 取任意色相 —— 容易撞出荧光绿 / 土黄 / 品红这类刺眼组合，
+ *    相邻两个顶层范围也可能几乎同色、叠在一起分辨不出。收成固定色环后色相分布可控、
+ *    观感协调；仍按 id 哈希取色 ⇒ 同一张图重开颜色不变，增删别的地图也不串色。
+ */
+const SPACE_HUE_RING = [212, 158, 268, 32, 340, 190, 96, 250, 16, 300]
+
 export function useGeoMapModel() {
   /** 全部地理行（跨所有地图）；画布只渲染当前地图的那一批 —— 见下方 rows 派生 */
   const [allRows, setAllRows] = useState<TableRow[]>([])
@@ -217,7 +225,7 @@ export function useGeoMapModel() {
     return dm
   }, [markers, childMap, nameToMarker])
 
-  /** 层级自适应配色：顶级空间按 id 哈希定色相；子级 = 父色相 +140°（高对比），同父兄弟再 +45° 错开。 */
+  /** 层级自适应配色：顶级取色相环；子级 = 父色相 +140°（高对比），同父兄弟再 +45° 错开。 */
   const spaceColors = useMemo(() => {
     const m = new Map<string, string>()
     const hueCache = new Map<string, number>()
@@ -228,7 +236,7 @@ export function useGeoMapModel() {
       let h: number
       const p = mk.parent ? nameToMarker.get(mk.parent) : null
       if (!p || p.id === mk.id) {
-        h = hashNum(mk.id) % 360
+        h = SPACE_HUE_RING[hashNum(mk.id) % SPACE_HUE_RING.length]
       } else {
         h = (hueOf(p) + 140 + (childIdx.get(p.id) ?? 0) * 45) % 360
         childIdx.set(p.id, (childIdx.get(p.id) ?? 0) + 1)
@@ -238,7 +246,8 @@ export function useGeoMapModel() {
     }
     for (const mk of markers) {
       const h = hueOf(mk)
-      m.set(mk.id, `hsl(${h} 62% 55%)`)
+      // 饱和度略收（62→56）、亮度略抬（55→57）：暗色底上更柔，浅色底上不至于发灰
+      m.set(mk.id, `hsl(${h} 56% 57%)`)
     }
     return m
   }, [markers, nameToMarker])
@@ -747,6 +756,8 @@ export function useGeoMapModel() {
     hover,
     setHover,
     selected,
+    /** 供图例 / 外部入口点选某个范围（等价于点画布上的那个空间） */
+    selectMarker: setSelected,
     addPos,
     setAddPos,
     layers,
