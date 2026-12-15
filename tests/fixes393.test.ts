@@ -137,30 +137,29 @@ function ok(name: string, cond: boolean, extra = '') {
     && normalizeChapterGoal(-5) === 3000)
 }
 
-// ---------- 5. #12 地图格子外轮廓描边 ----------
+// ---------- 5. #12 地图格子外轮廓描边（六边形网格版：跳过内部共享边） ----------
 {
-  // 2×2 正方形共 4 格：4 条外部边每格 2 个外边段 = 8 段（内部 4 条共享边全跳过）
+  // 2×2 六边形块共 4 格：总 24 边减去 5 条共享边×2 = 14 条外部边界边段
   const square = new Set(['0,0', '1,0', '0,1', '1,1'])
   const sqPath = computeCellOutlinePath(square, 10)
   const segCount = sqPath.split('M').filter(Boolean).length
-  ok('#12 2×2 格子仅输出 8 条外边界线段，跳过内部格线', segCount === 8, sqPath)
+  ok('#12 2×2 六边形块仅输出 14 条外边界线段，跳过内部共享边', segCount === 14, `${segCount}: ${sqPath}`)
 
   const single = new Set(['2,3'])
-  ok('#12 单格输出完整 4 条外边界', computeCellOutlinePath(single, 10).split('M').filter(Boolean).length === 4)
+  ok('#12 单格输出完整 6 条六边形外边界', computeCellOutlinePath(single, 10).split('M').filter(Boolean).length === 6)
 }
 
 // ---------- 5b. 格子集合的封闭填充路径（整块填充替代逐格描边） ----------
 {
-  // 散边（computeCellOutlinePath）每段都是独立 M…L，直接拿去 fill 是零面积 —— 必须拼成闭环
   const square = new Set(['0,0', '1,0', '0,1', '1,1'])
   const sqFill = computeCellFillPath(square, 10)
   const sqLoops = sqFill.split('M').filter(Boolean).length
-  ok('#12b 2×2 方块拼成 1 条闭环（8 个折点，结尾 Z）',
-    sqLoops === 1 && sqFill.endsWith(' Z') && sqFill.split(' L').length === 8, sqFill)
+  ok('#12b 2×2 六边形块拼成 1 条闭环（14 个顶点，结尾 Z）',
+    sqLoops === 1 && sqFill.endsWith(' Z') && sqFill.split(' L').length === 14, sqFill)
 
-  const lFill = computeCellFillPath(new Set(['0,0', '1,0', '0,1']), 10)
-  ok('#12b L 形三格拼成 1 条闭环（8 条边）',
-    lFill.split('M').filter(Boolean).length === 1 && lFill.split(' L').length === 8, lFill)
+  const triFill = computeCellFillPath(new Set(['0,0', '1,0', '0,1']), 10)
+  ok('#12b 三角三格拼成 1 条闭环（12 条边）',
+    triFill.split('M').filter(Boolean).length === 1 && triFill.split(' L').length === 12, triFill)
 
   const ring = new Set(['0,0', '1,0', '2,0', '0,1', '2,1', '0,2', '1,2', '2,2'])
   const ringFill = computeCellFillPath(ring, 10)
@@ -168,23 +167,23 @@ function ok(name: string, cond: boolean, extra = '') {
     ringFill.split('M').filter(Boolean).length === 2, ringFill)
 
   const one = computeCellFillPath(new Set(['2,3']), 10)
-  ok('#12b 单格按 cellPx 缩放并闭合（M20 30 → … → Z）',
-    one === 'M20 30 L30 30 L30 40 L20 40 Z', one)
+  ok('#12b 单格按 cellPx 缩放并闭合（6 个顶点，M…Z）',
+    one.startsWith('M') && one.endsWith(' Z') && one.split(' L').length === 6, one)
 
   ok('#12b 空集合返回空串（不产畸形 path）', computeCellFillPath(new Set(), 10) === '')
 }
 
-// ---------- 5c. 圆角闭环（2026-12-15 重写：外轮廓圆角化；默认直角不变） ----------
+// ---------- 5c. 圆角闭环（六边形外轮廓圆角化；默认直边不变） ----------
 {
   const sq = new Set(['0,0', '1,0', '0,1', '1,1'])
   const r = computeCellFillPath(sq, 10, 2)
-  ok('#12c 2×2 圆角闭环：1 条 M、4 个 Q、结尾 Z',
-    r.split('M').filter(Boolean).length === 1 && (r.match(/Q/g) ?? []).length === 4 && r.endsWith(' Z'), r)
+  ok('#12c 2×2 六边形圆角闭环：1 条 M、含 Q 圆角、结尾 Z',
+    r.split('M').filter(Boolean).length === 1 && (r.match(/Q/g) ?? []).length >= 10 && r.endsWith(' Z'), r)
   const ring = new Set(['0,0', '1,0', '2,0', '0,1', '2,1', '0,2', '1,2', '2,2'])
   const rr = computeCellFillPath(ring, 10, 2)
   ok('#12c 环形空洞圆角：2 条闭环 + 2 个 Z + 无 NaN',
     rr.split('M').filter(Boolean).length === 2 && (rr.match(/Z/g) ?? []).length === 2 && !/NaN/.test(rr), rr)
-  ok('#12c 圆角为 0 时与默认直角闭环逐字一致（默认行为不变）',
+  ok('#12c 圆角为 0 时与默认六边形闭环逐字一致（默认行为不变）',
     computeCellFillPath(sq, 10, 0) === computeCellFillPath(sq, 10))
 }
 

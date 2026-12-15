@@ -1,12 +1,11 @@
 /**
- * GeoMapEditor 的状态与交互（2026-12-15 地图模块重写 · 统一度量单位）。
+ * GeoMapEditor 的状态与交互（2026-12-15 地图模块重写 + 3.9.5 制图风格 / 分图比例尺 / 跨图穿透）。
  *
- * 🔴 统一口径：**1 格 = 1 公里**，恒 1km —— 代码里没有精度档位、没有档位切换、没有聚合大格。
- *    世界坐标 = 格坐标 × G，换算只在本文件的 toViewBox→vbToWorld→cellOf 一条链上完成。
- *    （旧实现 selRect 起点用原始 viewBox、`cellAt` 又按档位再除一次：10km 档点一下画布 480 格变 0 格。）
+ * · 底层「地图格子」仍是绝对格坐标 `"gx,gy;gx,gy;…"`，每张地图通过《地图》表 `每格公里` 设置独立比例尺；
+ *   单张图内网格统一（无精/粗聚合大格），世界坐标 = 格坐标 × G，换算只在本文件的 toViewBox→vbToWorld→cellOf 一条链上完成。
  *
  * 交互模型：
- *   · tool = 'select'：点范围选中、拖范围整树平移（吸附整格）、拖空白平移、点空白新增地点；
+ *   · tool = 'select'：点范围选中、双击有下级详图的范围直接穿透进入、拖范围整树平移（吸附整格）、拖空白平移、点空白新增地点；
  *   · tool = 'paint' / 'erase'：对 paintTarget 框选绘制 —— 单击一格，拖拽框选一片批量涂 / 擦；
  *     落库一次（pointerup），撤销 / 重做按一次「笔划 / 框选 / 移动」回退；
  *   · 右键拖动平移、右键原地松开退出绘制；Esc 退出绘制 / 取消选中；V / B / E 切工具；Ctrl+Z / Y 撤销重做。
@@ -25,19 +24,16 @@ import { uid } from '@/lib/app/id'
 import { tableLeaseKey, waitForAgentForm } from '@/lib/agentHost/formLease'
 import { showToast, confirmDialog } from '@/components/dialogs/dialogs'
 import { CUSTOM_OPTIONS_EVENT, resolveOptions, type ResolvedOption } from '@/components/common/CustomSelect'
+import { MAP_CARTO_STYLES, MAP_CARTO_STYLE_IDS, type MapCartoStyleId } from '@/lib/settings/palette'
+import { usePersistedEnum } from '@/lib/settings/uiPrefs'
 import {
   BUILTIN_CATEGORIES, G, hashNum, locEquals, cardLocEquals, parseCells, serializeCells,
   shapeOf, shapeOfCells, buildChildMap, subtreeIds, cellKey,
+  parseKmPerCell, resolveChildMap, buildMapBreadcrumbs,
+  worldToHex, offsetToAxial, translateHexCell,
 } from '@/components/world/geoMapGeometry'
 import type { SpaceShape, Marker, Linked } from '@/components/world/geoMapGeometry'
 import { applyBrush, rectCells, type BrushRules } from '@/components/world/geoMapPaint'
-
-/**
- * 顶层色相环：固定、分散的 10 个色相。
- * 🔴 原来直接 `hashNum(id) % 360` 取任意色相 —— 容易撞出荧光绿 / 土黄 / 品红这类刺眼组合。
- * 收成固定色环后色相分布可控；仍按 id 哈希取色 ⇒ 同一张图重开颜色不变，增删别的地图也不串色。
- */
-const SPACE_HUE_RING = [212, 158, 268, 32, 340, 190, 96, 250, 16, 300]
 
 type MapTool = 'select' | 'paint' | 'erase'
 type ViewState = { x: number; y: number; k: number }
@@ -56,7 +52,7 @@ interface StrokeState {
 }
 
 type Drag =
-  | { kind: 'node'; name: string; startVX: number; startVY: number; origView: ViewState; moved: boolean }
+  | { kind: 'node'; name: string; startVX: number; startVY: number; startHex: { gx: number; gy: number }; origView: ViewState; moved: boolean }
   | { kind: 'pan' | 'pan2' | 'stroke'; startVX: number; startVY: number; origView: ViewState; moved: boolean }
 
 interface HotActions {
@@ -65,6 +61,7 @@ interface HotActions {
   chooseTool: (t: MapTool) => void
   finishPaint: () => void
   tool: MapTool
+  mapMode: '格子' | '图片'
   pickerOpen: boolean
   addPos: { x: number; y: number } | null
   setAddPos: (v: { x: number; y: number } | null) => void
@@ -80,6 +77,10 @@ export function useGeoMapModel() {
   const [mapId, setMapId] = useState('')
   const curMap = useMemo(() => maps.find(m => m.id === mapId), [maps, mapId])
   const curMapName = curMap?.data['名称'] || ''
+  /** 本张地图的比例尺：1 格实际边长（公里，缺省 1） */
+  const kmPerCell = useMemo(() => parseKmPerCell(curMap?.data['每格公里']), [curMap])
+  /** 制图视觉风格（古籍舆图 / 极简地形 / 水墨山河 / 战术沙盘 / 星海秘图 / 鲜明政区） */
+  const [mapStyle, setMapStyle] = usePersistedEnum<MapCartoStyleId>('geo-map-style', MAP_CARTO_STYLE_IDS, 'parchment')
   /**
    * 🔴 B8 底图模式与底图数据。
    * ⚠️ 「底图模式」是封闭枚举（schema 里限定 `['格子','图片']`）：缺省 / 空值 / 任何意外值
@@ -111,8 +112,8 @@ export function useGeoMapModel() {
   const viewTouched = useRef(false)
   const [hover, setHover] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
-  /** 拖拽中的整组格偏移（格数）：Map<空间id, {dx,dy}> */
-  const [dragOverride, setDragOverride] = useState<Map<string, { dx: number; dy: number }>>(new Map())
+  /** 拖拽中的整组轴向格偏移：Map<空间id, {dq,dr}>（用轴坐标刚体平移，避免 odd-r 行奇偶剪切） */
+  const [dragOverride, setDragOverride] = useState<Map<string, { dq: number; dr: number }>>(new Map())
   const [addPos, setAddPos] = useState<{ x: number; y: number } | null>(null)
   const [layers, setLayers] = useState({ foreshadow: true, character: false, timeline: false })
   /** 工具模式：选择 / 画笔 / 橡皮 */
@@ -142,6 +143,8 @@ export function useGeoMapModel() {
   const svgRef = useRef<SVGSVGElement>(null)
   const dragRef = useRef<Drag | null>(null)
   const strokeRef = useRef<StrokeState | null>(null)
+  const pendingFocusNameRef = useRef<string | null>(null)
+  const lastNodeClickRef = useRef<{ id: string; ts: number } | null>(null)
 
   // ---------- 数据加载 ----------
   const loadCategories = useCallback(async () => {
@@ -236,28 +239,44 @@ export function useGeoMapModel() {
     return dm
   }, [markers, childMap, nameToMarker])
 
-  /** 层级自适应配色：顶级取固定色相环；子级 = 父色相 +140°（高对比），同父兄弟再 +45° 错开。 */
+  /** 层级自适应制图配色：从当前风格调色板取低饱和和谐色，父子高跳色、同父兄弟错开。 */
   const spaceColors = useMemo(() => {
+    const palette = MAP_CARTO_STYLES[mapStyle].palette
+    const len = palette.length
     const m = new Map<string, string>()
-    const hueCache = new Map<string, number>()
+    const idxCache = new Map<string, number>()
     const childIdx = new Map<string, number>()
-    const hueOf = (mk: Marker): number => {
-      const cached = hueCache.get(mk.id)
+    const colorIdxOf = (mk: Marker): number => {
+      const cached = idxCache.get(mk.id)
       if (cached != null) return cached
-      let h: number
+      let ci: number
       const p = mk.parent ? nameToMarker.get(mk.parent) : null
       if (!p || p.id === mk.id) {
-        h = SPACE_HUE_RING[hashNum(mk.id) % SPACE_HUE_RING.length]
+        ci = hashNum(mk.id) % len
       } else {
-        h = (hueOf(p) + 140 + (childIdx.get(p.id) ?? 0) * 45) % 360
-        childIdx.set(p.id, (childIdx.get(p.id) ?? 0) + 1)
+        const nth = childIdx.get(p.id) ?? 0
+        childIdx.set(p.id, nth + 1)
+        ci = (colorIdxOf(p) + 3 + nth * 2) % len
       }
-      hueCache.set(mk.id, h)
-      return h
+      idxCache.set(mk.id, ci)
+      return ci
     }
-    for (const mk of markers) m.set(mk.id, `hsl(${hueOf(mk)} 56% 57%)`)
+    for (const mk of markers) m.set(mk.id, palette[colorIdxOf(mk)])
     return m
-  }, [markers, nameToMarker])
+  }, [markers, nameToMarker, mapStyle])
+
+  /** 每个地点关联的详细子地图（用于画布穿透入口） */
+  const childMapByMarkerId = useMemo(() => {
+    const m = new Map<string, TableRow>()
+    for (const mk of markers) {
+      const child = resolveChildMap(mk.name, mapId, maps)
+      if (child) m.set(mk.id, child)
+    }
+    return m
+  }, [markers, mapId, maps])
+
+  /** 跨图穿透面包屑（从根地图到当前地图） */
+  const breadcrumbs = useMemo(() => buildMapBreadcrumbs(curMap, maps, allRows), [curMap, maps, allRows])
 
   /** 原始形状（不含拖拽偏移 / 笔划草稿） */
   const rawShapes = useMemo(() => {
@@ -272,19 +291,14 @@ export function useGeoMapModel() {
     for (const mk of markers) {
       const s = rawShapes.get(mk.id) ?? shapeOfCells(new Set())
       const o = dragOverride.get(mk.id)
-      if (o && (o.dx || o.dy)) {
+      if (o && (o.dq || o.dr)) {
         const cells = new Set<string>()
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
         for (const k of s.cells) {
           const [gx, gy] = k.split(',').map(Number)
-          cells.add(cellKey(gx + o.dx, gy + o.dy))
-          minX = Math.min(minX, gx + o.dx); minY = Math.min(minY, gy + o.dy)
-          maxX = Math.max(maxX, gx + o.dx); maxY = Math.max(maxY, gy + o.dy)
+          const shifted = translateHexCell(gx, gy, o.dq, o.dr)
+          cells.add(cellKey(shifted.gx, shifted.gy))
         }
-        withDrag.set(mk.id, {
-          cells,
-          bbox: { x: minX * G, y: minY * G, w: (maxX - minX + 1) * G, h: (maxY - minY + 1) * G },
-        })
+        withDrag.set(mk.id, shapeOfCells(cells))
       } else withDrag.set(mk.id, s)
     }
     if (draft) withDrag.set(draft.id, shapeOfCells(draft.cells))
@@ -328,14 +342,29 @@ export function useGeoMapModel() {
   }, [])
   /** viewBox 坐标 → 世界坐标（去掉平移缩放） */
   const vbToWorld = (vx: number, vy: number, v: ViewState = view) => ({ x: (vx - v.x) / v.k, y: (vy - v.y) / v.k })
-  /** 世界坐标 → 绝对 1km 格坐标（全局唯一一处换算） */
-  const cellOf = (wx: number, wy: number) => ({ gx: Math.floor(wx / G), gy: Math.floor(wy / G) })
+  /** 世界坐标 → 最近的 odd-r 六边形格坐标（全局唯一一处换算） */
+  const cellOf = (wx: number, wy: number) => worldToHex(wx, wy, G)
 
-  /** 居中内容：全部已绘制空间 + 底图图片 */
+  // 切入/切出纯图片静态模式时复位交互状态，并允许重新适配视口
+  useEffect(() => {
+    autoFitDone.current = false
+    viewTouched.current = false
+    if (mapMode !== '图片') return
+    dragRef.current = null
+    strokeRef.current = null
+    setTool('select'); setPaintTarget(null); setSelected(null); setAddPos(null)
+    setBoxPreview(null); setDraft(null); setHoverCell(null); setPickerOpen(false)
+    setDragOverride(new Map())
+  }, [mapMode])
+
+  /** 居中内容：纯图片模式仅适配图片尺寸；六边形模式适配全部已绘制空间 */
   const fitView = useCallback(() => {
     const bboxes: { x: number; y: number; w: number; h: number }[] = []
-    for (const s of rawShapes.values()) if (s.cells.size > 0) bboxes.push(s.bbox)
-    if (mapImage && mapImageSize) bboxes.push({ x: 0, y: 0, w: mapImageSize.w, h: mapImageSize.h })
+    if (mapMode === '图片') {
+      if (mapImage && mapImageSize) bboxes.push({ x: 0, y: 0, w: mapImageSize.w, h: mapImageSize.h })
+    } else {
+      for (const s of rawShapes.values()) if (s.cells.size > 0) bboxes.push(s.bbox)
+    }
     if (bboxes.length === 0) { setView({ x: 0, y: 0, k: 1 }); return }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
     for (const b of bboxes) {
@@ -347,7 +376,7 @@ export function useGeoMapModel() {
     const k = Math.min(3, Math.max(0.04, Math.min((vp.w - pad * 2) / bw, (vp.h - pad * 2) / bh)))
     const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2
     setView({ k, x: vp.w / 2 - cx * k, y: vp.h / 2 - cy * k })
-  }, [rawShapes, vp, mapImage, mapImageSize])
+  }, [rawShapes, vp, mapMode, mapImage, mapImageSize])
 
   /** 把某个范围放进视野（双击左侧树 / 详情「定位」） */
   const fitToMarker = useCallback((id: string) => {
@@ -373,16 +402,54 @@ export function useGeoMapModel() {
   }, [mapId])
 
   useEffect(() => {
-    // 只在「首次打开这张图、且用户还没动过视图」时自动适配一次
+    // 只在「首次打开这张图、且用户还没动过视图」时自动适配一次；若带返回定位名则优先居中该地点
     if (autoFitDone.current || viewTouched.current || loading || !curMap || !wrapRef.current) return
-    let hasShape = false
-    for (const s of rawShapes.values()) if (s.cells.size > 0) { hasShape = true; break }
-    if (!hasShape && !(mapImage && mapImageSize)) return
     if (wrapRef.current.clientWidth !== vp.w || wrapRef.current.clientHeight !== vp.h || !vp.w || !vp.h) return
     if (mapImage && !mapImageSize) return
+
+    const focusName = pendingFocusNameRef.current
+    if (focusName) {
+      pendingFocusNameRef.current = null
+      if (mapMode !== '图片') {
+        const targetMk = markers.find(m => m.name === focusName)
+        if (targetMk) {
+          autoFitDone.current = true
+          setSelected(targetMk.id)
+          const s = rawShapes.get(targetMk.id)
+          if (s && s.cells.size > 0) fitToMarker(targetMk.id)
+          else fitView()
+          return
+        }
+      }
+    }
+
+    if (mapMode === '图片') {
+      if (!(mapImage && mapImageSize)) return
+      autoFitDone.current = true
+      fitView()
+      return
+    }
+
+    let hasShape = false
+    for (const s of rawShapes.values()) if (s.cells.size > 0) { hasShape = true; break }
+    if (!hasShape) return
     autoFitDone.current = true
     fitView()
-  }, [loading, curMap, vp, mapImage, mapImageSize, fitView, rawShapes])
+  }, [loading, curMap, vp, mapMode, mapImage, mapImageSize, fitView, fitToMarker, markers, rawShapes])
+
+  /** 穿透进入子地图 */
+  const enterChildMap = useCallback((targetMapId: string) => {
+    if (!targetMapId || targetMapId === mapId) return
+    pendingFocusNameRef.current = null
+    setMapId(targetMapId)
+  }, [mapId])
+
+  /** 点面包屑跳回上级地图，并定位到原穿透地点 */
+  const navigateBreadcrumb = useCallback((targetMapId: string, focusMarkerName?: string) => {
+    if (!targetMapId || targetMapId === mapId) return
+    pendingFocusNameRef.current = focusMarkerName || null
+    setMapId(targetMapId)
+  }, [mapId])
 
   /** 点击式缩放（触摸设备没有滚轮；算式与滚轮同一套锚点） */
   const zoomBy = useCallback((factor: number) => {
@@ -526,6 +593,11 @@ export function useGeoMapModel() {
     e.preventDefault()
     svgRef.current?.setPointerCapture(e.pointerId)
     const v = toViewBox(e.clientX, e.clientY)
+    // 🔴 纯图片静态模式：仅允许画布平移，禁止编辑 / 绘制 / 选中地点
+    if (mapMode === '图片') {
+      dragRef.current = { kind: 'pan', startVX: v.x, startVY: v.y, origView: view, moved: false }
+      return
+    }
     if (tool !== 'select') {
       if (rightBtn) {
         // 绘制模式右键拖动 = 平移；右键原地松开 = 退出绘制
@@ -563,7 +635,8 @@ export function useGeoMapModel() {
     }
     if (kind === 'node' && _mk) {
       e.stopPropagation()
-      dragRef.current = { kind: 'node', name: _mk.id, startVX: v.x, startVY: v.y, origView: view, moved: false }
+      const w = vbToWorld(v.x, v.y)
+      dragRef.current = { kind: 'node', name: _mk.id, startVX: v.x, startVY: v.y, startHex: cellOf(w.x, w.y), origView: view, moved: false }
     } else {
       dragRef.current = { kind: 'pan', startVX: v.x, startVY: v.y, origView: view, moved: false }
     }
@@ -574,7 +647,7 @@ export function useGeoMapModel() {
     const v = toViewBox(e.clientX, e.clientY)
     if (!d) {
       // 绘制态：只更新悬停格预览
-      if (tool !== 'select') {
+      if (mapMode !== '图片' && tool !== 'select') {
         const w = vbToWorld(v.x, v.y)
         const c = cellOf(w.x, w.y)
         setHoverCell(prev => (prev && prev.gx === c.gx && prev.gy === c.gy ? prev : c))
@@ -605,28 +678,33 @@ export function useGeoMapModel() {
       const rootMk = byId.get(rootId)
       const rootShape = rawShapes.get(rootId)
       if (!rootMk || !rootShape || rootShape.cells.size === 0) return
-      let sx = Math.round((dvx / d.origView.k) / G)
-      let sy = Math.round((dvy / d.origView.k) / G)
+      const w = vbToWorld(v.x, v.y, d.origView)
+      const curHex = cellOf(w.x, w.y)
+      const startAx = offsetToAxial(d.startHex.gx, d.startHex.gy)
+      const curAx = offsetToAxial(curHex.gx, curHex.gy)
+      let dq = curAx.q - startAx.q
+      let dr = curAx.r - startAx.r
       const pMk = rootMk.parent ? nameToMarker.get(rootMk.parent) : null
       const pShape = pMk ? rawShapes.get(pMk.id) : null
       if (pShape && pShape.cells.size > 0) {
-        const fits = (mx: number, my: number): boolean => {
+        const fits = (mq: number, mr: number): boolean => {
           for (const k of rootShape.cells) {
             const [gx, gy] = k.split(',').map(Number)
-            if (!pShape.cells.has(cellKey(gx + mx, gy + my))) return false
+            const shifted = translateHexCell(gx, gy, mq, mr)
+            if (!pShape.cells.has(cellKey(shifted.gx, shifted.gy))) return false
           }
           return true
         }
-        if (!fits(sx, sy)) {
-          if (fits(sx, 0)) sy = 0
-          else if (fits(0, sy)) sx = 0
-          else { sx = 0; sy = 0 }
+        if (!fits(dq, dr)) {
+          if (fits(dq, 0)) dr = 0
+          else if (fits(0, dr)) dq = 0
+          else { dq = 0; dr = 0 }
         }
       }
-      if (sx === 0 && sy === 0) return
+      if (dq === 0 && dr === 0) return
       setDragOverride(prev => {
         const map = new Map(prev)
-        for (const id of subtreeCache.get(rootId) ?? [rootId]) map.set(id, { dx: sx, dy: sy })
+        for (const id of subtreeCache.get(rootId) ?? [rootId]) map.set(id, { dq, dr })
         return map
       })
     }
@@ -672,15 +750,26 @@ export function useGeoMapModel() {
     }
     if (d.kind === 'node' && d.name) {
       if (!d.moved) {
+        const now = Date.now()
+        const prev = lastNodeClickRef.current
+        const childMap = childMapByMarkerId.get(d.name)
+        if (prev && prev.id === d.name && now - prev.ts < 360 && childMap) {
+          lastNodeClickRef.current = null
+          enterChildMap(childMap.id)
+          showToast(`已进入「${childMap.data['名称'] || '下级详图'}」`, 'info')
+          return
+        }
+        lastNodeClickRef.current = { id: d.name, ts: now }
         setSelected(d.name); setAddPos(null)
         return
       }
+      lastNodeClickRef.current = null
       const ids = [...new Set(subtreeCache.get(d.name) ?? [d.name])]
       const updates: { r: TableRow; upd: TableRow }[] = []
       const edits: CellEdit[] = []
       for (const id of ids) {
         const off = dragOverride.get(id)
-        if (!off || (!off.dx && !off.dy)) continue
+        if (!off || (!off.dq && !off.dr)) continue
         const r = rows.find(x => x.id === id)
         if (!r) continue
         const before = r.data['地图格子'] || ''
@@ -689,7 +778,8 @@ export function useGeoMapModel() {
         const moved = new Set<string>()
         for (const k of cur) {
           const [gx, gy] = k.split(',').map(Number)
-          moved.add(cellKey(gx + off.dx, gy + off.dy))
+          const shifted = translateHexCell(gx, gy, off.dq, off.dr)
+          moved.add(cellKey(shifted.gx, shifted.gy))
         }
         const after = serializeCells(moved)
         if (after === before) continue
@@ -710,9 +800,9 @@ export function useGeoMapModel() {
       }
       return
     }
-    // 空白处：未发生位移即视为「点击空白新增」
+    // 空白处：未发生位移即视为「点击空白新增」（纯图片模式下禁用）
     // （setPointerCapture 会把 click 转投到 svg，判定必须在 pointerup 里做，不能依赖 click）
-    if (d.kind === 'pan' && !d.moved) {
+    if (d.kind === 'pan' && !d.moved && mapMode !== '图片') {
       const v = toViewBox(e.clientX, e.clientY)
       const w = vbToWorld(v.x, v.y)
       setSelected(null)
@@ -790,13 +880,73 @@ export function useGeoMapModel() {
   }
   const gotoTable = () => window.dispatchEvent(new CustomEvent('yfe:navigate', { detail: 'geography' }))
 
+  /** 为某地点一键新建下级详图并直接进入 */
+  const createChildMapForMarker = async (
+    mk: Marker,
+    opts: { name: string; kmPerCell: string; note: string; placeName?: string; parentMapName?: string },
+  ) => {
+    const name = opts.name.trim()
+    if (!name) return
+    if (maps.some(m => (m.data['名称'] || '') === name)) {
+      showToast('已有同名地图，换个名字', 'error')
+      return
+    }
+    const newId = uid()
+    const row: TableRow = {
+      id: newId,
+      projectId: db.getCurrentProjectId(),
+      tabId: 'geomaps',
+      order: maps.length,
+      data: {
+        '编号': '',
+        '名称': name,
+        '每格公里': String(parseKmPerCell(opts.kmPerCell)),
+        '说明': opts.note.trim(),
+        '对应地点': (opts.placeName ?? mk.name).trim(),
+        '上级地图': (opts.parentMapName ?? curMapName).trim(),
+      },
+    }
+    await db.saveTableRow(row)
+    await load()
+    pendingFocusNameRef.current = null
+    setMapId(newId)
+    showToast(`已创建并进入详图「${name}」`, 'success')
+  }
+
+  /** 将一张已有地图绑定为当前选中地点的下级详图 */
+  const bindChildMap = async (targetMapId: string, markerName: string) => {
+    const target = maps.find(m => m.id === targetMapId)
+    if (!target || target.id === mapId) return
+    const updated: TableRow = {
+      ...target,
+      data: { ...target.data, '对应地点': markerName.trim(), '上级地图': curMapName },
+    }
+    await db.saveTableRow(updated)
+    setMaps(prev => prev.map(m => (m.id === targetMapId ? updated : m)))
+    showToast(`已将「${target.data['名称'] || ''}」关联为「${markerName}」的详图`, 'success')
+  }
+
+  /** 解除下级详图绑定 */
+  const unbindChildMap = async (targetMapId: string) => {
+    const target = maps.find(m => m.id === targetMapId)
+    if (!target) return
+    const updated: TableRow = {
+      ...target,
+      data: { ...target.data, '对应地点': '', '上级地图': '' },
+    }
+    await db.saveTableRow(updated)
+    setMaps(prev => prev.map(m => (m.id === targetMapId ? updated : m)))
+    showToast('已解除详图关联', 'info')
+  }
+
   // ---------- 键盘快捷键 ----------
   const hotRef = useRef<HotActions | null>(null)
-  hotRef.current = { undo, redo, chooseTool, finishPaint, tool, pickerOpen, addPos, setAddPos, selected, setSelected }
+  hotRef.current = { undo, redo, chooseTool, finishPaint, tool, mapMode, pickerOpen, addPos, setAddPos, selected, setSelected }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const h = hotRef.current
       if (!h) return
+      if (h.mapMode === '图片') return
       const el = e.target as HTMLElement | null
       const tag = el?.tagName || ''
       const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el?.isContentEditable
@@ -829,7 +979,11 @@ export function useGeoMapModel() {
   const anyLayerOn = layers.foreshadow || layers.character || layers.timeline
 
   return {
+    curMap,
     curMapName,
+    kmPerCell,
+    mapStyle,
+    setMapStyle,
     mapNote,
     mapMode,
     mapImage,
@@ -847,6 +1001,13 @@ export function useGeoMapModel() {
     spaceShapes,
     drawnIds,
     linked,
+    childMapByMarkerId,
+    breadcrumbs,
+    enterChildMap,
+    navigateBreadcrumb,
+    createChildMapForMarker,
+    bindChildMap,
+    unbindChildMap,
     fitView,
     fitToMarker,
     zoomBy,

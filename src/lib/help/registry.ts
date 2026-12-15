@@ -58,7 +58,7 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 52（2026-12-13 · 3.9.4）：升级发版口径至 3.9.4，新增 whats-new-394 接入 version-index。
 // 53（2026-12-13 · 3.9.5）：新增 image-spec-guide（插图规格与 AI 生图提示词）并接入注册表与检索；
 //   发版口径同步到 3.9.5。
-export const CONTENT_VERSION = 53
+export const CONTENT_VERSION = 54
 
 /** 这套内容核对时对应的软件版本 */
 export const SUPPORTED_APP_VERSION = '3.9.5'

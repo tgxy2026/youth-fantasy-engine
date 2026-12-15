@@ -70,6 +70,84 @@ export const MAP_LAYER_COLORS: { foreshadow: string; character: string; timeline
 /** 地图空间 / 区域取色失败时的兜底色 */
 export const MAP_SPACE_FALLBACK = '#8fb4e8'
 
+/** 地图制图风格标识：古籍舆图 / 极简地形 / 水墨山河 / 战术沙盘 / 星海秘图 / 鲜明政区 */
+export const MAP_CARTO_STYLE_IDS = ['parchment', 'topo', 'inkwash', 'tactical', 'starchart', 'atlas'] as const
+export type MapCartoStyleId = typeof MAP_CARTO_STYLE_IDS[number]
+
+export interface MapCartoStyle {
+  label: string
+  /** 简短风格描述（用于下拉选单） */
+  desc: string
+  /** 10 个和谐制图色（顶层取色 + 子级跳色共用） */
+  palette: readonly string[]
+  /** 海岸浅水波纹色 */
+  coastRipple: string
+  /** 经纬底纹线色 */
+  graticule: string
+  /** 国界 / 区域细线色 */
+  borderInk: string
+  /** 氛围微晕染基色 */
+  paperTint: string
+}
+
+/** 地图制图调色板单一真源（禁止在组件内写裸 hex） */
+export const MAP_CARTO_STYLES: Record<MapCartoStyleId, MapCartoStyle> = {
+  parchment: {
+    label: '古籍舆图',
+    desc: '暖羊皮纸与矿物颜料，适合奇幻 / 仙侠志怪',
+    palette: [
+      '#c28b5b', '#6d908b', '#78966f', '#b86b64', '#6b7fa3',
+      '#b3915a', '#7d8b99', '#9d7588', '#6f9e8e', '#9c7d63',
+    ],
+    coastRipple: '#7896a8', graticule: '#b89f78', borderInk: '#6b533b', paperTint: '#d6ba8a',
+  },
+  topo: {
+    label: '极简地形',
+    desc: '清爽莫兰迪地形色，适合架空 / 轻小说',
+    palette: [
+      '#6b93b8', '#6ea894', '#8ea672', '#c79a6b', '#8c82b8',
+      '#c27e88', '#6aa6b5', '#a89d6b', '#7a8ca8', '#b58872',
+    ],
+    coastRipple: '#5fa3c7', graticule: '#7a94ab', borderInk: '#4c6278', paperTint: '#7ca2bd',
+  },
+  inkwash: {
+    label: '水墨山河',
+    desc: '松烟淡墨配石青朱印，适合东方玄幻 / 武侠',
+    palette: [
+      '#6f8596', '#7a9186', '#9e8b76', '#b5635c', '#5f7282',
+      '#8a8299', '#7e8f75', '#a68a6a', '#6d7880', '#917278',
+    ],
+    coastRipple: '#788996', graticule: '#8e8a82', borderInk: '#524f4a', paperTint: '#b8b0a2',
+  },
+  tactical: {
+    label: '战术沙盘',
+    desc: '冷钢军绿与精密网格，适合战争推演 / 末世',
+    palette: [
+      '#658c6e', '#6b88a8', '#b38c52', '#a8625b', '#7e8c99',
+      '#849963', '#9c7858', '#5b8c8a', '#8e7ca3', '#9e9468',
+    ],
+    coastRipple: '#5e889e', graticule: '#6fa388', borderInk: '#4a6658', paperTint: '#628575',
+  },
+  starchart: {
+    label: '星海秘图',
+    desc: '深空靛蓝与星云鎏金，适合星际 / 秘境异界',
+    palette: [
+      '#668cff', '#4fb3b8', '#d4a857', '#9b7fe6', '#d46a8e',
+      '#5ca8d6', '#78b88e', '#c7856b', '#7b80b8', '#b89ad4',
+    ],
+    coastRipple: '#5c84d6', graticule: '#7a8fd4', borderInk: '#6a79b5', paperTint: '#596eb8',
+  },
+  atlas: {
+    label: '鲜明政区',
+    desc: '高区分度政区色块，适合多国并立 / 势力版图',
+    palette: [
+      '#4f8ff7', '#e06c9f', '#3fb98f', '#e8a33d', '#9b7ff0',
+      '#e07a5f', '#3fa9c9', '#8fb04a', '#d46a8a', '#6f86e0',
+    ],
+    coastRipple: '#5496d4', graticule: '#7d8fa6', borderInk: '#475569', paperTint: '#6082a8',
+  },
+}
+
 /** 情节画布 · 卡片类型语义色 */
 export const PLOT_TYPE_COLORS: { foreshadow: string; hook: string; character: string; next: string; beat: string; idea: string } = {
   foreshadow: '#f0a4a4',

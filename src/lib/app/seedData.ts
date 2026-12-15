@@ -38,8 +38,8 @@ interface SeedVol3Json {
 
 interface SeedInstitutionsJson {
   INSTITUTION_SEED: InstitutionSeedRow[]
-  GEO_MAP_SEED: Array<[string, string, string]>
-  GEO_CELL_SEED: Array<[string, string, [number, number, number, number]]>
+  GEO_MAP_SEED: Array<[string, string, string, string?, string?]>
+  GEO_CELL_SEED: Array<[string, string, [number, number, number, number] | Array<[number, number, number]>]>
   CANVAS_CARD_SEED: Array<[number, 'foreshadow' | 'hook' | 'character' | 'next' | 'beat' | 'idea', string, number, number]>
   CANVAS_CONN_SEED: Array<[number, number]>
 }
@@ -78,6 +78,15 @@ function row(tabId: string, order: number, data: Record<string, string>): TableR
 function rectCells(gx: number, gy: number, w: number, h: number): string {
   const out: string[] = []
   for (let x = gx; x < gx + w; x++) for (let y = gy; y < gy + h; y++) out.push(`${x},${y}`)
+  return out.join(';')
+}
+
+/** 展开行跨度 `[gy, gxStart, gxEnd]` 为六边形格坐标串 `"gx,gy;..."` */
+function rowSpanCells(spans: Array<[number, number, number]>): string {
+  const out: string[] = []
+  for (const [gy, x0, x1] of spans) {
+    for (let gx = x0; gx <= x1; gx++) out.push(`${gx},${gy}`)
+  }
   return out.join(';')
 }
 
@@ -229,18 +238,28 @@ async function doCreateDemoProject(): Promise<string> {
 
     // 5c) 地图与地点格坐标
     for (let idx = 0; idx < GEO_MAP_SEED.length; idx++) {
-      const [mapName, kmPerCell, note] = GEO_MAP_SEED[idx]
+      const [mapName, kmPerCell, note, linkedPlace = '', parentMap = ''] = GEO_MAP_SEED[idx]
       await db.saveTableRow({
         id: uid(), projectId: p.id, tabId: 'geomaps', order: idx,
-        data: { '编号': `MAP${String(idx + 1).padStart(4, '0')}`, '名称': mapName, '每格公里': kmPerCell, '说明': note },
+        data: {
+          '编号': `MAP${String(idx + 1).padStart(4, '0')}`,
+          '名称': mapName,
+          '每格公里': kmPerCell,
+          '说明': note,
+          ...(linkedPlace ? { '对应地点': linkedPlace } : {}),
+          ...(parentMap ? { '上级地图': parentMap } : {}),
+        },
       })
     }
     const geoRows = await db.getTableRows('geography')
     const geoByName = new Map(geoRows.map(r => [r.data['名称'] ?? '', r]))
-    for (const [name, mapName, [gx, gy, w, h]] of GEO_CELL_SEED) {
+    for (const [name, mapName, shapeSpec] of GEO_CELL_SEED) {
       const r = geoByName.get(name)
       if (!r) { console.warn(`[seed] 地图涂格：地理风物里没有「${name}」，跳过`); continue }
-      await db.saveTableRow({ ...r, data: { ...r.data, '所属地图': mapName, '地图格子': rectCells(gx, gy, w, h) } })
+      const cellsStr = Array.isArray(shapeSpec[0])
+        ? rowSpanCells(shapeSpec as Array<[number, number, number]>)
+        : rectCells(...(shapeSpec as [number, number, number, number]))
+      await db.saveTableRow({ ...r, data: { ...r.data, '所属地图': mapName, '地图格子': cellsStr } })
     }
 
     // 5d) 情节推演画布快照

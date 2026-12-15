@@ -1,15 +1,11 @@
-// ============ 地图标签与统一度量闸（2026-12-15 重写；前身 3.1.2 geoMapLabel）============
+// ============ 地图标签、制图渲染与分图比例尺闸（3.9.5 制图升级）============
 //
-// 口径变迁：
-//   · 2026-10-17 主人定：单行「名称（类别）」、不显示格数；字号随层级递减；
-//   · 2026-10-29 主人验收：字号按屏幕恒定（11~16px），小范围放不下就不硬塞；
-//   · 2026-12-15 主人：**取消「精 / 粗」两档，统一一个度量单位（1 格 = 1 公里）** ——
-//     字号不再按档位分 20 / 13，统一取 20 一档；geometry 不再导出 CELL_KM_STEPS / aggregateCells。
 // 本闸钉住：
-//   ① 画布标签仍为单行「名称（类别）」，不复活「类别 · N 格」第二行；
-//   ② 字号统一 1 格 = 1 公里档：fsBase 20、层级 -1.5/级、下限 15；负向：不许再有 cellKm 档位分叉；
-//   ③ 屏幕恒定换算（11~16px）与选中提示行偏移仍用 fsView；
-//   ④ geometry 不再有 CELL_KM_STEPS / aggregateCells，G 仍 = 36；模型层不读「每格公里」；
+//   ① 画布标签为单行干净地名「{mk.name}」，不复活「类别 · N 格」第二行；
+//   ② 字号统一按屏幕像素恒定（fsBase = 20、层级 -1.5/级、下限 15，再换算到 fsScreen 11~16px / kSafe），
+//      负向：不许复活旧的精/粗两档聚合大格（CELL_KM_STEPS / aggregateCells）；
+//   ③ 视觉重心定位（computeVisualCenter）与浏览态有机轮廓（computeOrganicFillPath）；
+//   ④ geometry 无 CELL_KM_STEPS / aggregateCells，G 仍 = 36；分图比例尺由 parseKmPerCell 驱动；
 //   ⑤ 格数查询入口保留（详情面板「当前形状：N 格」、范围选择器「已画 N 格」）。
 import fs from 'node:fs'
 import path from 'node:path'
@@ -23,59 +19,69 @@ function ok(name: string, cond: boolean, extra = '') {
 const ROOT = process.cwd()
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8')
 
-console.log('—— geoMapLabel：统一单位下的地图标签与字号闸 ——')
+console.log('—— geoMapLabel：地图标签、视觉重心与分图比例尺闸 ——')
 
 const editor = read('src/components/world/GeoMapEditor.tsx')
+const geom = read('src/components/world/geoMapGeometry.ts')
+const model = read('src/components/world/useGeoMapModel.ts')
+const parts = read('src/components/world/GeoMapParts.tsx')
 
-// ---------- ① 标签格式：单行「名称（类别）」 ----------
+// ---------- ① 标签格式：单行干净地名 ----------
 {
-  ok('① 画布标签为单行「名称（类别）」（主人示例口径：苍澜大陆（大陆））',
-    editor.includes('>{mk.name}（{mk.category}）</text>'))
+  ok('① 画布标签为单行干净地名（{mk.name}）',
+    editor.includes('{mk.name}') && editor.includes('dominantBaseline="central"'))
   ok('① 负向：画布上不再渲染「类别 · N 格」第二行',
     !editor.includes('· {vs.count} 格') && !/\} 格<\/text>/.test(editor))
+  ok('① 负向：画布内不再印「点击看详情 · 拖动整体平移」操作说明废话',
+    !editor.includes('点击看详情 · 拖动整体平移'))
 }
 
-// ---------- ② 统一度量：字号只有一档（去掉 cellKm 分叉） ----------
+// ---------- ② 字号与屏幕恒定：无档位聚合 ----------
 {
-  ok('② 字号基础值统一 20（1 格 = 1 公里档，不再按精度分档）',
+  ok('② 字号基础值统一 20（不再按精度分档）',
     editor.includes('const fsBase = 20'))
   ok('② 层级递减 1.5/级，下限 15',
     editor.includes('const fs = Math.max(15, fsBase - depth * 1.5)'))
-  ok('② 负向：不再有 cellKm 档位算式（精 20 / 粗 13）',
-    !editor.includes('cellKm') && !editor.includes('CELL_KM_STEPS') && !editor.includes('stepCellKm'))
-  ok('② 负向：不再有旧的固定字号 Math.max(11, 16 - depth * 2)',
-    !editor.includes('Math.max(11, 16 - depth * 2)'))
-}
-
-// ---------- ③ 屏幕恒定 + 选中提示偏移 ----------
-{
-  ok('③ 选中提示行偏移跟随换算后的字号（fsView + 3，不再是 fs * 2 + 3）',
-    editor.includes('y={shape.bbox.y - 5 / kSafe + fsView + 3 / kSafe}') && !editor.includes('fs * 2 + 3'))
-  ok('⑥ 标签字号按屏幕像素恒定（11~16px，再除回视图单位 fsView）',
+  ok('② 负向：不再有精/粗聚合算式（CELL_KM_STEPS / stepCellKm）',
+    !editor.includes('CELL_KM_STEPS') && !editor.includes('stepCellKm') && !editor.includes('aggregateCells'))
+  ok('② 标签字号按屏幕像素恒定（11~16px，再除回视图单位 fsView）',
     editor.includes('const fsScreen = Math.min(16, Math.max(11, fs * 0.75))')
     && editor.includes('const fsView = fsScreen / kSafe'))
-  ok('⑥ 名字放不下就不硬塞（按字数估宽；根范围 / 悬停仍显示）',
-    editor.includes('const needPx = (mk.name.length + mk.category.length + 3) * fsScreen * 0.6')
-    && editor.includes('const showLabel = depth === 0 || active || wPx >= needPx')
+  ok('② 名字放不下就不硬塞（根范围 / 悬停 / 点状符号仍显示）',
+    editor.includes('const showLabel = depth === 0 || active || isPoint || wPx >= needPx')
     && editor.includes('{showLabel && (')
     && editor.includes('fontSize={fsView}'))
 }
 
-// ---------- ④ 统一单位：geometry 无档位 / 无聚合 ----------
+// ---------- ③ 制图升级与视觉重心 ----------
 {
-  const geom = read('src/components/world/geoMapGeometry.ts')
-  ok('④ 统一 1 格 = 1 公里：geometry 不再导出 CELL_KM_STEPS / aggregateCells',
+  ok('③ 使用内部视觉重心与子范围避让重心定位地名与点状符号',
+    editor.includes('computeVisualCenter(') && editor.includes('computeFreeVisualCenter(') && geom.includes('export function computeVisualCenter('))
+  ok('③ 区域层 / 叠加层 / 标注层三层分离且具屏幕防堆叠排布',
+    editor.includes('data-layer="map-regions"') && editor.includes('data-layer="map-overlays"') && editor.includes('data-layer="map-labels"') && editor.includes('labelLayouts'))
+  ok('③ 浏览态使用有机海岸线填充，绘制态切回精确格网闭环',
+    editor.includes('computeOrganicFillPath(') && editor.includes('computeCellFillPath('))
+  ok('③ 左上角支持跨图穿透面包屑，详情/画布均提供详图入口',
+    editor.includes('地图层级面包屑') && editor.includes('enterChildMap(') && editor.includes('navigateBreadcrumb('))
+}
+
+// ---------- ④ 单图统一六边形格网 + 分图比例尺 + 纯图片静态模式 ----------
+{
+  ok('④ geometry 不再导出 CELL_KM_STEPS / aggregateCells，G 仍 = 36',
     !geom.includes('CELL_KM_STEPS') && !geom.includes('aggregateCells') && geom.includes('export const G = 36'))
-  const model = read('src/components/world/useGeoMapModel.ts')
-  ok('④ 模型层不再读「每格公里」、不再切档',
-    !model.includes('每格公里') && !model.includes('cellKm') && !model.includes('stepCellKm'))
+  ok('④ 模型层通过 worldToHex 完成六边形换算与刚体轴向平移',
+    model.includes('worldToHex(wx, wy, G)') && model.includes('translateHexCell('))
+  ok('④ 模型层通过 parseKmPerCell 读取各图独立比例尺（无精/粗聚合档位）',
+    model.includes("parseKmPerCell(curMap?.data['每格公里'])") && !model.includes('stepCellKm'))
+  ok('④ 纯图片静态模式彻底隔离手绘、新增与快捷键',
+    editor.includes('isImageMode') && editor.includes('纯图片静态展示模式')
+    && model.includes("if (mapMode === '图片')") && model.includes("if (h.mapMode === '图片') return"))
 }
 
 // ---------- ⑤ 格数查询入口保留 ----------
 {
-  const parts = read('src/components/world/GeoMapParts.tsx')
-  ok('⑤ 详情面板仍显示「当前形状：N 格」',
-    parts.includes('当前形状：<span className="text-amber">{cells} 格</span>'))
+  ok('⑤ 详情面板仍显示「当前形状：N 格」与按比例尺换算的面积',
+    parts.includes('当前形状：<span className="text-amber">{cells} 格</span>') && parts.includes('formatArea(cells, kmPerCell)'))
   ok('⑤ 范围选择器仍显示「已画 N 格」', parts.includes('已画 {it.drawn} 格'))
 }
 

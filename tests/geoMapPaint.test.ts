@@ -76,15 +76,15 @@ console.log('—— geoMapPaint：涂/擦规则 + 圆角闭环 + 统一单位 �
   ok('MAX_BOX_CELLS = 20000（与 Agent 单次改格上限同量级）', MAX_BOX_CELLS === 20000)
 }
 
-// ---------- ④ 圆角闭环 ----------
+// ---------- ④ 六边形圆角闭环 ----------
 {
   const sq = set('0,0', '1,0', '0,1', '1,1')
   const sharp = geo.computeCellFillPath(sq, 10)
-  ok('默认（无圆角）保持直角闭环：仍是 1 条、无 Q', sharp.split('M').filter(Boolean).length === 1 && !sharp.includes('Q'))
+  ok('默认（无圆角）保持直边六边形闭环：仍是 1 条、无 Q', sharp.split('M').filter(Boolean).length === 1 && !sharp.includes('Q'))
   const round = geo.computeCellFillPath(sq, 10, 2)
-  ok('圆角：2×2 方块每个拐角一个 Q，单条闭环', round.split('M').filter(Boolean).length === 1 && (round.match(/Q/g) ?? []).length === 4 && round.endsWith(' Z'), round)
+  ok('圆角：2×2 六边形块每个外拐角 Q 圆角化，单条闭环', round.split('M').filter(Boolean).length === 1 && (round.match(/Q/g) ?? []).length >= 10 && round.endsWith(' Z'), round)
   const one = geo.computeCellFillPath(set('2,3'), 10, 2)
-  ok('圆角：单格也可圆角（4 个 Q，M20 30 起）', (one.match(/Q/g) ?? []).length === 4 && one.startsWith('M'), one)
+  ok('圆角：单格六边形也可圆角（6 个 Q，M…Z）', (one.match(/Q/g) ?? []).length === 6 && one.startsWith('M') && one.endsWith(' Z'), one)
   const ring = set('0,0', '1,0', '2,0', '0,1', '2,1', '0,2', '1,2', '2,2')
   const rRing = geo.computeCellFillPath(ring, 10, 2)
   ok('圆角：环形空洞外围两条 Q 闭环（evenodd 镂空仍成立）', rRing.split('M').filter(Boolean).length === 2 && (rRing.match(/Z/g) ?? []).length === 2, rRing)
@@ -92,15 +92,21 @@ console.log('—— geoMapPaint：涂/擦规则 + 圆角闭环 + 统一单位 �
   ok('空集仍返回空串', geo.computeCellFillPath(set(), 10, 2) === '')
 }
 
-// ---------- ⑤ 统一度量单位 ----------
+// ---------- ⑤ 统一度量单位 + 六边形外接盒 ----------
 {
   ok('geometry 不再导出 CELL_KM_STEPS（精/粗两档取消）', !('CELL_KM_STEPS' in geo))
   ok('geometry 不再导出 aggregateCells（无聚合大格）', !('aggregateCells' in geo))
-  ok('每格世界边长仍为 G = 36', geo.G === 36)
+  ok('每格水平宽仍为 G = 36', geo.G === 36)
 
   const shape = geo.shapeOfCells(set('2,3', '3,4'))
-  ok('shapeOfCells 统一 1 格 = 1 公里：包围盒按 G 直接乘格坐标',
-    shape.bbox.x === 2 * geo.G && shape.bbox.y === 3 * geo.G && shape.bbox.w === 2 * geo.G && shape.bbox.h === 2 * geo.G, JSON.stringify(shape.bbox))
+  const c0 = geo.hexCenter(2, 3, geo.G)
+  const c1 = geo.hexCenter(3, 4, geo.G)
+  ok('shapeOfCells 按实际六边形外接盒计算 bbox',
+    Math.abs(shape.bbox.x - (c0.x - geo.HEX_W / 2)) < 0.01
+    && Math.abs(shape.bbox.y - (c0.y - geo.HEX_R)) < 0.01
+    && Math.abs((shape.bbox.x + shape.bbox.w) - (c1.x + geo.HEX_W / 2)) < 0.01
+    && Math.abs((shape.bbox.y + shape.bbox.h) - (c1.y + geo.HEX_R)) < 0.01,
+    JSON.stringify(shape.bbox))
   ok('shapeOfCells 空集合不炸（bbox 全 0）', geo.shapeOfCells(set()).bbox.w === 0)
 }
 
