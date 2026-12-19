@@ -33,6 +33,10 @@ export const DECLARED_FACADES = [
     file: 'src/lib/ai/aiTasks.ts',
     reason: '3.0 G3 门面：实体在 src/lib/aiTasks/，此文件负责对外契约与 PROMPT_ORDER 注册',
   },
+  {
+    file: 'src/components/world/GeoMapParts.tsx',
+    reason: '4.0 Phase B 地图 Parts 拆分后的对外门面：实体在 GeoMapSidebar / GeoMapDialogs / GeoMapDetailPanel，既有 import 与测试读取路径零改动',
+  },
 ]
 
 /** 非 UI 层：这些目录里的代码不该认识界面 */

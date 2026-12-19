@@ -1,12 +1,13 @@
-import { BookOpen, Lightbulb, ListOrdered, Sparkles } from 'lucide-react'
+import { BookOpen, Cpu, Lightbulb, ListOrdered } from 'lucide-react'
 import { TABS, EDITOR_TAB, EDITOR_ID, tabVisible, type VisCtx } from '@/lib/schema'
 import HelpPopover from '@/components/common/HelpPopover'
+import CollapsibleSection from '@/components/common/CollapsibleSection'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS } from '@/components/common/PageHeader'
 import { Button } from '@/components/common/Button'
 import HelpCenter from '@/components/help/HelpCenter'
 import { GuideSettings } from '@/components/help/GuideSettings'
 import CapabilityPanel from '@/components/app/CapabilityPanel'
-import { ALL_VERSION_NOTES } from '@/lib/help/articles/version-index'
+import GuideVersionNotes, { type LegacyVersionEntry } from '@/components/app/GuideVersionNotes'
 
 interface Props {
   onNavigate: (id: string) => void
@@ -163,46 +164,78 @@ const V361_TIPS: { title: string; body: string }[] = [
 ]
 
 export default function GuidePage({ onNavigate, ctx }: Props) {
+  const legacyVersions: LegacyVersionEntry[] = [
+    {
+      id: 'legacy-3-6-1',
+      version: 'v3.6.1',
+      title: '3.6.1 · 依据、语义视图与冲突面板',
+      summary: '这一版主要是把上一版记下的欠账收口，界面上你能看到三处变化：\n\n· 章后整理的「未来计划待重审」每条可以看依据（改前 → 改后，最多 300 字）；\n· 图鉴详情多了「按语义看」（身份 / 动机 / 状态 + 出处），只读；\n· 同步冲突面板只在真能恢复时给按钮，不能恢复会写清原因。\n\n没有任何数据格式变化，已有项目打开即用。',
+      tips: V361_TIPS,
+    },
+    {
+      id: 'legacy-3-6-0',
+      version: 'v3.6.0',
+      title: '3.6.0 · 拆书与创作闭环',
+      summary: '这个版本把「作品分析 → 创作参考 → 审读 → 章后整理 → 剧情候选」串成一条有记录、可追溯的链：\n\n· 分析产出可以存成成果，标「已排除」的不会被发送；\n· 拆书分清本次范围与全书结论，不拿局部冒充全书；\n· 创作参考只发你勾选的那几张，来源过期就一条都不发；\n· 审读留摘要记录，可在创作轨迹回看；\n· 章后整理与正文保存分开，失败显示「整理待恢复」；\n· 剧情候选可应用 / 放弃 / 追溯来源报告；\n· 图鉴字段的「适用类别」留空会被拦下，不再存成死配置。\n\n边界照实写：未配置模型时相关功能不可用（界面会直说），不会假装完成。',
+      tips: V360_TIPS,
+    },
+    {
+      id: 'legacy-3-4-0',
+      version: 'v3.4.0',
+      title: '3.4.0 · 长篇创作工作台',
+      summary: '这个版本没有新页签，补的是「规划 → 参考 → 修订 → 导出」的连续工作流：\n\n· 规划板记住你离开时的筛选与位置，回来不用重筛；卡片顺带显示细纲绑定与固定资料条数；\n· 章节收藏集把跨卷章节收在一起，只分组、不动正文顺序；\n· 导出可只导选定章节，并把选择存成具名方案；失效章节会明确列出；\n· 写作面板可直接随手记灵感（可关联章节）；时光机可存带名称/备注的快照。\n\n边界照实写：失效章节不会静默跳过、命名快照仍受 12 版上限、稿件导出不是作品备份。',
+      tips: V340_TIPS,
+    },
+    {
+      id: 'legacy-3-2-0',
+      version: 'v3.2.0',
+      title: '3.2.0 · 修订与核对',
+      summary: '这个版本没有新页签，改的是「改稿靠不靠得住」：\n\n· 稿子先生成候选、你审阅后才落正文；\n· 落库前会比对正文，改过了就拒绝；\n· 改完自动复检，告诉你问题解决没；\n· 检查结论留档可回看，带原文引文与定位结果；\n· 额度有硬上限，撞到就停。\n\n另有几处顺手改进：图鉴可按编号/名称/最近编辑三种顺序看、中文标点自动配对、图片可直接拖拽上传。\n\n所有结论只如实呈现：没查到就写没查到，做不到就写做不到。',
+      tips: REVISION_TIPS,
+    },
+  ]
+
+  const allTabCount = TABS.filter(t => t.type !== 'dashboard' && t.type !== 'guide').length + 1
+
   return (
     <div className="w-full page-enter">
       <header className={`${PAGE_HEADER_STICKY_CLASS} mb-5`}>
         <div className="flex items-center gap-2">
           <h1 className={PAGE_TITLE_CLASS}>使用指南</h1>
           <HelpPopover title="使用指南怎么看" width="22rem" size={14}>
-            {'这一页是全软件的地图，卡壳时先回这里。\n\n· 推荐填写顺序：按 1→10 的顺序点进去填，可按作品需要调整顺序，点任意按钮可直达该页签；\n· 全部功能页签：所有页签的一句话说明，点标题直接跳转；\n· 核心创作方法论：12 条网文实操心法，动笔前后各看一遍。\n\n页面有问号图标时，可点开查看当前功能的操作说明。\n\n【两种帮助入口的分工】\n· 页面里的「?」：只讲你正在用的这一块（字段含义、选项影响），随开随关，不动任何数据；\n· 左下角「本页指引」：进本页的分步引导，把主要区域按顺序走一遍；看过的页签不会重复弹，可随时重看，自动弹出也能在设置里关掉。\n\n要找跨页流程（例如怎么从拆书走到创作参考），到本页的「使用手册」里搜关键词。'}
+            {'这一页是全软件的地图，卡壳时先回这里。\n\n· 推荐填写顺序：按 1→10 的顺序点进去填，可按作品需要调整顺序，点任意按钮可直达该页签；\n· 全部功能页签：所有页签的一句话说明，点标题直接跳转；\n· 版本更新说明：默认收起，展开后可按版本下拉或翻页查看；\n· 核心创作方法论：12 条网文实操心法，动笔前后各看一遍。\n\n页面有问号图标时，可点开查看当前功能的操作说明。\n\n【两种帮助入口的分工】\n· 页面里的「?」：只讲你正在用的这一块（字段含义、选项影响），随开随关，不动任何数据；\n· 左下角「本页指引」：进本页的分步引导，把主要区域按顺序走一遍；看过的页签不会重复弹，可随时重看，自动弹出也能在设置里关掉。\n\n要找跨页流程（例如怎么从拆书走到创作参考），到本页的「使用手册」里搜关键词。'}
           </HelpPopover>
         </div>
         <p className={PAGE_DESCRIPTION_CLASS}>手册搜索、分步引导与推荐填写顺序，一页看懂怎么用。</p>
       </header>
 
-      {/* 3.3.1 · P1：内置使用手册（本地检索，不需要模型）。放在最上面：卡壳时先搜一句，
-          比在页签清单里逐个点进去试更快。 */}
-      <div className="mb-6" data-guide="guide-manual">
+      {/* 3.3.1 · P1：内置使用手册（本地检索，不需要模型）—— 原样保留 */}
+      <div className="mb-4" data-guide="guide-manual">
         <HelpCenter onNavigate={onNavigate} ctx={ctx} currentTabId="guide" />
       </div>
 
-      {/* 3.3.1 · P2：引导的开关与重置（关掉自动引导后，从这里恢复） */}
-      <div className="mb-6" data-guide="guide-settings">
+      {/* 3.3.1 · P2：引导的开关与重置 —— 原样保留 */}
+      <div className="mb-4" data-guide="guide-settings">
         <GuideSettings />
       </div>
 
       {/* 推荐填写顺序 */}
-      <section className="mb-6 bg-ink-850 rounded-xl border border-ink-700 overflow-hidden">
-        <div className="px-5 py-3 bg-ink-800 border-b border-ink-700 flex items-center gap-2">
+      <section className="mb-4 bg-ink-850 rounded-xl border border-ink-700/75 overflow-hidden ws-surface">
+        <div className="px-4 py-2.5 bg-ink-800/70 border-b border-ink-700/60 flex items-center gap-2 min-h-11">
           <ListOrdered size={14} className="text-amber" />
           <h2 className="text-13 font-semibold text-ink-100">推荐填写顺序</h2>
           <HelpPopover title="推荐填写顺序" width="21rem">
             {'这是「从零开书」的标准路径：\n\n1-3 先定位与世界底层（赛道/读者/卖点、世界法则、力量体系）；\n4-5 立住主角与核心配角；\n6 用倒推法把历史事件从结局倒推回开篇；\n7-8 写全书总纲与分卷规划；\n9-10 落到章节总表与章节细纲，然后就可以动笔了。\n\n不必一次填满：每卷开写前补一轮，写完一卷回看修订一轮。'}
           </HelpPopover>
         </div>
-        <div className="p-5">
+        <div className="p-4">
           <div className="flex flex-wrap items-center gap-1.5">
             {FILL_ORDER.map((id, i) => {
               const tab = TABS.find(t => t.id === id)
               if (!tab || !tabVisible(tab.id, ctx)) return null
               return (
                 <div key={id} className="flex items-center gap-1.5">
-                  <Button variant="secondary" onClick={() => onNavigate(id)} className="px-3 py-1.5 rounded-lg text-12 hover:border-amber/50 hover:text-amber transition-colors">
+                  <Button variant="secondary" size="xs" onClick={() => onNavigate(id)} className="px-2.5 rounded-lg hover:border-amber/50 hover:text-amber transition-colors">
                     {i + 1}. {tab.name}
                   </Button>
                   {i < FILL_ORDER.length - 1 && <span className="text-ink-600 text-10">→</span>}
@@ -210,20 +243,26 @@ export default function GuidePage({ onNavigate, ctx }: Props) {
               )
             })}
           </div>
-          <p className="mt-3 text-11 text-ink-400">历史事件用倒推法（从大结局倒推到开篇）；写作期间持续维护伏笔、时间脉络与设定变更。</p>
+          <p className="mt-2.5 text-11 text-ink-400">历史事件用倒推法（从大结局倒推到开篇）；写作期间持续维护伏笔、时间脉络与设定变更。</p>
         </div>
       </section>
 
-      {/* 全部页签 */}
-      <section className="mb-6 bg-ink-850 rounded-xl border border-ink-700 overflow-hidden">
-        <div className="px-5 py-3 bg-ink-800 border-b border-ink-700 flex items-center gap-2">
-          <BookOpen size={14} className="text-amber" />
-          <h2 className="text-13 font-semibold text-ink-100">全部功能页签</h2>
+      {/* 全部页签（默认收起，减少首屏高度） */}
+      <CollapsibleSection
+        prefKey="guide-all-tabs-open"
+        defaultOpen={false}
+        title="全部功能页签"
+        icon={<BookOpen size={14} />}
+        badge={<span className="text-10 px-1.5 py-0.5 rounded bg-ink-800 text-ink-300 border border-ink-700 ws-num">{allTabCount} 项</span>}
+        summary="按分组浏览所有页签职责并直达"
+        extra={
           <HelpPopover title="全部功能页签" width="21rem">
-            {'软件里每个页签的职责一览，点任意一项直接跳转。\n\n· 表单型页签（作品信息、世界设定、全书总纲…）：一栏一栏填，Ctrl+S 保存；\n· 表格型页签（伏笔、时间脉络、爽点、设定变更…）：一行一条记录，随写随登记；\n· 卡片型页签（角色卡、分卷大纲、章节细纲）：一张卡一个对象，左侧目录切换；\n· 正文编辑：真正码字的地方，左侧带设定检索栏可边写边查；\n· 颉文姬 · AI 编辑：正文工具栏的「颉文姬」按钮，也可使用已启用的 Q 版精灵——诊室（校对·文字层 / 校对·逻辑层 / 综合诊断）、编辑（选区润色、手动续写）、审读（六维打分 / OOC / 续写方向 / 爽点毒点 / 黄金三章）、简报（开写前的本章写作简报）、补登（抽出本章新设定，勾选后登记进设定表或角色卡）、整理（复核章后变化再写入）。AI 的运行条件见手册「颉文姬」。\n· 自定义项目：本页列出全部页签，未启用的功能以灰色显示且不可跳转；要启用请回到项目管理页编辑项目功能清单。'}
+            {'软件里每个页签的职责一览，点任意一项直接跳转。\n\n· 表单型页签（作品信息、世界设定、全书总纲…）：一栏一栏填，Ctrl+S 保存；\n· 表格型页签（伏笔、时间脉络、爽点、设定变更…）：一行一条记录，随写随登记；\n· 卡片型页签（角色卡、分卷大纲、章节细纲）：一张卡一个对象，左侧目录切换；\n· 正文编辑：真正码字的地方，左侧带设定检索栏可边写边查；\n· 颉文姬 · AI 编辑：正文工具栏的「颉文姬」按钮，也可使用已启用的 Q 版精灵。AI 的运行条件见手册「颉文姬」。\n· 自定义项目：本页列出全部页签，未启用的功能以灰色显示且不可跳转；要启用请回到项目管理页编辑项目功能清单。'}
           </HelpPopover>
-        </div>
-        <div className="p-5 space-y-6">
+        }
+        className="mb-4"
+      >
+        <div className="space-y-5">
           {GROUP_ORDER
             .map(g => ({
               group: g,
@@ -261,128 +300,39 @@ export default function GuidePage({ onNavigate, ctx }: Props) {
               </div>
             ))}
         </div>
-      </section>
+      </CollapsibleSection>
 
-      {/* 3.7.x–3.9.0 近期版本更新说明（与内置手册 version-index 同源，按版本倒序展示） */}
-      {[...ALL_VERSION_NOTES].reverse().map(art => (
-        <section key={art.id} className="mb-6 bg-ink-850/95 rounded-xl border border-ink-700/75 overflow-hidden ws-surface">
-          <div className="px-5 py-3 bg-ink-800/80 border-b border-ink-700/70 flex items-center gap-2">
-            <Sparkles size={14} className="text-amber" />
-            <h2 className="text-13 font-semibold text-ink-100">{art.title}</h2>
-            <span className="text-10 px-1.5 py-0.5 rounded bg-amber/15 text-amber border border-amber/30 ws-num">
-              v{art.verifiedAgainst}
-            </span>
-          </div>
-          <div className="p-5 space-y-3">
-            <p className="text-12 text-ink-300 leading-relaxed">{art.summary}</p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {art.sections.map(sec => (
-                <div key={sec.id} className="rounded-lg bg-ink-800/60 border border-ink-700/60 px-4 py-3 space-y-1.5">
-                  <div className="text-12 font-semibold text-amber/90">{sec.heading}</div>
-                  {sec.body.map((p, idx) => (
-                    <p key={idx} className="text-11 text-ink-300 leading-relaxed">{p}</p>
-                  ))}
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-      ))}
+      {/* 版本更新说明（统一版本选择器，默认收起） */}
+      <GuideVersionNotes legacy={legacyVersions} />
 
-      {/* 3.2.0 新增能力（不新增页签，补的是入口用法） */}
-      <section className="mb-6 bg-ink-850 rounded-xl border border-ink-700 overflow-hidden">
-        <div className="px-5 py-3 bg-ink-800 border-b border-ink-700 flex items-center gap-2">
-          <Sparkles size={14} className="text-amber" />
-          <h2 className="text-13 font-semibold text-ink-100">3.2.0 · 修订与核对</h2>
-          <span className="text-10 px-1.5 py-0.5 rounded bg-amber/15 text-amber border border-amber/30">该版新增</span>
-          <HelpPopover title="这个版本改了什么" width="22rem">
-            {'这个版本没有新页签，改的是「改稿靠不靠得住」：\n\n· 稿子先生成候选、你审阅后才落正文；\n· 落库前会比对正文，改过了就拒绝；\n· 改完自动复检，告诉你问题解决没；\n· 检查结论留档可回看，带原文引文与定位结果；\n· 额度有硬上限，撞到就停。\n\n另有几处顺手改进：图鉴可按编号/名称/最近编辑三种顺序看、中文标点自动配对、图片可直接拖拽上传。\n\n所有结论只如实呈现：没查到就写没查到，做不到就写做不到。'}
-          </HelpPopover>
-        </div>
-        <div className="p-5 grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3">
-          {REVISION_TIPS.map(tip => (
-            <div key={tip.title} className="rounded-lg bg-ink-800/60 border border-ink-700/60 px-4 py-3">
-              <div className="text-12 font-semibold text-amber/90">{tip.title}</div>
-              <div className="text-11 text-ink-300 leading-relaxed mt-1">{tip.body}</div>
-            </div>
-          ))}
-        </div>
-      </section>
+      {/* 本机运行能力（默认收起） */}
+      <CollapsibleSection
+        prefKey="guide-capability-open"
+        defaultOpen={false}
+        title="本机运行能力"
+        icon={<Cpu size={14} />}
+        summary="查看当前桌面/网页环境可用能力与限制"
+        className="mb-4"
+        bodyClassName="p-3"
+      >
+        <CapabilityPanel />
+      </CollapsibleSection>
 
-      {/* 3.4.0 新增能力：规划板往返、收藏集、导出方案、随手记与命名快照 */}
-      <section className="mb-6 bg-ink-850 rounded-xl border border-ink-700 overflow-hidden">
-        <div className="px-5 py-3 bg-ink-800 border-b border-ink-700 flex items-center gap-2">
-          <Sparkles size={14} className="text-amber" />
-          <h2 className="text-13 font-semibold text-ink-100">3.4.0 · 长篇创作工作台</h2>
-          <span className="text-10 px-1.5 py-0.5 rounded bg-amber/15 text-amber border border-amber/30">该版新增</span>
-          <HelpPopover title="这个版本改了什么" width="22rem">
-            {'这个版本没有新页签，补的是「规划 → 参考 → 修订 → 导出」的连续工作流：\n\n· 规划板记住你离开时的筛选与位置，回来不用重筛；卡片顺带显示细纲绑定与固定资料条数；\n· 章节收藏集把跨卷章节收在一起，只分组、不动正文顺序；\n· 导出可只导选定章节，并把选择存成具名方案；失效章节会明确列出；\n· 写作面板可直接随手记灵感（可关联章节）；时光机可存带名称/备注的快照。\n\n边界照实写：失效章节不会静默跳过、命名快照仍受 12 版上限、稿件导出不是作品备份。'}
-          </HelpPopover>
-        </div>
-        <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-3">
-          {V340_TIPS.map(tip => (
-            <div key={tip.title} className="rounded-lg bg-ink-800/60 border border-ink-700/60 px-4 py-3">
-              <div className="text-12 font-semibold text-amber/90">{tip.title}</div>
-              <div className="text-11 text-ink-300 leading-relaxed mt-1">{tip.body}</div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 3.6.0：拆书分析与创作闭环 */}
-      <section className="mb-6 bg-ink-850 rounded-xl border border-ink-700 overflow-hidden">
-        <div className="px-5 py-3 bg-ink-800 border-b border-ink-700 flex items-center gap-2">
-          <Sparkles size={14} className="text-amber" />
-          <h2 className="text-13 font-semibold text-ink-100">3.6.0 · 拆书与创作闭环</h2>
-          <span className="text-10 px-1.5 py-0.5 rounded bg-amber/15 text-amber border border-amber/30">该版新增</span>
-          <HelpPopover title="这个版本改了什么" width="22rem">
-            {'这个版本把「作品分析 → 创作参考 → 审读 → 章后整理 → 剧情候选」串成一条有记录、可追溯的链：\n\n· 分析产出可以存成成果，标「已排除」的不会被发送；\n· 拆书分清本次范围与全书结论，不拿局部冒充全书；\n· 创作参考只发你勾选的那几张，来源过期就一条都不发；\n· 审读留摘要记录，可在创作轨迹回看；\n· 章后整理与正文保存分开，失败显示「整理待恢复」；\n· 剧情候选可应用 / 放弃 / 追溯来源报告；\n· 图鉴字段的「适用类别」留空会被拦下，不再存成死配置。\n\n边界照实写：未配置模型时相关功能不可用（界面会直说），不会假装完成。'}
-          </HelpPopover>
-        </div>
-        <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-3">
-          {V360_TIPS.map(tip => (
-            <div key={tip.title} className="rounded-lg bg-ink-800/60 border border-ink-700/60 px-4 py-3">
-              <div className="text-12 font-semibold text-amber/90">{tip.title}</div>
-              <div className="text-11 text-ink-300 leading-relaxed mt-1">{tip.body}</div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 3.6.1：质量收口（用户可见的三处） */}
-      <section className="mb-6 bg-ink-850 rounded-xl border border-ink-700 overflow-hidden">
-        <div className="px-5 py-3 bg-ink-800 border-b border-ink-700 flex items-center gap-2">
-          <Sparkles size={14} className="text-amber" />
-          <h2 className="text-13 font-semibold text-ink-100">3.6.1 · 依据、语义视图与冲突面板</h2>
-          <span className="text-10 px-1.5 py-0.5 rounded bg-amber/15 text-amber border border-amber/30">该版新增</span>
-          <HelpPopover title="这个版本改了什么" width="22rem">
-            {'这一版主要是把上一版记下的欠账收口，界面上你能看到三处变化：\n\n· 章后整理的「未来计划待重审」每条可以看依据（改前 → 改后，最多 300 字）；\n· 图鉴详情多了「按语义看」（身份 / 动机 / 状态 + 出处），只读；\n· 同步冲突面板只在真能恢复时给按钮，不能恢复会写清原因。\n\n没有任何数据格式变化，已有项目打开即用。'}
-          </HelpPopover>
-        </div>
-        <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-3">
-          {V361_TIPS.map(tip => (
-            <div key={tip.title} className="rounded-lg bg-ink-800/60 border border-ink-700/60 px-4 py-3">
-              <div className="text-12 font-semibold text-amber/90">{tip.title}</div>
-              <div className="text-11 text-ink-300 leading-relaxed mt-1">{tip.body}</div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 3.3.4 · P1：本机运行能力（C4）—— 手册侧消费同一份能力解析，
-          与设置页（老板键 / 模型设置）显示的是同一个结论，不各写一版说明。 */}
-      <CapabilityPanel />
-
-      {/* 使用建议 */}
-      <section className="bg-ink-850 rounded-xl border border-ink-700 overflow-hidden">
-        <div className="px-5 py-3 bg-ink-800 border-b border-ink-700 flex items-center gap-2">
-          <Lightbulb size={14} className="text-amber" />
-          <h2 className="text-13 font-semibold text-ink-100">核心创作方法论</h2>
+      {/* 核心创作方法论（默认收起） */}
+      <CollapsibleSection
+        prefKey="guide-tips-open"
+        defaultOpen={false}
+        title="核心创作方法论"
+        icon={<Lightbulb size={14} />}
+        badge={<span className="text-10 px-1.5 py-0.5 rounded bg-ink-800 text-ink-300 border border-ink-700 ws-num">{TIPS.length} 条</span>}
+        summary="12 条网文实操心法，动笔前后随时查阅"
+        extra={
           <HelpPopover title="核心创作方法论" width="21rem">
             {'12 条从网文实战里提炼的规则，对应软件里的具体动作：\n\n· 开书前：先定位 → 再总纲 → 再世界观三层填法；\n· 连载中：随写随登记（新设定当天回表）、每章结尾留钩子、伏笔写清前置条件；\n· 改设定：必须先过「设定变更」，冲突未处理前不要发布后续章节。\n\n卡文时优先翻「灵感素材」而不是硬编。'}
           </HelpPopover>
-        </div>
-        <div className="p-5 grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3">
+        }
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3">
           {TIPS.map(tip => (
             <div key={tip.title} className="rounded-lg bg-ink-800/60 border border-ink-700/60 px-4 py-3">
               <div className="text-12 font-semibold text-amber/90">{tip.title}</div>
@@ -390,7 +340,7 @@ export default function GuidePage({ onNavigate, ctx }: Props) {
             </div>
           ))}
         </div>
-      </section>
+      </CollapsibleSection>
     </div>
   )
 }

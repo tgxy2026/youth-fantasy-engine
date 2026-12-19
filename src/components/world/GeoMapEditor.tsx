@@ -1,75 +1,43 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Z } from '@/lib/app/zLayer'
 import type { PointerEvent as RPointerEvent } from 'react'
-import {
-  Maximize2, MapPin, Pencil, ImagePlus, X, Plus, Minus, MousePointer2, Eraser,
-  Undo2, Redo2, LocateFixed, PanelLeftClose, PanelLeftOpen, ChevronRight, ChevronDown, SlidersHorizontal, Check, Palette,
-} from 'lucide-react'
 import type { TabDef } from '@/lib/types'
-import HelpPopover from '@/components/common/HelpPopover'
-import { MAP_SPACE_FALLBACK, MAP_CARTO_STYLES, MAP_CARTO_STYLE_IDS } from '@/lib/settings/palette'
-import { Button } from '@/components/common/Button'
-import { useImageDrop, DropOverlay } from '@/components/common/ImageDropZone'
+import { MAP_SPACE_FALLBACK, MAP_CARTO_STYLES } from '@/lib/settings/palette'
+import { DropOverlay } from '@/components/common/ImageDropZone'
 import { usePersistedBool } from '@/lib/settings/uiPrefs'
 import { useGeoMapModel } from '@/components/world/useGeoMapModel'
 import {
-  GeoMapSidebar, RangePicker, AddMarkerForm, DetailPanel, MapInfoModal, type MapInfoSubmit,
+  GeoMapSidebar, RangePicker, AddMarkerForm, DetailPanel, MapInfoModal,
 } from '@/components/world/GeoMapParts'
 import {
   LAYER_COLORS, G, HEX_W, HEX_R, HEX_H, HEX_ROW_H, hashNum,
-  computeCellOutlinePath, computeCellFillPath, hexPolygonPoints,
-  computeOrganicFillPath, computeVisualCenter, computeFreeVisualCenter,
-  computeScaleBar, formatDistance, suggestChildScale,
+  computeCellOutlinePath, hexPolygonPoints, computeScaleBar, suggestChildScale,
   type Marker,
 } from '@/components/world/geoMapGeometry'
+import {
+  buildMapOutlines, computeMarkerVisualCenters, buildMapLabelLayouts, categoryTextureId, isPointLandmark,
+} from '@/components/world/geoMapLayout'
+import { useGeoMapEditorState } from '@/components/world/useGeoMapEditorState'
+import GeoMapTopbar from '@/components/world/GeoMapTopbar'
+import GeoMapFloatingHud from '@/components/world/GeoMapFloatingHud'
+import GeoMapStatusBar from '@/components/world/GeoMapStatusBar'
+import { GeoMapBackdropOverlay, GeoMapGraticuleGlyph } from '@/components/world/GeoMapBackdrop'
+import GeoMapPinCard from '@/components/world/GeoMapPinCard'
+import GeoMapMeasureLayer from '@/components/world/GeoMapMeasureLayer'
+import GeoMapPinLayer from '@/components/world/GeoMapPinLayer'
+import {
+  buildMapExportSvg, computeExportPixels, computeExportWorldRect,
+  type MapExportInput, type MapExportOptions,
+} from '@/components/world/geoMapExport'
+import { exportMapImage, resolveExportTheme } from '@/components/world/geoMapExportDom'
+import GeoMapExportDialog from '@/components/world/GeoMapExportDialog'
 import { useMonoTheme } from '@/lib/settings/useMonoTheme'
-import { monoDashLookup, MONO_DASHES } from '@/lib/settings/monoMarks'
+import { monoDashLookup } from '@/lib/settings/monoMarks'
+import { MAP_MONO_STYLES } from '@/components/world/geoMapMono'
+import GeoMapMonoDefs from '@/components/world/GeoMapMonoDefs'
 import * as db from '@/lib/db'
 import { showToast } from '@/components/dialogs/dialogs'
-import { readMapImageFile, MAP_IMAGE_ACCEPT, MAP_IMAGE_HINT_SPEC } from '@/lib/media/mapImage'
 import { registerFormEditor, tableLeaseKey } from '@/lib/agentHost/formLease'
-
-/** 绘制态区域外轮廓的小圆角半径（世界坐标） */
-const OUTLINE_CORNER = G * 0.24
-
-/** 画布浮动工具条上的按钮（选择 / 画笔 / 橡皮 / 撤销 / 重做） */
-function RailBtn({ active, onClick, title, ariaLabel, disabled, children }: {
-  active?: boolean; onClick: () => void; title: string; ariaLabel?: string; disabled?: boolean; children: React.ReactNode
-}) {
-  return (
-    <button type="button" onClick={onClick} title={title} aria-label={ariaLabel} disabled={disabled}
-      className={'inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-11 whitespace-nowrap shrink-0 select-none transition-colors disabled:opacity-35 disabled:cursor-not-allowed ' + (active
-        ? 'bg-amber/20 text-amber border border-amber/40'
-        : 'text-ink-300 hover:text-amber hover:bg-ink-800 border border-transparent')}>
-      {children}
-    </button>
-  )
-}
-
-/** 画布右上角浮动缩放键 */
-function FloatBtn({ onClick, title, ariaLabel, disabled, children }: {
-  onClick: () => void; title: string; ariaLabel: string; disabled?: boolean; children: React.ReactNode
-}) {
-  return (
-    <button type="button" onClick={onClick} title={title} aria-label={ariaLabel} disabled={disabled}
-      className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-ink-700/80 bg-ink-900/85 backdrop-blur text-ink-300 hover:text-amber hover:border-amber/50 shadow-lg transition-colors disabled:opacity-35">
-      {children}
-    </button>
-  )
-}
-const FLOAT_BTN_CLS = 'inline-flex items-center justify-center h-8 w-8 rounded-lg border border-ink-700/80 bg-ink-900/85 backdrop-blur text-ink-300 hover:text-amber hover:border-amber/50 shadow-lg transition-colors'
-
-function categoryTextureId(category: string): string | null {
-  if (category.includes('山')) return 'gm-pat-mountain'
-  if (category.includes('秘') || category.includes('禁')) return 'gm-pat-secret'
-  if (category.includes('遗')) return 'gm-pat-ruin'
-  return null
-}
-
-function isPointLandmark(category: string, cellCount: number): boolean {
-  if (cellCount <= 0 || cellCount > 4) return false
-  return category === '城市' || category === '遗迹' || category === '秘境' || category === '禁地'
-}
 
 export default function GeoMapEditor({ tab }: { tab: TabDef }) {
   // 🔴 纯黑白（3.1.1）：图层语义色失效 ⇒ 改由线型承载；地块层级色失效 ⇒ 改由轮廓线型按深度承载。
@@ -80,6 +48,7 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistedBool('geo-map-sidebar-collapsed', false)
   const [styleMenuOpen, setStyleMenuOpen] = useState(false)
   const [editMapModalOpen, setEditMapModalOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
   const [childMapDraft, setChildMapDraft] = useState<{
     mk: Marker; name: string; kmPerCell: string; note: string
   } | null>(null)
@@ -103,422 +72,128 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
     createMarker, updateSelected, clearCoords, deleteMarker, gotoTable, selMarker, selLinked, anyLayerOn,
     allRows, maps, mapId, setMapId, loading, view, hover, setHover, selected, selectMarker, addPos, setAddPos,
     layers, setLayers,
-    tool, paintTarget, chooseTool, startPaint, finishPaint, pickerOpen, setPickerOpen, openPicker, pickRange,
+    editing, setEditing, tool, paintTarget, chooseTool, startPaint, finishPaint, pickerOpen, setPickerOpen, openPicker, pickRange,
     boxPreview, hoverCell, undo, redo, canUndo, canRedo, vp,
     mapMode, mapImage, mapImageSize, setMapImageSize,
+    pins, pinsCorrupted, selectedPin, pinDragPos, danglingPinIds, selectPin, updatePin, removePin,
+    measureStart, measureEnd,
   } = useGeoMapModel()
 
   const carto = MAP_CARTO_STYLES[mapStyle]
+  const monoStyle = MAP_MONO_STYLES[mapStyle] ?? MAP_MONO_STYLES.parchment
   const mapSeed = useMemo(() => (mapId ? (hashNum(mapId) % 997) + 1 : 1), [mapId])
 
-  /**
-   * 每个范围的填充轮廓（世界坐标）：
-   * · 浏览态（tool === 'select'）使用有机海岸线与国界（`computeOrganicFillPath`）；
-   * · 绘制态（tool !== 'select'）使用精确网格圆角边界（`computeCellFillPath`），对齐涂擦格。
-   */
-  const outlines = useMemo(() => {
-    const m = new Map<string, string>()
-    const organic = tool === 'select'
-    for (const mk of markers) {
-      const shape = spaceShapes.get(mk.id)
-      if (!shape || shape.cells.size === 0) continue
-      m.set(
-        mk.id,
-        organic
-          ? computeOrganicFillPath(shape.cells, G, mapSeed)
-          : computeCellFillPath(shape.cells, G, OUTLINE_CORNER),
-      )
-    }
-    return m
-  }, [markers, spaceShapes, tool, mapSeed])
+  const outlines = useMemo(
+    () => buildMapOutlines({ markers, spaceShapes, tool, mapSeed }),
+    [markers, spaceShapes, tool, mapSeed],
+  )
 
-  /** 每个已绘制范围的「子范围避让」视觉重心（父级标签自动躲开已绘制子级，落到宽敞腹地） */
-  const { visualCenters, hasDrawnChildrenById } = useMemo(() => {
-    const byName = new Map<string, Marker>()
-    for (const mk of markers) byName.set(mk.name, mk)
-    const childCells = new Map<string, Set<string>>()
-    const hasChild = new Set<string>()
-    for (const mk of markers) {
-      if (!drawnIds.has(mk.id) || !mk.parent) continue
-      const p = byName.get(mk.parent)
-      const s = spaceShapes.get(mk.id)
-      if (!p || p.id === mk.id || !s || s.cells.size === 0) continue
-      hasChild.add(p.id)
-      let occ = childCells.get(p.id)
-      if (!occ) { occ = new Set<string>(); childCells.set(p.id, occ) }
-      for (const c of s.cells) occ.add(c)
-    }
-    const centers = new Map<string, { x: number; y: number }>()
-    for (const mk of markers) {
-      const shape = spaceShapes.get(mk.id)
-      if (!shape || shape.cells.size === 0) continue
-      const occ = childCells.get(mk.id)
-      centers.set(
-        mk.id,
-        occ && occ.size > 0
-          ? computeFreeVisualCenter(shape.cells, occ, G)
-          : computeVisualCenter(shape.cells, G),
-      )
-    }
-    return { visualCenters: centers, hasDrawnChildrenById: hasChild }
-  }, [markers, spaceShapes, drawnIds])
+  const { visualCenters, hasDrawnChildrenById } = useMemo(
+    () => computeMarkerVisualCenters({ markers, spaceShapes, drawnIds }),
+    [markers, spaceShapes, drawnIds],
+  )
 
   const kSafe = Math.max(view.k, 0.05)
 
-  /**
-   * 2D 屏幕空间标签防堆叠与层级 LOD 排布（浏览与绘制共用）：
-   * · 优先级：悬停/选中 > 浅层级 > 有下级详图 > 面积较大；
-   * · 顶级大陆若有子范围，标题优雅上浮至北缘上方，避免压住内部大洲；
-   * · 冲突时尝试微调偏移，仍碰撞且非悬停/选中/顶级时在当前缩放下自动让位，消除文字堆叠。
-   */
-  const labelLayouts = useMemo(() => {
-    type Layout = {
-      x: number; y: number; pointX: number; pointY: number
-      fsView: number; showLabel: boolean; isPoint: boolean; isNorthBanner: boolean
-    }
-    const out = new Map<string, Layout>()
-    const drawn = markers.filter(m => drawnIds.has(m.id))
-    const sorted = [...drawn].sort((a, b) => {
-      const aAct = hover === a.id || selected === a.id ? 1 : 0
-      const bAct = hover === b.id || selected === b.id ? 1 : 0
-      if (aAct !== bAct) return bAct - aAct
-      const da = depthMap.get(a.id) ?? 0
-      const db2 = depthMap.get(b.id) ?? 0
-      if (da !== db2) return da - db2
-      const aDrill = childMapByMarkerId.has(a.id) ? 1 : 0
-      const bDrill = childMapByMarkerId.has(b.id) ? 1 : 0
-      if (aDrill !== bDrill) return bDrill - aDrill
-      return (spaceShapes.get(b.id)?.cells.size ?? 0) - (spaceShapes.get(a.id)?.cells.size ?? 0)
-    })
-
-    const occupied: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
-    const overlaps = (a: { x0: number; y0: number; x1: number; y1: number }) =>
-      occupied.some(b => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0)
-
-    for (const mk of sorted) {
-      const shape = spaceShapes.get(mk.id)
-      if (!shape || shape.cells.size === 0) continue
-      const center = visualCenters.get(mk.id) ?? { x: shape.bbox.x + shape.bbox.w / 2, y: shape.bbox.y + shape.bbox.h / 2 }
-      const depth = depthMap.get(mk.id) ?? 0
-      const active = hover === mk.id || selected === mk.id
-      const isPoint = tool === 'select' && isPointLandmark(mk.category, shape.cells.size)
-      const isNorthBanner = depth === 0 && hasDrawnChildrenById.has(mk.id)
-      const childMap = childMapByMarkerId.get(mk.id)
-
-      const fsBase = 20
-      const fs = Math.max(15, fsBase - depth * 1.5)
-      const fsScreen = Math.min(16, Math.max(11, fs * 0.75))
-      const fsView = fsScreen / kSafe
-      const wPx = shape.bbox.w * view.k
-      const needPx = (mk.name.length + 1.5) * fsScreen * 0.65
-      const showLabel = depth === 0 || active || isPoint || wPx >= needPx
-
-      const baseX = isNorthBanner ? shape.bbox.x + shape.bbox.w / 2 : center.x
-      const baseY = isNorthBanner
-        ? shape.bbox.y - 16 / kSafe
-        : (isPoint ? center.y + 13 / kSafe : center.y)
-
-      if (!showLabel) {
-        out.set(mk.id, { x: baseX, y: baseY, pointX: center.x, pointY: center.y, fsView, showLabel: false, isPoint, isNorthBanner })
-        continue
-      }
-
-      const sx = baseX * view.k + view.x
-      const sy = baseY * view.k + view.y
-      const hw = (mk.name.length * fsScreen * (depth === 0 ? 1.15 : 0.96)) / 2 + 6
-      const th = fsScreen * 0.6 + 3
-      const bh = fsScreen * 0.6 + (tool === 'select' && childMap ? 18 : 3)
-
-      const candidates: [number, number][] = isNorthBanner
-        ? [[0, 0]]
-        : (isPoint
-            ? [[0, 0], [0, -25], [26, -13], [-26, -13], [0, 16]]
-            : [[0, 0], [0, -20], [0, 20], [28, 0], [-28, 0]])
-
-      let picked: [number, number] | null = null
-      for (const [ox, oy] of candidates) {
-        const box = { x0: sx + ox - hw, y0: sy + oy - th, x1: sx + ox + hw, y1: sy + oy + bh }
-        if (!overlaps(box)) {
-          picked = [ox, oy]
-          occupied.push(box)
-          break
-        }
-      }
-
-      if (!picked && (active || isNorthBanner || depth === 0)) {
-        picked = [0, 0]
-        occupied.push({ x0: sx - hw, y0: sy - th, x1: sx + hw, y1: sy + bh })
-      }
-
-      out.set(mk.id, {
-        x: baseX + (picked ? picked[0] / kSafe : 0),
-        y: baseY + (picked ? picked[1] / kSafe : 0),
-        pointX: center.x,
-        pointY: center.y,
-        fsView,
-        showLabel: !!picked,
-        isPoint,
-        isNorthBanner,
-      })
-    }
-    return out
-  }, [markers, drawnIds, hover, selected, depthMap, childMapByMarkerId, spaceShapes, visualCenters, hasDrawnChildrenById, tool, kSafe, view.k, view.x, view.y])
+  const labelLayouts = useMemo(
+    () => buildMapLabelLayouts({
+      markers, drawnIds, hover, selected, depthMap, childMapByMarkerId, spaceShapes,
+      visualCenters, hasDrawnChildrenById, tool, kSafe, view,
+    }),
+    [markers, drawnIds, hover, selected, depthMap, childMapByMarkerId, spaceShapes, visualCenters, hasDrawnChildrenById, tool, kSafe, view],
+  )
   const scaleBar = useMemo(() => computeScaleBar(view.k, kmPerCell), [view.k, kmPerCell])
-  const allPlaceNames = useMemo(
-    () => [...new Set(allRows.map(r => (r.data['名称'] || '').trim()).filter(Boolean))],
-    [allRows],
-  )
-  const availableChildMaps = useMemo(
-    () => maps.filter(m => m.id !== mapId && !(m.data['对应地点'] || '').trim()),
-    [maps, mapId],
-  )
-
-  const saveCurMapInfo = async (v: MapInfoSubmit) => {
-    setEditMapModalOpen(false)
-    if (!curMap) return
-    const old = curMap.data['名称'] || ''
-    if (maps.some(m => (m.data['名称'] || '') === v.name && m.id !== curMap.id)) {
-      showToast('已有同名地图，换个名字', 'error')
-      return
-    }
-    await db.saveTableRow({
-      ...curMap,
-      data: {
-        ...curMap.data,
-        '名称': v.name,
-        '每格公里': v.kmPerCell,
-        '说明': v.note,
-        '对应地点': v.linkedPlace,
-        '上级地图': v.parentMap === v.name ? '' : v.parentMap,
-      },
-    })
-    if (old && old !== v.name) {
-      for (const r of await db.getTableRows('geography')) {
-        if ((r.data['所属地图'] || '') === old) {
-          await db.saveTableRow({ ...r, data: { ...r.data, '所属地图': v.name } })
-        }
-      }
-      for (const m of maps) {
-        if (m.id !== curMap.id && (m.data['上级地图'] || '') === old) {
-          await db.saveTableRow({ ...m, data: { ...m.data, '上级地图': v.name } })
-        }
-      }
-    }
-    showToast(`已更新「${v.name}」比例尺与信息`, 'success')
-    void load()
-  }
-
-  /**
-   * 🔴 纯图片静态展示模式切换：上传 / 更换 / 清除图片。
-   */
-  const onPickMapImage = async (file: File | null) => {
-    const row = maps.find(m => m.id === mapId)
-    if (!row) { showToast('先选一张地图', 'error'); return }
-    try {
-      if (!file) {
-        await db.saveTableRow({ ...row, data: { ...row.data, '底图模式': '格子', '底图': '' } })
-        showToast('已切回六边形地图模式（图片已清除）', 'success')
-        load()
-        return
-      }
-      const r = await readMapImageFile(file)
-      await db.saveTableRow({
-        ...row,
-        data: { ...row.data, '底图模式': '图片', '底图': r.dataUrl },
-      })
-      showToast(
-        `已切换为纯图片静态展示（${r.w}×${r.h} · ${Math.round(r.bytes / 1024)}KB${r.downscaled ? ' · 为控制体积已压缩' : ''}）`,
-        'success',
-      )
-      load()
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : '这张图不能用于展示', 'error')
-    }
-  }
-
-  const dropMap = useImageDrop({ accept: MAP_IMAGE_ACCEPT, onFile: f => onPickMapImage(f), disabled: loading })
-
-  useEffect(() => {
-    if (!mapImage) { setMapImageSize(null); return }
-    let cancelled = false
-    const img = new Image()
-    img.onload = () => { if (!cancelled) setMapImageSize({ w: img.naturalWidth || 1600, h: img.naturalHeight || 900 }) }
-    img.onerror = () => { if (!cancelled) setMapImageSize(null) }
-    img.src = mapImage
-    return () => { cancelled = true }
-  }, [mapImage, setMapImageSize])
+  const { allPlaceNames, availableChildMaps, saveCurMapInfo, onPickMapImage, dropMap } = useGeoMapEditorState({
+    maps, curMap, mapId, allRows, mapImage, loading, setMapImageSize, load,
+  })
 
   const isImageMode = mapMode === '图片'
-  const showInspector = !isImageMode && !!(addPos || selMarker)
+  const pinList = useMemo(() => pins.map(p => (
+    pinDragPos && pinDragPos.id === p.id ? { ...p, x: pinDragPos.x, y: pinDragPos.y } : p
+  )), [pins, pinDragPos])
+  const shownPin = selectedPin
+    ? (pinList.find(p => p.id === selectedPin.id) ?? selectedPin)
+    : null
+  const showInspector = !isImageMode && !!(addPos || selMarker || selectedPin)
+
+  const makeExportInput = (): MapExportInput => ({
+    mapName: curMapName || '地图',
+    mapMode,
+    kmPerCell,
+    mapStyle,
+    mapSeed,
+    markers,
+    spaceShapes,
+    spaceColors,
+    depthMap,
+    drawnIds,
+    visualCenters,
+    childMapByMarkerId,
+    pins: pinList,
+    vp,
+    view,
+    mapImage,
+    mapImageSize,
+    mono,
+  })
+  const estimateExport = (opts: MapExportOptions) => {
+    const input = makeExportInput()
+    const rect = computeExportWorldRect(input, opts)
+    return computeExportPixels(rect, opts.scale)
+  }
+  const handleExport = async (opts: MapExportOptions): Promise<boolean> => {
+    if (isImageMode && !mapImage) {
+      showToast('当前纯图片模式还没有上传图片，无法导出', 'error')
+      return false
+    }
+    try {
+      const input = makeExportInput()
+      const out = buildMapExportSvg(input, opts, resolveExportTheme())
+      const res = await exportMapImage(out.svg, out.width, out.height, input.mapName)
+      if (!res.ok) {
+        showToast('导出失败：' + (res.reason || '未知错误'), 'error')
+        return false
+      }
+      if (res.fellBack) showToast(`PNG 导出失败（${res.reason || '环境不支持'}），已改为下载 SVG`, 'info')
+      else showToast(`已导出地图 PNG（${out.width}×${out.height}）`, 'success')
+      return true
+    } catch (e) {
+      showToast('导出失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+      return false
+    }
+  }
 
   return (
     <div data-adaptive-map className="flex flex-col h-full min-h-0">
-      {/* 顶部工具条（通栏精简）：纯图片模式仅保留切回与换图；六边形模式显示风格/叠层/绘制 */}
-      <div data-guide="page-header" className="relative px-4 py-2 border-b border-ink-700/60 bg-ink-900/95 backdrop-blur shrink-0" style={{ zIndex: Z.pageBase }}>
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="flex items-center gap-2 min-w-0">
-            <MapPin size={15} className="text-amber shrink-0" />
-            <span className="font-semibold text-ink-100">{tab.name}</span>
-            {curMap && (
-              <button
-                type="button"
-                onClick={() => setEditMapModalOpen(true)}
-                title={isImageMode ? '修改当前地图的名称与说明' : '点击修改当前地图的名称、比例尺（每格长度）与关联'}
-                className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-ink-700/80 bg-ink-850/60 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors"
-              >
-                <span className="truncate max-w-[10rem]">{curMapName}</span>
-                {!isImageMode && (
-                  <>
-                    <span className="text-ink-600">·</span>
-                    <span className="text-amber/90 tabular-nums">1 格 = {formatDistance(kmPerCell)}</span>
-                  </>
-                )}
-                <SlidersHorizontal size={10} className="text-ink-500 ml-0.5" />
-              </button>
-            )}
-            {!isImageMode && (
-              <span className="hidden xl:inline text-11 text-ink-500">{markers.length} 范围 · {drawnIds.size} 已绘</span>
-            )}
-            <HelpPopover title="地图编辑" width="23rem" className="ml-0.5">
-              {'六边形制图地图 · 分图比例尺 · 跨图穿透 · 纯图展示\n\n'
-                + '· 文明风六边形格网：所有范围均在六边形格网上绘制，浏览态自动平滑成有机海岸线与国界，绘制态切回精确六边形网格。\n'
-                + '· 每张地图独立设置比例尺：点击顶部地图胶囊或左栏编辑按钮，可设「1 格 = 50 米 ~ 500 公里」（如大陆图 1 格 = 20 公里、城池详图 1 格 = 100 米）。\n'
-                + '· 跨图穿透跳转：在地点详情中「新建详细地图」或「关联已有地图」（或命名为「地点+详图」），大地图上双击范围或点击「↗ 详图」角标即可穿透进入，顶部面包屑一键返回并定位。\n'
-                + '· 纯图片静态展示：点「上传纯图」（或直接拖入图片）进入静态观赏模式，仅支持滚轮缩放、拖动平移与更换图片，不混杂任何手绘/地点编辑功能；点「切回六边形地图」可还原。\n'
-                + '· 滚轮或 ＋/－ 缩放（手机 / 平板用右上角按钮），右上角「适应」复位；Ctrl+Z 撤销 · Ctrl+Shift+Z / Ctrl+Y 重做（最多 30 步）。'}
-            </HelpPopover>
-          </div>
-
-          <div className="flex items-center gap-1.5 ml-auto flex-wrap">
-            {/* 制图风格下拉选择（6 套主题；仅六边形模式且非纯黑白主题） */}
-            {!isImageMode && !mono && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setStyleMenuOpen(v => !v)}
-                  title="切换地图制图风格（6 套预设）"
-                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-ink-700 bg-ink-900/75 text-11 text-ink-200 hover:text-amber hover:border-amber/40 transition-colors"
-                >
-                  <Palette size={11} className="text-amber shrink-0" />
-                  <span className="flex items-center gap-0.5 shrink-0" aria-hidden="true">
-                    {carto.palette.slice(0, 3).map((c, idx) => (
-                      <span key={idx} className="w-1.5 h-1.5 rounded-full" style={{ background: c }} />
-                    ))}
-                  </span>
-                  <span>{carto.label}</span>
-                  <ChevronDown size={11} className="text-ink-500" />
-                </button>
-                {styleMenuOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0"
-                      style={{ zIndex: Z.pagePanel }}
-                      onClick={() => setStyleMenuOpen(false)}
-                    />
-                    <div
-                      className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-ink-700/90 bg-ink-900/95 backdrop-blur-md p-1.5 shadow-2xl space-y-0.5"
-                      style={{ zIndex: Z.pagePanelTop }}
-                    >
-                      {MAP_CARTO_STYLE_IDS.map(id => {
-                        const st = MAP_CARTO_STYLES[id]
-                        const on = mapStyle === id
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => { setMapStyle(id); setStyleMenuOpen(false) }}
-                            className={'w-full flex items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ' + (on
-                              ? 'bg-amber/15 border border-amber/35'
-                              : 'hover:bg-ink-800/75 border border-transparent')}
-                          >
-                            <div className="flex flex-col gap-1 shrink-0 pt-0.5" aria-hidden="true">
-                              <div className="flex items-center gap-0.5">
-                                {st.palette.slice(0, 4).map((c, idx) => (
-                                  <span key={idx} className="w-2 h-2 rounded-full" style={{ background: c }} />
-                                ))}
-                              </div>
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className={'flex items-center gap-1 text-12 ' + (on ? 'text-amber font-medium' : 'text-ink-100')}>
-                                <span>{st.label}</span>
-                                {on && <Check size={11} className="ml-auto shrink-0" />}
-                              </div>
-                              <div className="text-10 text-ink-500 truncate">{st.desc}</div>
-                            </div>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* 叠层开关：仅六边形模式 */}
-            {!isImageMode && (
-              <>
-                <div className="flex items-center gap-1">
-                  <span className="text-10 text-ink-500 select-none mr-0.5">叠加</span>
-                  {(['foreshadow', 'character', 'timeline'] as const).map(key => (
-                    <Button variant="bare"
-                      key={key}
-                      onClick={() => setLayers(l => ({ ...l, [key]: !l[key] }))}
-                      className={`inline-flex items-center gap-1 h-7 px-2 rounded-lg border text-11 transition-colors ${layers[key] ? 'border-amber/40 text-amber bg-amber/15' : 'border-ink-700 text-ink-400 hover:text-ink-200 hover:border-ink-600'}`}
-                      title={key === 'foreshadow' ? '叠加伏笔关联' : key === 'character' ? '叠加角色关联' : '叠加时间脉络关联'}
-                    >
-                      {mono
-                        ? <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="none" style={{ stroke: monoInk }} strokeWidth="1.6" strokeDasharray={monoLayerDash(key) || undefined} /></svg>
-                        : <span className="w-2 h-2 rounded-full inline-block" style={{ background: LAYER_COLORS[key] }} />}
-                      {key === 'foreshadow' ? '伏笔' : key === 'character' ? '角色' : '时间脉络'}
-                    </Button>
-                  ))}
-                </div>
-
-                <span className="w-px h-4 bg-ink-700/80" aria-hidden="true" />
-              </>
-            )}
-
-            {/* 绘制入口 / 纯图片静态展示入口 */}
-            <div className="flex items-center gap-1.5">
-              {!isImageMode ? (
-                <Button variant="bare" onClick={() => openPicker('paint')} className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-amber/40 bg-amber/10 text-11 text-amber hover:bg-amber/20 transition-colors" title="选择一个范围，进入画笔用六边形格子画出它的形状">
-                  <Pencil size={11} /> 绘制地图
-                </Button>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-amber/40 bg-amber/10 text-11 text-amber" title="当前为纯图片静态展示模式：仅支持滚轮缩放与拖动平移">
-                  纯图片展示
-                </span>
-              )}
-              <label
-                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors cursor-pointer"
-                title={MAP_IMAGE_HINT_SPEC}
-              >
-                <input
-                  type="file"
-                  accept={MAP_IMAGE_ACCEPT}
-                  className="hidden"
-                  onChange={e => {
-                    const f = e.target.files?.[0]
-                    if (f) void onPickMapImage(f)
-                    e.currentTarget.value = ''
-                  }}
-                />
-                <ImagePlus size={11} /> {isImageMode ? '更换图片' : '上传纯图'}
-              </label>
-              {isImageMode && (
-                <Button
-                  variant="bare"
-                  onClick={() => void onPickMapImage(null)}
-                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors"
-                  title="清除上传的图片，回到六边形格子地图模式"
-                >
-                  <X size={11} /> 切回六边形地图
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      <GeoMapTopbar
+        tabName={tab.name}
+        curMapName={curMapName}
+        hasCurMap={!!curMap}
+        kmPerCell={kmPerCell}
+        markerCount={markers.length}
+        drawnCount={drawnIds.size}
+        isImageMode={isImageMode}
+        editing={editing}
+        onToggleEditing={() => setEditing(v => !v)}
+        mono={mono}
+        monoInk={monoInk}
+        monoLayerDash={monoLayerDash}
+        mapStyle={mapStyle}
+        carto={carto}
+        styleMenuOpen={styleMenuOpen}
+        onToggleStyleMenu={() => setStyleMenuOpen(v => !v)}
+        onCloseStyleMenu={() => setStyleMenuOpen(false)}
+        onPickMapStyle={setMapStyle}
+        layers={layers}
+        onToggleLayer={key => setLayers(l => ({ ...l, [key]: !l[key] }))}
+        onOpenMapInfo={() => setEditMapModalOpen(true)}
+        onOpenPicker={() => openPicker('paint')}
+        onPickMapImage={f => void onPickMapImage(f)}
+        tool={tool}
+        onTogglePin={() => chooseTool('pin')}
+        onToggleMeasure={() => chooseTool('measure')}
+        onOpenExport={() => setExportOpen(true)}
+      />
 
       {/* 中段：左栏（可折叠） + 全幅画布（内嵌按需浮动检查卡） */}
       <div className="flex-1 flex min-h-0 relative">
@@ -548,17 +223,23 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
 
         <div data-guide="geo-map-canvas" {...dropMap.dropProps} ref={wrapRef}
           className="flex-1 min-w-0 relative overflow-hidden"
-          style={{ background: 'radial-gradient(125% 95% at 50% 42%, rgb(var(--ink-850)) 0%, rgb(var(--ink-900)) 76%)' }}>
-          {/* 古籍 / 地形氛围微晕染（纯图片模式下不叠加） */}
-          {!isImageMode && !mono && (
-            <div className="absolute inset-0 pointer-events-none"
-              style={{
-                background: `radial-gradient(85% 75% at 50% 45%, ${carto.paperTint} 0%, transparent 72%)`,
-                opacity: mapStyle === 'parchment' ? 0.08 : 0.05,
-              }} />
-          )}
+          style={{
+            background: (!isImageMode && !mono)
+              ? `radial-gradient(125% 95% at 50% 42%, ${carto.canvasBg} 0%, ${carto.canvasEdge} 82%)`
+              : 'radial-gradient(125% 95% at 50% 42%, rgb(var(--ink-850)) 0%, rgb(var(--ink-900)) 76%)',
+          }}>
+          <GeoMapBackdropOverlay mapStyle={mapStyle} carto={carto} mono={mono} isImageMode={isImageMode} />
 
           {dropMap.dragging && <DropOverlay label="松开即可切换为纯图片展示" radius="" />}
+
+          {!isImageMode && pinsCorrupted && (
+            <div role="status" className="absolute top-3 left-1/2 -translate-x-1/2 rounded-full border border-amber/40 bg-ink-900/90 px-3 py-1 text-10 text-amber shadow"
+              style={{ zIndex: Z.pageHandle }}>
+              {pins.length > 0
+                ? `图钉数据有损坏：已跳过无法识别的条目（保留 ${pins.length} 个）`
+                : '图钉数据无法解析：已按无图钉处理，新增图钉会覆盖损坏内容'}
+            </div>
+          )}
 
           {/* 空态 / 加载提示必须 pointer-events-none */}
           {loading ? (
@@ -571,7 +252,7 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
             ) : null
           ) : rows.length === 0 ? (
             <div className="absolute inset-0 flex items-center justify-center text-ink-500 text-sm px-8 text-center pointer-events-none" style={{ zIndex: Z.pageHandle }}>
-              <span>「{curMapName || '当前地图'}」还没有地点。可以<strong className="text-ink-300">单击这里的空白处</strong>就地新增地点，或到《地理风物》将地点的「所属地图」指到这里。</span>
+              <span>「{curMapName || '当前地图'}」还没有地点。{editing ? <>可以<strong className="text-ink-300">单击这里的空白处</strong>就地新增地点，或到《地理风物》将地点的「所属地图」指到这里。</> : <>点击右上<strong className="text-ink-300">「编辑地图」</strong>后可单击空白处新增地点，或到《地理风物》将地点的「所属地图」指到这里。</>}</span>
             </div>
           ) : null}
 
@@ -590,17 +271,16 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
             onContextMenu={e => e.preventDefault()}
           >
             <defs>
-              {/* 经纬底纹：世界坐标大间隔淡经纬线 */}
+              {/* 经纬底纹：随 6 套风格切换虚线/实线/十字/星轨/点阵 */}
               <pattern id="gm-graticule" width={G * 6} height={G * 6} patternUnits="userSpaceOnUse">
-                <path
-                  d={`M ${G * 6} 0 L 0 0 0 ${G * 6}`}
-                  fill="none"
-                  style={{ stroke: mono ? 'rgb(var(--graph-grid))' : carto.graticule }}
-                  strokeWidth={0.8 / kSafe}
-                  strokeDasharray={`${4 / kSafe} ${4 / kSafe}`}
-                  opacity={mono ? 1 : (tool === 'select' ? (mapStyle === 'tactical' || mapStyle === 'starchart' ? 0.28 : 0.18) : 0.1)}
+                <GeoMapGraticuleGlyph
+                  mapStyle={mapStyle}
+                  carto={carto}
+                  mono={mono}
+                  kSafe={kSafe}
+                  cellSpan={G * 6}
+                  editing={editing}
                 />
-                <circle cx={0} cy={0} r={1.2 / kSafe} style={{ fill: mono ? 'rgb(var(--graph-grid))' : carto.graticule }} opacity={mono ? 1 : 0.22} />
               </pattern>
 
               {/* 绘制态六边形格网：精准无缝 pointy-top odd-r hex 密铺 */}
@@ -626,6 +306,7 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
               <pattern id="gm-pat-ruin" width={12} height={12} patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
                 <path d="M 0 0 V 12" fill="none" style={{ stroke: mono ? monoInk : carto.borderInk }} strokeWidth={1.2} opacity={mono ? 1 : 0.3} />
               </pattern>
+              {mono && <GeoMapMonoDefs style={mapStyle} ink={monoInk} />}
             </defs>
 
             {/* 背景交互层 */}
@@ -674,10 +355,10 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                         const isPoint = tool === 'select' && isPointLandmark(mk.category, shape.cells.size)
 
                         const colDash = mono
-                          ? (MONO_DASHES[depth % MONO_DASHES.length] || undefined)
+                          ? (monoStyle.depthDash[depth % monoStyle.depthDash.length] || undefined)
                           : (tool === 'select' && depth === 1 && !active ? `${6 / kSafe} ${3.5 / kSafe}` : undefined)
-                        const fillOp = depth === 0 ? 0.2 : depth === 1 ? 0.32 : depth === 2 ? 0.44 : 0.56
-                        const strokeW = (active ? 2.4 : depth === 0 ? 1.8 : depth === 1 ? 1.35 : 1.15) / kSafe
+                        const fillOp = Math.min(0.68, carto.fillOpacity + depth * 0.1)
+                        const strokeW = (active ? 2.4 : depth === 0 ? 1.8 : depth === 1 ? 1.35 : 1.15) * (mono ? monoStyle.strokeScale : carto.borderWidthScale) / kSafe
 
                         return (
                           <g key={mk.id} data-space-id={mk.id}
@@ -709,6 +390,11 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                             {/* 类别纹理叠加（山脉 / 秘境 / 禁地 / 遗迹） */}
                             {oc && patId && shape.cells.size > 4 && (
                               <path d={oc} fillRule="evenodd" fill={`url(#${patId})`} pointerEvents="none" opacity={mono ? 1 : 0.85} />
+                            )}
+
+                            {/* 黑白主题按制图风格叠加纯黑纹理（六套风格图案化区分；无 alpha，严格二值） */}
+                            {mono && oc && (
+                              <path d={oc} fillRule="evenodd" fill="url(#gm-mono-hatch)" pointerEvents="none" />
                             )}
                           </g>
                         )
@@ -801,12 +487,12 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                           <g key={`lbl-${mk.id}`} opacity={mono ? 1 : (dim ? 0.38 : 1)}>
                             {isPoint && (
                               <g
+                                data-hover-title={`${mk.name}（${mk.category}）`}
                                 onMouseEnter={tool === 'select' ? () => setHover(mk.id) : undefined}
                                 onMouseLeave={tool === 'select' ? () => setHover(null) : undefined}
                                 onPointerDown={e => onPointerDown(e, 'node', mk)}
                                 style={{ cursor: tool === 'select' ? 'pointer' : 'crosshair' }}
                               >
-                                <title>{`${mk.name}（${mk.category}）`}</title>
                                 {mk.category === '城市' ? (
                                   <>
                                     <circle cx={pointX} cy={pointY} r={5.5 / kSafe}
@@ -836,10 +522,10 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                                 letterSpacing={depth === 0 ? `${3.5 / kSafe}px` : depth === 1 ? `${1.2 / kSafe}px` : undefined}
                                 pointerEvents="none"
                                 style={{
-                                  fill: mono ? monoInk : (depth === 0 ? 'rgb(var(--ink-100))' : depth === 1 ? 'rgb(var(--ink-100))' : col),
-                                  fontFamily: !mono && (mapStyle === 'parchment' || mapStyle === 'inkwash') && depth === 0 ? '"Noto Serif SC", "Source Han Serif SC", Georgia, serif' : undefined,
+                                  fill: mono ? monoInk : (depth <= 1 ? carto.labelInk : col),
+                                  fontFamily: !mono && carto.serif && depth === 0 ? '"Noto Serif SC", "Source Han Serif SC", Georgia, serif' : undefined,
                                   paintOrder: 'stroke',
-                                  stroke: 'rgb(var(--graph-halo))',
+                                  stroke: mono ? 'rgb(var(--graph-halo))' : carto.labelHalo,
                                   strokeWidth: (depth <= 1 ? 4.2 : 3.4) / kSafe,
                                 }}
                               >
@@ -887,82 +573,68 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                       })}
                   </g>
 
-                  {/* 悬停六边形预览 */}
-                  {tool !== 'select' && hoverCell && (
+                  {/* 悬停六边形预览（仅画笔 / 橡皮） */}
+                  {(tool === 'paint' || tool === 'erase') && hoverCell && (
                     <polygon points={hexPolygonPoints(hoverCell.gx, hoverCell.gy, G)}
                       style={{ fill: 'rgb(var(--graph-accent-text))', stroke: 'rgb(var(--graph-accent-text))' }}
                       fillOpacity={mono ? 1 : 0.18} strokeWidth={2 / kSafe} pointerEvents="none" />
+                  )}
+
+                  {/* 标尺测距层：不落库，只展示 */}
+                  {tool === 'measure' && (
+                    <GeoMapMeasureLayer
+                      start={measureStart}
+                      end={measureEnd}
+                      kmPerCell={kmPerCell}
+                      kSafe={kSafe}
+                      mono={mono}
+                      monoInk={monoInk}
+                    />
+                  )}
+
+                  {/* 图钉层：纯图片模式不渲染；画笔/标尺工具下不拦截指针 */}
+                  {!isImageMode && (
+                    <GeoMapPinLayer
+                      pins={pinList}
+                      selectedPinId={selectedPin?.id ?? null}
+                      danglingPinIds={danglingPinIds}
+                      kSafe={kSafe}
+                      mono={mono}
+                      monoInk={monoInk}
+                      interactive={tool === 'select' || tool === 'pin'}
+                      onPinPointerDown={(e, pinId) => onPointerDown(e as unknown as RPointerEvent<SVGElement>, 'pin', undefined, pinId)}
+                    />
                   )}
                 </>
               )}
             </g>
           </svg>
 
-          {/* 左上角浮动区：侧栏折叠开关 + 跨图穿透面包屑 */}
-          <div className="absolute top-3 left-3 flex items-center gap-1.5 flex-wrap max-w-[calc(100%-9rem)]" style={{ zIndex: Z.pageHandle }}>
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed(c => !c)}
-              title={sidebarCollapsed ? '展开左侧地图与范围栏' : '收起左侧栏以获得更大画布视野'}
-              aria-label={sidebarCollapsed ? '展开左侧栏' : '收起左侧栏'}
-              className={FLOAT_BTN_CLS}
-            >
-              {sidebarCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
-            </button>
-
-            {!isImageMode && breadcrumbs.length > 1 && (
-              <nav aria-label="地图层级面包屑" className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-ink-700/80 bg-ink-900/85 backdrop-blur shadow-lg text-11">
-                {breadcrumbs.map((bc, idx) => {
-                  const isLast = idx === breadcrumbs.length - 1
-                  return (
-                    <span key={bc.id} className="inline-flex items-center gap-1 min-w-0">
-                      {idx > 0 && <ChevronRight size={11} className="text-ink-600 shrink-0" />}
-                      {isLast ? (
-                        <span className="text-amber font-medium truncate max-w-[9rem]">{bc.name}</span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => navigateBreadcrumb(bc.id, bc.focusMarkerName)}
-                          title={`返回「${bc.name}」${bc.focusMarkerName ? `并定位到「${bc.focusMarkerName}」` : ''}`}
-                          className="text-ink-300 hover:text-amber transition-colors truncate max-w-[9rem]"
-                        >
-                          {bc.name}
-                        </button>
-                      )}
-                    </span>
-                  )
-                })}
-              </nav>
-            )}
-          </div>
-
-          {/* 绘制态顶部提示条 */}
-          {!isImageMode && tool !== 'select' && paintTarget && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border border-amber/40 bg-ink-900/90 backdrop-blur px-3 py-1.5 shadow-lg max-w-[calc(100%-10rem)]"
-              style={{ zIndex: Z.pageHandle }}>
-              <span className="w-2 h-2 rounded-full bg-amber shrink-0" />
-              <span className="text-11 text-amber truncate">
-                {tool === 'erase' ? '橡皮擦除' : '画笔涂格'}：{byId.get(paintTarget)?.name}
-              </span>
-              <span className="text-10 text-ink-500 hidden sm:inline">单击一格 · 拖动框选批量 · Esc 完成</span>
-              <Button variant="bare" onClick={finishPaint} className="text-10 text-ink-300 hover:text-ink-100 shrink-0">完成</Button>
-            </div>
-          )}
-
-          {/* 右上角浮动缩放控件：＋ / － / 适应 / 定位选中 */}
-          <div className="absolute top-3 right-3 flex flex-col gap-1.5" style={{ zIndex: Z.pageHandle }}>
-            <button type="button" onClick={() => zoomBy(1.25)} title="放大画面（手机 / 平板没有滚轮时用）" aria-label="放大画面" className={FLOAT_BTN_CLS}>
-              <Plus size={14} />
-            </button>
-            <button type="button" onClick={() => zoomBy(0.8)} title="缩小画面（手机 / 平板没有滚轮时用）" aria-label="缩小画面" className={FLOAT_BTN_CLS}>
-              <Minus size={14} />
-            </button>
-            <FloatBtn onClick={fitView} title="适应画面（把全部内容放进视野）" ariaLabel="适应画面"><Maximize2 size={13} /></FloatBtn>
-            {!isImageMode && selected && (
-              <FloatBtn onClick={() => fitToMarker(selected)} title="定位到选中范围" ariaLabel="定位选中范围"><LocateFixed size={13} /></FloatBtn>
-            )}
-          </div>
-
+          <GeoMapFloatingHud
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={() => setSidebarCollapsed(c => !c)}
+            isImageMode={isImageMode}
+            editing={editing}
+            breadcrumbs={breadcrumbs}
+            onNavigateBreadcrumb={navigateBreadcrumb}
+            tool={tool}
+            paintTarget={paintTarget}
+            paintTargetName={paintTarget ? byId.get(paintTarget)?.name : undefined}
+            onFinishPaint={finishPaint}
+            onZoomIn={() => zoomBy(1.25)}
+            onZoomOut={() => zoomBy(0.8)}
+            onFitView={fitView}
+            selected={selected}
+            onFitSelected={fitToMarker}
+            onChooseTool={chooseTool}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onUndo={() => void undo()}
+            onRedo={() => void redo()}
+            loading={loading}
+            scaleBar={scaleBar}
+            kmPerCell={kmPerCell}
+          >
           {/* 按需浮动检查卡（未选中时隐藏，释放 100% 画布宽度） */}
           {showInspector && (
             <div
@@ -1011,122 +683,39 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
                   onFit={() => fitToMarker(selMarker.id)}
                   onClose={() => selectMarker(null)}
                 />
+              ) : shownPin ? (
+                <GeoMapPinCard
+                  pin={shownPin}
+                  markers={markers.map(m => ({ id: m.id, name: m.name }))}
+                  dangling={danglingPinIds.has(shownPin.id)}
+                  geoLinked={shownPin.geoId && byId.has(shownPin.geoId)
+                    ? { id: shownPin.geoId, name: byId.get(shownPin.geoId)!.name }
+                    : undefined}
+                  onUpdate={patch => void updatePin(shownPin.id, patch)}
+                  onDelete={() => void removePin(shownPin.id)}
+                  onClose={() => selectPin(null)}
+                />
               ) : null}
             </div>
           )}
 
-          {/* 底部居中浮动工具轨：仅六边形模式显示 */}
-          {!isImageMode && (
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-xl border border-ink-700/80 bg-ink-900/90 backdrop-blur p-1 shadow-xl"
-              style={{ zIndex: Z.pageHandle }}>
-              <RailBtn active={tool === 'select'} onClick={() => chooseTool('select')} title="选择 (V)：点范围看详情 · 双击有详图的范围穿透进入 · 拖范围平移 · 拖空白平移画布 · 点空白新增">
-                <MousePointer2 size={13} /> 选择
-              </RailBtn>
-              <RailBtn active={tool === 'paint'} onClick={() => chooseTool('paint')} title="画笔 (B)：单击涂一格 · 拖动框选批量涂">
-                <Pencil size={13} /> 画笔
-              </RailBtn>
-              <RailBtn active={tool === 'erase'} onClick={() => chooseTool('erase')} title="橡皮 (E)：单击擦一格 · 拖动框选批量擦">
-                <Eraser size={13} /> 橡皮
-              </RailBtn>
-              <span className="w-px h-5 bg-ink-700 mx-1" aria-hidden="true" />
-              <button type="button" onClick={() => void undo()} disabled={!canUndo} title="撤销 (Ctrl+Z)" aria-label="撤销"
-                className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-ink-300 hover:text-amber hover:bg-ink-800 disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
-                <Undo2 size={14} />
-              </button>
-              <button type="button" onClick={() => void redo()} disabled={!canRedo} title="重做 (Ctrl+Shift+Z / Ctrl+Y)" aria-label="重做"
-                className="inline-flex items-center justify-center h-7 w-7 rounded-lg text-ink-300 hover:text-amber hover:bg-ink-800 disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
-                <Redo2 size={14} />
-              </button>
-            </div>
-          )}
-
-          {/* 动态双色刻度比例尺（左下角，纯图片模式隐藏） */}
-          {!isImageMode && !loading && (
-            <div className="absolute left-3 bottom-4 pointer-events-none select-none flex flex-col gap-1" style={{ zIndex: Z.pageHandle }}>
-              <div className="flex items-end justify-between text-9 tabular-nums text-ink-400" style={{ width: scaleBar.widthPx }}>
-                <span>0</span>
-                <span>{scaleBar.halfLabel}</span>
-                <span className="text-ink-200 font-medium">{scaleBar.label}</span>
-              </div>
-              <div className="flex h-1.5 rounded-sm overflow-hidden border border-ink-600/80" style={{ width: scaleBar.widthPx }}>
-                <span className="flex-1 bg-amber/90" />
-                <span className="flex-1 bg-ink-900/90" />
-              </div>
-              <span className="text-9 text-ink-500">1 格 = {formatDistance(kmPerCell)}</span>
-            </div>
-          )}
-
-          {/* 八角风玫瑰指北针（右下角，纯图片模式隐藏） */}
-          {!isImageMode && (
-            <div className="absolute right-3 bottom-4 pointer-events-none select-none flex flex-col items-center gap-0.5" style={{ zIndex: Z.pageHandle }} aria-hidden="true">
-              <svg width="34" height="34" viewBox="0 0 36 36">
-                <circle cx="18" cy="18" r="14" fill="none" style={{ stroke: 'rgb(var(--ink-700))' }} strokeWidth="0.9" strokeDasharray="2 2" />
-                <circle cx="18" cy="18" r="10" fill="none" style={{ stroke: 'rgb(var(--ink-700))' }} strokeWidth="0.7" />
-                {/* 次方位四角 */}
-                <path d="M18 18 L24 12 L19.8 18 Z" style={{ fill: 'rgb(var(--ink-600))' }} />
-                <path d="M18 18 L24 24 L18 19.8 Z" style={{ fill: 'rgb(var(--ink-600))' }} />
-                <path d="M18 18 L12 24 L16.2 18 Z" style={{ fill: 'rgb(var(--ink-600))' }} />
-                <path d="M18 18 L12 12 L18 16.2 Z" style={{ fill: 'rgb(var(--ink-600))' }} />
-                {/* 主方位指针 */}
-                <path d="M18 4 L20.6 18 L18 18 Z" style={{ fill: 'rgb(var(--amber))' }} />
-                <path d="M18 4 L15.4 18 L18 18 Z" style={{ fill: 'rgb(var(--ink-200))' }} />
-                <path d="M18 32 L20.6 18 L18 18 Z" style={{ fill: 'rgb(var(--ink-700))' }} />
-                <path d="M18 32 L15.4 18 L18 18 Z" style={{ fill: 'rgb(var(--ink-500))' }} />
-                <path d="M32 18 L18 15.4 L18 20.6 Z" style={{ fill: 'rgb(var(--ink-600))' }} />
-                <path d="M4 18 L18 15.4 L18 20.6 Z" style={{ fill: 'rgb(var(--ink-500))' }} />
-                <circle cx="18" cy="18" r="2" style={{ fill: 'rgb(var(--ink-900))', stroke: 'rgb(var(--amber))' }} strokeWidth="1" />
-              </svg>
-              <span className="text-9 font-semibold tracking-widest text-amber/90">N</span>
-            </div>
-          )}
+          </GeoMapFloatingHud>
         </div>
       </div>
 
-      {/* 底部状态条 */}
-      <div className="px-4 py-1.5 border-t border-ink-700/60 bg-ink-900/60 flex items-center gap-3 flex-wrap text-10 text-ink-400 shrink-0">
-        {isImageMode ? (
-          <>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full inline-block bg-amber/80" />
-              纯图片静态展示模式
-              {mapNote && <span className="text-ink-500 hidden lg:inline truncate max-w-[20rem]"> · {mapNote}</span>}
-            </span>
-            <span className="ml-auto text-ink-500">
-              拖动画布平移 · 滚轮或 ＋/－ 缩放画面 · 点击「切回六边形地图」恢复编辑
-            </span>
-          </>
-        ) : (
-          <>
-            <span className="flex items-center gap-1.5">
-              {mono
-                ? <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="none" style={{ stroke: monoInk }} strokeWidth="1.6" strokeDasharray="7 5" /></svg>
-                : <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: carto.palette[0] }} />}
-              {mono ? '黑白下按轮廓线型与名称区分层级' : `${carto.label}风格（六边形格网）· 双击有详图的地点可穿透进入`}
-              {mapNote && <span className="text-ink-500 hidden lg:inline truncate max-w-[20rem]"> · {mapNote}</span>}
-            </span>
-            <span className="ml-auto flex items-center gap-3">
-              {anyLayerOn && (
-                <>叠加：
-                  {layers.foreshadow && <span className="flex items-center gap-1">
-                    {mono ? <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="none" style={{ stroke: monoInk }} strokeWidth="1.6" strokeDasharray={monoLayerDash('foreshadow') || undefined} /></svg> : <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: LAYER_COLORS.foreshadow }} />}
-                    伏笔</span>}
-                  {layers.character && <span className="flex items-center gap-1">
-                    {mono ? <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="none" style={{ stroke: monoInk }} strokeWidth="1.6" strokeDasharray={monoLayerDash('character') || undefined} /></svg> : <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: LAYER_COLORS.character }} />}
-                    角色</span>}
-                  {layers.timeline && <span className="flex items-center gap-1">
-                    {mono ? <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="none" style={{ stroke: monoInk }} strokeWidth="1.6" strokeDasharray={monoLayerDash('timeline') || undefined} /></svg> : <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: LAYER_COLORS.timeline }} />}
-                    时间脉络</span>}
-                </>
-              )}
-              <span className="text-ink-500">
-                {tool === 'select'
-                  ? '单击空白新增 · 拖空白平移 · 滚轮或 ＋/－ 缩放画面 · V / B / E 切工具'
-                  : `${tool === 'erase' ? '橡皮' : '画笔'}：单击一格 · 拖动框选批量${tool === 'erase' ? '擦除' : '涂格'} · 右键 / Esc 完成`}
-              </span>
-            </span>
-          </>
-        )}
-      </div>
+      <GeoMapStatusBar
+        isImageMode={isImageMode}
+        editing={editing}
+        mapNote={mapNote}
+        mono={mono}
+        monoInk={monoInk}
+        cartoLabel={carto.label}
+        cartoColor={carto.palette[0]}
+        layers={layers}
+        anyLayerOn={anyLayerOn}
+        tool={tool}
+        monoLayerDash={monoLayerDash}
+      />
 
       {!isImageMode && pickerOpen && (
         <RangePicker
@@ -1148,8 +737,17 @@ export default function GeoMapEditor({ tab }: { tab: TabDef }) {
         parentMap={curMap?.data['上级地图'] || ''}
         placeOptions={allPlaceNames}
         parentMapOptions={maps.filter(m => m.id !== curMap?.id).map(m => m.data['名称'] || '').filter(Boolean)}
-        onSubmit={v => void saveCurMapInfo(v)}
+        onSubmit={v => { setEditMapModalOpen(false); void saveCurMapInfo(v) }}
         onCancel={() => setEditMapModalOpen(false)}
+      />
+
+      <GeoMapExportDialog
+        open={exportOpen}
+        isImageMode={isImageMode}
+        hasImage={!!mapImage}
+        estimate={estimateExport}
+        onExport={handleExport}
+        onClose={() => setExportOpen(false)}
       />
 
       {/* 从地点一键新建下级详图弹窗 */}

@@ -24,7 +24,16 @@ console.log('—— geoMapLabel：地图标签、视觉重心与分图比例尺�
 const editor = read('src/components/world/GeoMapEditor.tsx')
 const geom = read('src/components/world/geoMapGeometry.ts')
 const model = read('src/components/world/useGeoMapModel.ts')
+const hotkeys = read('src/components/world/useGeoMapHotkeys.ts')
+const pointer = read('src/components/world/useGeoMapPointer.ts')
+const layout = read('src/components/world/geoMapLayout.ts')
+const hud = read('src/components/world/GeoMapFloatingHud.tsx')
+const statusBar = read('src/components/world/GeoMapStatusBar.tsx')
+// 4.0 Phase B：GeoMapParts 拆为侧栏 / 弹窗 / 详情，断言口径不变、合并读取源文件
 const parts = read('src/components/world/GeoMapParts.tsx')
+  + read('src/components/world/GeoMapSidebar.tsx')
+  + read('src/components/world/GeoMapDialogs.tsx')
+  + read('src/components/world/GeoMapDetailPanel.tsx')
 
 // ---------- ① 标签格式：单行干净地名 ----------
 {
@@ -39,16 +48,16 @@ const parts = read('src/components/world/GeoMapParts.tsx')
 // ---------- ② 字号与屏幕恒定：无档位聚合 ----------
 {
   ok('② 字号基础值统一 20（不再按精度分档）',
-    editor.includes('const fsBase = 20'))
+    layout.includes('const fsBase = 20'))
   ok('② 层级递减 1.5/级，下限 15',
-    editor.includes('const fs = Math.max(15, fsBase - depth * 1.5)'))
+    layout.includes('const fs = Math.max(15, fsBase - depth * 1.5)'))
   ok('② 负向：不再有精/粗聚合算式（CELL_KM_STEPS / stepCellKm）',
     !editor.includes('CELL_KM_STEPS') && !editor.includes('stepCellKm') && !editor.includes('aggregateCells'))
   ok('② 标签字号按屏幕像素恒定（11~16px，再除回视图单位 fsView）',
-    editor.includes('const fsScreen = Math.min(16, Math.max(11, fs * 0.75))')
-    && editor.includes('const fsView = fsScreen / kSafe'))
+    layout.includes('const fsScreen = Math.min(16, Math.max(11, fs * 0.75))')
+    && layout.includes('const fsView = fsScreen / kSafe'))
   ok('② 名字放不下就不硬塞（根范围 / 悬停 / 点状符号仍显示）',
-    editor.includes('const showLabel = depth === 0 || active || isPoint || wPx >= needPx')
+    layout.includes('const showLabel = depth === 0 || active || isPoint || wPx >= needPx')
     && editor.includes('{showLabel && (')
     && editor.includes('fontSize={fsView}'))
 }
@@ -56,13 +65,13 @@ const parts = read('src/components/world/GeoMapParts.tsx')
 // ---------- ③ 制图升级与视觉重心 ----------
 {
   ok('③ 使用内部视觉重心与子范围避让重心定位地名与点状符号',
-    editor.includes('computeVisualCenter(') && editor.includes('computeFreeVisualCenter(') && geom.includes('export function computeVisualCenter('))
+    layout.includes('computeVisualCenter(') && layout.includes('computeFreeVisualCenter(') && geom.includes('export function computeVisualCenter('))
   ok('③ 区域层 / 叠加层 / 标注层三层分离且具屏幕防堆叠排布',
     editor.includes('data-layer="map-regions"') && editor.includes('data-layer="map-overlays"') && editor.includes('data-layer="map-labels"') && editor.includes('labelLayouts'))
   ok('③ 浏览态使用有机海岸线填充，绘制态切回精确格网闭环',
-    editor.includes('computeOrganicFillPath(') && editor.includes('computeCellFillPath('))
+    layout.includes('computeOrganicFillPath(') && layout.includes('computeCellFillPath('))
   ok('③ 左上角支持跨图穿透面包屑，详情/画布均提供详图入口',
-    editor.includes('地图层级面包屑') && editor.includes('enterChildMap(') && editor.includes('navigateBreadcrumb('))
+    hud.includes('地图层级面包屑') && editor.includes('enterChildMap') && editor.includes('navigateBreadcrumb'))
 }
 
 // ---------- ④ 单图统一六边形格网 + 分图比例尺 + 纯图片静态模式 ----------
@@ -70,12 +79,12 @@ const parts = read('src/components/world/GeoMapParts.tsx')
   ok('④ geometry 不再导出 CELL_KM_STEPS / aggregateCells，G 仍 = 36',
     !geom.includes('CELL_KM_STEPS') && !geom.includes('aggregateCells') && geom.includes('export const G = 36'))
   ok('④ 模型层通过 worldToHex 完成六边形换算与刚体轴向平移',
-    model.includes('worldToHex(wx, wy, G)') && model.includes('translateHexCell('))
+    pointer.includes('worldToHex(wx, wy, G)') && pointer.includes('translateHexCell('))
   ok('④ 模型层通过 parseKmPerCell 读取各图独立比例尺（无精/粗聚合档位）',
     model.includes("parseKmPerCell(curMap?.data['每格公里'])") && !model.includes('stepCellKm'))
   ok('④ 纯图片静态模式彻底隔离手绘、新增与快捷键',
-    editor.includes('isImageMode') && editor.includes('纯图片静态展示模式')
-    && model.includes("if (mapMode === '图片')") && model.includes("if (h.mapMode === '图片') return"))
+    editor.includes('isImageMode') && statusBar.includes('纯图片静态展示模式')
+    && pointer.includes("if (mapMode === '图片')") && hotkeys.includes("if (h.mapMode === '图片') return"))
 }
 
 // ---------- ⑤ 格数查询入口保留 ----------

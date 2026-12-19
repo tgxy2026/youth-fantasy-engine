@@ -316,9 +316,10 @@ async function doCreateDemoProject(): Promise<string> {
     } catch (e) { console.warn('[seed] 示范背景设定播种失败：', e) }
 
     // 9) 酒馆示范推演会话
+    let plotSession: import('@/lib/tavern/types').TavernSession | null = null
     try {
       const store = await import('@/lib/tavern/store')
-      await store.createSession({
+      plotSession = await store.createSession({
         title: VOL3_TAVERN_OPENING.title,
         mode: 'immersive',
         anchorChapterId: chs[29].id,
@@ -351,6 +352,12 @@ async function doCreateDemoProject(): Promise<string> {
       const { seedDemoBiographies } = await import('@/lib/settings/charBiographySeed')
       await seedDemoBiographies(bioCardIds, chs.map(c => c.id))
     } catch (e) { console.warn('[seed] 示范人物小传播种失败：', e) }
+
+    // 11) 4.0 示范项目全功能补全（图钉 / 轨迹快照 / 批注 / 节拍 / 参考资料 / 世界包 / 推演报告 / 故事剧本角色卡自由对话 / 跑团局）
+    try {
+      const { seedDemoExtras } = await import('@/lib/app/seedExtras')
+      await seedDemoExtras({ projectId: p.id, chapters: chs, charByName, plotSession, now })
+    } catch (e) { console.warn('[seed] 示范项目补全数据播种失败：', e) }
 
     // 事务化收口：校验新项目章节已完整落盘后才删除旧示范项目；失败则回滚清理半成品并保留原项目
     const writtenChs = await db.getChaptersFor(p.id)

@@ -31,6 +31,7 @@ import { loadProjectIntroTexts } from '@/lib/app/projectIntroForm'
 import { sectionOf } from '@/lib/ai/contextSections'
 import { buildChapterDigest, findRelatedChapters, idsUpToAnchor } from '@/lib/ai/chapterContext'
 import type { AiContextSnapshot } from '@/lib/ai/aiRunTypes'
+import type { KbReceiptHit } from '@/lib/search/knowledgeBase'
 
 // 3.8.0 拆分收尾：章节清单 / 正文取用 / 角色名单 / 续写素材 / 相关章节召回已下沉到 chapterContext，
 // 这里原样 re-export，既有 import 路径（组件 / 测试）保持不变。
@@ -111,6 +112,16 @@ export interface ProjectContextOptions {
   /** 参考资料召回条数上限，默认 4 */
   kbLimit?: number
   /**
+   * 4.0 · 参考资料命中回执回调（与返回值里的 `kbRecall` 同一份数据）。
+   * 调用方（运行账本 / 测试）可据此知道本次实际参考了哪几段资料；无命中时不调用。
+   */
+  kbReceipt?: (hits: KbReceiptHit[]) => void
+  /**
+   * 4.0 · 本次不带「未用」状态的灵感素材（只过滤 `灵感素材` 表里 状态=未用 的行，其余照常）。
+   * 默认 false（与既有行为一致）；由续写 / 创意类入口的显式开关按会话偏好传入。
+   */
+  excludeUnusedIdeas?: boolean
+  /**
    * 🆕 3.0.3 · 〖参考资料〗段的总长上限，默认 2400。
    * 伴写（AI 补全）的总预算只有千余字，必须传更小的值 —— 否则这一段会被预算闸**整段丢掉**，
    * 变成"接了线却依然读不到"（本轮修的就是这类静默失效）。
@@ -170,6 +181,8 @@ export interface ProjectContextResult {
    * 🔴 只在真正装配完成后才有；`skeletonOnly` 等轻量路径同样会给（清单不会凭空变大）。
    */
   manifest?: MaterialManifest
+  /** 4.0 · 参考资料命中回执（仅当本次真的召回到片段时才有） */
+  kbRecall?: KbReceiptHit[]
 }
 
 /**
@@ -353,9 +366,16 @@ export function lastContextAssembly(): AiContextSnapshot | null {
  * 🔴 用**动态 import**：`aiCore/session` 是配置层，`aiContext` 是装配层，
  *    静态互相引用会把「读配置」拖进每次纯装配的调用链，也让单测更容易炸。
  */
-async function resolveContextBudget(fallback: number): Promise<number> {
+/** 读取当前活动模型（仅在一次装配中查一次，同时用于预算推算与清单来源标注） */
+async function readActiveProviderSafe() {
+  try { return await getActiveProvider() }
+  catch { return null }
+}
+
+/** 推算预算：优先复用已读出的活动模型（零重复查询），不传则按兜底读一次 */
+async function resolveContextBudgetFromProvider(fallback: number, preloaded?: Awaited<ReturnType<typeof getActiveProvider>> | null): Promise<number> {
   try {
-    const p = await getActiveProvider()
+    const p = preloaded !== undefined ? preloaded : await getActiveProvider()
     if (!p) return fallback
     return budgetFromWindow(effectiveWindowOf(p))
   } catch {
@@ -363,31 +383,28 @@ async function resolveContextBudget(fallback: number): Promise<number> {
   }
 }
 
-/**
- * 读当前活动模型的**实际窗口**（用于发送清单里的预算，标注来源）。
- * 与 `resolveContextBudget` 同源（手填 > 模型识别 > 兜底），只是这里要来源给作者看。
- */
-async function resolveActiveWindow(): Promise<{ window: number; source: 'user' | 'preset' | 'fallback' } | null> {
-  try {
-    const p = await getActiveProvider()
-    if (!p) return null
-    const source: 'user' | 'preset' | 'fallback' = (typeof p.contextWindow === 'number' && p.contextWindow >= MIN_SANE_WINDOW)
-      ? 'user'
-      : (lookupWindow(p.model) ? 'preset' : 'fallback')
-    return { window: effectiveWindowOf(p), source }
-  } catch {
-    return null
-  }
+function windowInfoOf(p: Awaited<ReturnType<typeof getActiveProvider>>): { window: number; source: 'user' | 'preset' | 'fallback' } | null {
+  if (!p) return null
+  const source: 'user' | 'preset' | 'fallback' = (typeof p.contextWindow === 'number' && p.contextWindow >= MIN_SANE_WINDOW)
+    ? 'user'
+    : (lookupWindow(p.model) ? 'preset' : 'fallback')
+  return { window: effectiveWindowOf(p), source }
 }
 
 export async function buildProjectContext(opts: ProjectContextOptions = {}): Promise<ProjectContextResult> {
   const t0 = Date.now()
+  const pid = db.getCurrentProjectId()
+  // 合并顶部独立读库：项目统计、活动模型与锚点白名单并行一次取回（避免首尾重复读取）
+  const [projStats, activeProvider, anchorAllow] = await Promise.all([
+    db.getProjectStats(pid).catch(() => ({ chapters: 0, words: 0, volumes: 0 })),
+    readActiveProviderSafe(),
+    opts.anchorChapterId ? idsUpToAnchor(opts.anchorChapterId) : Promise.resolve(null),
+  ])
+  const resolveContextBudget = (fallback: number) => resolveContextBudgetFromProvider(fallback, activeProvider)
   // 3.0 · W1-2 规模门（§10.3 #2）：预算与召回数**按项目体量**取档，不再写死 12000 ——
   //    长篇（百万字）时那点预算只够塞开头几章，模型看到的「前文」永远是第 1 章。
   // 🔴 小项目（< 10 万字）档位与改造前**逐字一致**（budget 12000 / related 8）—— 中短篇手感零变化。
-  let scaleWords = 0
-  try { scaleWords = (await db.getProjectStats(db.getCurrentProjectId())).words } catch { /* 拿不到按最小档 */ }
-  const plan = planFor(scaleWords)
+  const plan = planFor(projStats.words)
   const budget = opts.budget ?? await resolveContextBudget(plan.budget)
   // skeletonOnly：页签一个都不带（下面 for 循环里的 only 命中判定于是全部不通过），
   // 而「作品概览」在循环之前无条件 push、「章节清单」由 includeChapterList 单独控制 → 两块都留着。
@@ -399,8 +416,6 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
   if (opts.viewMode === 'character-view') {
     for (const id of AUTHOR_SIDE_TABS) exclude.add(id)
   }
-  // 锚点白名单（null = 不裁剪）
-  const anchorAllow = opts.anchorChapterId ? await idsUpToAnchor(opts.anchorChapterId) : null
 
   /**
    * 章节清单要**先算再装配** —— 预留额度按它的真实长度定（见下方 reserve）。
@@ -448,23 +463,25 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
   // 高频随保存变化的「体量」与「写作节奏」统一下沉到动态尾部（ordered 设定块之后）。
   let dynamicVolumeLine = ''
   try {
-    const pid = db.getCurrentProjectId()
     const proj = await db.getProject(pid)
     if (proj) {
-      const st = await db.getProjectStats(pid).catch(() => ({ chapters: 0, words: 0, volumes: 0 }))
       const introText = await loadProjectIntroTexts([{ id: pid, intro: proj.intro }])
         .then(map => map[pid] ?? '')
         .catch(() => proj.intro ?? '')
+      const [genreLine, levelHint] = await Promise.all([
+        genreLineForAI(proj.genre),
+        buildProjectLevelHint(),
+      ])
       const head = [
         `书名：${proj.name}`,
-        await genreLineForAI(proj.genre),
+        genreLine,
         introText ? `简介：${clip(introText, 200)}` : '',
       ]
         .filter(Boolean)
         .join('\n')
       push('作品概览', head)
       if (opts.includeWriterStats !== false) {
-        dynamicVolumeLine = `体量：${st.volumes} 卷 / ${st.chapters} 章 / ${st.words} 字`
+        dynamicVolumeLine = `体量：${projStats.volumes} 卷 / ${projStats.chapters} 章 / ${projStats.words} 字`
       }
       projectLevelQuery = [
         proj.name,
@@ -472,7 +489,7 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
       ]
         .filter(Boolean)
         .join('\n')
-        .concat('\n', await buildProjectLevelHint())
+        .concat('\n', levelHint)
     }
   } catch {
     // 拿不到项目信息也照常往下走
@@ -499,123 +516,111 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
     ?? Math.min(segCapOf(budget), Math.max(DEFAULT_TABLE_MAX_CHARS, Math.floor(budget * 0.12)))
   const renderOpts: RenderOpts = {
     hideAuthorFields: opts.viewMode === 'character-view',
+    excludeUnusedIdeas: opts.excludeUnusedIdeas === true,
     // S 级（绝密 / 剧透）在角色视角下整行剔除 —— 见 RenderOpts.hideSecretRows 的说明
     hideSecretRows: opts.viewMode === 'character-view',
     tableMaxChars,
   }
 
   /**
-   * 单遍装载（3.1.3 定稿）。
-   *
-   * 🔴 曾经做过「两遍：先给落选段铺 400 字符保底，再补满前面的段」——
-   *    实测在真正紧张的预算下它会把每张表切成 2 行（物品资源 26 条只剩 2 条），
-   *    也就是主人明确反对的「为了兼容小窗口而牺牲内容」。
-   *    预算现在按模型窗口算（`budgetFromWindow`），宽裕时本来都装得下；
-   *    真装不下时，**完整少数几段**比**每段都半截**对生成质量更有益。
-   *    真正需要"防某一张表吃光预算"的地方，交给 `ai/tableDigest.ts` 的单表上限。
+   * 单遍装载（3.1.3 定稿）：先并发读取各页签内容，再严格按 PRIORITY 顺序写入装配器，
+   * 确保输出逐字节稳定且大幅缩短多表 IDB/IPC 串行等待。
    */
-  for (const id of ordered) {
-    if (only && !only.has(id)) continue
-    if (exclude.has(id)) continue
-    const tab = byId.get(id)!
-    // 章节总表按卷建表后，行分散在 chapter-vol-* 各表，需合并所有卷台账再渲染
-    const body = id === 'chapter-master'
-      ? renderTable(tab, await db.getAllChapterLedgerRows(), renderOpts)
-      : await sectionOf(tab, opts.knowerName, renderOpts)
-    push(tab.name, body)
-  }
-
-  // 动态写作状态（体量 + 写作节奏）：置于稳定设定前缀之后，确保静态世界/角色/术语前缀字节稳定、可命中缓存
-  if (opts.includeWriterStats !== false) {
-    try {
-      const digest = await buildPaceDigest()
-      const paceParts = [dynamicVolumeLine, digest].filter(Boolean).join('\n')
-      if (paceParts) push('写作节奏', paceParts)
-    } catch {
-      if (dynamicVolumeLine) push('写作节奏', dynamicVolumeLine)
-    }
-  }
-
-  // 3.9.0 · Phase A2：焦点章「关联实体图谱」—— 在相关章节召回之前注入，
-  // 把"这一章要写的人"的关系边 / 未回收伏笔 / 物品持有做成一张小切片。
-  // 🔴 默认开启（有焦点章且非骨架），显式 false 关闭；函数自身永不抛，失败就整段跳过。
-  // 🔴 全程本地确定性扫描：同库态下逐字可复现（续写快照可安全逐字比对）。
+  const activeTabIds = ordered.filter(id => (!only || only.has(id)) && !exclude.has(id))
   const wantEntitySubgraph = opts.entitySubgraph ?? (!!opts.focusChapterId && !opts.skeletonOnly)
-  if (wantEntitySubgraph && opts.focusChapterId && !opts.skeletonOnly) {
-    try {
-      const subgraph = await buildEntitySubgraphBlock({
-        projectId: db.getCurrentProjectId(),
+  const wantRelated = !!opts.focusChapterId && !opts.skeletonOnly
+  const wantSemantic = Boolean(opts.semantic !== false && opts.focusChapterId && !opts.skeletonOnly)
+  const wantKb = opts.kb !== false && !opts.skeletonOnly
+
+  let kbRecall: KbReceiptHit[] | undefined
+  // 页签加载与五路后置召回全部并行触发，随后严格按原先后顺序 push
+  const [tabBodies, paceDigestRes, subgraphRes, relatedRes, semanticRes, kbRes] = await Promise.all([
+    Promise.all(activeTabIds.map(async id => {
+      const tab = byId.get(id)!
+      // 章节总表按卷建表后，行分散在 chapter-vol-* 各表，需合并所有卷台账再渲染
+      const body = id === 'chapter-master'
+        ? renderTable(tab, await db.getAllChapterLedgerRows(), renderOpts)
+        : await sectionOf(tab, opts.knowerName, renderOpts)
+      return { name: tab.name, body }
+    })),
+    opts.includeWriterStats !== false
+      ? buildPaceDigest().catch(() => '')
+      : Promise.resolve(''),
+    wantEntitySubgraph && opts.focusChapterId
+      ? buildEntitySubgraphBlock({
+        projectId: pid,
         focusChapterId: opts.focusChapterId,
         budget,
         viewMode: opts.viewMode,
         knowerName: opts.knowerName,
         allowChapterIds: anchorAllow,
-      })
-      if (subgraph) push('关联实体图谱', subgraph)
-    } catch {
-      /* 子图失败不阻断主流程，少带一段即可 */
-    }
+      }).catch(() => '')
+      : Promise.resolve(''),
+    wantRelated && opts.focusChapterId
+      ? findRelatedChapters(opts.focusChapterId, opts.relatedChapterLimit ?? plan.relatedChapters).catch(() => [])
+      : Promise.resolve([]),
+    wantSemantic && opts.focusChapterId
+      ? buildSemanticRecallBlock({
+        projectId: pid,
+        focusChapterId: opts.focusChapterId,
+        hideSecretRows: opts.viewMode === 'character-view',
+        allowChapterIds: anchorAllow,
+        // 角色视角：FTS5 路同样要剔除作者侧未来向页签（与 sectionOf 的页签排除同口径）
+        denyTabIds: opts.viewMode === 'character-view' ? new Set(AUTHOR_SIDE_TABS) : null,
+        limit: opts.semanticLimit,
+      }).catch(() => '')
+      : Promise.resolve(''),
+    wantKb
+      ? buildKbBlock({
+        focusChapterId: opts.focusChapterId,
+        fallbackQuery: projectLevelQuery,
+        limit: opts.kbLimit,
+        maxChars: opts.kbMaxChars,
+        onReceipt: hits => {
+          kbRecall = hits
+        },
+      }).catch(() => '')
+      : Promise.resolve(''),
+  ])
+
+  for (const { name, body } of tabBodies) {
+    push(name, body)
   }
 
-  // #015：若指定焦点章节，优先召回与之相关的章节（人物共现 + 叙事邻接），
-  // 取代"从头截断"——长篇时模型看到的"前文"不再只有开头几章，诊断更准。
-  // 该段在「章节清单」之前注入，预算紧张时优先于通用清单占位。
-  if (opts.focusChapterId && !opts.skeletonOnly) {
-    try {
-      const found = await findRelatedChapters(opts.focusChapterId, opts.relatedChapterLimit ?? plan.relatedChapters)
-      // 锚点生效时，锚点之后的章节不进召回（否则等于把「未来」喂给此刻的角色）
-      const related = anchorAllow ? found.filter(c => anchorAllow.has(c.id)) : found
-      if (related.length > 0) {
-        const relLines: string[] = [
-          `（与当前章节关联度最高的 ${related.length} 章，含人物共现与叙事邻接，供判断前后文一致性）`,
-        ]
-        for (const c of related) {
-          const sum = c.summary?.trim() ? ` — ${clip(c.summary, 120)}` : ''
-          const snippet = c.content?.trim() ? '\n' + clip(c.content, 500) : ''
-          relLines.push(`◆ ${c.title || '未命名章节'}（${c.wordCount || 0}字·${c.status}）${sum}${snippet}`)
-        }
-        push('相关章节召回', relLines.join('\n'))
+  // 动态写作状态（体量 + 写作节奏）：置于稳定设定前缀之后，确保静态世界/角色/术语前缀字节稳定、可命中缓存
+  if (opts.includeWriterStats !== false) {
+    const paceParts = [dynamicVolumeLine, paceDigestRes].filter(Boolean).join('\n')
+    if (paceParts) push('写作节奏', paceParts)
+  }
+
+  // 3.9.0 · Phase A2：焦点章「关联实体图谱」
+  if (subgraphRes) push('关联实体图谱', subgraphRes)
+
+  // #015：相关章节召回
+  if (wantRelated && relatedRes.length > 0) {
+    // 锚点生效时，锚点之后的章节不进召回（否则等于把「未来」喂给此刻的角色）
+    const related = anchorAllow ? relatedRes.filter(c => anchorAllow.has(c.id)) : relatedRes
+    if (related.length > 0) {
+      const relLines: string[] = [
+        `（与当前章节关联度最高的 ${related.length} 章，含人物共现与叙事邻接，供判断前后文一致性）`,
+      ]
+      for (const c of related) {
+        const sum = c.summary?.trim() ? ` — ${clip(c.summary, 120)}` : ''
+        const snippet = c.content?.trim() ? '\n' + clip(c.content, 500) : ''
+        relLines.push(`◆ ${c.title || '未命名章节'}（${c.wordCount || 0}字·${c.status}）${sum}${snippet}`)
       }
-    } catch {
-      /* 召回失败不阻断主流程，少带一段即可 */
+      push('相关章节召回', relLines.join('\n'))
     }
   }
 
-  // #013 语义召回：把「当前章写到什么」用嵌入向量去全书捞意思相近的片段。
-  // 定位是**补一层**，不是替换 —— 上面的结构化选材与关键词召回仍是主干。
-  // 🔴 只在有焦点章时生效；`buildSemanticRecallBlock` 自身永不抛，没索引时零开销早退。
-  // 🔴 3.5.5：ACP 模式下嵌入发不出去，该函数会**自动降级**为本地关键词匹配
-  //    （不再要求配嵌入模型，也不再静默返回空）；降级段的表头与分数名会标明这一点。
-  // 🔴 角色视角下 S 级来源被剔除（`hideSecretRows`）；D 级在索引阶段就根本不存在了。
-  if (opts.semantic !== false && opts.focusChapterId && !opts.skeletonOnly) {
-    const semanticBlock = await buildSemanticRecallBlock({
-      projectId: db.getCurrentProjectId(),
-      focusChapterId: opts.focusChapterId,
-      hideSecretRows: opts.viewMode === 'character-view',
-      allowChapterIds: anchorAllow,
-      // 角色视角：FTS5 路同样要剔除作者侧未来向页签（与 sectionOf 的页签排除同口径）
-      denyTabIds: opts.viewMode === 'character-view' ? new Set(AUTHOR_SIDE_TABS) : null,
-      limit: opts.semanticLimit,
-    })
-    if (semanticBlock) push('语义召回', semanticBlock)
-  }
+  // #013 语义召回
+  if (semanticRes) push('语义召回', semanticRes)
 
-  // #017 知识库：作者挂载的外部参考资料，按需召回片段注入。
-  // 🔴 buildKbBlock 自身永不抛；没有启用的资料时零开销早退（只读一次元数据表，不碰向量库）。
-  // 🔴 3.0.3 起**不再要求有焦点章**：没有焦点章时退用 `projectLevelQuery`（书名 + 简介）。
-  //    此前"必须有焦点章"这一条，把 29 个装配点里的 16 个（AI 助手 / 灵感创作 / AI 伴写…）
-  //    挡在门外 —— 作者挂了资料却一段都读不到。那不是设计意图，是漏接。
-  //    ⚠️ 〖语义召回〗仍保持"要有焦点章"：它比的是**章节之间**的相似度，没有"当前写到哪"
-  //    确实无从谈起（与参考资料"全项目共用素材"的定位不同，两者不可一并放宽）。
-  if (opts.kb !== false && !opts.skeletonOnly) {
-    const kbBlock = await buildKbBlock({
-      focusChapterId: opts.focusChapterId,
-      fallbackQuery: projectLevelQuery,
-      limit: opts.kbLimit,
-      maxChars: opts.kbMaxChars,
-    })
-    if (kbBlock) push('参考资料', kbBlock)
+  // #017 知识库参考资料
+  if (kbRecall?.length) {
+    try { opts.kbReceipt?.(kbRecall) } catch { /* 回执是旁路 */ }
   }
+  if (kbRes) push('参考资料', kbRes)
 
   if (chapterDigest) {
     // 它是「写到哪了」的唯一来源 ⇒ 允许动用预留额度，否则永远排不到
@@ -626,7 +631,7 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
   const built = asm.build()
   // 3.2.0 · WQ4：发送材料清单 —— 由**装配的真实结果**生成（每段进了多少 / 裁剪还是丢弃 / 为什么），
   // 连预算与实际窗口一起交回调用方；名单不在事后回读资料重算（那会把"后来改过的"记成"当时发过的"）。
-  const win = await resolveActiveWindow()
+  const win = windowInfoOf(activeProvider)
   const manifest = manifestFromAssembled(built, {
     intent: opts.intent ?? 'project-context',
     ...(win ? { window: win.window, windowSource: win.source } : {}),
@@ -637,9 +642,11 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
   lastAssembly = {
     at: Date.now(), sections: built.sections, dropped: built.dropped, trimmed: built.trimmed,
     chars: built.chars, budget, manifest,
+    ...(kbRecall?.length ? { kbRecall } : {}),
   }
   return {
     text: built.text, sections: built.sections, dropped: built.dropped, chars: built.chars, manifest,
+    ...(kbRecall?.length ? { kbRecall } : {}),
   }
 }
 

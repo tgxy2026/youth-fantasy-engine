@@ -10,6 +10,7 @@ export const REF_PREFIX = 'vault:'
 export const REF_AI = (providerId: string) => `${REF_PREFIX}ai:${providerId}`
 export const REF_SEARCH = `${REF_PREFIX}search`
 export const REF_TRANSCRIBE = `${REF_PREFIX}transcribe`
+export const REF_ILLUSTRATION = `${REF_PREFIX}illustration`
 export const REF_SYNC_WEBDAV = `${REF_PREFIX}sync:webdav`
 export const REF_SYNC_S3 = `${REF_PREFIX}sync:s3`
 

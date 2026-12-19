@@ -404,8 +404,7 @@ export default function StoryTimeline({ rows, calendars, calendarRule = DEFAULT_
                   const { text: txt, tooltip } = timelineBreakInfo(groups, bi, calendarRule)
                   const w = txt.length * 6 + 12
                   return visibleTracks.map((t, idx) => (
-                    <g key={`brk-${bi}-${t}`}>
-                      <title>{tooltip}</title>
+                    <g key={`brk-${bi}-${t}`} data-hover-title={tooltip}>
                       <path
                         d={`M ${xm - 6} ${laneY(idx) + 6} L ${xm + 0.5} ${laneY(idx) - 6} M ${xm - 0.5} ${laneY(idx) + 6} L ${xm + 6} ${laneY(idx) - 6}`}
                         fill="none" style={{ stroke: 'rgb(var(--graph-accent))' }} strokeWidth={1.4} strokeLinecap="round" pointerEvents="none"
@@ -430,6 +429,7 @@ export default function StoryTimeline({ rows, calendars, calendarRule = DEFAULT_
                   return (
                     <path
                       key={`bk-${d.id}`}
+                      data-hover-title={s.label}
                       d={path}
                       fill="none"
                       className={mono ? undefined : (s.neg ? 'stroke-rose-400' : color.stroke)}
@@ -442,9 +442,7 @@ export default function StoryTimeline({ rows, calendars, calendarRule = DEFAULT_
                       onClick={() => setSelected(d)}
                       onMouseEnter={() => setHover(d.id)}
                       onMouseLeave={() => setHover(null)}
-                    >
-                      <title>{s.label}</title>
-                    </path>
+                    />
                   )
                 })}
               </svg>

@@ -19,6 +19,7 @@ import { emptyVars } from '@/lib/tavern/vars'
 import type {
   RunSession, RunIndexItem, RunCompanion, RunAction,
   RunCheckpoint, RunClue, RunSecret, RunEnding,
+  RunScenario, RunClock, RunAgenda, RunFact,
 } from '@/lib/run/runTypes'
 
 // ==================== 存储键 ====================
@@ -144,6 +145,11 @@ export interface RunRollbackUndo {
   memory?: string
   watermark?: RunSession['watermark']
   at: number
+  // 4.0 扩展（可选）：回滚前的新字段也留一份，撤销回滚时原样还原
+  scenario?: RunScenario
+  clocks?: RunClock[]
+  agendas?: RunAgenda[]
+  facts?: RunFact[]
 }
 
 /** 存档之前先把当前进度留下一份，供「撤销上次回滚」 */
@@ -162,8 +168,22 @@ function snapshotOf(s: RunSessionWithUndo): RunRollbackUndo {
     memory: s.memory,
     watermark: s.watermark,
     at: now(),
+    ...(s.scenario ? { scenario: cloneScenario(s.scenario) } : {}),
+    ...(s.clocks ? { clocks: cloneClocks(s.clocks) } : {}),
+    ...(s.agendas ? { agendas: cloneAgendas(s.agendas) } : {}),
+    ...(s.facts ? { facts: cloneFacts(s.facts) } : {}),
   }
 }
+
+/** 4.0 扩展字段的深拷贝（避免快照与现役共享引用） */
+function cloneScenario(x: RunScenario): RunScenario {
+  const out: RunScenario = { title: x.title, premise: x.premise, goal: x.goal }
+  if (x.acts) out.acts = x.acts.map(a => ({ ...a }))
+  return out
+}
+function cloneClocks(list: RunClock[]): RunClock[] { return list.map(c => ({ ...c })) }
+function cloneAgendas(list: RunAgenda[]): RunAgenda[] { return list.map(a => ({ ...a })) }
+function cloneFacts(list: RunFact[]): RunFact[] { return list.map(f => ({ ...f })) }
 
 /** 深拷贝一小段（线索 / 秘密 / 结局都是浅对象，够用；避免快照与现役共享引用） */
 function cloneClues(list: RunClue[]): RunClue[] { return list.map(c => ({ ...c })) }
@@ -174,7 +194,7 @@ function cloneEndings(list: RunEnding[]): RunEnding[] {
   return list.map(x => ({ ...x, condition: { ...x.condition, secretIds: x.condition.secretIds ? [...x.condition.secretIds] : undefined, clueIds: x.condition.clueIds ? [...x.condition.clueIds] : undefined, varMin: x.condition.varMin ? { ...x.condition.varMin } : undefined } }))
 }
 
-/** 打一个检查点（连记忆、行动、线索、秘密、结局一起存） */
+/** 打一个检查点（连记忆、行动、线索、秘密、结局一起存；4.0 新字段若存在一并深拷贝） */
 export function addRunCheckpoint(s: RunSessionWithUndo, label = ''): RunSessionWithUndo {
   const cp: RunCheckpoint = {
     id: uid(),
@@ -188,6 +208,10 @@ export function addRunCheckpoint(s: RunSessionWithUndo, label = ''): RunSessionW
     secrets: cloneSecrets(s.secrets),
     endings: cloneEndings(s.endings),
     flags: [...(s.flags ?? [])],
+    ...(s.scenario ? { scenario: cloneScenario(s.scenario) } : {}),
+    ...(s.clocks ? { clocks: cloneClocks(s.clocks) } : {}),
+    ...(s.agendas ? { agendas: cloneAgendas(s.agendas) } : {}),
+    ...(s.facts ? { facts: cloneFacts(s.facts) } : {}),
   }
   return { ...s, checkpoints: [...(s.checkpoints ?? []), cp], updatedAt: now() }
 }
@@ -203,7 +227,7 @@ export function dropRunCheckpoint(s: RunSessionWithUndo, cpId: string): RunSessi
 export function rollbackRunToCheckpoint(s: RunSessionWithUndo, cpId: string): RunSessionWithUndo | null {
   const cp = (s.checkpoints ?? []).find(c => c.id === cpId)
   if (!cp) return null
-  return {
+  const next: RunSessionWithUndo = {
     ...s,
     messages: s.messages.slice(0, cp.messageCount),
     // 行动流水按「当时条数」截回 —— 每条 action 与一轮 AI 回复成对，条数即进度水位
@@ -217,13 +241,19 @@ export function rollbackRunToCheckpoint(s: RunSessionWithUndo, cpId: string): Ru
     undoSnapshot: snapshotOf(s),
     updatedAt: now(),
   }
+  // 4.0 新字段：旧检查点缺这些字段 ⇒ 按缺省还原（删除当前值），不报错；撤销回滚时由 undoSnapshot 找回
+  if (cp.scenario) next.scenario = cloneScenario(cp.scenario); else delete next.scenario
+  if (cp.clocks) next.clocks = cloneClocks(cp.clocks); else delete next.clocks
+  if (cp.agendas) next.agendas = cloneAgendas(cp.agendas); else delete next.agendas
+  if (cp.facts) next.facts = cloneFacts(cp.facts); else delete next.facts
+  return next
 }
 
 /** 撤销上一次回滚（没有快照时原样返回；调用方按 `undoSnapshot` 决定按钮显不显示） */
 export function undoRunRollback(s: RunSessionWithUndo): RunSessionWithUndo {
   const u = s.undoSnapshot
   if (!u) return s
-  return {
+  const next: RunSessionWithUndo = {
     ...s,
     messages: u.messages,
     actions: u.actions,
@@ -236,4 +266,9 @@ export function undoRunRollback(s: RunSessionWithUndo): RunSessionWithUndo {
     undoSnapshot: undefined,
     updatedAt: now(),
   }
+  if (u.scenario) next.scenario = cloneScenario(u.scenario); else delete next.scenario
+  if (u.clocks) next.clocks = cloneClocks(u.clocks); else delete next.clocks
+  if (u.agendas) next.agendas = cloneAgendas(u.agendas); else delete next.agendas
+  if (u.facts) next.facts = cloneFacts(u.facts); else delete next.facts
+  return next
 }

@@ -42,6 +42,7 @@ import { DesktopWriteLockBanner } from '@/components/app/DesktopWriteLockBanner'
 import { VaultStatusBanner } from '@/components/app/VaultStatusBanner'
 import { AppBootFailure, AppBootLoading } from '@/components/app/AppBootScreens'
 import TaskNoticeBridge from '@/components/common/TaskNoticeBridge'
+import IllustrationStudio from '@/components/illustration/IllustrationStudio'
 import { PortableWriteLockBanner } from '@/components/app/PortableWriteLockBanner'
 import { MigrationLockBanner } from '@/components/templates/MigrationLockBanner'
 import { markExported } from '@/lib/sync/backupReminder'
@@ -663,6 +664,7 @@ export default function App() {
               此前三者各画一个 fixed 浮层，定位/层级/圆角都不一致，桌面版会互相遮挡。 */}
           <DataDock />
         </Suspense>
+        <IllustrationStudio />
         {bossOverlay}
         {communityOverlay}
         {/* 3.6.2 · 网页版「有新版本，刷新以应用」：只在 WEB 下自查，组件内自我节流 */}
@@ -783,6 +785,7 @@ export default function App() {
           <GuideOverlay guide={appGuide.guide} startStep={appGuide.startStep} onClose={appGuide.close} onDisableAuto={appGuide.disableAuto} />
         </Suspense>
       )}
+      <IllustrationStudio />
       {bossOverlay}
       {/* 3.6.2 · 主界面这一支也要挂：用户可能整晚停在编辑器里，正是最需要提示刷新的场景 */}
       <WebUpdateBanner />

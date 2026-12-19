@@ -52,7 +52,8 @@ function main() {
   ]).get('y')?.peers[0] === '第 1 行')
 
   // ③ 目标表定义
-  ok('三个目标表都在', IDEA_TARGETS.map(t => t.tabId).join(',') === 'foreshadow,subplots,hookpoints')
+  ok('五个目标表都在（4.0 · Phase D 补名词术语 / 物品资源）',
+    IDEA_TARGETS.map(t => t.tabId).join(',') === 'foreshadow,subplots,hookpoints,terms,items')
   ok('未知目标返回空', ideaTargetOf('ideas') === undefined)
 
   // ④ 规划一次转换

@@ -9,7 +9,7 @@
 import * as db from '@/lib/db'
 import { focusQueryOf } from '@/lib/semantic/inject'
 import { resolveEmbedConfig } from '@/lib/semantic/settings'
-import { KB_TOP_K, recallKnowledge, renderKbHits } from '@/lib/search/knowledgeBase'
+import { KB_TOP_K, kbReceiptOf, recallKnowledge, renderKbHits, type KbReceiptHit } from '@/lib/search/knowledgeBase'
 
 export interface KbInjectOptions {
   /** 焦点章节 id。**可选** —— 没有它时退用 `fallbackQuery`（见下），不再整段放弃 */
@@ -27,6 +27,11 @@ export interface KbInjectOptions {
   /** 🆕 3.0.3 · 本段总长上限（默认 2400）。伴写这类"最轻的一档"传更小的值，免得挤掉设定 */
   maxChars?: number
   signal?: AbortSignal
+  /**
+   * 4.0 · 命中回执：注入的同时把「读了哪些片段」交给调用方（写入运行账本的上下文快照）。
+   * 🔴 没有命中 / 未启用 / 召回失败时**不调用**（不落空回执）；回调自身抛错也被吞掉，不影响注入。
+   */
+  onReceipt?: (hits: KbReceiptHit[]) => void
   /** 单测注入点（生产不传） */
   deps?: {
     loadChapters?: () => Promise<{ id: string; title?: string; summary?: string; content?: string }[]>
@@ -70,6 +75,10 @@ export async function buildKbBlock(opts: KbInjectOptions): Promise<string> {
       topK: opts.limit ?? KB_TOP_K,
       signal: opts.signal,
     })
+    // 命中回执：只在确实有命中时回调；回执失败绝不能阻断注入（buildKbBlock 永不抛的契约）
+    if (hits.length > 0 && opts.onReceipt) {
+      try { opts.onReceipt(kbReceiptOf(hits)) } catch { /* 回执是旁路 */ }
+    }
     // maxChars 传 undefined 时用 renderKbHits 自己的默认值（2400）
     return renderKbHits(hits, opts.maxChars)
   } catch {

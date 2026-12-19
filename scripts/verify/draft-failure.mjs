@@ -20,8 +20,8 @@ const PORT = Number(process.env.YFE_PROBE_PORT || 5227)
 const TAB_ID = 'chapter-outline'
 const TYPED = '注入失败后这段编辑必须还在'
 
-/** 页面上找「目录卡片」：带 title 且内含 span.truncate 的可点区域 */
-const CARD_SELECTOR = '[title]'
+/** 页面上找「目录卡片」：带 title（或被 hoverDetail 临时暂存为 data-yfe-title）且内含 span.truncate 的可点区域 */
+const CARD_SELECTOR = '[title], [data-yfe-title]'
 
 async function main() {
   for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy']) delete process.env[key]
@@ -94,7 +94,7 @@ async function main() {
     }, CARD_SELECTOR, { timeout: 30000 })
 
     const cards = page.locator(CARD_SELECTOR).filter({ has: page.locator('span.truncate') })
-    const names = await cards.evaluateAll((nodes) => nodes.map((n) => n.getAttribute('title') || ''))
+    const names = await cards.evaluateAll((nodes) => nodes.map((n) => n.getAttribute('title') || n.getAttribute('data-yfe-title') || ''))
     const first = names[0]
     const second = names[1]
     if (!first || !second) throw new Error('读不到卡片标题：' + JSON.stringify(names))
@@ -134,7 +134,7 @@ async function main() {
     dirtyBeforeSwitch = await page.evaluate((selector) => {
       const nodes = [...document.querySelectorAll(selector)].filter((n) => n.querySelector('span.truncate'))
       const active = nodes.find((n) => (n.className || '').includes('bg-amber/15'))
-      return active ? !!active.querySelector('[title*="未保存"]') : false
+      return active ? !!active.querySelector('[title*="未保存"], [data-yfe-title*="未保存"]') : false
     }, CARD_SELECTOR)
     if (!dirtyBeforeSwitch) throw new Error('键入后卡片没有保持脏状态（自动保存没被注入拦住）—— 无法验证切换守卫')
 
@@ -154,7 +154,7 @@ async function main() {
     const activeTitle = await page.evaluate((selector) => {
       const nodes = [...document.querySelectorAll(selector)].filter((n) => n.querySelector('span.truncate'))
       const active = nodes.find((n) => (n.className || '').includes('bg-amber/15'))
-      return active ? active.getAttribute('title') || '' : ''
+      return active ? (active.getAttribute('title') || active.getAttribute('data-yfe-title') || '') : ''
     }, CARD_SELECTOR)
     record('preserve-selection', activeTitle === first, {
       activeTitle, expected: first,
@@ -171,7 +171,7 @@ async function main() {
     const dirtyDot = await page.evaluate((selector) => {
       const nodes = [...document.querySelectorAll(selector)].filter((n) => n.querySelector('span.truncate'))
       const active = nodes.find((n) => (n.className || '').includes('bg-amber/15'))
-      return active ? !!active.querySelector('[title*="未保存"]') : false
+      return active ? !!active.querySelector('[title*="未保存"], [data-yfe-title*="未保存"]') : false
     }, CARD_SELECTOR)
     record('preserve-storage', stillTyped && dirtyDot, {
       stillTyped, dirtyDot,

@@ -1,13 +1,15 @@
 /**
- * 创意写作（AI 自动工作流；C1 · 2.4.2 拆分后收口）
+ * 创意写作（AI 自动工作流；F-06 改造为横向双页签：「从零创作」|「整章改写」）
  *
- * 拆分为：creativeWritingParts（常量/类型/小件）+ useCreativeWritingModel（状态与 AI 链路）
- *   + 四个子区块（CreativeSetupSection / CreativeFlowSections / CreativeRewriteSection / CreativeDialogs，只收 m）。
- *
- * 🔴 长任务状态仍在 lib/creativeSession 的模块级 store（切页签内容不丢，见原文件头注释）。
- * 红线：无模型时 AI 入口全部 disabled。
+ * 长任务状态仍在 lib/creativeSession 的模块级 store（切页签内容不丢）。
+ * 保留 data-guide="creative-setup" / "creative-flow" / "creative-rewrite" 锚点，
+ * 使用 hidden 切换显示，确保分步引导与既有静态门禁完整可用且无纵向堆叠冗余。
  */
+import { useState } from 'react'
+import { PenLine, Wand2 } from 'lucide-react'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
+import { readExcludeUnusedIdeas, writeExcludeUnusedIdeas } from '@/lib/ai/ideasContextPref'
+import { readStringPref, writeStringPref } from '@/lib/settings/uiPrefs'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_BLOCK_CLASS, PAGE_TITLE_CLASS } from '@/components/common/PageHeader'
 import InterviewChat from '@/components/creative/InterviewChat'
@@ -21,41 +23,115 @@ import CreativeSetupSection from '@/components/creative/CreativeSetupSection'
 import CreativeFlowSections from '@/components/creative/CreativeFlowSections'
 import CreativeRewriteSection from '@/components/creative/CreativeRewriteSection'
 import CreativeDialogs from '@/components/creative/CreativeDialogs'
+
+type CreativeTab = 'create' | 'rewrite'
+const CREATIVE_TAB_PREF = 'creative-active-tab'
+
 export default function CreativeWritingPanel() {
   const m = useCreativeWritingModel()
   const { inp, interview, setInterview } = m
+  const [excludeIdeas, setExcludeIdeas] = useState<boolean>(() => readExcludeUnusedIdeas())
+  const [activeTab, setActiveTab] = useState<CreativeTab>(() => {
+    const saved = readStringPref(CREATIVE_TAB_PREF)
+    return saved === 'rewrite' ? 'rewrite' : 'create'
+  })
+
+  const switchTab = (next: CreativeTab) => {
+    setActiveTab(next)
+    writeStringPref(CREATIVE_TAB_PREF, next)
+  }
+
   return (
     <div data-guide="page-header" className="w-full">
-      <div className={`${PAGE_HEADER_BLOCK_CLASS} mb-4`}>
+      <div className={`${PAGE_HEADER_BLOCK_CLASS} mb-3`}>
         <div className="flex flex-wrap items-center gap-2">
-        <h1 className={PAGE_TITLE_CLASS}>创意写作</h1>
-        <HelpPopover title="创意写作怎么用" pin>
-          <div className="space-y-1.5 text-11 leading-relaxed text-ink-300">
-            <p>这条流水线分<b>两个阶段</b>，各自都可以<b>反复执行</b>；先选<b>篇幅</b>，再选这一次要产出什么。</p>
-            <p>· <b>短篇</b> —— 一次跑完：<b>大纲 + 正文</b>（设定奠基 → 分卷大纲 → 逐章连写），或者只做大纲规划。</p>
-            <p>· <b>中长篇</b> —— 两阶段分开做（几十万字不可能一次生成完）：<br/>            &nbsp;&nbsp;① <b>只做大纲规划</b>：每批排「本批几卷 × 每卷几章」。库里没有大纲时先做设定奠基、从第 1 卷第 1 章起排；已有则接着往下排（起点＝已有细纲最大章号 + 1）。<br/>            &nbsp;&nbsp;② <b>只生成正文</b>：按已排好的大纲逐章写，从「正文最后一章 + 1」接着写，本次写几章由你定。</p>
-            <p>· <b>起点不用你选</b>：库里有没有大纲是客观事实，AI 自己判定 —— 状态行里会写明「本次从第几章起」。</p>
-            <p>· <b>两个人工闸门</b>（库里还没有大纲时才有）：设定草稿与大纲都必须你确认后才落库、才继续 —— 人定方向，AI 跑量。</p>
-            <p>落库只发生在闸门通过之后（写正文时是在每章初稿<b>被采纳</b>之后）；在任何闸门处「放弃」，都不会留下半成品。</p>
-            <p className="text-ink-500">每章流程：读上下文（含上一章结尾）→ 续写初稿 → 字数校准 →（开启时）去 AI 味儿 →（开启时）你确认采纳 → 编辑自检 → 抽取设定并补登 / 更新 → 下一章。项目里有《章节细纲》时，会按章号取当章细纲钉进提示词末段，让正文跟着大纲走。</p>
-            <p className="text-ink-500">每卷的章号范围（如「第21-40章」）由系统按「每卷多少章」算好写进《分卷大纲》卡 —— 正文因此能自动落进正确的卷，不会全堆在最后一卷。</p>
-            <p><b>没排满的卷会优先补齐</b>：如果某一卷当初只排了一部分（比如规划每卷 10 章、只排到第 21 章），下一次「只做大纲规划」会<b>先把这一卷补满</b>（补第 22-30 章），而不是另开新卷 —— 免得你规划的卷变成残卷。该卷卷大纲若还只有骨架（多处「（待写）」），会一并补上；已经写全的就一个字不动。补满后再排下一批，就是新卷了。</p>
-            <p><b>最后一章没写完也会先补齐</b>（「先补完最后一章」开关，默认开）：上一批若因模型收尾过早只写了半章（如 2200 字 / 目标 4000），开写新章前先把它补到目标字数 —— 只补<b>最后一章</b>，历史章一个字不动（改历史章会污染设定与后文）。</p>
-            <p className="text-ink-500">想法还说不清时点<b>「对话引导」</b>：AI 按「题材 → 主角 → 冲突 → 世界」一路问，聊完自动把要点填回输入框。</p>
-            <p className="text-ink-500">跑长任务时可以随时切去「正文编辑」看稿 —— 任务不会中断，切回来进度与断点都还在。</p>
-            <AIDataSourceNote feature="creative-writing" compact />
-          </div>
-        </HelpPopover>
+          <h1 className={PAGE_TITLE_CLASS}>创意写作</h1>
+          <HelpPopover title="创意写作怎么用" pin>
+            <div className="space-y-1.5 text-11 leading-relaxed text-ink-300">
+              <p>本页分为两个工作模式页签：<b>从零创作</b>（大纲规划与逐章连写）与<b>整章改写</b>（润色 / 扩写 / 精简 / 续写 / 改写已有章节）。</p>
+              <p>· <b>短篇</b> —— 一次跑完：<b>大纲 + 正文</b>（设定奠基 → 分卷大纲 → 逐章连写），或者只做大纲规划。</p>
+              <p>· <b>中长篇</b> —— 两阶段分开做：① <b>只做大纲规划</b>；② <b>只生成正文</b>。</p>
+              <p>· <b>两个人工闸门</b>：设定草稿与大纲都必须你确认后才落库、才继续 —— 人定方向，AI 跑量。</p>
+              <p className="text-ink-500">跑长任务时可以随时切去「正文编辑」看稿 —— 任务不会中断，切回来进度与断点都还在。</p>
+              <AIDataSourceNote feature="creative-writing" compact />
+            </div>
+          </HelpPopover>
         </div>
-        <p className={PAGE_DESCRIPTION_CLASS}>按篇幅与阶段生成大纲和正文，人工闸门确认后才落库。</p>
+        <p className={PAGE_DESCRIPTION_CLASS}>按篇幅与阶段生成大纲和正文，或对已有章节做整章改写，人工闸门确认后才落库。</p>
       </div>
 
-      <NewProjectAdvice kind="creative-writing" />
-      <div data-guide="creative-setup"><CreativeSetupSection m={m} /></div>
-      <div data-guide="creative-flow"><CreativeFlowSections m={m} /></div>
-      <div data-guide="creative-rewrite"><CreativeRewriteSection m={m} /></div>
+      {/* 横向双页签 + 会话级开关 */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-ink-700/70 pb-2.5">
+        <div role="tablist" aria-label="创意写作模式" className="inline-flex items-center gap-1 rounded-xl border border-ink-700/80 bg-ink-900/70 p-1">
+          <button
+            type="button"
+            role="tab"
+            id="creative-tab-create"
+            aria-selected={activeTab === 'create'}
+            aria-controls="creative-panel-create"
+            onClick={() => switchTab('create')}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-12 font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber ${
+              activeTab === 'create'
+                ? 'bg-amber/15 text-amber border border-amber/40'
+                : 'text-ink-300 hover:text-ink-100 border border-transparent'
+            }`}
+          >
+            <PenLine size={13} /> 从零创作
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="creative-tab-rewrite"
+            aria-selected={activeTab === 'rewrite'}
+            aria-controls="creative-panel-rewrite"
+            onClick={() => switchTab('rewrite')}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-12 font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber ${
+              activeTab === 'rewrite'
+                ? 'bg-amber/15 text-amber border border-amber/40'
+                : 'text-ink-300 hover:text-ink-100 border border-transparent'
+            }`}
+          >
+            <Wand2 size={13} /> 整章改写
+          </button>
+        </div>
+
+        <label
+          className="flex items-center gap-1.5 text-11 text-ink-400 cursor-pointer select-none"
+          title="只在本次会话生效（不保存）：生成规划资料时跳过《灵感素材》里 状态=未用 的条目"
+        >
+          <input
+            type="checkbox"
+            checked={excludeIdeas}
+            onChange={e => { const v = e.target.checked; setExcludeIdeas(v); writeExcludeUnusedIdeas(v) }}
+            className="accent-amber"
+          />
+          本次不带未用灵感素材（只影响本次会话）
+        </label>
+      </div>
+
+      {/* 页签 1：从零创作 */}
+      <div
+        id="creative-panel-create"
+        role="tabpanel"
+        aria-labelledby="creative-tab-create"
+        hidden={activeTab !== 'create'}
+      >
+        <NewProjectAdvice kind="creative-writing" />
+        <div data-guide="creative-setup"><CreativeSetupSection m={m} /></div>
+        <div data-guide="creative-flow"><CreativeFlowSections m={m} /></div>
+      </div>
+
+      {/* 页签 2：整章改写 */}
+      <div
+        id="creative-panel-rewrite"
+        role="tabpanel"
+        aria-labelledby="creative-tab-rewrite"
+        hidden={activeTab !== 'rewrite'}
+      >
+        <div data-guide="creative-rewrite"><CreativeRewriteSection m={m} /></div>
+      </div>
+
       <CreativeDialogs m={m} />
-      {/* 对话引导：聊完把要点拼回「一句话想法」 */}
       {interview && (
         <InterviewChat
           subject={CREATIVE_SEED_SPEC.subject}

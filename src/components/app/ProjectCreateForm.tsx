@@ -14,6 +14,7 @@ import { GenrePackSelect } from '@/components/creative/GenrePackSelect'
 import { DEFAULT_IDS, LOCKED_IDS } from '@/lib/schema'
 import type { GenrePack } from '@/lib/schemaTemplates/index'
 import { PROJECT_PRESETS } from '@/lib/app/projectPresets'
+import CoverAiButton from '@/components/illustration/CoverAiButton'
 
 export type ProjectKind = 'full' | 'custom'
 
@@ -90,6 +91,7 @@ export default function ProjectCreateForm({
               e.target.value = ''
             }}
           />
+          <div className="mt-1.5"><CoverAiButton targetKey="cover-create" projectName={form.name} currentImage={form.cover} label="AI 封面" compact onApplied={dataUrl => setForm(f => ({ ...f, cover: dataUrl }))} /></div>
         </div>
         {/* 书名 + 创建 */}
         <div className="flex-1 flex flex-col gap-3 min-w-0">

@@ -24,6 +24,7 @@ import { openDB, type IDBPDatabase } from 'idb'
 import { idbDbExists, idbDeleteDatabase } from '@/lib/storage/idbMigrateUtil'
 import { SidecarUnsupportedError } from '@/lib/storage/sidecar'
 import { uid } from '@/lib/app/id'
+import { normalizeKbMeta, pickKbMeta } from '@/lib/search/kbMeta'
 import { tokenize } from '@/lib/editor/tokenize'
 import { chunkChapter } from '@/lib/semantic/chunk'
 import { indexOneDoc } from '@/lib/semantic/indexDoc'
@@ -45,6 +46,15 @@ export interface KbDoc {
   importedAt: number
   /** 🔴 默认 false：导入时不切块、不嵌入，作者显式开启才进上下文 */
   enabled: boolean
+  // 4.0 · Phase D：可选元数据（旧文档缺这些字段照常可读）
+  /** 标签（最多 12 个 / 每个 24 字；纯界面归一化，不改旧数据） */
+  tags?: string[]
+  /** 来源说明（如「第12章 · 名称 摘录」/「粘贴」/「docx:文件名」） */
+  source?: string
+  /** 备注（≤200 字） */
+  note?: string
+  /** 元数据最后改动时间（可选；旧数据没有） */
+  updatedAt?: number
 }
 
 export interface KbStats {
@@ -276,6 +286,10 @@ export interface ImportDocInput {
    * 只有**从导出包还原**（`restoreDocsFromBundle`）才按包里的原状态传 —— 还原要还原成一模一样。
    */
   enabled?: boolean
+  /** 4.0 · 可选元数据：标签 / 来源 / 备注 */
+  tags?: string[] | string
+  source?: string
+  note?: string
 }
 
 export interface ImportDocResult {
@@ -310,6 +324,11 @@ export async function importDoc(input: ImportDocInput): Promise<ImportDocResult>
   const truncated = full.length > KB_MAX_CHARS
   const text = truncated ? full.slice(0, KB_MAX_CHARS) : full
 
+  const meta = normalizeKbMeta({
+    tags: input.tags,
+    source: input.source ?? (input.sourceType === 'paste' ? '粘贴' : undefined),
+    note: input.note,
+  })
   const doc: KbDoc = {
     id: uid(),
     projectId,
@@ -319,6 +338,8 @@ export async function importDoc(input: ImportDocInput): Promise<ImportDocResult>
     chunkCount: 0,
     importedAt: Date.now(),
     enabled: input.enabled === true,
+    updatedAt: Date.now(),
+    ...meta,
   }
   try {
     if (kbBackend.putDocAndBody) {
@@ -398,6 +419,30 @@ export async function setDocEnabled(projectId: string, id: string, enabled: bool
     return true
   } catch {
     return false
+  }
+}
+
+/** 4.0 · 事后更新参考资料元数据（来源 / 标签 / 备注；不改正文与索引状态） */
+export async function updateDocMeta(
+  projectId: string,
+  id: string,
+  patch: { tags?: string[] | string; source?: string; note?: string },
+): Promise<{ ok: boolean; doc?: KbDoc; error?: string }> {
+  if (!projectId) return { ok: false, error: '缺少项目 id' }
+  const doc = await findDoc(projectId, id)
+  if (!doc) return { ok: false, error: '参考资料不存在' }
+  const meta = normalizeKbMeta(patch)
+  const { tags: _t, source: _s, note: _n, ...base } = doc
+  const next: KbDoc = {
+    ...base,
+    updatedAt: Date.now(),
+    ...meta,
+  }
+  try {
+    await kbBackend.put(next)
+    return { ok: true, doc: next }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }
 
@@ -606,6 +651,24 @@ export function renderKbHits(hits: RecallHit[], maxChars = 2400): string {
   return out.length > 1 ? out.join('\n\n') : ''
 }
 
+/** 4.0 · 知识库命中回执条目（仅摘要：标题 + 片段 + 分数；写入运行账本的上下文快照，不存全文） */
+export interface KbReceiptHit {
+  title: string
+  chunkIdx: number
+  score: number
+  snippet: string
+}
+
+/** 把召回结果收成回执摘要（片段截 160 字，避免把整段资料再抄进账本） */
+export function kbReceiptOf(hits: readonly RecallHit[]): KbReceiptHit[] {
+  return hits.map(h => ({
+    title: h.title || '参考资料',
+    chunkIdx: h.chunkIdx,
+    score: h.score,
+    snippet: (h.text ?? '').trim().slice(0, 160),
+  }))
+}
+
 /**
  * 删项目时的清理（`db/projects.ts` 的 `deleteProject` 调它）。
  * ⚠️ 向量块由调用方一并 `clearProjectVectors(projectId)` —— 归属不同模块，各自清各自的。
@@ -637,6 +700,10 @@ export interface KbBundleDoc {
   importedAt: number
   enabled: boolean
   text: string
+  // 4.0 · 可选元数据（旧包缺这些字段可读；旧版还原新包会丢这几项，已在兼容矩阵披露）
+  tags?: string[]
+  source?: string
+  note?: string
 }
 
 /** 收集项目内全部资料（含正文），供「随导出 / 备份带走」用。读不出就返回空数组，永不抛。 */
@@ -652,6 +719,7 @@ export async function collectDocsForBundle(projectId: string): Promise<KbBundleD
       importedAt: d.importedAt,
       enabled: d.enabled,
       text,
+      ...pickKbMeta(d),
     })
   }
   return out
@@ -663,7 +731,10 @@ export async function collectDocsForSafetyBackup(projectId: string): Promise<KbB
   return Promise.all(docs.map(async d => {
     const text = await getDocTextStrict(d.id)
     if (!text || text.length !== d.chars) throw new Error(`参考资料「${d.title}」正文缺失或不完整`)
-    return { title: d.title, sourceType: d.sourceType, chars: d.chars, importedAt: d.importedAt, enabled: d.enabled, text }
+    return {
+      title: d.title, sourceType: d.sourceType, chars: d.chars, importedAt: d.importedAt, enabled: d.enabled, text,
+      ...pickKbMeta(d),
+    }
   }))
 }
 
@@ -686,15 +757,31 @@ export async function restoreDocsFromBundle(projectId: string, bundleDocs: KbBun
   const oldBodies = await Promise.all(old.map(d => getDocTextStrict(d.id)))
   assertCurrent?.()
   if (expectedOld) {
-    const actual = old.map((d, i) => ({ title: d.title, sourceType: d.sourceType, chars: d.chars, importedAt: d.importedAt, enabled: d.enabled, text: oldBodies[i] }))
-    if (JSON.stringify(actual) !== JSON.stringify(expectedOld)) throw new Error('参考资料在安全备份后已变化，请重新确认恢复')
+    const sameDoc = (d: KbDoc, body: string, exp: KbBundleDoc): boolean => {
+      if (d.title !== exp.title || d.sourceType !== exp.sourceType || d.chars !== exp.chars
+        || d.importedAt !== exp.importedAt || d.enabled !== exp.enabled || body !== exp.text) return false
+      // 旧备份（expectedOld 无任何元数据键）只比旧字段 —— 不因现在多了标签而误判"已变化"
+      const hasMeta = Array.isArray(exp.tags) || typeof exp.source === 'string' || typeof exp.note === 'string'
+      if (!hasMeta) return true
+      const meta = normalizeKbMeta({ tags: exp.tags, source: exp.source, note: exp.note })
+      const norm = (tags?: string[]) => [...(tags ?? [])].map(t => t.toLowerCase()).sort()
+      if (JSON.stringify(norm(d.tags)) !== JSON.stringify(norm(meta.tags))) return false
+      if ((d.source ?? '') !== (meta.source ?? '')) return false
+      if ((d.note ?? '') !== (meta.note ?? '')) return false
+      return true
+    }
+    const sameAll = expectedOld.length === old.length
+      && expectedOld.every((exp, i) => sameDoc(old[i], oldBodies[i], exp))
+    if (!sameAll) throw new Error('参考资料在安全备份后已变化，请重新确认恢复')
   }
   const staged = bundleDocs.map(d => {
     if (typeof d?.text !== 'string') throw new Error('参考资料正文无效')
     const text = normalizeText(d.text)
     if (!text || text.length > KB_MAX_CHARS) throw new Error('参考资料为空或超出长度限制')
+    const meta = normalizeKbMeta({ tags: d.tags, source: d.source, note: d.note })
     const doc: KbDoc = { id: uid(), projectId, title: (d.title ?? '').trim() || '未命名资料', sourceType: d.sourceType,
-      chars: text.length, chunkCount: 0, importedAt: Date.now(), enabled: d.enabled === true }
+      chars: text.length, chunkCount: 0, importedAt: Date.now(), enabled: d.enabled === true,
+      updatedAt: Date.now(), ...meta }
     return { doc, text }
   })
   try {

@@ -27,8 +27,8 @@ import { downloadBlob } from '@/lib/storage/zip'
 
 export function useTavernControlModel() {
   const [s, setS] = useState<TavernSettings | null>(null)
-  /** 是否展开所有数值项的分段说明（默认展开） */
-  const [showBands, setShowBands] = usePersistedBool('tavern-control-show-bands', true)
+  /** 是否展开所有数值项的分段说明（默认收起，可随时点击「显示分段说明」展开） */
+  const [showBands, setShowBands] = usePersistedBool('tavern-control-show-bands', false)
   const [providers, setProviders] = useState<AIProvider[]>([])
   /** 全局活动模型 id —— 本场未指定模型时，实际生效的就是它（用于推断上下文能力） */
   const [activeProviderId, setActiveProviderId] = useState<string | null>(null)

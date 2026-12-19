@@ -215,7 +215,7 @@ export async function aiEditorDiagnosis(
 ${chapterText.trim() ? authorBlock(fence, chapterText.trim()) : '（空）'}
 
 【设定资料（摘要）】
-${projectContext.trim() ? authorBlock(fence, projectContext.trim()) : '（无）'}
+${projectContext.trim() ? authorBlock(fence, projectContext.trim(), { brief: Boolean(chapterText.trim()) }) : '（无）'}
 
 请输出综合诊断报告。`
   if (opts?.acpText) {
@@ -262,7 +262,7 @@ export async function aiChapterReview(
 ${chapterText.trim() ? authorBlock(fence, chapterText.trim()) : '（空）'}
 
 【设定资料（摘要）】
-${projectContext.trim() ? authorBlock(fence, projectContext.trim()) : '（无）'}
+${projectContext.trim() ? authorBlock(fence, projectContext.trim(), { brief: Boolean(chapterText.trim()) }) : '（无）'}
 
 请按网文编辑视角审读。`
   // 3.5.5 · ACP 分支：宿主严格校验。ACP 没有 response_format，只能靠提示词钉死字段，
@@ -371,7 +371,7 @@ export async function aiOocCheckWithStatus(
 ${projectContext.trim() ? authorBlock(fence, projectContext.trim()) : '（无）'}
 
 【本章正文】
-${chapterText.trim() ? authorBlock(fence, chapterText.trim()) : '（空）'}
+${chapterText.trim() ? authorBlock(fence, chapterText.trim(), { brief: Boolean(projectContext.trim()) }) : '（空）'}
 
 请检查角色言行是否符合人设。`
     // 3.5.5 · ACP 分支：结构与「OOC 有/没有」的语义都要保住 ——
@@ -516,7 +516,7 @@ export async function aiContinuationAdvice(
 ${projectContext.trim() ? authorBlock(fence, projectContext.trim()) : '（无）'}
 
 【本章正文】
-${chapterText.trim() ? authorBlock(fence, chapterText.trim()) : '（空）'}
+${chapterText.trim() ? authorBlock(fence, chapterText.trim(), { brief: Boolean(projectContext.trim()) }) : '（空）'}
 
 请给续写方向建议。`
   // 3.5.5 · ACP 分支：direction 是这条建议的正文，缺了就等于没给建议 ⇒ 必须字段。
@@ -578,7 +578,7 @@ export async function aiContinuePassage(
     ask.targetWords && ask.targetWords > 0 ? `【目标字数】新增部分约 ${ask.targetWords} 字（按文字字符个数计（所有语言文字的字母数字逐字），标点与空白不计）` : '',
     ask.projectContext.trim() ? `【项目资料】（供参考，不要照抄）\n${authorBlock(fence, ask.projectContext.trim())}` : '',
     '【本章已有正文的末尾】',
-    ask.bodyTail.trim() ? authorBlock(fence, ask.bodyTail.trim()) : '（本章还没有正文）',
+    ask.bodyTail.trim() ? authorBlock(fence, ask.bodyTail.trim(), { brief: Boolean(ask.projectContext.trim()) }) : '（本章还没有正文）',
   ].filter(Boolean).join('\n\n')
   // 🔴 纯文本输出（**不是** JSON）：续写动辄上千字，塞 JSON 会因转义失败（整章改写已踩过，同结论）
   const text = await chat(
@@ -609,7 +609,7 @@ export async function aiPleasureCheck(
 ${projectContext.trim() ? authorBlock(fence, projectContext.trim()) : '（无）'}
 
 【本章正文】
-${chapterText.trim() ? authorBlock(fence, chapterText.trim()) : '（空）'}
+${chapterText.trim() ? authorBlock(fence, chapterText.trim(), { brief: Boolean(projectContext.trim()) }) : '（空）'}
 
 请按爽感管理视角输出报告。`
   if (opts?.acpText) {
@@ -646,7 +646,7 @@ export async function aiOpeningCheck(
 ${projectContext.trim() ? authorBlock(fence, projectContext.trim()) : '（无）'}
 
 【作品开头（前三章或已有章节）】
-${openingText.trim() ? authorBlock(fence, openingText.trim()) : '（作者尚未提供开头文本）'}
+${openingText.trim() ? authorBlock(fence, openingText.trim(), { brief: Boolean(projectContext.trim()) }) : '（作者尚未提供开头文本）'}
 
 请按黄金三章标准检查。`
   if (opts?.acpText) {
@@ -681,7 +681,7 @@ export async function aiBriefing(
 ${projectContext.trim() ? authorBlock(fence, projectContext.trim()) : '（无）'}
 
 【当前章节 / 进度】
-${chapterContext.trim() ? authorBlock(fence, chapterContext.trim()) : '（无）'}
+${chapterContext.trim() ? authorBlock(fence, chapterContext.trim(), { brief: Boolean(projectContext.trim()) }) : '（无）'}
 
 请输出本章写作简报。`
   if (opts?.acpText) {

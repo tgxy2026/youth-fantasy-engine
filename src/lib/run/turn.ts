@@ -7,22 +7,28 @@
  *   这样「不同玩家 / 不同分支」才**可复现**：同一掷值下，模型的成败判定被钉住了，
  *   不会同一句话这次算成功、下次算失败。
  *
- * 【为什么不新造 AI 通道】走既有的 `chat()`（`aiCore`）、`resolveTavernProvider`、分层装配
+ * 【为什么不新造 AI 通道】走既有的 `chat()`（`aiCore`）、`pickTavernChat` + `resolveTavernChatProvider`、分层装配
  *   `buildSystemPrompt` 与预算 `trimHistory` —— 与剧情 / 自由两条线同一套底盘，
- *   协议 / 提示词覆盖 / 思考策略 / 超时全部自动继承，不产生「酒馆有三种行为」的分叉。
+ *   协议 / 提示词覆盖 / 思考策略 / 超时 / ACP 通道全部自动继承，不产生「酒馆有三种行为」的分叉。
  */
-import { chat, isCancelled, type ChatMessage, type AIProvider } from '@/lib/ai'
-import { resolveTavernProvider, type ChatFn } from '@/lib/tavern/provider'
+import { isCancelled, type ChatMessage, type AIProvider } from '@/lib/ai'
+import { resolveTavernChatProvider, type ChatFn } from '@/lib/tavern/provider'
+import { pickTavernChat } from '@/lib/tavern/acpChat'
+import { withIndependentAttribution } from '@/lib/tavern/attribution'
 import { uid } from '@/lib/app/id'
 import { buildSystemPrompt, toChatMessages } from '@/lib/tavern/prompt'
 import { toOllamaOptions } from '@/lib/tavern/params'
 import { historyBudget, trimHistory } from '@/lib/tavern/budget'
 import { getTavernSettings, resolveParamsOf, timeoutMsOf, thinkOptOf } from '@/lib/tavern/settings'
 import {
-  buildKpLayer, buildKpVerdictSchema, splitKpReply, parseKpVerdict,
-  kindOf, difficultyFor, rollCheck,
+  buildKpVerdictSchema, splitKpReply, parseKpVerdict,
   type KpVerdict,
 } from '@/lib/run/kp'
+import { getRulePack } from '@/lib/run/rules'
+import { buildScenarioLayer } from '@/lib/run/scenario'
+import { applyClockDeltas, buildClocksLayer } from '@/lib/run/clocks'
+import { applyAgendaDeltas, buildAgendasLayer } from '@/lib/run/agendas'
+import { buildFactsLayer } from '@/lib/run/facts'
 import { acquireClue } from '@/lib/run/clues'
 import { checkSecretUnlock, unlockSecretById, applyEndings } from '@/lib/run/endings'
 import { resolveRunWorldText } from '@/lib/run/worldContext'
@@ -39,6 +45,8 @@ export interface KpCheck {
   difficulty: number
   roll: number
   outcome: RunOutcome
+  /** 规则包给出的可展示结论（如「成功（掷 51 / 难度 45）」） */
+  label: string
 }
 
 export interface KpTurnResult {
@@ -70,12 +78,25 @@ function sceneText(s: RunSession): string {
   return parts.join('\n')
 }
 
-function clampDifficulty(v: number): number {
-  if (!Number.isFinite(v)) return 45
-  return Math.max(1, Math.min(100, Math.round(v)))
+/** 固定种子下本轮种子 = seed + 已行动条数（同一局同一步可复算）；未开启返回 undefined */
+function turnSeedOf(s: RunSession): number | undefined {
+  if (typeof s.seed !== 'number' || !Number.isFinite(s.seed)) return undefined
+  return (Math.floor(s.seed) + s.actions.length) >>> 0
 }
 
-/** 模型解析的接缝（测试注入假 provider；省略走真实 `resolveTavernProvider`） */
+/** 确定性伪随机（mulberry32）：同一 seed 产出同一序列，跨平台一致 */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** 模型解析的接缝（测试注入假 provider；省略走真实 `resolveTavernChatProvider` + 酒馆通道） */
 export type ProviderResolver = (
   ref?: { providerId?: string },
   fallbackProviderId?: string,
@@ -86,8 +107,8 @@ export type ProviderResolver = (
  *
  * @param userText 玩家这一轮的行动（如「我搜查抽屉」）
  * @param deps.difficulty 指定难度（省略 = 按 `kindOf` 归类取默认难度）
- * @param deps.chatFn 注入 AI 通道（测试用；省略走真实 `chat`）
- * @param deps.resolveProvider 注入模型解析（测试用；省略走真实 `resolveTavernProvider`）
+ * @param deps.chatFn 注入 AI 通道（测试用；省略走 `pickTavernChat` 选通道，ACP 就绪时自动走 Agent）
+ * @param deps.resolveProvider 注入模型解析（测试用；省略走 `resolveTavernChatProvider`）
  */
 export async function runKpTurn(
   session: RunSession,
@@ -96,28 +117,51 @@ export async function runKpTurn(
   deps: { chatFn?: ChatFn; difficulty?: number; resolveProvider?: ProviderResolver } = {},
 ): Promise<KpTurnResult> {
   const st = await getTavernSettings()
-  const resolveProvider = deps.resolveProvider ?? resolveTavernProvider
-  const { provider, fellBack } = await resolveProvider(session.model, st.common.defaultProviderId)
-  const runChat = deps.chatFn ?? chat
+  const runChat = withIndependentAttribution(
+    deps.chatFn ?? await pickTavernChat('tavern-reply', '本场跑团场景、规则层与检定结果', '生成 KP 裁决与叙述'),
+  )
+  let provider: AIProvider | null
+  let modelName: string
+  let fellBack: boolean
+  if (deps.resolveProvider) {
+    const r = await deps.resolveProvider(session.model, st.common.defaultProviderId)
+    provider = r.provider
+    modelName = r.provider.model
+    fellBack = r.fellBack
+  } else {
+    const r = await resolveTavernChatProvider(runChat, session.model, st.common.defaultProviderId)
+    provider = r.provider
+    modelName = r.modelName
+    fellBack = r.fellBack
+  }
 
-  // ① 系统先掷检定
-  const kind = kindOf(userText)
-  const difficulty = clampDifficulty(deps.difficulty ?? difficultyFor(kind))
-  const { roll, outcome } = rollCheck(difficulty)
-  const check: KpCheck = { kind, difficulty, roll, outcome }
+  // ① 系统先掷检定（按本局规则包；缺省 / 未知 ⇒ 默认 d20-lite，与 3.9.5 逐字等价）
+  const pack = getRulePack(session.rulePack)
+  const turnSeed = turnSeedOf(session)
+  const rng = turnSeed !== undefined ? mulberry32(turnSeed) : undefined
+  const rolled = pack.checkAction({ text: userText, difficulty: deps.difficulty, rng })
+  const { kind, difficulty, roll, outcome } = rolled
+  const check: KpCheck = { kind, difficulty, roll, outcome, label: rolled.label }
 
-  // ② 组装 system：KP 层（含同伴知晓边界 / 暗牌）→ 这一场 → 记忆 → 协议 → 本轮检定 + 输出契约
+  // ② 组装 system：KP 层（含同伴知晓边界 / 暗牌）+ 4.0 场景卡 / 时钟 / 议程 / 事实（有才出现）
+  //    → 这一场 → 记忆 → 协议 → 本轮检定 + 输出契约
   const pendingSecrets = session.secrets.filter(x => !x.unlocked).map(x => x.text)
-  const kpLayer = buildKpLayer({
-    companions: session.companions,
-    pendingSecrets,
-    clueCount: session.clues.filter(c => c.acquired).length,
-  })
+  const setting = [
+    pack.promptLayer({
+      companions: session.companions,
+      pendingSecrets,
+      clueCount: session.clues.filter(c => c.acquired).length,
+    }),
+    buildScenarioLayer(session.scenario),
+    buildClocksLayer(session.clocks),
+    buildAgendasLayer(session.agendas),
+    buildFactsLayer(session.facts),
+  ].filter(Boolean).join('\n\n')
   // 引用的冻结世界版本（D4=A）：读那份**封存版**渲染成文本；取不到就整层不出现（不报错）
   const worldText = await resolveRunWorldText(session.worldRef)
   const system = buildSystemPrompt({
     tone: 'narrative',
-    setting: kpLayer,
+    setting,
     world: worldText,
     worldTitle: session.worldRef
       ? `引用的世界版本（${session.worldRef.worldName ?? '世界'} v${session.worldRef.version}）`
@@ -129,7 +173,10 @@ export async function runKpTurn(
       `〖本轮检定〗行动归类：${kind}；难度 ${difficulty}；掷值 ${roll}；结果「${outcome}」。`,
       '请**照此结果**演这一幕（失败别写成成功），并**推进**剧情 —— 失败也要让事情发生。',
       '',
-      buildKpVerdictSchema(),
+      buildKpVerdictSchema({
+        clocks: (session.clocks ?? []).map(c => ({ id: c.id, name: c.name })),
+        agendas: (session.agendas ?? []).map(a => ({ id: a.id, actor: a.actor, goal: a.goal })),
+      }),
     ].join('\n'),
   })
 
@@ -159,12 +206,18 @@ export async function runKpTurn(
 
   // ④ 切正文 / 裁决，并落一条行动流水
   const { prose, verdictRaw } = splitKpReply(raw)
-  const verdict = verdictRaw ? parseKpVerdict(verdictRaw) : null
+  const verdict = verdictRaw
+    ? parseKpVerdict(verdictRaw, {
+        clockIds: (session.clocks ?? []).map(c => c.id),
+        agendaIds: (session.agendas ?? []).map(a => a.id),
+      })
+    : null
 
   const action: RunAction = {
     id: uid(), at: Date.now(), text: userText.trim(), kind,
     difficulty, roll, outcome,
     consequence: verdict?.consequence?.trim() || undefined,
+    ...(turnSeed !== undefined ? { seed: turnSeed } : {}),
   }
 
   let next: RunSession = {
@@ -177,14 +230,17 @@ export async function runKpTurn(
     updatedAt: Date.now(),
   }
 
-  // ⑤ 线索 → 秘密 → 结局（一次性走完，界面只读最终状态）
+  // ⑤ 线索 → 秘密 → 时钟 / 议程（仅非取消且有裁决）→ 结局（一次性走完，界面只读最终状态）
   if (verdict?.clue?.text) {
     const r = acquireClue(next, { text: verdict.clue.text, source: verdict.clue.source })
     next = r.session
   }
   if (verdict?.revealsSecretId) next = unlockSecretById(next, verdict.revealsSecretId)
   next = checkSecretUnlock(next).session
+  // 4.0：时钟 / 议程由系统统一应用（白名单 + 每轮 ±1）；取消或没有裁决时绝不推进
+  if (!cancelled && verdict?.clockDeltas?.length) next = applyClockDeltas(next, verdict.clockDeltas).session
+  if (!cancelled && verdict?.agendaDeltas?.length) next = applyAgendaDeltas(next, verdict.agendaDeltas).session
   next = applyEndings(next)
 
-  return { session: next, reply: prose, verdict, check, cancelled, modelName: provider.model, fellBack }
+  return { session: next, reply: prose, verdict, check, cancelled, modelName, fellBack }
 }

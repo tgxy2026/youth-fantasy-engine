@@ -112,12 +112,29 @@ export function digestTable(input: DigestInput): DigestResult {
     }
   }
 
+  // 预计算每列总字符宽（表头 + 所有行），后续减列试算用 O(C) 整数加法替代反复整表字符串拼接
+  const numRows = rows.length
+  const colWidths = new Int32Array(columns.length)
+  const filledCount = new Int32Array(columns.length)
+  for (let i = 0; i < columns.length; i++) {
+    let w = columns[i].label.length
+    let f = 0
+    for (let r = 0; r < numRows; r++) {
+      const cell = rows[r][i] ?? ''
+      w += cell.length
+      if (cell.trim()) f++
+    }
+    colWidths[i] = w
+    filledCount[i] = f
+  }
+  const lineBreaks = numRows // 表头 + numRows 行之间共 numRows 个 '\n'
+  const sepPerCol = (numRows + 1) * 3 // 每增加一列，表头与各行多一个 ' ｜ '（3 字符）
+
   /**
    * 列优先级：preferKeys 在前（保作者意图），其余按填充率降序、原列序 tiebreak。
    * 🔴 填充率只统计**这批行**（不是全库）：我们要的是"在这批被带进来的条目里，
    *    哪一列信息最密"，全库统计会把早已删掉的旧数据也算进来。
    */
-  const filledCount = columns.map((_, i) => rows.reduce((n, r) => n + ((r[i] ?? '').trim() ? 1 : 0), 0))
   const prefer = (input.preferKeys ?? [])
     .map(k => columns.findIndex(c => c.key === k))
     .filter(i => i >= 0)
@@ -135,21 +152,25 @@ export function digestTable(input: DigestInput): DigestResult {
    *    （被单测当场抓出来：maxChars 600 时 keptRows 只有 3）。
    *    正确目标：**条目覆盖优先**，字段可以让位。
    */
+  const droppedRowCount = totalRows - numRows
   for (let k = ordered.length; k >= MIN_COLS; k--) {
     const picked = ordered.slice(0, k)
+    const pickedSet = new Set(picked)
+    let estLen = lineBreaks + (k - 1) * sepPerCol
+    for (let j = 0; j < k; j++) estLen += colWidths[picked[j]]
+    const droppedCols = columns.filter((_, i) => !pickedSet.has(i)).map(c => c.label)
+    const note = noteOf(droppedRowCount, droppedCols)
+    if (estLen + note.length > maxChars) continue
     // 输出仍按原列序，读起来跟界面上的表一致
     const idx = picked.slice().sort((a, b) => a - b)
-    const droppedCols = columns.filter((_, i) => !picked.includes(i)).map(c => c.label)
-    const text = render(idx, rows.length) + noteOf(totalRows - rows.length, droppedCols)
-    if (text.length <= maxChars) {
-      return {
-        text,
-        compressed: true,
-        keptColumns: idx.length,
-        keptRows: rows.length,
-        droppedColumnLabels: droppedCols,
-        droppedRows: totalRows - rows.length,
-      }
+    const text = render(idx, numRows) + note
+    return {
+      text,
+      compressed: true,
+      keptColumns: idx.length,
+      keptRows: numRows,
+      droppedColumnLabels: droppedCols,
+      droppedRows: droppedRowCount,
     }
   }
 

@@ -29,6 +29,7 @@ const { spawn } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const { chromium } = require('playwright')
 const { openEditorNavigation } = require('./workspace-entry.cjs')
+const { editor } = require('./editor-probe.cjs')
 
 for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy', 'NODE_OPTIONS']) delete process.env[key]
 
@@ -162,7 +163,7 @@ async function main() {
     await target.locator('[data-project-card]').filter({ has: target.getByRole('heading', { name: title, exact: true }) })
       .getByRole('button', { name: '打开项目', exact: true }).click()
     await openEditorNavigation(target)
-    await target.getByPlaceholder(EDITOR).waitFor({ timeout: 45000 })
+    await editor(target).waitFor({ timeout: 45000 })
   }
   const backToHub = async () => {
     // 🔴 新手引导的遮罩（`[data-guide-mask]`）会盖住页头返回键：先关引导，点不动就重试。
@@ -211,8 +212,8 @@ async function main() {
     page.on('pageerror', value => pageErrors.push(String(value)))
     await page.goto(base + '/', { waitUntil: 'domcontentloaded', timeout: 60000 })
     await openProject(page, TA)
-    check('fixture-readback', (await page.getByPlaceholder(EDITOR).inputValue()) === ORIG_A && (await diskChapter(CA))?.content === ORIG_A)
-    const ta = () => page.getByPlaceholder(EDITOR)
+    check('fixture-readback', (await editor(page).inputValue()) === ORIG_A && (await diskChapter(CA))?.content === ORIG_A)
+    const ta = () => editor(page)
 
     // ---------- ① inflight-edit：保存在途时继续打字 ----------
     {

@@ -32,10 +32,22 @@ export function usePlatformRuntime(): boolean {
       if (id) void uploadRank({ accountKey: accountKeyOf(id) }).catch(() => undefined)
     }
     tick()
+    let dirtyTimer: number | null = null
+    const onRankDirty = () => {
+      if (dirtyTimer !== null) window.clearTimeout(dirtyTimer)
+      dirtyTimer = window.setTimeout(() => { dirtyTimer = null; tick() }, 5_000)
+    }
     const timer = window.setInterval(tick, 60_000)
     window.addEventListener('online', tick)
+    window.addEventListener('yfe:rank-dirty', onRankDirty)
     document.addEventListener('visibilitychange', tick)
-    return () => { window.clearInterval(timer); window.removeEventListener('online', tick); document.removeEventListener('visibilitychange', tick) }
+    return () => {
+      if (dirtyTimer !== null) window.clearTimeout(dirtyTimer)
+      window.clearInterval(timer)
+      window.removeEventListener('online', tick)
+      window.removeEventListener('yfe:rank-dirty', onRankDirty)
+      document.removeEventListener('visibilitychange', tick)
+    }
   }, [fileReady])
 
   useEffect(() => {

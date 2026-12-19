@@ -34,14 +34,16 @@ import { showToast } from '@/components/dialogs/dialogs'
 import { getActiveOverlayScope } from '@/lib/app/overlayScope'
 import { Button } from '@/components/common/Button'
 import SafeImage from '@/components/common/SafeImage'
+import IllustrationEntryButton from '@/components/illustration/IllustrationEntryButton'
+import { cardPromptFields } from '@/lib/illustration/promptCompiler'
 import { useImageDrop, DropOverlay } from '@/components/common/ImageDropZone'
 import AtlasCellInput from './AtlasCellInput'
 import { CellTextarea } from '@/components/sheets/tableSheetShared'
 import CharacterSelect from '@/components/world/CharacterSelect'
 import TableRefSelect from '@/components/sheets/TableRefSelect'
-import { useAtlasWorkspaceOptions } from './useAtlasWorkspaceOptions'
-import { readResourceTransfers, transfersOfItem, type ResourceTransfer } from '@/lib/settings/resourceLedger'
-import { appendStateRecords, buildStateRecord, evolutionOf, readStateRecords, type StateRecord } from '@/lib/settings/stateTrack'
+import { useAtlasWorkspaceOptions } from './useAtlasWorkspaceOptions'
+import { readResourceTransfers, transfersOfItem, type ResourceTransfer } from '@/lib/settings/resourceLedger'
+import { appendStateRecords, buildStateRecord, evolutionOf, readStateRecords, type StateRecord } from '@/lib/settings/stateTrack'
 import { getCurrentProjectId } from '@/lib/db/core'
 
 interface Props {
@@ -480,6 +482,15 @@ export default function AtlasDetail({
             {busy ? <Loader2 size={11} className="animate-spin" /> : <ImagePlus size={11} />}
             {image ? '换一张' : '上传主图'}
           </button>
+          <IllustrationEntryButton
+            targetKey="atlas"
+            slot="atlas"
+            targetLabel="图鉴主图"
+            identity={cardPromptFields(row.data)}
+            sceneHint={name ? `${name} 的图鉴主图` : ''}
+            currentImage={image?.dataUrl}
+            onApply={f => pickImage(f)}
+          />
           {image && (
             <button
               type="button"

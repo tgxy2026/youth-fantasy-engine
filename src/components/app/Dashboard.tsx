@@ -1,6 +1,5 @@
 import Panel from '@/components/common/Panel'
-import { useEffect, useState, useCallback, useMemo, useId } from 'react'
-import { usePersistedBool } from '@/lib/settings/uiPrefs'
+import { useEffect, useState, useCallback, useMemo } from 'react'
 import { writerBudgetFor } from '@/lib/ai/aiWriterBudget'
 import { realVolumes } from '@/lib/outline/freeVolume'
 import * as db from '@/lib/db'
@@ -10,6 +9,8 @@ import {
   TrendingUp, FileText, ChevronRight, Users, Loader2, AlertCircle
 } from 'lucide-react'
 import HelpPopover from '@/components/common/HelpPopover'
+import CollapsibleSection from '@/components/common/CollapsibleSection'
+import { useMonoTheme } from '@/lib/settings/useMonoTheme'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import CharacterDistribution from '@/components/world/CharacterDistribution'
 import WritingGoals from '@/components/creative/WritingGoals'
@@ -31,6 +32,8 @@ import { hydrateCreativeSession, useCreativeSession } from '@/lib/creative/creat
 import { getStoryTemplate } from '@/lib/outline/storyStructures'
 import { buildChapterShares, alignBeats, PACE_MIN_CHAPTERS } from '@/lib/outline/structurePace'
 import WritingWorkflow from '@/components/app/WritingWorkflow'
+import QuickInspiration from '@/components/app/QuickInspiration'
+import { flattenAll } from '@/lib/outline/chapterSeq'
 import DashboardWritingCalendar from '@/components/app/DashboardWritingCalendar'
 import DashboardWeekChart from '@/components/app/DashboardWeekChart'
 import DashboardReviewPanel from '@/components/app/DashboardReviewPanel'
@@ -58,8 +61,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
   const [progress, setProgress] = useState<TableRow[]>([])
   const [dailyStats, setDailyStats] = useState<db.DailyStat[]>([])
   const [loaded, setLoaded] = useState(false)
-  const [statisticsOpen, setStatisticsOpen] = usePersistedBool('dashboard-statistics-open', false)
-  const statisticsId = useId()
+  const mono = useMonoTheme()
   const isLite = ctx.type !== 'full'
   // 完整项目始终展示「未回收伏笔」卡；自定义项目仅在启用了「伏笔追踪」功能时展示
   const showForeshadowCard = ctx.type === 'full' || ctx.features.includes('foreshadow')
@@ -190,6 +192,16 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
   // 否则每次渲染都新建 Map ⇒ 年度网格 useMemo 形同虚设（react-hooks/exhaustive-deps 告警的实质）
   const statMap = useMemo(() => new Map(dailyStats.map(s => [s.date, s.words])), [dailyStats])
   const review = useMemo(() => buildWritingReview(dailyStats), [dailyStats])
+  // 近 7 天逐日自动产量（用于创作摘要内嵌 Sparkline）—— 必须在 early return 之前
+  const last7Days = useMemo(() => {
+    const out: { label: string; words: number }[] = []
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date()
+      d.setDate(d.getDate() - i)
+      out.push({ label: `${d.getMonth() + 1}/${d.getDate()}`, words: statMap.get(todayKey(d)) ?? 0 })
+    }
+    return out
+  }, [statMap])
 
   if (!loaded) {
     if (loadError) {
@@ -234,16 +246,9 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
    * 与码字日历同源即为权威口径；「写作进度」的手工登记降为参考视图（下方柱状图）。
    * 此前同一面板存在两个不同的「近 7 日」数字（一个手工、一个自动），作者无从判断该信哪个。
    */
-  const autoWeekTotal = (() => {
-    let sum = 0
-    for (let i = 0; i < 7; i++) {
-      const d = new Date()
-      d.setDate(d.getDate() - i)
-      sum += statMap.get(todayKey(d)) ?? 0
-    }
-    return sum
-  })()
-  const todayWords = statMap.get(todayKey(new Date())) ?? 0
+  const autoWeekTotal = last7Days.reduce((sum, d) => sum + d.words, 0)
+  const todayWords = last7Days[last7Days.length - 1]?.words ?? 0
+  const sparkMax = Math.max(1, ...last7Days.map(d => Math.max(0, d.words)))
 
   const statCards = [
     {
@@ -287,59 +292,90 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
     { id: 'ideas', name: '灵感素材', icon: <Lightbulb size={15} /> },
   ]
 
+  const weekDeltaText = review.weekTrend === 'new' ? '前 7 日净产量为 0'
+    : review.weekTrend === 'none' || review.weekDeltaPct === null ? '暂无前 7 日对比'
+    : `近 7 日较前 7 日 ${review.weekDeltaPct > 0 ? '+' : ''}${review.weekDeltaPct}%`
+  const weekDeltaClass = review.weekTrend === 'up' ? 'text-success' : review.weekTrend === 'down' ? 'text-danger' : review.weekTrend === 'new' ? 'text-amber' : 'text-content-muted'
+
+  const visibleStatCards = statCards.filter(c => !(c.label === '未回收伏笔' && !showForeshadowCard))
   const creationSummary = (
-    <section aria-label="创作摘要" data-guide="dashboard-summary">
-      <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-2">
-        <h2 className="text-14 font-semibold text-content-primary">创作摘要</h2>
-        <p className="text-13 text-content-secondary">今日变化 <strong className="font-semibold text-content-primary ws-num">{todayWords.toLocaleString()}</strong> 字</p>
-        <p className="text-12 text-content-muted">
-          {review.weekTrend === 'new' ? '前 7 日净产量为 0'
-            : review.weekTrend === 'none' || review.weekDeltaPct === null ? '暂无前 7 日对比'
-            : `近 7 日较前 7 日 ${review.weekDeltaPct > 0 ? '+' : ''}${review.weekDeltaPct}%`}
-        </p>
-      </div>
-      {/* #004 字数口径切换：只影响显示，不改动已保存的数据 */}
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        <span className="text-11 text-ink-500">字数口径</span>
-        <Button
-          variant="toggle"
-          size="xs"
-          selected={!withPunct}
-          aria-pressed={!withPunct}
-          onClick={() => setWithPunct(false)}
-          className="px-2.5 py-1 rounded-md text-11"
-        >文字</Button>
-        <Button
-          variant="toggle"
-          size="xs"
-          selected={withPunct}
-          aria-pressed={withPunct}
-          onClick={() => setWithPunct(true)}
-          className="px-2.5 py-1 rounded-md text-11"
-        >文字 ＋ 标点</Button>
-        <HelpPopover title="字数口径说明" width="22rem" pin>
-          「文字」统计所有语言文字的字母与数字（中文、英文、日文假名、韩文、俄文等，逐字符计），不含标点与空格；「文字＋标点」在此基础上加上所有标点符号（含中英文）。切换只影响显示，不会改动已保存的数据。
-        </HelpPopover>
+    <Panel aria-label="创作摘要" data-guide="dashboard-summary" className="h-full !p-4 flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <h2 className="text-13 font-semibold text-content-primary">创作摘要</h2>
+        <p className="text-12 text-content-secondary">今日 <strong className="font-semibold text-content-primary ws-num">{todayWords.toLocaleString()}</strong> 字</p>
+        <p className={`text-11 ${weekDeltaClass}`}>{weekDeltaText}</p>
+        {/* 字数口径切换：靠右收拢到同一标题行，节约整行高度 */}
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          <Button
+            variant="toggle"
+            size="xs"
+            selected={!withPunct}
+            aria-pressed={!withPunct}
+            onClick={() => setWithPunct(false)}
+          >文字</Button>
+          <Button
+            variant="toggle"
+            size="xs"
+            selected={withPunct}
+            aria-pressed={withPunct}
+            onClick={() => setWithPunct(true)}
+          >文字＋标点</Button>
+          <HelpPopover title="字数口径说明" width="22rem" pin>
+            「文字」统计所有语言文字的字母与数字（中文、英文、日文假名、韩文、俄文等，逐字符计），不含标点与空格；「文字＋标点」在此基础上加上所有标点符号（含中英文）。切换只影响显示，不会改动已保存的数据。
+          </HelpPopover>
+        </div>
       </div>
 
-      {/* 统计卡 */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {statCards.filter(c => !(c.label === '未回收伏笔' && !showForeshadowCard)).map(card => (
-          <div key={card.label} className="bg-surface-panel/95 border border-line-subtle/80 rounded-xl p-4 ws-surface card-hover">
-            <div className={`flex items-center gap-2 ${card.color}`}>
+      {/* 统计卡：4 张用 2x2 / 4 列，3 张用 3 列，避免孤儿空位 */}
+      <div className={`grid gap-2 ${visibleStatCards.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
+        {visibleStatCards.map(card => (
+          <div key={card.label} className="bg-surface-panel/95 border border-line-subtle/80 rounded-lg px-3 py-2 ws-surface card-hover min-w-0">
+            <div className={`flex items-center gap-1 ${card.color}`}>
               {card.icon}
-              <span className="text-13 text-content-secondary">{card.label}</span>
+              <span className="text-11 text-content-secondary truncate">{card.label}</span>
               <HelpPopover title={card.label} width="18rem" size={11}>
                 {card.help}
               </HelpPopover>
             </div>
-            <div className="mt-2 text-2xl font-semibold text-content-primary tracking-tight ws-num">{card.value}</div>
-            <div className="mt-1 text-12 text-content-muted">{card.sub}</div>
+            <div className="mt-1 text-18 font-semibold text-content-primary tracking-tight ws-num truncate">{card.value}</div>
+            <div className="mt-0.5 text-10 text-content-muted truncate">{card.sub}</div>
           </div>
         ))}
       </div>
 
-    </section>
+      {/* 近 7 日净增自适应走势图：收起燃尽图时保持紧凑；展开时自动伸展柱体区域，与右侧燃尽图对称无空洞 */}
+      <div className="flex flex-1 min-h-[3.25rem] flex-col gap-1.5 rounded-lg border border-ink-700/60 bg-ink-800/45 px-3 py-2">
+        <div className="flex items-center justify-between gap-2 text-10 text-ink-400 shrink-0">
+          <span>近 7 日走势</span>
+          <span className="text-ink-500 ws-num">
+            峰值 {sparkMax > 1 || last7Days.some(d => d.words > 0) ? Math.max(0, ...last7Days.map(d => d.words)).toLocaleString() : '0'} 字
+          </span>
+        </div>
+        <div className="flex flex-1 min-h-7 items-end gap-2 min-w-0" role="img" aria-label={`近7日产量：${last7Days.map(d => `${d.label} ${d.words}字`).join('，')}`}>
+          {last7Days.map(d => {
+            const pct = d.words > 0 ? Math.max(14, Math.round((d.words / sparkMax) * 100)) : 5
+            return (
+              <div key={d.label} className="flex-1 flex flex-col items-center justify-end h-full min-w-0" title={`${d.label}：${d.words.toLocaleString()} 字`}>
+                <div
+                  className="w-full max-w-[2.75rem] rounded-t transition-all"
+                  style={{
+                    height: `${pct}%`,
+                    background: d.words > 0
+                      ? (mono ? 'rgb(var(--ink-100))' : 'rgb(var(--amber) / 0.75)')
+                      : (mono ? 'rgb(var(--ink-700))' : 'rgb(var(--ink-700) / 0.65)'),
+                  }}
+                />
+              </div>
+            )
+          })}
+        </div>
+        <div className="flex items-center gap-2 text-9 text-ink-500 ws-num shrink-0">
+          {last7Days.map(d => (
+            <span key={d.label} className="flex-1 text-center truncate">{d.label}</span>
+          ))}
+        </div>
+      </div>
+    </Panel>
   )
 
   return (
@@ -358,41 +394,57 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
       </div>}
 
       <WritingWorkflow key={projectId} projectId={projectId} chapters={chapters} chapterOutlines={chapterOutlines} volumes={volumes} ideas={ideas}
-        foreshadows={foreshadows} ctx={ctx} chapterContexts={chapterContexts} onNavigate={onNavigate} onExport={onExport} onModulesEnabled={onModulesEnabled} summary={creationSummary} />
+        foreshadows={foreshadows} ctx={ctx} chapterContexts={chapterContexts} onNavigate={onNavigate} onExport={onExport} onModulesEnabled={onModulesEnabled}
+        summary={creationSummary}
+        goals={<WritingGoals totalWords={totalWords} dailyStats={dailyStats} />} />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* 快捷入口 */}
-        <Panel className="md:col-span-2">
-          <h2 className="text-13 font-semibold text-ink-100 mb-4 flex items-center gap-2">
+      {/* Layer 4a：快捷入口（6 列等宽无孤儿） + 随手记灵感 等高双列 */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 mb-3 items-stretch">
+        <Panel className={`!p-4 flex flex-col gap-2.5 ${hiddenTabIds.has('inspire-tools') ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
+          <h2 className="shrink-0 text-13 font-semibold text-ink-100 flex items-center gap-1.5">
             <Flame size={14} className="text-amber" /> 快捷入口
             <HelpPopover title="快捷入口" width="19rem">
               {'连载期间使用频率最高的 6 个页签，点一下直达：\n\n· 正文编辑：码字主战场；\n· 章节总表：全书章节台账（字数/伏笔/出场人物）；\n· 伏笔追踪：挖坑填坑总账；\n· 时间脉络：剧情日期与事件对照，防穿帮；\n· 爽点节奏：每章爽点分布，防「太平淡」；\n· 灵感素材：素材随手入库，卡文时来翻。'}
             </HelpPopover>
           </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
             {quickLinks.filter(q => !hiddenTabIds.has(q.id)).map(q => (
               <Button variant="bare"
                 key={q.id}
                 onClick={() => onNavigate(q.id)}
-                className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-ink-800/70 border border-ink-700/75 text-ink-200 hover:border-amber/40 hover:text-amber transition-all ws-control card-hover"
+                className="flex flex-col items-center justify-center gap-1 py-2.5 px-1.5 rounded-lg bg-ink-800/65 border border-ink-700/75 text-ink-200 hover:border-amber/40 hover:text-amber transition-all ws-control card-hover min-w-0"
               >
                 {q.icon}
-                <span className="text-12 font-medium">{q.name}</span>
+                <span className="text-11 font-medium truncate max-w-full">{q.name}</span>
               </Button>
             ))}
           </div>
         </Panel>
 
-        {/* 卷进度 */}
+        {!hiddenTabIds.has('inspire-tools') && (
+          <Panel className="lg:col-span-5 !p-4 flex flex-col">
+            <QuickInspiration projectId={projectId} chapters={flattenAll(volumes, chapters)} onOpen={() => onNavigate('inspire-tools')} />
+          </Panel>
+        )}
+      </div>
+
+      {/* Layer 4b：分卷进度 + 创作建议 等高双列 */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
         {volumes.length > 0 && (
-          <Panel>
-            <h2 className="text-13 font-semibold text-ink-100 mb-4 flex items-center gap-2">
-              <BookOpen size={14} className="text-amber" /> 分卷进度
-              <HelpPopover title="分卷进度" width="19rem">
-                {'每卷的完稿率 = （完稿 + 已发布）章节数 ÷ 该卷总章节数。\n\n卷与章在正文编辑器左侧目录里新建/改名；章节状态（构思/细纲/草稿/修改/完稿/已发布）在编辑器工具栏切换，这里会立刻反映。'}
-              </HelpPopover>
-            </h2>
-            <div className="space-y-3">
+          <Panel className="!p-4 flex flex-col h-full">
+            <div className="flex items-center gap-2 mb-3">
+              <h2 className="text-13 font-semibold text-ink-100 flex items-center gap-1.5">
+                <BookOpen size={14} className="text-amber" /> 分卷进度
+                <HelpPopover title="分卷进度" width="19rem">
+                  {'每卷的完稿率 = （完稿 + 已发布）章节数 ÷ 该卷总章节数。\n\n卷与章在正文编辑器左侧目录里新建/改名；章节状态（构思/细纲/草稿/修改/完稿/已发布）在编辑器工具栏切换，这里会立刻反映。'}
+                </HelpPopover>
+              </h2>
+              <Button variant="bare" onClick={() => onNavigate('editor')}
+                className="ml-auto flex items-center gap-0.5 text-11 text-ink-400 hover:text-amber transition-colors">
+                去写作 <ChevronRight size={11} />
+              </Button>
+            </div>
+            <div className="space-y-2">
               {volumes.map(vol => {
                 const chs = chapters.filter(c => c.volumeId === vol.id)
                 const done = chs.filter(c => c.status === '完稿' || c.status === '已发布').length
@@ -400,31 +452,24 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
                 return (
                   <div key={vol.id}>
                     <div className="flex items-center justify-between text-11 mb-1">
-                      <span className="text-ink-200">{vol.title}</span>
-                      <span className="text-ink-400 ws-num">{done}/{chs.length} 章 · {pct}%</span>
+                      <span className="text-ink-200 truncate">{vol.title}</span>
+                      <span className="text-ink-400 ws-num shrink-0 ml-2">{done}/{chs.length} 章 · {pct}%</span>
                     </div>
                     <div className="h-1.5 bg-ink-700 rounded-full overflow-hidden">
-                      <div className="h-full bg-amber/60 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
+                      <div className="h-full bg-amber/70 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 )
               })}
             </div>
-            {/* 同「去登记今日字数」：文字型导航键不能用定宽 icon-amber（会挤成竖排）。 */}
-            <Button variant="bare" onClick={() => onNavigate('editor')}
-              className="mt-4 flex items-center gap-1 h-8 px-2.5 rounded-lg text-11 text-ink-400 hover:text-amber transition-colors">
-              去写作 <ChevronRight size={11} />
-            </Button>
           </Panel>
         )}
 
-        {/* 创作建议：AI 健康诊断（健康分 + 风险 + 下一步） */}
-        <Panel>
-          <h2 className="text-13 font-semibold text-ink-100 mb-4 flex items-center gap-2">
+        <Panel className="!p-4 flex flex-col h-full">
+          <h2 className="text-13 font-semibold text-ink-100 mb-3 flex items-center gap-2">
             <Clock size={14} className="text-amber" /> 创作建议
             <Button onClick={runDiag}
               disabled={!writingReady || diagLoading}
-              
               title={!writingReady ? blockedHint : '用 AI 基于项目实际资料做一次健康诊断（健康分 + 风险 + 下一步建议）'} variant="secondary" size="xs" className="flex items-center gap-1 rounded-md">
               {diagLoading ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
               AI 诊断
@@ -434,7 +479,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
               <AIDataSourceNote feature="project-diagnose" />
             </HelpPopover>
           </h2>
-          <div className="space-y-2.5 text-12">
+          <div className="space-y-2 text-12">
             {showForeshadowCard && unf.length > 0 && (
               <div className="flex items-start gap-2 text-info">
                 <span className="mt-1 w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
@@ -514,59 +559,40 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
         </Panel>
       </div>
 
-      {/* 写作目标与完稿预估 */}
-      <Panel className="mt-6">
-        <h2 className="text-13 font-semibold text-ink-100 mb-4 flex items-center gap-2">
-          <TrendingUp size={14} className="text-amber" /> 写作目标与完稿预估
-          <HelpPopover title="写作目标与完稿预估" width="21rem">
-            {'设定每日目标字数 / 全书目标字数 / 完稿截止日（自动保存），系统会：\n\n· 实时显示当前总字数、近 7 日日均、距目标差额；\n· 按「剩余字数 ÷ 近 7 日日均」预估所需天数；\n· 若按当前节奏赶不上截止日，给出红色提醒。\n\n日均取自「写作进度 / 自动码字记录」近 7 天，没有产量记录时无法预估。'}
-          </HelpPopover>
-        </h2>
-        <WritingGoals totalWords={totalWords} dailyStats={dailyStats} />
-      </Panel>
+      <div data-guide="dashboard-stats" className="mt-3">
+        <CollapsibleSection
+          prefKey="dashboard-statistics-open"
+          defaultOpen={false}
+          title="详细统计与趋势"
+          icon={<TrendingUp size={14} />}
+          summary="码字日历 · 近 7 日写作字数 · 角色出场分布 · 创作复盘"
+          bodyClassName="p-4"
+        >
+          <DashboardWritingCalendar statMap={statMap} todayWords={todayWords} />
 
-      <section className="mt-6" aria-labelledby={statisticsId} data-guide="dashboard-stats">
-        <h2>
-          <button type="button" id={statisticsId} aria-expanded={statisticsOpen} aria-controls={statisticsId + '-content'}
-            onClick={() => setStatisticsOpen(value => !value)}
-            className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-ink-700 bg-ink-800 px-3 py-2 text-left text-13 font-semibold text-ink-100 hover:border-amber/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber">
-            <TrendingUp size={15} className="shrink-0 text-amber" />
-            <span className="min-w-0 flex-1">详细统计与趋势</span>
-            <span className="text-11 font-normal text-ink-400">{statisticsOpen ? '收起' : '展开'}</span>
-            <ChevronRight size={14} className={statisticsOpen ? 'rotate-90' : ''} aria-hidden />
-          </button>
-        </h2>
-        <div id={statisticsId + '-content'} hidden={!statisticsOpen}>
-          {statisticsOpen && <div className="mt-4">
-      <DashboardWritingCalendar statMap={statMap} todayWords={todayWords} />
+          {/* 近7日字数 */}
+          <DashboardWeekChart
+            progress={progress}
+            showProgressLink={!hiddenTabIds.has('progress')}
+            onNavigate={onNavigate}
+          />
 
-        {/* 近7日字数 */}
-        <DashboardWeekChart
-          progress={progress}
-          showProgressLink={!hiddenTabIds.has('progress')}
-          onNavigate={onNavigate}
-        />
+          {/* 角色出场分布 */}
+          {!isLite && (
+            <Panel className="mt-4">
+              <h2 className="text-13 font-semibold text-ink-100 mb-4 flex items-center gap-2">
+                <Users size={14} className="text-amber" /> 角色出场分布
+                <HelpPopover title="角色出场分布" width="22rem">
+                  {'自动扫描各章正文，统计每位角色（主要 / 次要，不含 NPC 与已退场）在每章的出现次数，用热力矩阵呈现：\n\n· 颜色越亮 = 该章出场越多；\n· 展示全部（主要 / 次要，不含 NPC 与已退场）角色与全部章节；\n· 点任意单元格直达对应章节。\n\n用来发现「某角色写了三卷没再出场」或「主角某章莫名消失」这类失衡。'}
+                </HelpPopover>
+              </h2>
+              <CharacterDistribution onNavigate={onNavigate} />
+            </Panel>
+          )}
 
-      {/* 角色出场分布 */}
-      {!isLite && (
-      <Panel className="mt-6">
-        <h2 className="text-13 font-semibold text-ink-100 mb-4 flex items-center gap-2">
-          <Users size={14} className="text-amber" /> 角色出场分布
-          <HelpPopover title="角色出场分布" width="22rem">
-            {'自动扫描各章正文，统计每位角色（主要 / 次要，不含 NPC 与已退场）在每章的出现次数，用热力矩阵呈现：\n\n· 颜色越亮 = 该章出场越多；\n· 展示全部（主要 / 次要，不含 NPC 与已退场）角色与全部章节；\n· 点任意单元格直达对应章节。\n\n用来发现「某角色写了三卷没再出场」或「主角某章莫名消失」这类失衡。'}
-          </HelpPopover>
-        </h2>
-        <CharacterDistribution onNavigate={onNavigate} />
-      </Panel>
-      )}
-
-      {/* 创作复盘（B1 · 2.4.1）
-          ⚠️ 刻意**不做**第三个字数图表：上方热力图与近 7 日柱状图回答的是"现在怎么样"，
-          这里回答的是"**跟之前比**怎么样" —— 全是对比与记录类指标，重复画图只会更挤。 */}
-      <DashboardReviewPanel review={review} totalWords={totalWords} />
-          </div>}
-        </div>
-      </section>
+          <DashboardReviewPanel review={review} totalWords={totalWords} />
+        </CollapsibleSection>
+      </div>
     </div>
   )
 }

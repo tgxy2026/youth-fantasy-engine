@@ -76,6 +76,8 @@ import type { CustomFieldType } from '@/lib/atlas/types'
 
 /** 渲染选项：角色视角下隐藏作者侧字段 */
 export type RenderOpts = {
+  /** 4.0 · 过滤「灵感素材」表中 状态=未用 的行（sectionOf 在 rows 上先过滤；其余表不生效） */
+  excludeUnusedIdeas?: boolean
   /** 角色视角：整列剔除「作者侧字段」（见 AUTHOR_SIDE_FIELDS） */
   hideAuthorFields?: boolean
   /**
@@ -169,23 +171,21 @@ export function renderTable(
   const filled = sortBySecrecy(usable).filter(r => cols.some(c => (r.data[c] ?? '').trim()))
   const use = filled.slice(0, cap)
   if (use.length === 0) return ''
-  // 表头用字段名（cf_ 键不给模型看），值按类型格式化（多选 JSON → 顿号），否则模型会照抄 JSON 碎片
-  // 🔴 T3：图鉴字段自带 label；内置表格用作者当前显示名（采用模板 / 别名），最后才退回存储键。
-  const labelOf = (key: string) =>
-    atlasFields?.find(f => f.key === key)?.label ?? o.labels?.[key] ?? key
-  /**
-   * 取字段的自定义类型（决定单元格怎么格式化）。
-   * 🔴 只认投影名 `kind`。旧 `ResolvedAtlasField` 的 `customType` 兼容支已在
-   *    WT0-4 收口时删掉 —— 两个名字并存就会变成两套口径。
-   *    还在传旧形状的调用方必须先用 `toTableFieldProjection()` 转成投影。
-   */
+  // 预建字段索引并预计算每列的标签 / 类型 / 格式化元数据 / 单格上限，消除 O(R×C²) 的重复 find()
+  const atlasByKey = atlasFields ? new Map(atlasFields.map(f => [f.key, f])) : null
+  const labelOf = (key: string) => atlasByKey?.get(key)?.label ?? o.labels?.[key] ?? key
   const kindOf = (f?: TableFieldProjection) => f?.kind
-  const cellOf = (key: string, raw: string) => {
-    const f = atlasFields?.find(x => x.key === key)
-    return kindOf(f) ? formatCustomValue(kindOf(f)!, raw, f?.unit) : raw
-  }
-  /** 单元格上限：自定义长文本也给 600（不能只认内置列名，见 cellCap 的注释） */
-  const capOf = (key: string) => cellCap(key, kindOf(atlasFields?.find(x => x.key === key)))
+  const capOf = (key: string) => cellCap(key, kindOf(atlasByKey?.get(key)))
+  const colMeta = cols.map(c => {
+    const f = atlasByKey?.get(c)
+    return {
+      key: c,
+      label: labelOf(c),
+      kind: kindOf(f),
+      unit: f?.unit,
+      cap: capOf(c),
+    }
+  })
   /**
    * 摘要化（3.1.3 · R3）：单表先压到预算内，再交给装配器。
    * 🔴 压缩顺序是「先减列、再减行」，且**只在超限时动手** —— 放得下的小表输出与改造前逐字一致。
@@ -193,8 +193,12 @@ export function renderTable(
    *    而按填充率减列后它能在 1400 字符里保留全部 22 个条目。
    */
   const dig = digestTable({
-    columns: cols.map(c => ({ key: c, label: labelOf(c) })),
-    rows: use.map(r => cols.map(c => clip(cellOf(c, r.data[c] ?? ''), capOf(c)))),
+    columns: colMeta.map(m => ({ key: m.key, label: m.label })),
+    rows: use.map(r => colMeta.map(m => {
+      const raw = r.data[m.key] ?? ''
+      const val = m.kind ? formatCustomValue(m.kind, raw, m.unit) : raw
+      return clip(val, m.cap)
+    })),
     maxChars: o.tableMaxChars ?? DEFAULT_TABLE_MAX_CHARS,
     // 名称列是"这条是什么"的唯一锚点，先保它
     preferKeys: [tab.displayCol ?? '名称'],

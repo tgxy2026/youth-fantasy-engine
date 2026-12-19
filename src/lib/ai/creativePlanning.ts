@@ -9,6 +9,7 @@
  */
 import * as db from '@/lib/db'
 import { buildProjectContext } from '@/lib/ai/aiContext'
+import { readExcludeUnusedIdeas } from '@/lib/ai/ideasContextPref'
 import { writerBudgetFor } from '@/lib/ai/aiWriterBudget'
 import {
   VOLUME_OUTLINE_TAB_ID, chapterNoOf, isVolumeOutlineComplete, outlineCardName,
@@ -165,7 +166,11 @@ export async function buildPlanMaterial(probe: CreativeProjectProbe, task: strin
   )
 
   // ④ 设定资料与全书总纲
-  const digest = await buildProjectContext({ budget: await writerBudgetFor('outline-generate') })
+  const digest = await buildProjectContext({
+    budget: await writerBudgetFor('outline-generate'),
+    // 4.0 · D-3：作者在入口显式勾选「本次不带未用灵感素材」时，仅过滤 ideas 表里 状态=未用 的行
+    ...(readExcludeUnusedIdeas() ? { excludeUnusedIdeas: true } : {}),
+  })
     .then(r => r.text)
     .catch(() => '')
   parts.push(`【设定资料与全书总纲】\n${digest || '（无）'}`)

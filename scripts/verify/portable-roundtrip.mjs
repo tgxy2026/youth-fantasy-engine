@@ -22,6 +22,7 @@ const { chromium } = require('playwright')
 const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
 const SCHEMA = require(path.join(ROOT, 'shared/storeSchema.json'))
 const { ensureDataToolsOpen, openEditorNavigation } = require('../audit/probes/workspace-entry.cjs')
+const { editor } = require('../audit/probes/editor-probe.cjs')
 const PORT = Number(process.env.YFE_PROBE_PORT || 8781)
 /**
  * 🔴 必须用**本次源码构建**的前端，不能用仓库根的旧 dist：
@@ -205,7 +206,7 @@ async function main() {
     await nav.waitFor({ timeout: 10000 })
     await dismiss(page)
     await openEditorNavigation(page, 45000)
-    await page.getByPlaceholder(EDITOR).waitFor({ timeout: 45000 })
+    await editor(page).waitFor({ timeout: 45000 })
   }
 
   try {
@@ -278,7 +279,7 @@ async function main() {
     await navRole.waitFor({ timeout: 10000 })
     await dismiss(page)
     await openEditor(page)
-    const editorBox = page.getByPlaceholder(EDITOR)
+    const editorBox = editor(page)
     await editorBox.waitFor()
     const original = await editorBox.inputValue()
     if (!original.trim()) throw new Error('示范项目正文为空，无法验证往返')
@@ -435,7 +436,7 @@ async function main() {
     await openEditor(page)
     let restored = ''
     for (let i = 0; i < 40; i++) {
-      const box = page.getByPlaceholder(EDITOR)
+      const box = editor(page)
       restored = (await box.count()) ? await box.inputValue() : ''
       if (restored.includes(original.slice(0, 12)) && !restored.includes(MARKER)) break
       await sleep(300)
@@ -530,7 +531,7 @@ async function main() {
     //    它会先点「打开项目」再进「正文编辑」——不要在这里先等 navigation。
     await dismiss(page2)
     await openEditor(page2)
-    const box2 = page2.getByPlaceholder(EDITOR)
+    const box2 = editor(page2)
     const afterRestart = (await box2.count()) ? await box2.inputValue() : ''
     check('import-restart-readback', afterRestart === original, `重启后长度 ${afterRestart.length}`)
     check('no-pageerror', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '))

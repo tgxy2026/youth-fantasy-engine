@@ -14,6 +14,7 @@ import { Button } from '@/components/common/Button'
 import { useImageDrop } from '@/components/common/ImageDropZone'
 import { showToast } from '@/components/dialogs/dialogs'
 import { AVATAR_ACCEPT, AVATAR_HINT_SPEC, readAvatarFile } from '@/lib/media/imageAvatar'
+import IllustrationEntryButton from '@/components/illustration/IllustrationEntryButton'
 
 export default function AvatarPicker({ src, name, size = 64, onChange, hint, actions }: {
   src?: string
@@ -70,6 +71,15 @@ export default function AvatarPicker({ src, name, size = 64, onChange, hint, act
           >
             {busy ? '处理中…' : src ? '换一张' : '上传图片'}
           </Button>
+          <IllustrationEntryButton
+            targetKey="avatar"
+            slot="avatar"
+            targetLabel="头像"
+            identity={name ? [{ key: 'name', label: '名称', value: name }] : []}
+            sceneHint={name ? `${name} 的头像` : ''}
+            currentImage={src}
+            onApply={f => pick(f)}
+          />
           {src && (
             <Button variant="danger" size="sm"
               onClick={() => onChange('')}

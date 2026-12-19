@@ -144,6 +144,11 @@ export interface AiContextSnapshot {
    * 连同预算与实际窗口。🔴 记的是**当时**发出去的东西，不要事后回读资料重算。
    */
   manifest?: MaterialManifest
+  /**
+   * 4.0 · 参考资料（KB）命中回执：本次注入实际召回的片段摘要（doc 标题 + 片段 + 分数）。
+   * 旧记录 / 未启用资料时缺省；只记摘要不存全文，供「用量/运行账本」说明"本次参考了哪几段资料"。
+   */
+  kbRecall?: import('@/lib/search/knowledgeBase').KbReceiptHit[]
 }
 
 /** 一次 AI 任务 = 一条运行记录（持久化，重启不丢） */

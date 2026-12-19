@@ -205,7 +205,7 @@ export async function aiRewriteChapter(o: ChapterRewriteOpts): Promise<string> {
     o.requirement.trim() ? `【改写要求】\n${o.requirement.trim()}` : '',
     o.targetWords ? `【目标字数】必须落在 ${lo}~${hi} 个字之间（目标 ${o.targetWords}；「按文字字符个数计（所有语言文字的字母数字逐字），标点与空白不计」）` : '',
     '【本章原文】',
-    authorBlock(fenceId, o.body),
+    authorBlock(fenceId, o.body, { brief: Boolean(o.contextTail?.trim()) }),
   ].filter(Boolean)
   lines.push(
     '',

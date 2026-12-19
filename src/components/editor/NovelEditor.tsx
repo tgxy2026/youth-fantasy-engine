@@ -563,6 +563,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                 <NovelEditorEnhancementSlot
                   writingReady={writingReady}
                   chapterNo={chapterSeqs.get(active.id) ?? 0}
+                  chapterId={active.id}
                   selBar={enhancements.selBar.bar}
                   onCloseSelBar={enhancements.selBar.close}
                   onSelectionRewrite={enhancements.triggerSelectionRewrite}

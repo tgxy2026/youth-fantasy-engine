@@ -4,7 +4,7 @@
  * 【重复提示】只做提示，不拦输入、不自动合并、不自动改状态 —— 作者写素材时经常故意留近似版本，
  * 软件替他删才是灾难。判据 = 文本归一后逐字相同，或字符二元组相似度 ≥ 0.8 且长度足够。
  *
- * 【转目标条目】作者选一个目标表（伏笔追踪 / 主线支线 / 爽点节奏），确认后才建**一行**：
+ * 【转目标条目】作者选一个目标表（伏笔追踪 / 支线剧情 / 爽点节奏 / 名词术语 / 物品资源），确认后才建**一行**：
  *   · 目标行「备注」写 `来源：IDEA0003`，来源行「备注」追加 `→ 已转 F0007（伏笔追踪）`、状态改「已用」；
  *   · 同一个来源重复点同一个目标：目标表里已有 `来源：IDEA0003` 的行 ⇒ 直接回报"已转过"，**不再建**；
  *   · 目标缺失 / 取消 / 建行失败：来源行一个字段都不改（失败保留来源）；
@@ -96,6 +96,8 @@ export interface IdeaTargetDef {
   defaults: Record<string, string>
   /** 预览时提示"这一列会留空"的关键列（不阻断） */
   important: string[]
+  /** 写来源标记（来源：IDEA00xx）的列名；缺省「备注」。目标表没有「备注」列时用它指向备忘列（如名词术语用「命名备注」） */
+  noteField?: string
 }
 
 export const IDEA_TARGETS: readonly IdeaTargetDef[] = [
@@ -113,6 +115,19 @@ export const IDEA_TARGETS: readonly IdeaTargetDef[] = [
     tabId: 'hookpoints', label: '爽点节奏', field: '爽点内容',
     defaults: { 状态: '已排' },
     important: ['章节号', '爽点类型', '章末钩子'],
+  },
+  // 4.0 · Phase D：补两个表格型设定目标（名词术语 / 物品资源）。
+  // 名称一律留空（不让正文首句冒充条目名，与「不猜测式自动补全」一致），预览会提示补名称。
+  {
+    tabId: 'terms', label: '名词术语', field: '定义（一句话）',
+    defaults: { 类别: '其他', 状态: '使用中' },
+    important: ['名称', '首次出现章节'],
+    noteField: '命名备注',
+  },
+  {
+    tabId: 'items', label: '物品资源', field: '能力/效果',
+    defaults: { 类别: '其他' },
+    important: ['名称', '品级', '来源/出处'],
   },
 ]
 
@@ -161,7 +176,8 @@ export function planIdeaConversion(input: {
     return { ok: false, reason: `目标表没有「${target.field}」这一列，无法转换`, fields: {}, preview: [], emptyImportant: [] }
   }
   const ref = ideaSourceRef(source.code)
-  const existed = targetRows.find(r => String(r.data['备注'] ?? '').includes(ref))
+  const noteCol = target.noteField ?? '备注'
+  const existed = targetRows.find(r => String(r.data[noteCol] ?? r.data['备注'] ?? '').includes(ref))
   if (existed) {
     return {
       ok: true, reason: '', fields: {}, preview: [], emptyImportant: [],
@@ -172,7 +188,8 @@ export function planIdeaConversion(input: {
   if (columns.includes('编号')) fields['编号'] = nextAutoCode(target.tabId, [...targetRows])
   fields[target.field] = text
   for (const [k, v] of Object.entries(target.defaults)) if (columns.includes(k)) fields[k] = v
-  if (columns.includes('备注')) fields['备注'] = ref
+  if (columns.includes(noteCol)) fields[noteCol] = ref
+  else if (noteCol !== '备注' && columns.includes('备注')) fields['备注'] = ref
   const preview = Object.entries(fields).map(([column, value]) => ({ column, value }))
   const emptyImportant = target.important
     .filter(c => columns.includes(c) && !fields[c])

@@ -103,7 +103,8 @@ function main() {
       ['项目中心 · 封面（新建 + 编辑两处）', 'src/components/app/ProjectHub.tsx', 2,
         ['src/components/app/ProjectCreateForm.tsx', 'src/components/app/ProjectEditDialog.tsx']],
       ['图鉴详情 · 主图', 'src/components/atlas/AtlasDetail.tsx', 1],
-      ['地图编辑器 · 底图', 'src/components/world/GeoMapEditor.tsx', 1],
+      // 4.0 Phase 0：useImageDrop 随图片上传逻辑迁到 useGeoMapEditorState；dropProps 仍摊在编辑器画布容器上
+      ['地图编辑器 · 底图', 'src/components/world/useGeoMapEditorState.ts', 1, ['src/components/world/GeoMapEditor.tsx']],
       ['看板娘设置', 'src/components/settings/MascotSettingsDialog.tsx', 1],
       // 立绘两格在 3.2.0 拆成独立组件（CharacterSheet 已顶到 1200 行硬上限）
       ['角色卡 · 立绘两格', 'src/components/world/CharacterPortraitSlots.tsx', 2],

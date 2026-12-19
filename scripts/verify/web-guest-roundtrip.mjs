@@ -23,6 +23,7 @@ const ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright')
 const { ensureDataToolsOpen, openEditorNavigation } = require('../audit/probes/workspace-entry.cjs')
+const { editor } = require('../audit/probes/editor-probe.cjs')
 
 const PID = 'guest-rt-project', VID = 'guest-rt-volume', CH = 'guest-rt-chapter'
 const TITLE = '游客往返临时作品'
@@ -127,7 +128,7 @@ async function main() {
     await nav.waitFor({ timeout: 10000 })
     await dismiss(page)
     await openEditorNavigation(page, 45000)
-    await page.getByPlaceholder(EDITOR).waitFor({ timeout: 45000 })
+    await editor(page).waitFor({ timeout: 45000 })
   }
 
   const launch = async () => {
@@ -209,7 +210,7 @@ async function main() {
 
     await page.reload({ waitUntil: 'domcontentloaded' })
     await openEditor(page)
-    const editorBox = page.getByPlaceholder(EDITOR)
+    const editorBox = editor(page)
     const original = await editorBox.inputValue()
     if (original !== ORIGINAL) throw new Error('编辑框正文与播种内容不一致：' + JSON.stringify(original.slice(0, 40)))
 
@@ -307,7 +308,7 @@ async function main() {
     await openEditor(page)
     let restored = ''
     for (let i = 0; i < 40; i++) {
-      const box = page.getByPlaceholder(EDITOR)
+      const box = editor(page)
       restored = (await box.count()) ? await box.inputValue() : ''
       if (restored === original) break
       await sleep(300)
@@ -389,7 +390,7 @@ async function main() {
     await page.waitForFunction(() => !!window.__YFE_GUEST__, null, { timeout: 30000 })
     await dismiss(page)
     await openEditor(page)
-    const box2 = page.getByPlaceholder(EDITOR)
+    const box2 = editor(page)
     const afterRestart = (await box2.count()) ? await box2.inputValue() : ''
     check('import-restart-readback', afterRestart === original, `重启后长度 ${afterRestart.length}`)
     check('no-pageerror', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '))

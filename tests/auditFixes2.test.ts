@@ -160,7 +160,8 @@ console.log('\n—— auditFixes2 用例开始 ——')
 // ---------- ⑩ 2026-10-03 六维审计 P1 / P2 修复 ----------
 {
   // ---- B1 · 源码：地图模型加载失败也必须复位 loading ----
-  const geo = read('src/components/world/useGeoMapModel.ts')
+  // 4.0 Phase 0：数据加载抽到 useGeoMapDataLoader；同一断言口径不变、只换读取文件
+  const geo = read('src/components/world/useGeoMapDataLoader.ts')
   ok('🔴 useGeoMapModel.load 有 finally 复位 loading（读失败不再让地图页永久转圈）',
     /const load = useCallback\(async \(\) => \{[\s\S]{0,1800}?finally \{[\s\S]{0,80}?setLoading\(false\)/.test(geo))
 

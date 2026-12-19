@@ -189,6 +189,11 @@ export async function sectionOf(tab: TabDef, knowerName?: string, o: RenderOpts 
       const rows = pid ? await db.getTableRowsFor(pid, tab.id) : await db.getTableRows(tab.id)
       const atlasFields = isAtlasTab(tab.id) ? await loadAtlasFieldsForAI(tab, pid) : null
       // 酒馆模式：知情权限只带「该角色是知情者」的条目（方案 §6.5 事实边界的自动推断）
+      // 4.0 · 可选：本次不带「未用」状态的灵感素材（只过滤 状态=未用；其余照常）
+      if (tab.id === 'ideas' && ro.excludeUnusedIdeas) {
+        const kept = rows.filter(r => String(r.data?.['状态'] ?? '').trim() !== '未用')
+        return renderTable(tab, kept, ro, atlasFields)
+      }
       if (tab.id === 'secrets' && knowerName) {
         // 🔴 2026-10-02 六维审计 P1：`knowerName` 是把多个 AI 角色用「、」拼成的**整串**，
         //    一次 `includes(整串)` 是「整串包含」而非 engine.ts 注释承诺的「任一命中」——

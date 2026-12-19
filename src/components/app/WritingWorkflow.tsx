@@ -1,18 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, Compass, FileText, History, X } from 'lucide-react'
+import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, Compass, FileText, History, TrendingUp, X } from 'lucide-react'
 import Panel from '@/components/common/Panel'
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
 import type { CardRecord, Chapter, TableRow, Volume } from '@/lib/types'
 import type { VisCtx } from '@/lib/schema'
 import { tabVisible, getTab } from '@/lib/schema'
-import { readSetPref, readStringPref, writeSetPref, writeStringPref, usePersistedBool } from '@/lib/settings/uiPrefs'
+import { readSetPref, readStringPref, writeSetPref, writeStringPref } from '@/lib/settings/uiPrefs'
 import { showToast } from '@/components/dialogs/dialogs'
 import { humanAgo } from '@/lib/outline/chapterAudit'
 import { chapterStatusMismatch, chapterHasContent } from '@/lib/app/chapterBoardView'
 import { describeChapterContext, type ChapterContextBrief } from '@/lib/app/chapterBoardContext'
 import ChapterSetsPanel from '@/components/app/ChapterSetsPanel'
-import QuickInspiration from '@/components/app/QuickInspiration'
 import { flattenAll } from '@/lib/outline/chapterSeq'
 import * as db from '@/lib/db'
 import {
@@ -31,27 +30,16 @@ interface Props {
   ideas: TableRow[]
   foreshadows: TableRow[]
   ctx: VisCtx
-  /**
-   * 3.4.0 · A.3：章节 → 细纲绑定 / 固定条数（来源 `chapterContext32:<章>`，由写作面板批量读入）。
-   * 没有条目 = 未绑定；有 outlineId 但卡片不在项目里 = 失效。
-   */
   chapterContexts?: Record<string, ChapterContextBrief>
   onNavigate: (id: string, chapterId?: string) => void
   onExport: () => void | Promise<void>
-  /** 3.9.0：启用新模块后刷新项目可见性（App 重读 project / visCtx） */
   onModulesEnabled?: () => void
-  /** The dashboard owns its metrics; this slot places them ahead of optional planning panels. */
   summary?: ReactNode
+  goals?: ReactNode
 }
 
 const finished = new Set<Chapter['status']>(['完稿', '已发布'])
 
-/**
- * 找到真正负责滚动的祖先（写作面板外层是 `<main overflow-y-auto>`）。
- *
- * 🔴 不能假设 `window` 滚动：本项目所有页签都滚在 main 里，window.scrollTop 恒为 0 ——
- *    把 window 当滚动容器会让「记住滚动位置」永远记住 0，而且查不出原因。
- */
 function scrollParentOf(el: HTMLElement | null): HTMLElement | null {
   let node = el?.parentElement ?? null
   while (node) {
@@ -62,18 +50,16 @@ function scrollParentOf(el: HTMLElement | null): HTMLElement | null {
   return null
 }
 
-/** 挂载时算一次「回来该恢复成什么样」——之后作者怎么滚、怎么筛都不再改写它 */
 interface BoardRestorePlan {
   scrollTop: number
   anchor: ReturnType<typeof locateBoardAnchor> | null
   anchorTitle: string
-  /** 锚点在筛选结果里的下标超出了已显示数量 ⇒ 需要先抬到这么多 */
   limitBump: number | null
 }
 
-export default function WritingWorkflow({ projectId, chapters, chapterOutlines, volumes, ideas, foreshadows, ctx, chapterContexts = {}, onNavigate, onExport, onModulesEnabled, summary }: Props) {
-  const [guideHidden, setGuideHidden] = usePersistedBool(`writing-guide-hidden:${projectId}`, chapters.length > 0)
-  /** 3.9.0 · 渐进解锁：达到字数 / 章数里程碑后建议开启的高阶模块（可一键启用或永久忽略） */
+type WorkPanel = 'sets' | 'guide' | 'board'
+
+export default function WritingWorkflow({ projectId, chapters, chapterOutlines, volumes, ideas, foreshadows, ctx, chapterContexts = {}, onNavigate, onExport, onModulesEnabled, summary, goals }: Props) {
   const [upgradeDismissed, setUpgradeDismissed] = useState(() => readStringPref(upgradeDismissKey(projectId)) === '1')
   const upgradeCandidates = useMemo(() => {
     if (!needsProgressiveUnlock(ctx) || upgradeDismissed) return []
@@ -85,15 +71,9 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
     try {
       const value: unknown = JSON.parse(readStringPref(`writing-next-snoozed:${projectId}`) || '{}')
       return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, number> : {}
-    }
-    catch { return {} }
+    } catch { return {} }
   })
-  /**
-   * 规划板往返状态（3.4.0 · A）：只在本机记住「作者离开时看到的视图」。
-   *
-   * 🔴 初始化只读一次。写进依赖就会出事：作者筛到一半新建/删除一卷，volumes 一变
-   *    就会重新读档、把筛选打回全部 —— 那正是「视图在作者眼皮底下自己跳」的经典事故。
-   */
+
   const [initial] = useState(() => {
     const outlineTab = getTab('chapter-outline')
     return loadBoardState(projectId, {
@@ -101,8 +81,10 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
       outlinesAvailable: !!outlineTab && tabVisible(outlineTab.id, ctx),
     })
   })
-  const [boardOpen, setBoardOpen] = useState(initial.state.open)
-  const [setsOpen, setSetsOpen] = useState(false)
+  const [openPanel, setOpenPanel] = useState<WorkPanel | null>(initial.state.open ? 'board' : null)
+  const boardOpen = openPanel === 'board'
+  const setsOpen = openPanel === 'sets'
+  const togglePanel = (panel: WorkPanel) => setOpenPanel(current => (current === panel ? null : panel))
   const [boardView, setBoardView] = useState<BoardView>(initial.state.view)
   const [chapterLimit, setChapterLimit] = useState(initial.state.chapterLimit)
   const [outlineLimit, setOutlineLimit] = useState(initial.state.outlineLimit)
@@ -122,10 +104,6 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
     const tab = getTab(id)
     return !tab || tabVisible(tab.id, ctx)
   }
-  /**
-   * A.3：细纲卡 id → 卡名。绑定只认这张表 —— 卡片名与章节名相同**不代表有关联**，
-   * 规划明确禁止按名称猜关系（同名章节 / 重复章号会猜错）。
-   */
   const outlineNames = useMemo(
     () => new Map(chapterOutlines.map(card => [card.id, card.name?.trim() || '未命名细纲'])),
     [chapterOutlines],
@@ -140,6 +118,9 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
   const unfinished = useMemo(() => [...chapters].filter(c => !finished.has(c.status)).sort((a, b) => b.updatedAt - a.updatedAt)[0], [chapters])
   const unusedIdeas = ideas.filter(r => r.data['状态'] === '未用').length
   const openForeshadows = foreshadows.filter(r => r.data['状态'] === '未回收').length
+  const guideDone = (chapters.length > 0 ? 1 : 0)
+    + (chapters.some(c => c.wordCount > 0) ? 1 : 0)
+    + ((chapterOutlines.length > 0 || chapters.some(c => c.summary.trim())) ? 1 : 0)
 
   const items = [
     ...(chapters.length === 0 ? [{ key: 'create', title: '建立第一章', detail: '项目还没有章节', tab: 'editor', chapterId: undefined }] : []),
@@ -177,7 +158,6 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
     if (!upgradeCandidates.length) return
     try {
       const project = await db.getProject(projectId)
-      // 🔴 只增不减：在作者现有 features 上合并，不关闭任何已开模块。
       const features = mergeFeaturesForUpgrade(project?.features ?? ctx.features, upgradeCandidates.map(item => item.id))
       await db.updateProject({ id: projectId, projectType: 'custom', features })
       onModulesEnabled?.()
@@ -203,7 +183,6 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
     return sortedVolumes.map(v => ({ volume: v, chapters: shown.filter(c => c.volumeId === v.id) }))
       .filter(g => g.chapters.length > 0)
   }, [shown, volumes])
-  // 「状态与正文对不上」的章数 —— 只数**实际渲染出来的卡片**（与逐条 ⚠ 严格一致）
   const mismatchCount = useMemo(
     () => groups.reduce((n, g) => n + g.chapters.filter(c => chapterStatusMismatch(c)).length, 0),
     [groups],
@@ -211,14 +190,9 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
   const hasFilter = query.trim() !== '' || status !== 'all' || volumeId !== 'all'
   const clearFilters = () => { setQuery(''); setStatus('all'); setVolumeId('all') }
 
-  /**
-   * 挂载时算一次「回来该恢复成什么样」。
-   * 🔴 用 **首帧** 的 filtered 快照：之后再算就变成「按当前筛选判断上次」，锚点永远判不到。
-   */
   if (restorePlanRef.current === null) {
     const st = initial.state
     const ids = filtered.map(c => c.id)
-    // 🔴 传全量章节 id：只看 `ids` 无法区分「被筛掉」与「已删到回收站」。
     const existingIds = chapters.map(c => c.id)
     const at = st.anchorId ? ids.indexOf(st.anchorId) : -1
     restorePlanRef.current = {
@@ -229,7 +203,6 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
     }
   }
 
-  // 记录滚动位置。滚动容器是外层 <main>，不是 window（见 scrollParentOf 的说明）。
   useEffect(() => {
     const el = scrollParentOf(rootRef.current)
     scrollElRef.current = el
@@ -239,7 +212,6 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
     return () => el.removeEventListener('scroll', onScroll)
   }, [])
 
-  // 回来时：先补足显示数量（锚点超出首批 60 条也能定位），再复原滚动位置；锚点不在了如实说。
   useEffect(() => {
     const plan = restorePlanRef.current
     if (!initial.state.open || !plan) return
@@ -256,7 +228,6 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
     return () => { cancelAnimationFrame(outer); if (inner) cancelAnimationFrame(inner) }
   }, [initial])
 
-  // 视图状态 → 本机偏好（防抖 400ms；切走/关页时由卸载清理再落一次）
   boardStateRef.current = {
     version: 1,
     open: boardOpen,
@@ -280,7 +251,6 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
     saveBoardState(projectId, { ...boardStateRef.current, scrollTop: scrollTopRef.current, anchorId: anchorRef.current })
   }, [projectId])
 
-  /** 从卡片进正文：先把锚点与当前位置写死，再跳 —— 回来才知道「刚才进的是哪一章」 */
   const openChapterFromBoard = (id: string) => {
     anchorRef.current = id
     saveBoardState(projectId, { ...boardStateRef.current, scrollTop: scrollTopRef.current, anchorId: id })
@@ -289,12 +259,13 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
   }
 
   return (
-    <div ref={rootRef} className="space-y-4 mb-6">
-      <Panel className="border-amber/25 ws-surface" aria-labelledby="continue-writing-title" data-continue-writing>
-        {/* 🔴 快捷钮跟标题走、不贴行末（主人 2026-10-17 要求）：去掉 justify-between，
-            钮紧随 h2（gap-2）；窗口不够时 flex-wrap 让它整条落到下一行，也不挤成一条缝。 */}
+    <div ref={rootRef} className="space-y-3 mb-3">
+      {/* Layer 1：紧凑「继续创作」行动条 */}
+      <Panel className="border-amber/25 !px-4 !py-3" aria-labelledby="continue-writing-title" data-continue-writing>
         <div className="flex flex-wrap items-center gap-2 mb-3">
-          <h2 id="continue-writing-title" className="text-14 font-semibold text-content-primary flex items-center gap-2"><Compass size={16} className="text-amber" /> 继续创作</h2>
+          <h2 id="continue-writing-title" className="text-14 font-semibold text-content-primary flex items-center gap-1.5 shrink-0">
+            <Compass size={15} className="text-amber" /> 继续创作
+          </h2>
           <HelpPopover title="「继续创作」按什么排" width="23rem" size={12}>
             <div className="space-y-1.5 text-11 leading-relaxed">
               <p>这里不是"最近改过的章节列表"，而是<b>按你上次停下的位置</b>给下一步建议：接着写哪一章、哪份细纲还没落成正文、哪些候选还等你审。</p>
@@ -305,44 +276,70 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
           <Button variant="primary" solid size="sm" onClick={() => onNavigate('editor', recent?.id)} aria-label={recent ? `继续写作：${recent.title || '未命名章'}` : '进入正文编辑，建立第一章'}>
             {recent ? '继续写作' : '开始建立章节'} <ChevronRight size={14} />
           </Button>
+          {recent && (
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1" data-continue-target={recent.id}>
+              <span className="text-11 text-content-muted">{recentSource}{recentVolume?.title ? ` · ${recentVolume.title}` : ''}</span>
+              <h3 className="min-w-0 text-15 font-semibold leading-snug text-content-primary [overflow-wrap:anywhere]">{recent.title || '未命名章'}</h3>
+              <span className="rounded border border-line-subtle px-1.5 py-0.5 text-10 text-content-secondary">{recent.status}</span>
+              <span className="text-11 text-content-secondary ws-num">{Number.isFinite(recent.wordCount) ? `${recent.wordCount.toLocaleString()} 字` : '字数待统计'}</span>
+              <time className="text-11 text-content-muted" dateTime={recentTimestamp ? new Date(recentTimestamp).toISOString() : undefined} title={recentTimestamp ? new Date(recentTimestamp).toLocaleString() : undefined}>
+                {recentTimestamp ? `更新于 ${humanAgo(recentTimestamp)}` : '更新时间未知'}
+              </time>
+            </div>
+          )}
         </div>
-        {recent ? <div className="mb-4 min-w-0" data-continue-target={recent.id}>
-          <p className="text-12 text-content-muted [overflow-wrap:anywhere]">{recentSource}{recentVolume?.title ? ` · ${recentVolume.title}` : ''}</p>
-          <h3 className="mt-1 text-xl font-semibold leading-relaxed text-content-primary [overflow-wrap:anywhere]">{recent.title || '未命名章'}</h3>
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-12 text-content-secondary">
-            <span className="rounded border border-line-subtle px-2 py-0.5">{recent.status}</span>
-            <span><span className="ws-num">{Number.isFinite(recent.wordCount) ? `${recent.wordCount.toLocaleString()} 字` : '字数待统计'}</span></span>
-            <time dateTime={recentTimestamp ? new Date(recentTimestamp).toISOString() : undefined} title={recentTimestamp ? new Date(recentTimestamp).toLocaleString() : undefined}>
-              {recentTimestamp ? `更新于 ${humanAgo(recentTimestamp)}` : '更新时间未知'}
-            </time>
+        {!recent && (
+          <div className="mb-2 text-12 leading-relaxed text-content-secondary">
+            <span className="font-medium text-content-primary">项目还没有章节</span>
+            <span className="ml-2">进入正文编辑器，新建或导入章节；之后可以在这里接着上次的创作。</span>
           </div>
-        </div> : <div className="mb-4 text-13 leading-relaxed text-content-secondary">
-          <p className="font-medium text-content-primary">项目还没有章节</p>
-          <p className="mt-1">进入正文编辑器，新建或导入章节；之后可以在这里接着上次的创作。</p>
-        </div>}
-        {items.length > 0 && <h3 className="mb-2 text-12 font-medium text-content-secondary">接下来可以处理</h3>}
-        {items.length > 0 ? <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-          {items.map(item => <div key={item.key} className="flex items-center gap-2 rounded-lg border border-ink-700/75 bg-ink-800/50 hover:border-ink-600 p-2.5 transition-colors">
-            <Button variant="bare" className="min-w-0 flex-1 !justify-start text-left text-12 text-ink-200 hover:text-amber" onClick={() => onNavigate(item.tab, item.chapterId)}>
-              <span className="min-w-0"><span className="block [overflow-wrap:anywhere]">{item.title}</span><span className="mt-1 block text-11 text-content-muted">{item.detail}</span></span>
-            </Button>
-            <Button variant="secondary" size="xs" onClick={() => postpone(item.key)} aria-label={`稍后处理：${item.title}`} title="24 小时后再显示">稍后</Button>
-            <Button variant="secondary" size="xs" onClick={() => dismiss(item.key)} aria-label={`忽略建议：${item.title}`} title="仅在本机隐藏这条建议">忽略</Button>
-          </div>)}
-        </div> : <div className="text-12 text-ink-500">暂无待处理建议。{(ignored.size > 0 || Object.keys(snoozed).length > 0) && <Button variant="bare" className="ml-2 text-amber" onClick={resetIgnored}>恢复隐藏建议</Button>}</div>}
-        {items.length > 0 && (ignored.size > 0 || Object.keys(snoozed).length > 0) && <Button variant="bare" className="mt-2 text-10 text-ink-500 hover:text-amber" onClick={resetIgnored}>恢复隐藏建议</Button>}
+        )}
+        {items.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-ink-700/50">
+            <span className="text-11 font-medium text-content-secondary mr-0.5 shrink-0">接下来可以处理</span>
+            {items.slice(0, 3).map(item => (
+              <div key={item.key} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-ink-700/75 bg-ink-800/55 py-1 pl-2 pr-1 hover:border-ink-600 transition-colors">
+                <Button variant="bare" className="min-w-0 !justify-start text-left text-11 text-ink-200 hover:text-amber" onClick={() => onNavigate(item.tab, item.chapterId)}>
+                  <span className="truncate">{item.title}</span>
+                  <span className="hidden sm:inline shrink-0 text-10 text-content-muted">· {item.detail}</span>
+                </Button>
+                <Button variant="secondary" size="xs" onClick={() => postpone(item.key)} aria-label={`稍后处理：${item.title}`} title="24 小时后再显示">稍后</Button>
+                <Button variant="secondary" size="xs" onClick={() => dismiss(item.key)} aria-label={`忽略建议：${item.title}`} title="仅在本机隐藏这条建议">忽略</Button>
+              </div>
+            ))}
+            {(ignored.size > 0 || Object.keys(snoozed).length > 0) && (
+              <Button variant="bare" className="text-11 text-ink-500 hover:text-amber" onClick={resetIgnored}>恢复隐藏</Button>
+            )}
+          </div>
+        ) : (ignored.size > 0 || Object.keys(snoozed).length > 0) ? (
+          <div className="pt-1.5 border-t border-ink-700/50 text-11 text-ink-500">
+            暂无待处理建议。<Button variant="bare" className="ml-2 text-amber" onClick={resetIgnored}>恢复隐藏建议</Button>
+          </div>
+        ) : null}
       </Panel>
 
-      {summary}
+      {/* Layer 2：等高双核驾驶舱（桌面 lg+ 并排等高；平板/窄屏自然堆叠） */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+        <div className="min-w-0 lg:col-span-7 flex flex-col">{summary}</div>
+        <Panel className="min-w-0 lg:col-span-5 !p-4 flex flex-col h-full">
+          <h2 className="text-13 font-semibold text-ink-100 mb-2.5 flex items-center gap-1.5">
+            <TrendingUp size={14} className="text-amber" /> 写作目标与完稿预估
+            <HelpPopover title="写作目标与完稿预估" width="21rem">
+              {'设定每日目标字数 / 单章目标字数 / 全书目标字数 / 完稿截止日（自动保存），系统会：\n\n· 实时显示当前总字数、近 7 日日均、距目标差额；\n· 按「剩余字数 ÷ 近 7 日日均」预估所需天数；\n· 可展开「近 14 天燃尽图」查看目标 vs 实际曲线。\n\n日均取自「写作进度 / 自动码字记录」近 7 天，没有产量记录时无法预估。'}
+            </HelpPopover>
+          </h2>
+          {goals}
+        </Panel>
+      </div>
 
       {upgradeCandidates.length > 0 && (
-        <Panel className="border-amber/25 ws-surface">
-          <div className="flex flex-wrap items-start gap-2">
+        <Panel className="border-amber/25 !px-4 !py-3">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="min-w-0 flex-1">
               <h2 className="text-13 font-semibold text-content-primary">写到一定规模了，要不要补上这些模块？</h2>
-              <p className="mt-1 text-11 leading-relaxed text-content-muted">
+              <p className="mt-0.5 text-11 leading-relaxed text-content-muted">
                 {upgradeCandidates.map(item => `${item.name}：${item.reason}`).join(' ')}
-                <br />只会在现有功能上增量开启，不会关掉你已经勾选的模块。
+                <span className="ml-1">只会在现有功能上增量开启，不会关掉已勾选的模块。</span>
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -353,43 +350,35 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
         </Panel>
       )}
 
-      {visible('inspire-tools') && <Panel><QuickInspiration projectId={projectId} chapters={flattenAll(volumes, chapters)} onOpen={() => onNavigate('inspire-tools')} /></Panel>}
+      {/* Layer 3：统一分段停靠栏（章节收藏集 / 项目起步清单 / 章节规划板） */}
+      <Panel className="!p-3">
+        <div role="group" aria-label="规划与资料（点开查看）" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <Button variant="toggle" size="sm" selected={setsOpen} aria-expanded={setsOpen} aria-controls="work-panel-sets"
+            className="w-full flex items-center !justify-start text-left" onClick={() => togglePanel('sets')}>
+            <span className="text-12 font-semibold text-ink-100 flex items-center gap-1.5"><BookOpen size={13} className="text-amber shrink-0" /> 章节收藏集 {setsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
+          </Button>
+          <Button variant="toggle" size="sm" selected={openPanel === 'guide'} aria-expanded={openPanel === 'guide'} aria-controls="work-panel-guide"
+            className="w-full flex items-center !justify-start text-left" onClick={() => togglePanel('guide')}>
+            <span className="text-12 font-semibold text-ink-100 flex items-center gap-1.5"><Compass size={13} className="text-amber shrink-0" /> 项目起步清单 <span className="text-10 font-normal text-ink-400 rounded bg-ink-800/80 px-1.5 py-0.5 ws-num">{guideDone}/3</span>{openPanel === 'guide' ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
+          </Button>
+          <Button variant="toggle" size="sm" selected={boardOpen} aria-expanded={boardOpen} aria-controls="work-panel-board"
+            className="w-full flex items-center !justify-start text-left" onClick={() => togglePanel('board')}>
+            <span className="text-12 font-semibold text-ink-100 flex items-center gap-1.5 min-w-0"><FileText size={13} className="text-amber shrink-0" /> 章节规划板 <span className="text-10 font-normal text-ink-400 truncate">{boardView === 'outlines' && visible('chapter-outline') ? `${chapterOutlines.length} 张细纲卡` : `${chapters.length} 章`} · 只读视图</span>{boardOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
+          </Button>
+        </div>
 
-      <Panel>
-        <Button variant="bare" className="w-full flex items-center !justify-start text-left" onClick={() => setSetsOpen(!setsOpen)} aria-expanded={setsOpen}>
-          <span className="text-13 font-semibold text-ink-100 flex items-center gap-2"><BookOpen size={14} className="text-amber" /> 章节收藏集 {setsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
-        </Button>
-        {setsOpen && <div className="mt-3 h-96 border border-ink-700 rounded-lg overflow-hidden">
+        {setsOpen && <div id="work-panel-sets" className="mt-3 h-96 border border-ink-700 rounded-lg overflow-hidden">
           <ChapterSetsPanel key={projectId} projectId={projectId} chapters={flattenAll(volumes, chapters)} onNavigate={openChapterFromBoard} />
         </div>}
-      </Panel>
-      <Panel>
-        {/* 🔴 折叠钮跟标题走、不贴行末（主人 2026-10-17 要求）：去掉 justify-between，
-            「展开/收起」紧随「项目起步清单」标题。 */}
-        <div className="flex items-center gap-2">
-          <h2 className="text-13 font-semibold text-ink-100 flex items-center gap-2"><BookOpen size={14} className="text-amber" /> 项目起步清单</h2>
-          <Button variant="bare" className="text-11 text-ink-400" onClick={() => setGuideHidden(!guideHidden)}>{guideHidden ? '展开' : '收起'}</Button>
-        </div>
-        {!guideHidden && <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2 text-11">
-          <Button variant="bare" className="rounded-lg border border-ink-700 p-2 text-left" onClick={() => onNavigate('editor')}>{chapters.length ? '✓' : '○'} 建卷与建章</Button>
-          <Button variant="bare" className="rounded-lg border border-ink-700 p-2 text-left" onClick={() => onNavigate('editor', recent?.id)}>{chapters.some(c => c.wordCount > 0) ? '✓' : '○'} 写入正文</Button>
-          <Button variant="bare" className="rounded-lg border border-ink-700 p-2 text-left" onClick={() => setBoardOpen(true)}>{chapterOutlines.length || chapters.some(c => c.summary.trim()) ? '✓' : '○'} 查看章节规划</Button>
-          <Button variant="bare" className="rounded-lg border border-ink-700 p-2 text-left" onClick={() => void exportBackup()}>↗ 导出项目备份</Button>
-        </div>}
-      </Panel>
 
-      <Panel>
-        {/* 🔴 折叠箭头跟标题走、不贴行末（主人 2026-10-17 要求，细化了 3.1.2 首轮的
-            「左对齐」）：箭头并进标题 span 尾部 ⇒ 整行只剩一个子元素。此时左对齐必须
-            `!justify-start` —— Button 基类自带 justify-center，className 是纯字符串拼接
-            （非 tailwind-merge），单孩+空余空间同样会被居中 ⇒ 裸 justify-start 是死类名。
-            与 AIOrganize / FullTextSearch / NovelEditorChapterTree 的 `!justify-start`
-            同一约定。改前先跑 tests/collapseHeaderAlign.test.ts。 */}
-        <Button variant="bare" className="w-full flex items-center !justify-start text-left" onClick={() => setBoardOpen(!boardOpen)} aria-expanded={boardOpen}>
-          <span className="text-13 font-semibold text-ink-100 flex items-center gap-2"><FileText size={14} className="text-amber" /> 章节规划板 <span className="text-11 font-normal text-ink-500">{boardView === 'outlines' && visible('chapter-outline') ? `${chapterOutlines.length} 张细纲卡` : `${chapters.length} 章`} · 只读视图</span>{boardOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
-        </Button>
-        {boardOpen && <div className="mt-4">
-          {/* 3.4.0 · A：回来时视图被降级 / 上次进的章不在了 —— 都要说清原因，不静默改筛选 */}
+        {openPanel === 'guide' && <div id="work-panel-guide" className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2 text-11">
+          <Button variant="bare" className="rounded-lg border border-ink-700 bg-ink-800/40 p-2 text-left hover:border-amber/40" onClick={() => onNavigate('editor')}>{chapters.length ? '✓' : '○'} 建卷与建章</Button>
+          <Button variant="bare" className="rounded-lg border border-ink-700 bg-ink-800/40 p-2 text-left hover:border-amber/40" onClick={() => onNavigate('editor', recent?.id)}>{chapters.some(c => c.wordCount > 0) ? '✓' : '○'} 写入正文</Button>
+          <Button variant="bare" className="rounded-lg border border-ink-700 bg-ink-800/40 p-2 text-left hover:border-amber/40" onClick={() => setOpenPanel('board')}>{chapterOutlines.length || chapters.some(c => c.summary.trim()) ? '✓' : '○'} 查看章节规划</Button>
+          <Button variant="bare" className="rounded-lg border border-ink-700 bg-ink-800/40 p-2 text-left hover:border-amber/40" onClick={() => void exportBackup()}>↗ 导出项目备份</Button>
+        </div>}
+
+        {boardOpen && <div id="work-panel-board" className="mt-3 pt-3 border-t border-ink-700/60">
           {(restoreNotices.length > 0 || anchorNotice) && <div role="status" className="mb-3 space-y-1 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-11 text-amber">
             {anchorNotice && <div className="flex items-start gap-2">
               <span className="min-w-0 flex-1">{anchorNotice}</span>
@@ -400,7 +389,7 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
               {index === restoreNotices.length - 1 && <Button variant="secondary" size="xs" aria-label="关闭提示" onClick={() => setRestoreNotices([])}><X size={12} /></Button>}
             </div>)}
           </div>}
-          {visible('chapter-outline') && <div role="group" aria-label="章节规划板视图" className="mb-4 flex flex-wrap gap-2">
+          {visible('chapter-outline') && <div role="group" aria-label="章节规划板视图" className="mb-3 flex flex-wrap gap-2">
             <Button variant="toggle" size="sm" selected={boardView === 'chapters'} aria-pressed={boardView === 'chapters'} onClick={() => setBoardView('chapters')}>正文章节摘要（{chapters.length}）</Button>
             <Button variant="toggle" size="sm" selected={boardView === 'outlines'} aria-pressed={boardView === 'outlines'} onClick={() => setBoardView('outlines')}>章节细纲卡（{chapterOutlines.length}）</Button>
           </div>}
@@ -412,10 +401,10 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
               </Button>)}
           </div>
           {(boardView === 'chapters' || !visible('chapter-outline')) ? <>
-          <div className="flex flex-wrap gap-2 mb-4">
-            <input value={query} onChange={e => setQuery(e.target.value)} aria-label="搜索章节标题或摘要" placeholder="搜索标题或摘要" className="min-w-40 flex-1 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-12 text-ink-100" />
-            <select value={volumeId} onChange={e => setVolumeId(e.target.value)} aria-label="筛选分卷" className="rounded-lg border border-ink-700 bg-ink-900 px-2 text-12"><option value="all">全部分卷</option>{volumes.map(v => <option key={v.id} value={v.id}>{v.title}</option>)}</select>
-            <select value={status} onChange={e => setStatus(e.target.value as BoardStatus)} aria-label="筛选章节状态" className="rounded-lg border border-ink-700 bg-ink-900 px-2 text-12"><option value="all">全部状态</option>{BOARD_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select>
+          <div className="flex flex-wrap gap-2 mb-3">
+            <input value={query} onChange={e => setQuery(e.target.value)} aria-label="搜索章节标题或摘要" placeholder="搜索标题或摘要" className="min-w-40 flex-1 rounded-lg border border-ink-700 bg-ink-900 px-3 py-1.5 text-12 text-ink-100" />
+            <select value={volumeId} onChange={e => setVolumeId(e.target.value)} aria-label="筛选分卷" className="rounded-lg border border-ink-700 bg-ink-900 px-2 py-1.5 text-12"><option value="all">全部分卷</option>{volumes.map(v => <option key={v.id} value={v.id}>{v.title}</option>)}</select>
+            <select value={status} onChange={e => setStatus(e.target.value as BoardStatus)} aria-label="筛选章节状态" className="rounded-lg border border-ink-700 bg-ink-900 px-2 py-1.5 text-12"><option value="all">全部状态</option>{BOARD_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select>
             {hasFilter && <Button variant="secondary" size="sm" onClick={clearFilters} title="清除分卷、状态与关键词筛选">清除筛选</Button>}
           </div>
           <p className="mb-2 text-11 text-ink-500">点击卡片直达对应章节编辑（细纲绑定取自「本章资料」，不按名称匹配）</p>
@@ -429,7 +418,6 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
             <h3 className="mb-2 text-12 text-ink-300">{group.volume.title} · {group.chapters.length} 章</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">{group.chapters.map(c => {
               const mismatch = chapterStatusMismatch(c)
-              // A.3：只展示有据可查的绑定；未绑定照实说，不按名称猜
               const contextLine = visible('chapter-outline') ? describeChapterContext(chapterContexts[c.id], outlineNames) : null
               return <Button key={c.id} variant="bare" data-board-card={c.id} className="min-w-0 rounded-lg border border-ink-700/75 bg-ink-800/45 p-3 text-left hover:border-amber/40 ws-control" onClick={() => openChapterFromBoard(c.id)}>
                 <span className="flex justify-between gap-2 text-12 text-ink-100"><span className="truncate">{c.title || '未命名章'}</span><span className="shrink-0 text-amber">{c.status}</span></span>

@@ -125,6 +125,8 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
     'src/components/outline/PlotCanvas.tsx': 'src/components/outline/PlotCanvas.tsx',
     'src/components/world/GeoMapEditor.tsx': 'src/components/world/GeoMapEditor.tsx',
     'src/components/world/GeoMapParts.tsx': 'src/components/world/GeoMapParts.tsx',
+    // 4.0 Phase B：GeoMapParts 拆分后 geo-map-list 锚点在 GeoMapSidebar
+    'src/components/world/GeoMapSidebar.tsx': 'src/components/world/GeoMapSidebar.tsx',
     'src/components/bookbreak/BookBreakPanel.tsx': 'src/components/bookbreak/BookBreakPanel.tsx',
     'src/components/bookbreak/BookBreakInputSections.tsx': 'src/components/bookbreak/BookBreakInputSections.tsx',
     'src/components/bookbreak/BookBreakRunBar.tsx': 'src/components/bookbreak/BookBreakRunBar.tsx',
@@ -185,7 +187,9 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
     ok(`${tabId}：绑定已存在的手册文章 ${articleId}`,
       !!guide && guide.articleId === articleId && !!getHelpArticle(articleId))
     const src = read(file)
-      + (tabId === 'geography-map' ? read('src/components/world/GeoMapParts.tsx') : '')
+      + (tabId === 'geography-map'
+        ? read('src/components/world/GeoMapTopbar.tsx') + read('src/components/world/GeoMapParts.tsx') + read('src/components/world/GeoMapSidebar.tsx')
+        : '')
       + (tabId === 'bookbreak'
         ? read('src/components/bookbreak/BookBreakInputSections.tsx') + read('src/components/bookbreak/BookBreakRunBar.tsx')
         : '')
@@ -326,7 +330,8 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
 
   /** 18 个专用页各自的源文件：页头锚点必须真的标上去，否则第 2 步会静默降级 */
   const DEDICATED_FILES = [
-    'src/components/world/GeoMapEditor.tsx',
+    // 4.0 Phase 0：地图页头抽到 GeoMapTopbar，页头锚点随该组件
+    'src/components/world/GeoMapTopbar.tsx',
     'src/components/world/WorldLibraryPanel.tsx',
     'src/components/outline/PlotCanvas.tsx',
     'src/components/audit/TrajectoryPanel.tsx',

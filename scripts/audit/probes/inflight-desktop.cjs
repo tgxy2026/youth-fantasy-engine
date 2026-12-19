@@ -22,6 +22,7 @@ const crypto = require('node:crypto')
 const { pathToFileURL } = require('node:url')
 const { _electron } = require('playwright')
 const { openEditorNavigation } = require('./workspace-entry.cjs')
+const { editor } = require('./editor-probe.cjs')
 
 const ROOT = path.resolve(__dirname, '../../..')
 const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
@@ -235,7 +236,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
         .getByRole('button', { name: '打开项目', exact: true }).click()
     }
     await openEditorNavigation(page)
-    await page.getByPlaceholder(EDITOR).waitFor({ timeout: 45000 })
+    await editor(page).waitFor({ timeout: 45000 })
   }
   const calls = () => app.evaluate(() => global.__desktopProbe.calls)
   const setDelay = ms => app.evaluate((_electron, value) => { global.__desktopProbe.saveDelay = value }, ms)
@@ -245,7 +246,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
     try { return await fs.readFile(activeFile, 'utf8') } catch { return '' }
   }
   const diskChapter = async id => { const text = await diskText(); try { return chapterOf(text, id) } catch { return null } }
-  const ta = () => page.getByPlaceholder(EDITOR)
+  const ta = () => editor(page)
   const isChapterSaveCall = (call, body) => (call.channel === 'store:save' || call.channel === 'store:v3-ops') && call.body === body
 
   async function withPausedSaves(phase, mutate) {

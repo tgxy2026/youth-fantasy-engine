@@ -16,6 +16,8 @@ import SafeImage from '@/components/common/SafeImage'
 import { useImageDrop, DropOverlay } from '@/components/common/ImageDropZone'
 import { dataUrlBytes, PORTRAIT_ACCEPT } from '@/lib/media/imagePortrait'
 import { PORTRAIT_HINT_SPEC } from '@/lib/media/portraitSpec'
+import IllustrationEntryButton from '@/components/illustration/IllustrationEntryButton'
+import type { PromptField } from '@/lib/illustration/types'
 
 interface Props {
   /** 角色名（只用于 img 的 alt） */
@@ -28,9 +30,11 @@ interface Props {
   /** Empty chooser changes are ignored; removal is explicit via onRemove. */
   onPick: (file: File | null, slot: 1 | 2) => void
   onRemove: (slot: 1 | 2) => void
+  /** 4.0 · Phase E：角色卡已有字段（勾选后编进插图提示词；不传则无身份段） */
+  promptFields?: PromptField[]
 }
 
-export default function CharacterPortraitSlots({ name, portrait, portrait2, busy, compact = false, onPick, onRemove }: Props) {
+export default function CharacterPortraitSlots({ name, portrait, portrait2, busy, compact = false, onPick, onRemove, promptFields }: Props) {
   const input1 = useRef<HTMLInputElement>(null)
   const input2 = useRef<HTMLInputElement>(null)
   // 🔴 必须两次独立调用（不能在 map 里调 —— 两个格子的 hook 数量会随渲染变化）
@@ -80,10 +84,20 @@ export default function CharacterPortraitSlots({ name, portrait, portrait2, busy
               <button type="button" className="absolute inset-0 cursor-pointer disabled:cursor-wait" aria-label={`${src ? '更换' : '上传'}立绘 ${slot}`} disabled={busy} onClick={() => input.current?.click()} />
               {drop.dragging && <DropOverlay label="松开即可放这里" />}
             </div>
-            <div className="mt-1.5 flex items-center gap-1.5 w-full shrink-0">
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 w-full shrink-0">
               <span className="text-10 text-ink-500 tabular-nums">
                 {src ? `${Math.round(dataUrlBytes(src) / 1024)}KB` : `立绘 ${slot}`}
               </span>
+              <IllustrationEntryButton
+                compact
+                targetKey={`portrait-${slot}`}
+                slot="portrait"
+                targetLabel={`${name || '角色'} · 立绘 ${slot}`}
+                identity={promptFields}
+                sceneHint={name ? `${name} 的全身角色立绘` : ''}
+                currentImage={src}
+                onApply={f => onPick(f, slot)}
+              />
               {src && (
                 <Button
                   variant="icon-danger" iconOnly size="xs"

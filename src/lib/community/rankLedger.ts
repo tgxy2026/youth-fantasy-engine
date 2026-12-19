@@ -166,6 +166,7 @@ export function recordRankDelta(projectId: string, delta: number, owner?: OwnedO
       await writeDelta(projectId, delta, owner, at)
       // Both normal writes and compensation share the same queue.
       await flushPendingNow()
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('yfe:rank-dirty'))
     } catch (e) {
       enqueuePending(projectId, delta, at)
       throw e

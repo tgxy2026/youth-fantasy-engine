@@ -15,6 +15,7 @@ import { GenrePackSelect } from '@/components/creative/GenrePackSelect'
 import { LOCKED_IDS } from '@/lib/schema'
 import type { GenrePack } from '@/lib/schemaTemplates/index'
 import type { ProjectKind } from '@/components/app/ProjectCreateForm'
+import CoverAiButton from '@/components/illustration/CoverAiButton'
 
 export interface EditFormValue {
   name: string
@@ -94,6 +95,7 @@ export default function ProjectEditDialog({
             )}
           </Button>
           {dropCover.dragging && <DropOverlay compact radius="rounded-lg" label="松开上传" />}
+          <div className="mt-1.5"><CoverAiButton targetKey="cover-edit" projectName={form.name || projectName || ''} currentImage={form.cover} label="AI 封面" compact onApplied={dataUrl => setForm(f => ({ ...f, cover: dataUrl }))} /></div>
         </div>
         <input
           ref={coverInputRef}

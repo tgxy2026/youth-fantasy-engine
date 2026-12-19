@@ -9,11 +9,11 @@ import type { HelpArticle } from '@/lib/help/types'
 export const IMAGE_SPEC_ARTICLES: HelpArticle[] = [
   {
     id: 'image-spec-guide',
-    revision: 1,
+    revision: 2,
     title: '插图规格与 AI 生图提示词',
-    summary: '立绘、头像、图鉴主图、地图底图、项目封面各自该用什么比例与尺寸，附可直接复制的中英文生图提示词与常见返工原因。',
+    summary: '立绘、头像、图鉴主图、地图底图、项目封面各自该用什么比例与尺寸，附可直接复制的中英文生图提示词、常见返工原因，以及 AI 插图工坊的接入方式。',
     aliases: ['图片规格', '配图', '插图', '立绘尺寸', '头像尺寸', '封面尺寸', '生图提示词', 'AI 画图'],
-    keywords: ['图片', '插图', '立绘', '头像', '图鉴', '地图底图', '封面', '比例', '尺寸', '像素', 'WebP', '体积', '提示词', '9:16', '1:1', '4:3', '2:3'],
+    keywords: ['图片', '插图', '立绘', '头像', '图鉴', '地图底图', '封面', '比例', '尺寸', '像素', 'WebP', '体积', '提示词', '9:16', '1:1', '4:3', '2:3', '插图工坊', 'ComfyUI', 'SD WebUI', '生图'],
     group: '创作与维护',
     tabIds: ['char-main', 'geography', 'geography-map', 'dashboard'],
     availability: 'all',
@@ -77,7 +77,7 @@ export const IMAGE_SPEC_ARTICLES: HelpArticle[] = [
           '封面在详情页显示为 200×300、列表里是 36×52，都是按 2:3 裁切填充，所以**按 2:3 出图**最贴合；其它比例会被裁边。',
           '英文提示词：\nvertical book cover illustration, 2:3, 【one lone cultivator standing before a shattered sword monument under a stormy sky】, cinematic composition, strong depth, limited palette (jade green, bone white, deep ink), calm negative space in the upper third, no text, no letters, no logo, no border',
           '中文提示词：\n竖版书籍封面插画，2:3，【核心画面】，电影感构图，层次纵深，限定配色（青玉、骨白、深墨），画面上三分之一留白，无文字、无字母、无 logo、无边框',
-          '**体积要自己管**：这个入口不做压缩，2MB 原图 base64 后约 2.7MB 直接进库，项目一多库就沉。建议导出 800×1200、JPG/WebP、质量 80–85、控制在 300KB 内。',
+          '**体积要自己管**：手动上传入口不做压缩，2MB 原图 base64 后约 2.7MB 直接进库，项目一多库就沉。建议导出 800×1200、JPG/WebP、质量 80–85、控制在 300KB 内；经「AI 封面」应用时会强制居中裁成 2:3 → 800×1200 → ≤300KB（最低档仍超限则拒绝写入）。',
         ],
       },
       {
@@ -89,8 +89,18 @@ export const IMAGE_SPEC_ARTICLES: HelpArticle[] = [
           '**同一角色多张图保持一致**：先用同一段角色描述与固定 seed 出一张定妆图；把发型 / 瞳色 / 服装主色写成固定英文短语，每次原样粘贴；支持参考图的工具（IP-Adapter、Midjourney「--cref」、即梦角色参考）用定妆图做参考；一次只改一个变量（改表情就别同时换服装）。',
         ],
       },
+      {
+        id: 'illustration-studio',
+        heading: 'AI 插图工坊：把作者自己的出图后端接到五个槽位',
+        body: [
+          '软件**不内置模型与权重**，只把作者自己的后台接进来：到「模型设置 → 插图生成」选后端、填参数并保存，再把「当前后端」切到它；此后角色立绘、头像、图鉴主图、地图底图与项目封面的上传区旁会出现「AI 生成」按钮（未配置时置灰）。',
+          '三个后端可选：**ComfyUI**（本地，填服务地址如 http://127.0.0.1:8188、粘贴 Save (API Format) 工作流 JSON，并填正向 / 负向 / 种子 / 宽高 / 参考图节点 id）、**SD WebUI / Forge**（/sdapi/v1/txt2img，可把已配置的 alwayson_scripts 参数 JSON 原样透传）、**OpenAI 兼容 Images API**（/images/generations；带参考图走 /images/edits）。',
+          '**隐私模式**：本地模式（默认）只允许连接 127.0.0.1 / localhost / ::1，提示词与参考图不出本机；云端模式允许外部地址，发起前界面会明确显示发送目标。API Key 保存后加密进本机凭证仓（只留 secretRef），不随云同步与数据导出。',
+          '**候选与应用**：生成结果先进「本次候选」，作者点「应用到某槽位」并确认后，才按该槽位既有规格压缩入库（封面额外走 800×1200 · ≤300KB 强制压缩件）；生成中可随时取消，失败会如实给出原因（鉴权 / 429 / 非法 JSON / 非图片 / 超限）。',
+        ],
+      },
     ],
-    verifiedAgainst: '3.9.5',
-    reviewedAt: '2026-12-13',
+    verifiedAgainst: '4.0',
+    reviewedAt: '2026-12-16',
   },
 ]

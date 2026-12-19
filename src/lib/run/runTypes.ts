@@ -20,6 +20,65 @@ import type {
   TavernModelRef, TavernParams, TavernScene,
 } from '@/lib/tavern/types'
 
+// ==================== 4.0 扩展：场景卡 / 进度时钟 / NPC 议程 / 事实台账 ====================
+//
+// 🔴 全部**可选**：旧局（3.9.5 及更早）没有这些字段 ⇒ 缺省按旧行为（不出现新提示词层、
+//    不显示新面板内容）；保存走对象展开，不裁剪未知字段。详见 4.0 兼容矩阵。
+
+/** 场景卡的幕结构一项 */
+export interface RunScenarioAct {
+  title: string
+  /** 这一幕的作用（如「认识委托人，拿到第一手线索」） */
+  purpose: string
+}
+
+/**
+ * 场景卡（模组元信息）：只放标题 / 前提 / 目标 / 幕结构。
+ * 🔴 **不造第二个场景描述源**：地点 / 时间 / 在场 / 描述仍走 `RunSession.scene`（TavernScene）。
+ */
+export interface RunScenario {
+  title: string
+  premise: string
+  goal: string
+  acts?: RunScenarioAct[]
+}
+
+export type RunClockKind = 'danger' | 'progress' | 'villain'
+
+/** 时钟格数档位（界面与规则只认 4 / 6 / 8） */
+export type RunClockSegments = 4 | 6 | 8
+
+/** 进度时钟（威胁推进 / 任务推进 / 反派阴谋）：每轮由系统按裁决推进，满格只提示不自动改结局 */
+export interface RunClock {
+  id: string
+  name: string
+  segments: RunClockSegments
+  /** 已填格数（0..segments，由系统钳制） */
+  filled: number
+  kind: RunClockKind
+  note?: string
+}
+
+/** NPC / 势力议程：KP 可参考并在幕间显式推进；不自动偷写结局 */
+export interface RunAgenda {
+  id: string
+  actor: string
+  goal: string
+  /** 进度 0..10（限幅，由系统钳制） */
+  progress: number
+  done: boolean
+}
+
+export type RunFactKnownBy = 'player' | 'kp' | 'all'
+
+/** 事实知情台账（P1 轻量）：与 companions.knows 互补的「谁知道什么」 */
+export interface RunFact {
+  id: string
+  text: string
+  knownBy: RunFactKnownBy
+  sourceActionId?: string
+}
+
 // ==================== 世界版本引用（D4=A · 复用 W4-1 世界包）====================
 
 /**
@@ -81,6 +140,8 @@ export interface RunAction {
   outcome?: RunOutcome
   /** AI 裁判给出的简短结论（这一动的后果，一句话） */
   consequence?: string
+  /** 4.0：本局开启固定种子时，这一轮实际使用的种子（可复算；未开启则无此字段） */
+  seed?: number
 }
 
 // ==================== 线索板（§10.3 #11「调查」）====================
@@ -152,6 +213,11 @@ export interface RunCheckpoint extends TavernCheckpoint {
   endings: RunEnding[]
   /** 当时的剧情 flag 快照 */
   flags: string[]
+  // 4.0 扩展快照（可选；旧检查点缺这些字段 ⇒ 回滚按缺省还原，不报错）
+  scenario?: RunScenario
+  clocks?: RunClock[]
+  agendas?: RunAgenda[]
+  facts?: RunFact[]
 }
 
 // ==================== 跑团局（RunSession）====================
@@ -201,6 +267,20 @@ export interface RunSession {
   /** 记忆水位线 / 本场记忆（复用自由模式的整理机制） */
   watermark?: { messageId: string; at: number }
   memory?: string
+
+  // —— 4.0 扩展（全部可选；缺省与 3.9.5 行为一致）——
+  /** 规则包 id（缺省 / 未知 ⇒ 默认 d20-lite） */
+  rulePack?: string
+  /** 场景卡（只放模组元信息；地点/时间/在场仍走 scene） */
+  scenario?: RunScenario
+  /** 进度时钟 */
+  clocks?: RunClock[]
+  /** NPC / 势力议程 */
+  agendas?: RunAgenda[]
+  /** 事实知情台账 */
+  facts?: RunFact[]
+  /** 固定随机种子（可选；开启后每轮种子 = seed + 已行动条数，可复算） */
+  seed?: number
 
   createdAt: number
   updatedAt: number

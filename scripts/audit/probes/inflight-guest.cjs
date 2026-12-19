@@ -24,6 +24,7 @@ const { spawn } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const { chromium } = require('playwright')
 const { openEditorNavigation } = require('./workspace-entry.cjs')
+const { editor } = require('./editor-probe.cjs')
 
 for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy', 'NODE_OPTIONS']) delete process.env[key]
 
@@ -123,7 +124,7 @@ async function main() {
     await target.locator('[data-project-card]').filter({ has: target.getByRole('heading', { name: title, exact: true }) })
       .getByRole('button', { name: '打开项目', exact: true }).click()
     await openEditorNavigation(target)
-    await target.getByPlaceholder(EDITOR).waitFor({ timeout: 45000 })
+    await editor(target).waitFor({ timeout: 45000 })
   }
   const backToHub = async () => {
     // 🔴 新手引导的遮罩（`[data-guide-mask]`）会盖住页头返回键：先关引导，点不动就重试。
@@ -223,8 +224,8 @@ async function main() {
     await seed(page)
     await page.reload({ waitUntil: 'domcontentloaded' })
     await openProject(page, TA)
-    check('fixture-readback', (await page.getByPlaceholder(EDITOR).inputValue()) === ORIG_A && (await readChapter(page, CA))?.content === ORIG_A)
-    const ta = () => page.getByPlaceholder(EDITOR)
+    check('fixture-readback', (await editor(page).inputValue()) === ORIG_A && (await readChapter(page, CA))?.content === ORIG_A)
+    const ta = () => editor(page)
 
     // ---------- ① inflight-edit ----------
     {
@@ -309,7 +310,7 @@ async function main() {
       await fs.writeFile(path.join(runRoot, 'fault-state.json'), JSON.stringify({
         fault: await page.evaluate(() => window.__inflightFault ? { delay: window.__inflightFault.delay, fail: window.__inflightFault.fail, attempts: window.__inflightFault.attempts, landed: window.__inflightFault.landed } : null).catch(() => null),
         chapter: await readChapter(page, CA).catch(value2 => ({ error: String(value2) })),
-        editor: await page.getByPlaceholder(EDITOR).inputValue().catch(() => null),
+        editor: await editor(page).inputValue().catch(() => null),
         databases: await page.evaluate(async () => (await indexedDB.databases()).map(item => (item.name + '@' + item.version))).catch(() => null),
         allChapters: await page.evaluate(name => new Promise(resolve => {
           const open = indexedDB.open(name)

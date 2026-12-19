@@ -15,6 +15,7 @@ import { isCharacterCardTab } from '@/lib/world/cardMove'
 import AtlasCellInput from '@/components/atlas/AtlasCellInput'
 import StateEvolution from '@/components/world/StateEvolution'
 import type { CardGroupView } from '@/components/world/useCharacterCardTemplate'
+import { cardPromptFields } from '@/lib/illustration/promptCompiler'
 
 const UNBOUNDED_CARD_TABS = new Set(['misc-settings'])
 
@@ -147,7 +148,7 @@ export function CharacterDetailPane({
                   </div>
                   {isCharacterCardTab(tab.id) && isBasicMod && (
                     <CharacterPortraitPanel
-                      name={draft.name} portrait={draft.portrait} portrait2={draft.portrait2} busy={portraitBusy}
+                      name={draft.name} promptFields={cardPromptFields(draft.data)} portrait={draft.portrait} portrait2={draft.portrait2} busy={portraitBusy}
                       onPick={(f, slot) => void updatePortrait(f, slot)} onRemove={slot => void updatePortrait(null, slot)} />
                   )}
                 </div>
@@ -156,7 +157,7 @@ export function CharacterDetailPane({
           })}
           {isCharacterCardTab(tab.id) && !cardGroups.some(group => group.isBasic) && (
             <CharacterPortraitPanel
-              name={draft.name} portrait={draft.portrait} portrait2={draft.portrait2} busy={portraitBusy}
+              name={draft.name} promptFields={cardPromptFields(draft.data)} portrait={draft.portrait} portrait2={draft.portrait2} busy={portraitBusy}
               onPick={(f, slot) => void updatePortrait(f, slot)} onRemove={slot => void updatePortrait(null, slot)} />
           )}
           {isCharacterCardTab(tab.id) && (

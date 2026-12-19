@@ -7,6 +7,7 @@ const crypto = require('node:crypto')
 const { pathToFileURL } = require('node:url')
 const { _electron } = require('playwright')
 const { openEditorNavigation, ensureDataToolsOpen } = require('./workspace-entry.cjs')
+const { editor } = require('./editor-probe.cjs')
 const ROOT = path.resolve(__dirname, '../../..')
 const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
 const STORE_SCHEMA = require(path.join(ROOT, 'shared/storeSchema.json'))
@@ -82,7 +83,7 @@ async function openEditor(page) {
   await row.click()
   await page.locator('[data-project-card]').filter({ has: page.getByRole('heading', { name: TITLE, exact: true }) }).getByRole('button', { name: '打开项目', exact: true }).click()
   await openEditorNavigation(page, BOOT_TIMEOUT)
-  await page.getByPlaceholder(EDITOR).waitFor({ timeout: 15000 })
+  await editor(page).waitFor({ timeout: 15000 })
 }
 async function main() {
   const buildArg = arg('--build-dir')
@@ -270,7 +271,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
     check('initial-flags', await page.evaluate(() => !!window.electronStore && !window.__YFE_PORTABLE__ && !window.__YFE_WEB__ && !window.__YFE_GUEST__))
     const locations = await app.evaluate(({ app }) => ({ userData: app.getPath('userData'), appData: app.getPath('appData') }))
     check('isolated-paths', locations.userData === profile && locations.appData === appData && (await page.evaluate(() => window.electronStore.dataPath())) === activeFile, locations)
-    check('fixture-readback', (await page.getByPlaceholder(EDITOR).inputValue()) === ORIGINAL && chapterOf(await readDiskText())?.content === ORIGINAL)
+    check('fixture-readback', (await editor(page).inputValue()) === ORIGINAL && chapterOf(await readDiskText())?.content === ORIGINAL)
     const beforeInstallV3Hash = await v3TreeHash()
     await withPausedSaves('install-blocker', async () => {
       await fs.rename(activeFile, keptFile); await fs.mkdir(activeFile)
@@ -278,7 +279,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       blocked = true
     })
     const originalBytes = await fs.readFile(keptFile)
-    await page.getByPlaceholder(EDITOR).fill(DRAFT); await page.keyboard.press('Control+s')
+    await editor(page).fill(DRAFT); await page.keyboard.press('Control+s')
     const isSaveFail = call => (call.channel === 'store:save' || call.channel === 'store:v3-ops') && call.body === DRAFT && call.result?.ok === false
     await until(async () => (await calls()).some(isSaveFail))
     const errorStatus = page.locator('[data-storage-write-status="error"]')
@@ -286,7 +287,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
     await page.getByText(/^数据保存未确认：/).waitFor()
     const failures = (await calls()).filter(isSaveFail)
     check('failure-visible', failures.length > 0 && failures.every(call => /rename|EISDIR|EPERM|EACCES/i.test(call.result.error)), failures)
-    check('failure-preserves-draft', (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT)
+    check('failure-preserves-draft', (await editor(page).inputValue()) === DRAFT)
     check('accepted-vs-persisted', (await fs.stat(activeFile)).isDirectory() && hash(await fs.readFile(keptFile)) === hash(originalBytes) && (await v3TreeHash()) === beforeInstallV3Hash && chapterOf(await readDiskText())?.content === ORIGINAL)
     // A second real failed IPC write, with no new typing, proves dirty was retained for automatic retry.
     await until(async () => (await calls()).filter(isSaveFail).length > failures.length)
@@ -296,7 +297,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
     await clickSafely(page, page.getByTitle('导出数据文件：把本机全部数据导出一个 JSON 文件，用于留档或搬到别的电脑', { exact: true }))
     await until(async () => { try { return JSON.parse(await fs.readFile(exportFile, 'utf8')).stores.chapters[CH].content === DRAFT } catch { return false } })
     check('failure-export', true)
-    check('export-preserves-failure', (await fs.stat(activeFile)).isDirectory() && hash(await fs.readFile(keptFile)) === hash(originalBytes) && (await v3TreeHash()) === beforeInstallV3Hash && (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT)
+    check('export-preserves-failure', (await fs.stat(activeFile)).isDirectory() && hash(await fs.readFile(keptFile)) === hash(originalBytes) && (await v3TreeHash()) === beforeInstallV3Hash && (await editor(page).inputValue()) === DRAFT)
     await page.screenshot({ path: path.join(runRoot, 'failure-export.png') })
     await restoreFromBlocker()
     check('recovery-barrier', barriers.length === 2 && barriers.every(item => item.paused && item.active === 0 && item.mutatedAt >= item.at))
@@ -315,7 +316,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
     await fs.writeFile(path.join(runRoot, 'filesystem-before-restart.json'), JSON.stringify(await app.evaluate(() => global.__desktopProbe.filesystem), null, 2))
     await app.close(); app = null
     await launch()
-    check('restart-readback', (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT && chapterOf(await readDiskText())?.content === DRAFT)
+    check('restart-readback', (await editor(page).inputValue()) === DRAFT && chapterOf(await readDiskText())?.content === DRAFT)
     await page.screenshot({ path: path.join(runRoot, 'restart-readback.png') })
     await fs.writeFile(path.join(runRoot, 'chapter-readback.json'), JSON.stringify(chapterOf(await readDiskText()), null, 2))
     // ---------- 端到端往返：真实导出 → 改库落盘 → 真实导入 → 重启核对 ----------
@@ -377,7 +378,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
         `meta 含 aiProviders=${exportedMetaKeys.includes('aiProviders')}`)
 
       // 先把库改成别的样子 —— 不改的话，「导入回到导出那一刻」什么都证明不了
-      await page.getByPlaceholder(EDITOR).fill(AFTER)
+      await editor(page).fill(AFTER)
       await page.keyboard.press('Control+s')
       await until(async () => chapterOf(await readDiskText())?.content === AFTER, 25000)
       check('roundtrip-changed', true, 'library now differs from the export')
@@ -393,9 +394,9 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       await openEditor(page)
       await until(async () => chapterOf(await readDiskText())?.content === DRAFT, 25000)
       check('roundtrip-import-readback',
-        (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT
+        (await editor(page).inputValue()) === DRAFT
         && chapterOf(await readDiskText())?.content === DRAFT,
-        await page.getByPlaceholder(EDITOR).inputValue())
+        await editor(page).inputValue())
       await page.screenshot({ path: path.join(runRoot, 'roundtrip-import.png') })
 
       // 导入的文件里载荷是内联的 ⇒ 导入后必须再拆回外置文件，否则每次导入都把外置数据搬回主 JSON
@@ -437,7 +438,7 @@ require(${JSON.stringify(path.join(ROOT, 'electron/main.cjs'))});
       await app.close(); app = null
       await launch()
       check('roundtrip-restart-readback',
-        (await page.getByPlaceholder(EDITOR).inputValue()) === DRAFT
+        (await editor(page).inputValue()) === DRAFT
         && chapterOf(await readDiskText())?.content === DRAFT)
     }
 

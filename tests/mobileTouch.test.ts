@@ -87,7 +87,7 @@ const css = read('src/index.css')
     /data-touch-row/.test(parallel))
   ok('制度四页签：「新增」「从《世界设定》新建」标了 data-touch-target',
     (parallel.match(/data-touch-target="1"/g) ?? []).length >= 2)
-  const geo = read('src/components/world/GeoMapParts.tsx')
+  const geo = read('src/components/world/GeoMapParts.tsx') + read('src/components/world/GeoMapSidebar.tsx')
   ok('地图编辑：地图行标 data-touch-row，新建图按钮标 data-touch-target',
     /data-touch-row/.test(geo) && /data-touch-target="1"/.test(geo))
   // 3.8.4 · C1/F5：改名键随详情区拆进 OutlineWorkspace
@@ -141,17 +141,21 @@ const css = read('src/index.css')
 
 // ---------- ⑦ 3.3.4 · P2：画布的点击式缩放（§3.2「不能只能鼠标拖拽」）----------
 {
-  const hook = read('src/components/world/useGeoMapModel.ts')
+  // 4.0 Phase 0：zoomBy / 滚轮抽到 useGeoMapViewport；放大缩小键与提示抽到 HUD / 顶栏 / 状态条
+  const hook = read('src/components/world/useGeoMapModel.ts') + read('src/components/world/useGeoMapViewport.ts')
   const editor = read('src/components/world/GeoMapEditor.tsx')
+  const hud = read('src/components/world/GeoMapFloatingHud.tsx')
+  const topbar = read('src/components/world/GeoMapTopbar.tsx')
+  const statusBar = read('src/components/world/GeoMapStatusBar.tsx')
   ok('视图层导出 zoomBy（与滚轮同一套锚点算法）',
     /const zoomBy = useCallback/.test(hook) && /zoomBy,/.test(hook))
   ok('缩放上下限与滚轮一致（0.04～3）',
     /Math\.min\(3, Math\.max\(0\.04/.test(hook))
   ok('地图工具栏有可点的放大 / 缩小键（触摸设备没有滚轮）',
-    /aria-label="放大画面"/.test(editor) && /aria-label="缩小画面"/.test(editor)
+    /aria-label="放大画面"/.test(hud) && /aria-label="缩小画面"/.test(hud)
     && (editor.match(/zoomBy\(/g) ?? []).length >= 2)
   ok('帮助与状态条写明 ＋/－ 可缩放（不只写滚轮）',
-    /＋\/－/.test(editor) && /滚轮或 ＋\/－ 缩放/.test(editor))
+    /＋\/－/.test(topbar) && /滚轮或 ＋\/－ 缩放/.test(topbar + statusBar))
 }
 
 console.log(`\n—— mobileTouch 用例结束：${pass} 通过 / ${fail} 失败`)

@@ -35,6 +35,7 @@ const crypto = require('node:crypto')
 const { spawn } = require('node:child_process')
 const { chromium } = require('playwright')
 const { openEditorNavigation } = require('./workspace-entry.cjs')
+const { editor } = require('./editor-probe.cjs')
 
 // shell 注入的代理会拖死 127.0.0.1 请求（历史踩过）
 for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy']) delete process.env[k]
@@ -129,7 +130,7 @@ async function clickEditor(page, ta) {
 }
 
 const readEditor = (page, tag) => page.evaluate((t) => {
-  const v = (document.querySelector('textarea.novel-textarea') || {}).value || ''
+  const v = (document.querySelector('.cm-content[aria-label="正文编辑区"]') || {}).value || ''
   const leaf = [...document.querySelectorAll('*')]
     .filter((e) => !e.children.length && /保存|同步|失败|出错|未落盘/.test(e.textContent || ''))
     .map((e) => e.textContent.trim()).slice(0, 10)
@@ -177,7 +178,7 @@ const readEditor = (page, tag) => page.evaluate((t) => {
   await shot(page, '03-editor')
 
   // ---------- 3. 掐掉 PUT 与 v2/ops，制造写盘失败 ----------
-  const ta = page.locator('textarea.novel-textarea').first()
+  const ta = editor(page)
   const before = await ta.inputValue().catch(() => '')
   step('editor-value', { note: `原长 ${before.length}` })
   const abortSave = (r) => {

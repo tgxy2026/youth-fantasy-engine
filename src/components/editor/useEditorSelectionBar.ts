@@ -16,6 +16,8 @@ export interface SelectionBarState {
   words: number
   left: number
   top: number
+  /** 选区原文（供「存为素材/参考资料」菜单读取；不改变定位口径） */
+  text: string
 }
 
 interface Args {
@@ -80,7 +82,7 @@ export function useEditorSelectionBar({ enabled, taRef, chapterId, withPunct }: 
     }
     const { left, top } = measure(start, end)
     const words = countWords(selected, withPunctRef.current ? 'text-punct' : 'text')
-    setBar({ start, end, words, left, top })
+    setBar({ start, end, words, left, top, text: selected })
   }, [enabled, measure, taRef])
 
   const scheduleEvaluate = useCallback(() => {

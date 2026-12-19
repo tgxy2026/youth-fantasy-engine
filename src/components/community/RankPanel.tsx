@@ -37,6 +37,7 @@ export default function RankPanel({ compact = false, dense = false, max = 8, onO
   const [closed, setClosed] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null)
   const loadSeqRef = useRef(0)
 
   const load = useCallback(async () => {
@@ -47,6 +48,7 @@ export default function RankPanel({ compact = false, dense = false, max = 8, onO
       if (seq !== loadSeqRef.current) return
       setBoard({ period: r.period, range: r.range ?? null, entries: r.entries })
       setClosed(!!r.closed)
+      setLastUpdatedAt(Date.now())
     } catch (e) {
       if (seq !== loadSeqRef.current) return
       setError(errorText(e)); setBoard(null)
@@ -70,6 +72,15 @@ export default function RankPanel({ compact = false, dense = false, max = 8, onO
 
   const entries = board?.entries ?? []
   const shown = compact ? entries.slice(0, Math.max(1, max)) : entries
+  const isToday = date === cnDateKey()
+  const syncTimeLabel = lastUpdatedAt
+    ? new Date(lastUpdatedAt + 8 * 3600 * 1000).toISOString().slice(11, 16)
+    : ''
+  const freshnessHint = period === 'day'
+    ? (isToday
+        ? `日榜 · 今日实时上报${syncTimeLabel ? `（截至 ${syncTimeLabel}，北京时间）` : ''}`
+        : `日榜 · ${date}（北京时间）`)
+    : `${period === 'week' ? '周榜' : '月榜'} · 仅累计已结束日期，不含今日新增（明日计入）`
 
   return (
     <section aria-label="码字排行榜" className={compact ? 'space-y-3' : 'mx-auto w-full max-w-3xl space-y-4'}>
@@ -104,6 +115,10 @@ export default function RankPanel({ compact = false, dense = false, max = 8, onO
         )}
       </div>
 
+      <p className="text-10 text-ink-400 leading-relaxed" role="status">
+        {freshnessHint}
+      </p>
+
       {board?.range && !compact && (
         <p className="text-11 text-ink-400">统计区间：{board.range.start} 至 {board.range.end}（北京时间）</p>
       )}
@@ -112,7 +127,12 @@ export default function RankPanel({ compact = false, dense = false, max = 8, onO
       {/* 关闭态由外壳独占（square.open=false ⇒ shellOwnsStatus）；加载中用中性文字，不算状态横幅 */}
       {loading && !board && <p className="text-11 text-ink-400">正在读取排行…</p>}
       {!loading && board && entries.length === 0 && !closed && (
-        <Empty title="这个周期还没有公开的排行数据" hint="只有主动开启排行同步的账号会出现在这里。" />
+        <Empty
+          title={period === 'day' && isToday ? '今日还没有人上报排行数据' : '这个周期还没有公开的排行数据'}
+          hint={period === 'day' && isToday
+            ? '开启排行同步并保存章节后会自动上报（周/月榜将在次日累计今日数据）。'
+            : '只有主动开启排行同步的账号会出现在这里。'}
+        />
       )}
 
       <ol className="space-y-1">

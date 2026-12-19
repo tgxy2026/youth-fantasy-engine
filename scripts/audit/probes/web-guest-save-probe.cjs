@@ -20,7 +20,11 @@ const { openEditorNavigation } = require('./workspace-entry.cjs')
 const ROOT = path.resolve(__dirname, '../../..')
 const PID = 'guest-save-project', VID = 'guest-save-volume', CH = 'guest-save-chapter'
 const TITLE = '游客保存故障临时作品'
-const EDITOR = '开始写作…（自动保存 · Ctrl+S 立即保存）'
+// CodeMirror 6 正文编辑器（3.9.2 起）：contentDOM 暴露兼容属性 value / setSelectionRange（见 CodeMirrorProseEditor）
+const EDITOR = '.cm-content[aria-label="正文编辑区"]'
+const editor = page => page.locator(EDITOR)
+const editorValue = page => editor(page).evaluate(el => el.value)
+const setEditorValue = async (page, value) => { await editor(page).evaluate((el, v) => { el.focus(); el.value = v }, value); await page.waitForTimeout(70) }
 const ORIGINAL = '隔离游客模式的原始手稿。'
 const checks = []
 const hash = value => crypto.createHash('sha256').update(value).digest('hex')
@@ -63,7 +67,7 @@ async function openEditor(page) {
   await row.click()
   await page.locator('[data-project-card]').filter({ has: page.getByRole('heading', { name: TITLE, exact: true }) }).getByRole('button', { name: '打开项目', exact: true }).click()
   await openEditorNavigation(page, 45000)
-  await page.getByPlaceholder(EDITOR).waitFor({ timeout: 15000 })
+  await editor(page).waitFor({ timeout: 15000 })
 }
 async function main() {
   const buildArg = arg('--build-dir')
@@ -159,17 +163,17 @@ async function main() {
       }
     }), { databaseName, PID, VID, CH, TITLE, ORIGINAL })
     await page.reload({ waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT }); await openEditor(page)
-    check('fixture-readback', (await page.getByPlaceholder(EDITOR).inputValue()) === ORIGINAL && (await readChapter(page, databaseName)).content === ORIGINAL)
+    check('fixture-readback', (await editorValue(page)) === ORIGINAL && (await readChapter(page, databaseName)).content === ORIGINAL)
     let persisted = ORIGINAL
     for (const mode of ['quota', 'abort']) {
       const wanted = '游客草稿：' + mode + '失败后必须保留，恢复后无需重新输入。'
       await page.evaluate(mode => { window.__guestSaveFault.mode = mode; window.__guestSaveFault.attempts = 0 }, mode)
-      await page.getByPlaceholder(EDITOR).fill(wanted)
+      await setEditorValue(page, wanted)
       await page.keyboard.press('Control+s')
       await page.waitForFunction(() => window.__guestSaveFault.attempts > 0)
       await page.getByText(mode === 'quota' ? /保存失败.*quota-fixture/ : /保存失败.*abort/i).first().waitFor()
       check(mode + '.failure-visible', true)
-      check(mode + '.failure-preserves-draft', (await page.getByPlaceholder(EDITOR).inputValue()) === wanted)
+      check(mode + '.failure-preserves-draft', (await editorValue(page)) === wanted)
       check(mode + '.accepted-vs-persisted', (await readChapter(page, databaseName)).content === persisted)
       await page.screenshot({ path: path.join(runRoot, mode + '-failure.png') })
       await page.evaluate(() => { window.__guestSaveFault.mode = null })
@@ -182,7 +186,7 @@ async function main() {
     await context.close(); context = null
     const restarted = await launch(); context = restarted.ctx; page = restarted.pg
     await page.goto(origin + '/guest', { waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT }); await openEditor(page)
-    check('restart-readback', (await readChapter(page, databaseName)).content === persisted && (await page.getByPlaceholder(EDITOR).inputValue()) === persisted)
+    check('restart-readback', (await readChapter(page, databaseName)).content === persisted && (await editorValue(page)) === persisted)
     check('no-pageerror', pageErrors.length === 0, pageErrors)
     await page.screenshot({ path: path.join(runRoot, 'restart-readback.png') })
     await fs.writeFile(path.join(runRoot, 'chapter-readback.json'), JSON.stringify(await readChapter(page, databaseName), null, 2))

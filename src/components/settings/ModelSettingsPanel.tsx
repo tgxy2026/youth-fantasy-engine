@@ -1,7 +1,10 @@
 import { useState } from 'react'
+import { Globe, Mic, Search } from 'lucide-react'
+import CollapsibleSection from '@/components/common/CollapsibleSection'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS } from '@/components/common/PageHeader'
 import TranscribeSettings from '@/components/settings/TranscribeSettings'
+import IllustrationConfigSection from '@/components/illustration/IllustrationConfigSection'
 import AIConfigPanel from '@/components/settings/AIConfigPanel'
 import AIWriterBudgetPanel from '@/components/settings/AIWriterBudgetPanel'
 import SearchSettingsPanel from '@/components/settings/SearchSettingsPanel'
@@ -51,23 +54,50 @@ export default function ModelSettingsPanel() {
           <AIConfigPanel refreshSignal={providersVer} onChange={() => setCfgVer(v => v + 1)} />
         </div>
 
-        {/* 3.7.0 · W7：语音转写（独立 BYOK 配置，不参与聊天模型列表） */}
-        <TranscribeSettings />
+        {/* 3.7.0 · W7：语音转写（低频区默认收起） */}
+        <CollapsibleSection
+          prefKey="settings-transcribe-open"
+          defaultOpen={false}
+          title="语音转写"
+          icon={<Mic size={14} />}
+          summary="独立 BYOK 配置，不参与聊天模型列表"
+          bodyClassName="p-3"
+        >
+          <TranscribeSettings />
+        </CollapsibleSection>
 
-        {/* 3.0 · W1-4：AI 消耗统计（本机账本汇总；切页签会重新挂载并重取数）——
-            紧跟模型配置：它回答的正是「这个模型这段时间用了多少、被拒了几次」。 */}
+        {/* 4.0 · Phase E：AI 插图工坊后端配置（不内置模型；本地模式仅回环） */}
+        <IllustrationConfigSection />
+
+        {/* 3.0 · W1-4：AI 消耗统计 */}
         <AIUsagePanel />
 
-        {/* 网络代理（2026-09-28 · 社区需求）：内网网关 / 自建中转等统一出口环境按需开启；
-            默认关闭跟随系统，配置仅存本机。合规口径见组件头注释 —— 文案不得写「绕过限制」。 */}
-        <NetworkProxyPanel />
+        {/* 网络代理（低频区默认收起） */}
+        <CollapsibleSection
+          prefKey="settings-proxy-open"
+          defaultOpen={false}
+          title="网络代理"
+          icon={<Globe size={14} />}
+          summary="内网网关 / 自建中转等统一出口按需开启，仅存本机"
+          bodyClassName="p-3"
+        >
+          <NetworkProxyPanel />
+        </CollapsibleSection>
 
-        {/* 正文写作链路的额度总闸门：跟着模型走，紧贴模型配置便于一起调。
-            ⚠️ 与酒馆模式的额度互不冲突（酒馆那两个数在「酒馆模式 → 控制面板」）。 */}
+        {/* 正文写作链路的额度总闸门 */}
         <AIWriterBudgetPanel refreshKey={cfgVer} />
 
-        {/* 联网检索（全局）：起草 / 补完全走它 */}
-        <SearchSettingsPanel />
+        {/* 联网检索（低频区默认收起） */}
+        <CollapsibleSection
+          prefKey="settings-search-open"
+          defaultOpen={false}
+          title="联网检索"
+          icon={<Search size={14} />}
+          summary="全局配置，起草与补完全走它"
+          bodyClassName="p-3"
+        >
+          <SearchSettingsPanel />
+        </CollapsibleSection>
 
         {/* AI 提示词：各功能内置提示词的前台设置 */}
         <AIPromptSettings refreshKey={cfgVer} />

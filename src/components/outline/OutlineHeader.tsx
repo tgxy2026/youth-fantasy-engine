@@ -63,11 +63,11 @@ export default function OutlineHeader({
   onFillExisting: () => void
 }) {
   return (
-    <header className={`${PAGE_HEADER_STICKY_CLASS} mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2`} style={{ zIndex: Z.pageBase }}>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
+    <header className={`${PAGE_HEADER_STICKY_CLASS} mb-4`} style={{ zIndex: Z.pageBase }}>
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-[10rem] flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className={PAGE_TITLE_CLASS}>{tab.name}</h1>
+            <h1 className={`${PAGE_TITLE_CLASS} whitespace-nowrap`}>{tab.name}</h1>
             <HelpPopover title={`${tab.name} · 怎么填`} width="22rem" size={14}>{`${tab.description}
 
 这是「${tab.name}」大纲，按${noun}拆分规划：
@@ -83,7 +83,7 @@ export default function OutlineHeader({
             <span className="@min-[64rem]/workspace:hidden">按{noun}规划故事，选择目录后填写，修改后保存。</span>
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0 pt-1">
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 pt-0.5">
           <span className="text-11 text-ink-500">{recordCount} 个{noun}</span>
           {/* Narrow toolbars already show the save button state; don't reserve another invisible status slot. */}
           <span className={`hidden @min-[64rem]/workspace:inline text-11 transition-opacity ${saved ? 'opacity-100 text-success' : 'opacity-0'}`}>

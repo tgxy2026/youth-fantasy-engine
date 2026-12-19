@@ -1,15 +1,15 @@
-// ============ 出厂数据 · 项目原生不携带角色卡（老大 2026-09-15 定）============
+// ============ 出厂示范项目 · 酒馆与跑团幂等播种策略（2026-12-19 依主人指示升级）============
 //
-// 这条策略两半，少锚住任何一半都会出事故：
-//   ① **新库不播卡** —— 原生不带角色卡，卡由老大按 `.taverncards.json` 导入；
-//      哪天有人"顺手"把播种加回来，这里会响。
-//   ② **老库的卡一张不少、内容不被覆盖** —— 只删播种，绝不反向删用户数据。
-//      这是老大最在意的一条：老用户升级后打开，卡必须还在。
-//
-// 背景：2026-09-15 之前，建示范项目时会顺带把 6 张示范自由卡播进全局 meta；
-// 这批卡每次改版都要同步旧指纹/旧示例/断言（`LEGACY_SEED_*`），纯负担，
-// 故整批摘除（`seedCardData.ts` / `seedCards.ts` 已删，见 commit 记录）。
+// 两条纪律必须同时守住：
+//   ① **建示范项目开箱可验收** —— 幂等播入示范故事（1）、剧本（2）、自由角色卡（2，含记忆与日记）、
+//      自由对话会话（1）、跑团示范局（1，含场景卡/时钟/议程/事实/检查点）、推演报告（1）与世界包（v1）。
+//   ② **重建绝不覆盖用户数据** —— 已有自建卡、改过内容的示范卡、以及改名后的老卡（按 `seededFrom`
+//      溯源匹配）一律原封不动保留，不覆盖、不删、不重复创建。
+import * as db from '../src/lib/db'
 import * as store from '../src/lib/tavern/store'
+import * as storyMod from '../src/lib/tavern/story'
+import * as scriptMod from '../src/lib/tavern/script'
+import * as runStore from '../src/lib/run/store'
 import { __resetMockStores } from './mock-memory'
 import { createDemoProject } from '../src/lib/app/seedData'
 import { emptyFreeCharacter } from '../src/lib/tavern/types'
@@ -23,34 +23,72 @@ function ok(name: string, cond: boolean, extra = '') {
 async function main() {
   __resetMockStores()
 
-  // ---------- ① 空库建示范项目：一张角色卡都不该出现 ----------
+  // ---------- ① 空库建示范项目：开箱即有酒馆/跑团/报告/世界包 ----------
   await createDemoProject()
-  const afterSeed = await store.listFreeChars()
-  ok('建示范项目后不播种任何角色卡（原生不携带）', afterSeed.length === 0, `实际 ${afterSeed.length} 张`)
+  const stories = await storyMod.listStories()
+  const demoStory = stories.find(s => s.name === '苍澜异闻录（示范）')
+  ok('建示范项目播入示范故事', Boolean(demoStory), `实际 ${stories.length} 个`)
+  const scripts = demoStory ? await scriptMod.listScriptsByStory(demoStory.id) : []
+  ok('示范故事下播入 2 份示范剧本', scripts.length === 2, `实际 ${scripts.length} 份`)
 
-  // ---------- ② 模拟老库：手工放三张卡（含带历史来源标记的），重建示范项目后必须原封不动 ----------
+  const chars = await store.listFreeChars()
+  ok('播入 2 张示范自由角色卡', chars.length === 2, `实际 ${chars.length} 张`)
+  const firstChar = chars[0] ? await store.getFreeChar(chars[0].id) : null
+  const firstMem = firstChar ? await store.getMemory(firstChar.id) : null
+  const firstJournal = firstChar ? await store.getJournal(firstChar.id) : null
+  ok('示范自由角色卡含长期记忆与场记日记',
+    Boolean(firstMem?.longTerm.trim()) && (firstJournal?.entries.length ?? 0) >= 1)
+
+  const freeSessions = await store.listFreeSessions()
+  ok('播入 1 场示范自由对话会话', freeSessions.length === 1, `实际 ${freeSessions.length} 场`)
+  const demoFree = freeSessions[0] ? await store.getFreeSession(freeSessions[0].id) : null
+  ok('示范自由对话含故事快照、剧本快照、开场消息与数值',
+    Boolean(demoFree?.storySetting?.name)
+    && Boolean(demoFree?.script?.name)
+    && (demoFree?.messages?.length ?? 0) >= 2
+    && Boolean(demoFree?.vars?.values))
+
+  const runs = await runStore.listRuns()
+  ok('播入 1 局 4.0 示范跑团局', runs.length === 1, `实际 ${runs.length} 局`)
+  const demoRun = runs[0] ? await runStore.getRun(runs[0].id) : null
+  ok('示范跑团局含场景卡/时钟/议程/事实/线索/检查点',
+    Boolean(demoRun?.scenario?.title)
+    && (demoRun?.clocks?.length ?? 0) >= 2
+    && (demoRun?.agendas?.length ?? 0) >= 2
+    && (demoRun?.facts?.length ?? 0) >= 2
+    && (demoRun?.clues?.length ?? 0) >= 3
+    && (demoRun?.checkpoints?.length ?? 0) >= 1
+    && Boolean(demoRun?.worldRef?.worldId))
+
+  const reports = await store.listReports()
+  ok('播入 1 份示范推演报告', reports.length === 1, `实际 ${reports.length} 份`)
+
+  const worlds = await db.listWorlds()
+  ok('播入示范世界包且已封存 v1', worlds.length >= 1 && worlds.some(w => w.name === '苍澜大陆（示范）' && w.versions.length >= 1))
+
+  // ---------- ② 幂等重建：用户自建/改动/改名的卡原封不动 ----------
   const mine = await store.createFreeChar({
     ...emptyFreeCharacter(), name: '我自己的卡', world: '我的手写世界观',
   })
-  // 老库里的卡会带 `seededFrom`（旧的来源标记）；摘除种子后该字段只是历史残留，不该影响任何判断
-  const legacy = await store.createFreeChar({
-    ...emptyFreeCharacter(), name: '苏念', world: '老库里的卡，作者改过一点', seededFrom: '苏念',
-  })
-  const renamed = await store.createFreeChar({
-    ...emptyFreeCharacter(), name: '改名过的老卡', world: '原示范卡改名后的正文', seededFrom: '洛汐',
-  })
+  // 修改其中一张示范卡内容并改名，验证重建不覆盖、不按旧名重复播回
+  const editedId = chars[0].id
+  const editedBefore = await store.getFreeChar(editedId)
+  if (editedBefore) {
+    await store.saveFreeChar({ ...editedBefore, name: '改名后的示范卡', world: '作者亲手改过的内容' })
+  }
 
-  await createDemoProject() // 幂等重建路径（界面「创建示范项目」按钮走的就是它）
+  await createDemoProject()
 
-  const after = await store.listFreeChars()
-  ok('重建示范项目后老库的卡一张不少', after.length === 3, `实际 ${after.length} 张`)
-  ok('自建卡的内容没被覆盖', (await store.getFreeChar(mine.id))?.world === '我的手写世界观')
-  ok('老示范卡的内容没被覆盖（作者改过的一点点还在）',
-    (await store.getFreeChar(legacy.id))?.world === '老库里的卡，作者改过一点')
-  ok('改名过的老卡不会被按名字匹配回灌',
-    (await store.getFreeChar(renamed.id))?.world === '原示范卡改名后的正文')
-  ok('索引与分条仍然成对（三张都能逐张取到）',
-    (await Promise.all(after.map(x => store.getFreeChar(x.id)))).every(Boolean))
+  const afterChars = await store.listFreeChars()
+  ok('重建示范项目后角色卡总数不膨胀（2 示范 + 1 自建 = 3）', afterChars.length === 3, `实际 ${afterChars.length} 张`)
+  ok('自建卡内容未受影响', (await store.getFreeChar(mine.id))?.world === '我的手写世界观')
+  ok('改名并修改后的示范卡不被覆盖或重复创建',
+    (await store.getFreeChar(editedId))?.world === '作者亲手改过的内容'
+    && (await store.getFreeChar(editedId))?.name === '改名后的示范卡')
+  ok('故事与自由会话幂等不重复',
+    (await storyMod.listStories()).length === 1
+    && (await store.listFreeSessions()).length === 1
+    && (await db.listWorlds()).filter(w => w.name === '苍澜大陆（示范）').length === 1)
 
   console.log(`\ntavernSeedPolicy: ${pass} passed, ${fail} failed`)
   if (fail > 0) process.exitCode = 1

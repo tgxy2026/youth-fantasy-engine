@@ -1,90 +1,35 @@
 /**
- * 跑团互动 · KP 主持层（3.0 · W4-3b）
+ * 跑团互动 · KP 主持层与裁决解析（3.0 · W4-3b / 4.0 Phase C 规则包拆分）
  *
- * 【它解决的问题】既有两种互动里，AI 都是「陪演」：
+ * 【它解决什么】既有两种互动里，AI 都是「陪演」：
  *   · 剧情推演 —— 试演一场戏，看角色反应是否**合理**；
  *   · 自由对话 —— 长期陪伴，重点是**关系**。
  *   两者都不负责「推进一个可玩的过程」。跑团要的第三件事：AI 当 **KP（守秘人）**，
  *   主持、裁决、给线索、守秘密 —— 让玩家的**行动有可记录的后果**。
  *
- * 【D2=A：内置轻量检定】不引硬规则书，也不做成纯叙事（那会失去「跑团感」）：
- *   `行动 → 难度 → 掷值 → 四档结果`，结果**由系统掷**（不由模型自己说成败）——
- *   这是「不同玩家 / 不同分支拥有独立经历」可复现的前提。
+ * 【4.0 拆分】检定的纯逻辑（DEFAULT_DIFFICULTY / judgeOutcome / rollCheck / kindOf /
+ *   difficultyFor / buildKpLayer）已搬进 `rules/defaultD20.ts`（默认规则包 d20-lite），
+ *   本文件**原样再导出**保持既有导入不变；裁决解析（KpVerdict / parseKpVerdict）留在本文件，
+ *   并在 4.0 扩展了可选的 `clockDeltas` / `agendaDeltas`（白名单 + 限幅由本层与 clocks/agendas 双守）。
  *
- * 【边界】本文件是**纯逻辑**：提示词拼装（字符串）＋ 检定判定（纯函数）＋ 结构化解析（走 aiParse）。
- *   不调 AI、不碰 React、不碰 db（AI 往返在 W4-3e 接引擎，照既有的 chat()/aiParse 通道）。
+ * 【边界】本文件是**纯逻辑**：提示词拼装（字符串）＋ 结构化解析（走 aiParse）。
+ *   不调 AI、不碰 React、不碰 db。
  */
 import { parseLooseObject, asText } from '@/lib/ai/aiParse'
-import type {
-  RunAction, RunActionKind, RunOutcome, RunSession, RunCompanion, RunClueSource,
-} from '@/lib/run/runTypes'
+import {
+  DEFAULT_DIFFICULTY, judgeOutcome, rollCheck, kindOf, difficultyFor, buildKpLayer,
+} from '@/lib/run/rules/defaultD20'
+import type { KpLayerOpts } from '@/lib/run/rules/types'
+import type { RunAction, RunActionKind, RunSession, RunClueSource } from '@/lib/run/runTypes'
 
-// ==================== 检定（D2=A）====================
+// 既有导入路径兼容（3.9.5 起 `@/lib/run/kp` 的这些导出保持不变）
+export { DEFAULT_DIFFICULTY, judgeOutcome, rollCheck, kindOf, difficultyFor, buildKpLayer }
+export type { KpLayerOpts }
 
-/**
- * 默认难度：**观察最易、交谈居中、取证最难**。
- * 语义：掷值 `roll`（1–100）**越高越好**，`difficulty` 是**及格线** —— 两者都是 1–100。
- */
-export const DEFAULT_DIFFICULTY: Record<RunActionKind, number> = {
-  观察: 30,
-  交谈: 45,
-  取证: 60,
-  其他: 45,
-}
-
+/** 难度 / 掷值钳制（与 3.9.5 的 kp.ts clamp 完全一致） */
 function clamp(v: number): number {
   if (!Number.isFinite(v)) return 0
   return Math.max(1, Math.min(100, Math.round(v)))
-}
-
-/**
- * 四档判定（纯函数）。判据是 **margin = roll − difficulty**：
- *   · margin ≥ 30  ⇒ 大成功（远超所需）
- *   · margin ≥ 0   ⇒ 成功
- *   · margin ≥ −15 ⇒ 擦边（险败 / 部分成功 —— 得手但有代价或副作用）
- *   · 否则         ⇒ 失败
- * 🔴 判据写成单调函数：掷值越高、结果只可能更好，绝不会出现「掷 90 却比掷 80 差」这种非单调。
- */
-export function judgeOutcome(roll: number, difficulty: number): RunOutcome {
-  const m = clamp(roll) - clamp(difficulty)
-  if (m >= 30) return '大成功'
-  if (m >= 0) return '成功'
-  if (m >= -15) return '擦边'
-  return '失败'
-}
-
-/**
- * 掷一次检定。`rng` 可注入（测试用固定序列）—— 默认 `Math.random`。
- * 返回的 `roll` 是 1–100 的整数（掷值是**可展示、可追问**的：玩家会想知道自己掷了多少）。
- */
-export function rollCheck(difficulty: number, rng: () => number = Math.random): { roll: number; outcome: RunOutcome } {
-  const d = clamp(difficulty)
-  const roll = Math.floor(rng() * 100) + 1   // 1–100
-  return { roll, outcome: judgeOutcome(roll, d) }
-}
-
-// ==================== 行动归类 ====================
-
-/**
- * 把玩家这一轮的输入归成四类（§10.3 #11 原文：观察 / 交谈 / 取证）。
- * 🔴 顺序＝优先级：**取证最具体**（搜 / 翻找 / 采样），先判它；再交谈，最后观察。
- *    （「我搜查桌子」里也含「查看」，若先判观察就会误归类 —— 故取证必须排最前。）
- */
-const KIND_PATTERNS: { kind: RunActionKind; re: RegExp }[] = [
-  { kind: '取证', re: /(取证|采样|化验|搜查|搜身|搜|翻找|撬开|撬|拾取|捡起|收集物证|拍照留证)/ },
-  { kind: '交谈', re: /(交谈|对话|搭话|打听|询问|问|聊聊|喊住|叫住|说服|劝)/ },
-  { kind: '观察', re: /(观察|查看|打量|环视|环顾|端详|留意|注视|看看|看一眼|检查四周|四周)/ },
-]
-
-export function kindOf(text: string): RunActionKind {
-  const t = String(text ?? '')
-  for (const p of KIND_PATTERNS) if (p.re.test(t)) return p.kind
-  return '其他'
-}
-
-/** 这一动的默认难度（不传 kind 时按文本归类） */
-export function difficultyFor(kind: RunActionKind): number {
-  return DEFAULT_DIFFICULTY[kind] ?? DEFAULT_DIFFICULTY.其他
 }
 
 // ==================== 行动流水（「可记录的后果」）====================
@@ -124,65 +69,18 @@ export function setLastConsequence(s: RunSession, consequence: string): RunSessi
   return { ...s, actions, updatedAt: Date.now() }
 }
 
-// ==================== 主持人格提示词 ====================
-
-export interface KpLayerOpts {
-  /** 同伴（各自知晓边界要写进提示词，防越界） */
-  companions?: RunCompanion[]
-  /** 已埋但**未揭晓**的秘密文案：只给 KP 看，用于「不到时机不许说破」的约束 */
-  pendingSecrets?: string[]
-  /** 已获线索条数（让 KP 知道玩家现在掌握多少） */
-  clueCount?: number
-}
-
-/**
- * 拼出「跑团主持」这一层 system 提示词。
- * 与酒馆既有分层（设定 / 记忆 / 身份 / 协议）并列追加，不改它们的既有语义。
- */
-export function buildKpLayer(o: KpLayerOpts = {}): string {
-  const parts: string[] = []
-
-  parts.push(
-    '〖跑团主持（KP）〗\n'
-    + '这一场你是**守秘人（KP）**，不是陪聊的 NPC —— 你的职责是**主持、裁决、推进**：\n'
-    + '· 玩家行动后，先给**结果**，再给**场面**；不替玩家做决定、不替玩家开口。\n'
-    + '· 没写进「已知线索」的事，**不许当作玩家已经知道** —— 不替他全知全能。\n'
-    + '· **线索要给，答案不给**：把能拼出真相的碎片摆出来，让玩家自己拼。\n'
-    + '· 检定结果（大成功 / 成功 / 擦边 / 失败）**由系统给定**，你照它演 ——\n'
-    + '  系统说失败，就不许写成成功；说擦边，就要给代价或副作用。\n'
-    + '· 失败与擦边**也要推进**：不是「什么都没发生」，而是「发生了另一件更糟 / 更偏的事」。',
-  )
-
-  if (o.companions?.length) {
-    const lines = o.companions.map(c => {
-      const knows = c.knows.filter(Boolean)
-      const knowsTxt = knows.length ? `知晓：${knows.join('；')}` : '知晓：（无 —— 他什么都不知道）'
-      const help = c.canHelp ? '能在检定里搭把手' : '帮不上忙'
-      return `· ${c.name}｜${c.stance || '立场未定'}｜${knowsTxt}｜${help}`
-    })
-    parts.push(
-      '〖同伴（「知晓」是硬边界）〗\n'
-      + lines.join('\n')
-      + '\n' + '同伴只知道各自「知晓」里的事 —— **不许越界**（他们不该忽然说出自己没参与的密谈）。',
-    )
-  }
-
-  if (o.pendingSecrets?.length) {
-    parts.push(
-      '〖待揭晓的秘密（暗牌，别提前亮）〗\n'
-      + o.pendingSecrets.map(x => `· ${x}`).join('\n')
-      + '\n' + '这些是**暗牌**：可以埋伏笔、可以给错觉，但**不到揭晓时机不许说破**。',
-    )
-  }
-
-  if (typeof o.clueCount === 'number') {
-    parts.push(`〖进度〗玩家当前已掌握线索 ${o.clueCount} 条。`)
-  }
-
-  return parts.join('\n\n')
-}
-
 // ==================== 裁决的结构化输出（走 aiParse，禁裸 JSON.parse）====================
+
+/** 4.0：裁决里的时钟增量（每轮 ±1） */
+export interface KpClockDelta { id: string; delta: number }
+/** 4.0：裁决里的议程增量（每轮 ±1）与可选完成标记 */
+export interface KpAgendaDelta { id: string; delta?: number; done?: boolean }
+
+/** 解析裁决时的作用域（白名单）：传入则只接受这些 id；不传（旧调用 / 测试）则只做数值限幅 */
+export interface KpVerdictScope {
+  clockIds?: readonly string[]
+  agendaIds?: readonly string[]
+}
 
 /** KP 裁决返回的形状（模型按 `buildKpVerdictSchema()` 给的契约产出 JSON） */
 export interface KpVerdict {
@@ -194,11 +92,35 @@ export interface KpVerdict {
   clue?: { text: string; source?: RunClueSource }
   /** 若这一动**揭晓**了某个秘密（填秘密 id） */
   revealsSecretId?: string
+  /** 4.0：这一动推进了哪些进度时钟（id 必须存在；限幅 ±1） */
+  clockDeltas?: KpClockDelta[]
+  /** 4.0：这一动推进 / 完成了哪些 NPC 议程（id 必须存在；限幅 ±1） */
+  agendaDeltas?: KpAgendaDelta[]
 }
 
-/** 给模型的输出契约（附在裁决提示词末尾） */
-export function buildKpVerdictSchema(): string {
-  return [
+export interface KpVerdictSchemaOpts {
+  clocks?: readonly { id: string; name: string }[]
+  agendas?: readonly { id: string; actor: string; goal: string }[]
+}
+
+/**
+ * 给模型的输出契约（附在裁决提示词末尾）。
+ * 🔴 没有时钟 / 议程时输出与 3.9.5 **逐字一致**（旧 prompt 不变、回归基线不被扰动）；
+ *    有时才追加对应字段与「可用 id」清单（防止模型编造 id）。
+ */
+export function buildKpVerdictSchema(opts: KpVerdictSchemaOpts = {}): string {
+  const clocks = opts.clocks ?? []
+  const agendas = opts.agendas ?? []
+  const tailFields: string[] = [
+    '  "revealsSecretId": "这一轮揭晓了哪个秘密 id（没有就省略）"',
+  ]
+  if (clocks.length) {
+    tailFields.push('  "clockDeltas": [{ "id": "时钟 id（只能用下方清单里的）", "delta": 1 或 -1 }]（有变化才填，每轮每个时钟最多 ±1 格）')
+  }
+  if (agendas.length) {
+    tailFields.push('  "agendaDeltas": [{ "id": "议程 id（只能用下方清单里的）", "delta": 1 或 -1, "done": true }]（有变化才填，每轮最多 ±1 步；确实达成目标才写 "done": true）')
+  }
+  const lines: string[] = [
     '〖输出契约〗先写这一轮的**正文**（KP 的叙述，2–3 段，按检定结果演），',
     '然后**另起一行**输出哨兵与 JSON（JSON 里不要写正文）：',
     KP_VERDICT_MARK,
@@ -206,9 +128,16 @@ export function buildKpVerdictSchema(): string {
     '  "difficulty": 0-100 的整数（**下一次**行动若需要检定，给它的难度；不需要就省略）,',
     '  "consequence": "一句话说清这一轮的结果（写进行动流水，不重复玩家动作）",',
     '  "clue": { "text": "这一轮新得的线索（没得就省略）", "source": "观察|交谈|取证" },',
-    '  "revealsSecretId": "这一轮揭晓了哪个秘密 id（没有就省略）"',
+    ...tailFields.map((f, i) => f + (i < tailFields.length - 1 ? ',' : '')),
     '}',
-  ].join('\n')
+  ]
+  if (clocks.length) {
+    lines.push(`可用时钟（id=名称）：${clocks.map(c => `${c.id}=${c.name}`).join('；')}`)
+  }
+  if (agendas.length) {
+    lines.push(`可用议程（id=行动者→目标）：${agendas.map(a => `${a.id}=${a.actor}→${a.goal}`).join('；')}`)
+  }
+  return lines.join('\n')
 }
 
 /** 正文与裁决的分界哨兵（模型在正文之后另起一行输出它） */
@@ -236,23 +165,86 @@ function normDifficulty(v: unknown): number | undefined {
   return clamp(v)
 }
 
+const MAX_DELTA_ITEMS = 8
+
+function clampStep(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n)) return 0
+  return Math.max(-1, Math.min(1, Math.round(n)))
+}
+
+function parseClockDeltas(raw: unknown, scopeIds?: readonly string[]): KpClockDelta[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const allowed = scopeIds ? new Set(scopeIds) : null
+  const sums = new Map<string, number>()
+  for (const item of raw.slice(0, MAX_DELTA_ITEMS * 2)) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const id = asText(rec.id ?? rec.时钟).trim()
+    if (!id) continue
+    if (allowed && !allowed.has(id)) continue
+    const delta = clampStep(rec.delta ?? rec.变化)
+    if (!delta) continue
+    if (!sums.has(id) && sums.size >= MAX_DELTA_ITEMS) continue
+    sums.set(id, (sums.get(id) ?? 0) + delta)
+  }
+  const out: KpClockDelta[] = []
+  for (const [id, sum] of sums) {
+    const delta = clampStep(sum)
+    if (delta) out.push({ id, delta })
+  }
+  return out.length ? out : undefined
+}
+
+function parseAgendaDeltas(raw: unknown, scopeIds?: readonly string[]): KpAgendaDelta[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const allowed = scopeIds ? new Set(scopeIds) : null
+  const map = new Map<string, KpAgendaDelta>()
+  for (const item of raw.slice(0, MAX_DELTA_ITEMS * 2)) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const id = asText(rec.id ?? rec.议程).trim()
+    if (!id) continue
+    if (allowed && !allowed.has(id)) continue
+    if (!map.has(id) && map.size >= MAX_DELTA_ITEMS) continue
+    const delta = clampStep(rec.delta ?? rec.进度)
+    const rawDone = rec.done ?? rec.完成
+    const done = typeof rawDone === 'boolean' ? rawDone : undefined
+    if (!delta && done === undefined) continue
+    const cur: KpAgendaDelta = map.get(id) ?? { id }
+    if (delta) cur.delta = clampStep((cur.delta ?? 0) + delta)
+    if (cur.delta === 0) delete cur.delta
+    if (done !== undefined) cur.done = done
+    if (cur.delta === undefined && cur.done === undefined) { map.delete(id); continue }
+    map.set(id, cur)
+  }
+  return map.size ? [...map.values()] : undefined
+}
+
 /**
  * 解析 KP 的裁决（AI 文本 → 结构化）。🔴 走 `aiParse` 的 `parseLooseObject`，**禁裸 `JSON.parse`**。
  * 解析不出对象返回 null（调用方据此走兜底：当作「KP 没给结构、只有正文」）。
+ *
+ * @param scope 4.0：传 `{ clockIds, agendaIds }` 时按本局已有 id 做白名单过滤（未知 id 直接丢弃）；
+ *              不传则只做数值限幅（兼容旧调用与单测）。
  */
-export function parseKpVerdict(raw: string): KpVerdict | null {
+export function parseKpVerdict(raw: string, scope: KpVerdictScope = {}): KpVerdict | null {
   const obj = parseLooseObject(String(raw ?? ''))
   if (!obj) return null
 
   const consequence = asText(obj.consequence ?? obj.result ?? obj.后果).trim()
-  if (!consequence && !obj.clue && !obj.revealsSecretId) return null
+  const rawClue = obj.clue
+  const secretId = asText(obj.revealsSecretId ?? obj.揭晓秘密).trim()
+  const clockDeltas = parseClockDeltas(obj.clockDeltas ?? obj.时钟变化 ?? obj.时钟, scope.clockIds)
+  const agendaDeltas = parseAgendaDeltas(obj.agendaDeltas ?? obj.议程变化 ?? obj.议程, scope.agendaIds)
+
+  if (!consequence && !rawClue && !secretId && !clockDeltas && !agendaDeltas) return null
 
   const out: KpVerdict = { consequence }
 
   const d = normDifficulty(obj.difficulty ?? obj.难度)
   if (typeof d === 'number') out.difficulty = d
 
-  const rawClue = obj.clue
   if (rawClue && typeof rawClue === 'object') {
     const c = rawClue as Record<string, unknown>
     const text = asText(c.text ?? c.线索).trim()
@@ -264,8 +256,9 @@ export function parseKpVerdict(raw: string): KpVerdict | null {
     }
   }
 
-  const secretId = asText(obj.revealsSecretId ?? obj.揭晓秘密).trim()
   if (secretId) out.revealsSecretId = secretId
+  if (clockDeltas) out.clockDeltas = clockDeltas
+  if (agendaDeltas) out.agendaDeltas = agendaDeltas
 
   return out
 }

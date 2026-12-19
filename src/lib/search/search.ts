@@ -86,7 +86,39 @@ export function chapterHitOffsets(doc: SearchDoc, query: string): number[] {
 async function buildDocs(ctx: VisCtx = { type: 'full', features: [] }): Promise<SearchDoc[]> {
   const pid = db.getCurrentProjectId()
   const docs: SearchDoc[] = []
-  const chapters = pid ? await db.getChaptersFor(pid) : await db.getAllChapters()
+  const charTabDefs = ['char-main', 'char-secondary', 'char-npc']
+    .map(tabId => TABS.find(t => t.id === tabId))
+    .filter((tab): tab is NonNullable<typeof tab> => !!tab && tabVisible(tab.id, ctx))
+  const tableTabs = TABS.filter(tab => tab.type === 'table' && tabVisible(tab.id, ctx))
+
+  // 并行拉取章节、角色卡、图鉴 schema、表格型设定与卷清单（后续按原顺序装入 docs，输出顺序完全一致）
+  const [chapters, charBundles, atlasCfgsEntries, tableBundles, vols] = await Promise.all([
+    pid ? db.getChaptersFor(pid) : db.getAllChapters(),
+    Promise.all(charTabDefs.map(async tab => {
+      const [recs, def] = await Promise.all([
+        pid ? db.getCardRecordsFor(pid, tab.id) : db.getCardRecords(tab.id),
+        pid ? loadTemplateDef(pid, tab.id).catch(() => null) : Promise.resolve(null),
+      ])
+      return { tab, recs, def }
+    })),
+    pid
+      ? Promise.all(ATLAS_TABS.map(async id => {
+        try { return [id, (await loadAtlasSchema(pid, id)).config] as const }
+        catch { return [id, null] as const }
+      }))
+      : Promise.resolve([] as readonly (readonly [string, AtlasSchemaConfig | null])[]),
+    Promise.all(tableTabs.map(async tab => {
+      const [rows, def] = await Promise.all([
+        pid ? db.getTableRowsFor(pid, tab.id) : db.getTableRows(tab.id),
+        pid && isTemplateTab(tab.id) ? loadTemplateDef(pid, tab.id).catch(() => null) : Promise.resolve(null),
+      ])
+      return { tab, rows, def }
+    })),
+    tabVisible('chapter-master', ctx)
+      ? (pid ? db.getVolumesFor(pid) : db.getAllVolumes())
+      : Promise.resolve([] as Volume[]),
+  ])
+
   for (const c of chapters) {
     docs.push({
       id: `ch-${c.id}`,
@@ -101,13 +133,7 @@ async function buildDocs(ctx: VisCtx = { type: 'full', features: [] }): Promise<
     })
   }
   // 角色卡（主要 / 次要 / NPC）—— 隐藏形态下跳过
-  for (const tabId of ['char-main', 'char-secondary', 'char-npc']) {
-    const tab = TABS.find(t => t.id === tabId)
-    if (!tab || !tabVisible(tab.id, ctx)) continue
-    const [recs, def] = await Promise.all([
-      pid ? db.getCardRecordsFor(pid, tabId) : db.getCardRecords(tabId),
-      pid ? loadTemplateDef(pid, tabId).catch(() => null) : Promise.resolve(null),
-    ])
+  for (const { tab, recs, def } of charBundles) {
     const tplFields = def
       ? resolveTemplateForTab(tab, { def, purpose: 'search', ignoreAppliesTo: true }).fields.map(f => atlasFieldOfTemplate(f))
       : null
@@ -115,28 +141,13 @@ async function buildDocs(ctx: VisCtx = { type: 'full', features: [] }): Promise<
       const body = tplFields
         ? atlasSearchText(tplFields, rec.data)
         : Object.values(rec.data).filter(Boolean).join('\n')
-      docs.push({ id: `card-${rec.id}`, type: 'character', title: rec.name, body, tabId, source: tab?.name })
+      docs.push({ id: `card-${rec.id}`, type: 'character', title: rec.name, body, tabId: tab.id, source: tab.name })
     }
   }
   // 表格型设定（含人物关系、名词术语、国家势力等）—— 隐藏形态下跳过
   // 3.7.6：加载全量 ATLAS_TABS（含 nations / geography）及模板快照
-  const atlasCfgs = new Map<string, AtlasSchemaConfig | null>()
-  if (pid) {
-    for (const id of ATLAS_TABS) {
-      try {
-        atlasCfgs.set(id, (await loadAtlasSchema(pid, id)).config)
-      } catch {
-        atlasCfgs.set(id, null)
-      }
-    }
-  }
-  for (const tab of TABS) {
-    if (tab.type !== 'table') continue
-    if (!tabVisible(tab.id, ctx)) continue
-    const [rows, def] = await Promise.all([
-      pid ? db.getTableRowsFor(pid, tab.id) : db.getTableRows(tab.id),
-      pid && isTemplateTab(tab.id) ? loadTemplateDef(pid, tab.id).catch(() => null) : Promise.resolve(null),
-    ])
+  const atlasCfgs = new Map<string, AtlasSchemaConfig | null>(atlasCfgsEntries)
+  for (const { tab, rows, def } of tableBundles) {
     const allAtlasFields = def
       ? resolveTemplateForTab(tab, { def, purpose: 'search', ignoreAppliesTo: true }).fields.map(f => atlasFieldOfTemplate(f))
       : isAtlasTab(tab.id)
@@ -159,10 +170,13 @@ async function buildDocs(ctx: VisCtx = { type: 'full', features: [] }): Promise<
     }
   }
   // 卷台账（按卷建表）：聚合所有 chapter-vol-<vid> 表，作为「设定」类检索源
-  if (tabVisible('chapter-master', ctx)) {
-    const vols = pid ? await db.getVolumesFor(pid) : await db.getAllVolumes()
-    for (const v of vols) {
-      const rows = pid ? await db.getTableRowsFor(pid, `chapter-vol-${v.id}`) : await db.getTableRows(`chapter-vol-${v.id}`)
+  if (vols.length > 0) {
+    const volRowLists = await Promise.all(
+      vols.map(v => (pid ? db.getTableRowsFor(pid, `chapter-vol-${v.id}`) : db.getTableRows(`chapter-vol-${v.id}`))),
+    )
+    for (let vi = 0; vi < vols.length; vi++) {
+      const v = vols[vi]
+      const rows = volRowLists[vi]
       for (const r of rows) {
         const filled = Object.entries(r.data).filter(([, val]) => val && val.trim())
         if (filled.length === 0) continue

@@ -19,44 +19,66 @@
  */
 export type WordCountMode = 'text' | 'text-punct'
 
-/** 所有语言的字母与数字（逐码点；u 标志保证代理对按 1 个码点计） */
-const LETTER_RE = /[\p{L}\p{N}]/gu
+/** 单码点兜底正则：仅对非常见 BMP 字符与代理对执行（u 标志按完整码点判断） */
+const SINGLE_LETTER_RE = /^[\p{L}\p{N}]$/u
+const SINGLE_PUNCT_RE = /^\p{P}$/u
 
-/** 所有语言的标点（中文 。、！…… 与西文 . , ! ? 引号等；不含空白与符号） */
-const PUNCT_RE = /\p{P}/gu
+/** ASCII 标点查表（精确对照 Unicode \p{P}，不含 + < = > ^ ` | ~ $ 等 \p{S} 符号） */
+const ASCII_PUNCT = new Uint8Array(128)
+for (const ch of '!"#%&\'()*,-./:;?@[\\]_{}') {
+  ASCII_PUNCT[ch.charCodeAt(0)] = 1
+}
 
 /**
- * 统计匹配个数 —— 用 exec 循环，不用 `text.match(re).length`。
- *
- * 🔴 为什么换掉 match：match 会把**每一个命中都塞进数组**再取 length。实测长篇
- *    （300 章合计约 100 万字）：match **73~75ms**，exec 循环 **33~37ms**，约 2.2 倍；
- *    差距全在「分配一个百万元素数组 + GC」上，与正则引擎本身无关。
- *    代价是短文本略慢（3400 字一章：68.5µs → 74.9µs，约 +6µs，日常无感）——
- *    用 6 微秒换 40 毫秒，对「编辑器实时统计 + 批量替换 + 导出」都是净收益。
- *
- * 🔴 为什么不用「replace 后比长度」：那条路按 UTF-16 **码元**计数，遇到代理对会多算。
- *    实测「𠀀𠀁𠀂」match 得 3、长度差得 6；网文功法名 / 人名常用 CJK 扩展 B 区汉字，
- *    口径一旦漂移，字数、稿费、章节判定全跟着错。已判定不可用。
- *
- * 🔴 复用模块级正则必须显式把 lastIndex 归零：exec **有状态**。countWords 是纯同步
- *    叶子函数（循环体内不回调、不重入），单线程下复位即可保证结果稳定。
- *    ⚠️ 本函数要求传入的正则**至少匹配 1 个字符**（零宽匹配会让 exec 原地死循环）；
- *    LETTER_RE / PUNCT_RE 均满足，新增调用点若要换正则，先确认这一点。
+ * 零分配字数统计快路径 —— 常见 BMP 字符 O(1) 判定，生僻字/代理对回落 Unicode 正则。
+ * 与原 `/[\p{L}\p{N}]/gu` + `/\p{P}/gu` 逐码点 100% 等价，且避免 exec 状态与正则引擎开销。
  */
-function countMatches(text: string, re: RegExp): number {
-  let n = 0
-  re.lastIndex = 0
-  let m = re.exec(text)
-  while (m !== null) {
-    n++
-    m = re.exec(text)
-  }
-  re.lastIndex = 0
-  return n
+function isCommonCjkPunct(c: number): boolean {
+  return c === 0x3001 || c === 0x3002 // 、 。
+    || (c >= 0x3008 && c <= 0x3011)   // 〈 〉 《 》 「 」 『 』 【 】
+    || (c >= 0x3014 && c <= 0x3017)   // 〔 〕 〖 〗
+    || c === 0x2014 || c === 0x2015   // — ―
+    || c === 0x2018 || c === 0x2019   // ‘ ’
+    || c === 0x201c || c === 0x201d   // “ ”
+    || c === 0x2026 || c === 0x00b7   // … ·
+    || c === 0xff01 || c === 0xff02   // ！ ＂
+    || c === 0xff08 || c === 0xff09   // （ ）
+    || c === 0xff0c || c === 0xff0d   // ， －
+    || c === 0xff0e || c === 0xff0f   // ． ／
+    || c === 0xff1a || c === 0xff1b   // ： ；
+    || c === 0xff1f                   // ？
 }
 
 export function countWords(text: string, mode: WordCountMode = 'text'): number {
-  const letters = countMatches(text, LETTER_RE)
-  if (mode === 'text') return letters
-  return letters + countMatches(text, PUNCT_RE)
+  if (!text) return 0
+  const withPunct = mode === 'text-punct'
+  let letters = 0
+  let punct = 0
+  const len = text.length
+  for (let i = 0; i < len; i++) {
+    const c = text.charCodeAt(i)
+    if (c >= 0x4e00 && c <= 0x9fff) {
+      letters++
+      continue
+    }
+    if (c < 0x80) {
+      if ((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)) {
+        letters++
+      } else if (withPunct && ASCII_PUNCT[c]) {
+        punct++
+      }
+      continue
+    }
+    if (c === 0x3000) continue // 全角空格（\p{Z}）
+    if (isCommonCjkPunct(c)) {
+      if (withPunct) punct++
+      continue
+    }
+    const cp = text.codePointAt(i)!
+    if (cp > 0xffff) i++
+    const ch = String.fromCodePoint(cp)
+    if (SINGLE_LETTER_RE.test(ch)) letters++
+    else if (withPunct && SINGLE_PUNCT_RE.test(ch)) punct++
+  }
+  return withPunct ? letters + punct : letters
 }

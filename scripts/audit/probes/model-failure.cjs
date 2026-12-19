@@ -97,7 +97,7 @@ async function main() {
     page.on('pageerror', (e) => pageErrors.push(String(e.message || e)))
     const shot = (n) => page.screenshot({ path: path.join(outDir, n + '.png') }).catch(() => {})
     const bodyText = () => page.evaluate(() => document.body.innerText || '')
-    const editorText = () => page.evaluate(() => document.querySelector('textarea.novel-textarea')?.value ?? '')
+    const editorText = () => page.evaluate(() => document.querySelector('.cm-content[aria-label="正文编辑区"]')?.value ?? '')
 
     await page.goto(BASE + '/', { waitUntil: 'domcontentloaded', timeout: 60000 })
     await sleep(3000)
@@ -148,9 +148,9 @@ async function main() {
       await sleep(4000)
     }
     const nav = await openEditorNavigation(page)
-    await page.getByPlaceholder(/开始写|在这里写|正文/).first().waitFor({ timeout: 30000 }).catch(() => {})
+    await page.locator('.cm-content[aria-label="正文编辑区"]').first().waitFor({ timeout: 30000 }).catch(() => {})
     await sleep(2500)
-    const ta = page.locator('textarea.novel-textarea').first()
+    const ta = page.locator('.cm-content[aria-label="正文编辑区"]').first()
     /** 新手引导遮罩会盖住编辑器：先关引导，点不动就重试 */
     const dismissGuide = async () => {
       for (const label of ['关闭本页指引', '跳过本页', '稍后再说', '知道了']) {

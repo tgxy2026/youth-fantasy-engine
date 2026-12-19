@@ -10,9 +10,9 @@
  *
  * 🔴 导入**不自动建索引**（`enabled: false`）—— 省嵌入额度，等作者显式勾选启用。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertCircle, Database, FileText, Loader2, Plus, Search, Trash2, FileDown, X,
+  AlertCircle, Database, Loader2, Plus, Search, FileDown, X,
 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
@@ -23,9 +23,11 @@ import * as db from '@/lib/db'
 import { readDocxText, isDocxFileName, isLegacyDocFileName } from '@/lib/storage/docxImport'
 import { embeddingStatus, resolveEmbedConfig } from '@/lib/semantic/settings'
 import type { RecallHit } from '@/lib/semantic/recall'
+import KnowledgeDocList from '@/components/library/KnowledgeDocList'
+import { filterKbDocs, kbTagOptions } from '@/lib/search/kbMeta'
 import {
   KB_MAX_CHARS, KB_TOP_K,
-  importDoc, listDocs, recallKnowledge, reindexAll, reindexDoc, removeDoc, setDocEnabled,
+  importDoc, listDocs, recallKnowledge, reindexAll, reindexDoc, removeDoc, setDocEnabled, updateDocMeta,
   type KbDoc, type KbSourceType, type ReindexProgress,
 } from '@/lib/search/knowledgeBase'
 
@@ -37,7 +39,7 @@ interface ReindexResult {
   error?: string
 }
 
-export default function KnowledgeBasePanel() {
+export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } = {}) {
   const [docs, setDocs] = useState<KbDoc[]>([])
   const [hint, setHint] = useState('')
   /** 嵌入模型是否配好 —— 与 hint 分开存：hint 是给人看的文案，判定不能依赖它 */
@@ -49,6 +51,11 @@ export default function KnowledgeBasePanel() {
   const [pasteOpen, setPasteOpen] = useState(false)
   const [pasteTitle, setPasteTitle] = useState('')
   const [pasteText, setPasteText] = useState('')
+  const [pasteSource, setPasteSource] = useState('')
+  const [pasteTags, setPasteTags] = useState('')
+  /** 4.0 · D-5：列表本地筛选（标题 / 标签 / 来源；不依赖嵌入模型） */
+  const [filterText, setFilterText] = useState('')
+  const [filterTag, setFilterTag] = useState('')
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<RecallHit[] | null>(null)
   const [probing, setProbing] = useState(false)
@@ -109,6 +116,7 @@ export default function KnowledgeBasePanel() {
             title: f.name.replace(/\.[^.]+$/, ''),
             text,
             sourceType,
+            source: `${sourceType}:${f.name}`,
           })
           if (r.ok) {
             added++
@@ -145,10 +153,14 @@ export default function KnowledgeBasePanel() {
       title: pasteTitle.trim() || '粘贴的参考资料',
       text: pasteText,
       sourceType: 'paste',
+      source: pasteSource.trim() || '粘贴',
+      tags: pasteTags.trim() || undefined,
     })
     if (!r.ok) { showToast(r.error ?? '导入失败', 'error'); return }
     setPasteTitle('')
     setPasteText('')
+    setPasteSource('')
+    setPasteTags('')
     setPasteOpen(false)
     setVer(v => v + 1)
     showToast(r.truncated
@@ -211,6 +223,19 @@ export default function KnowledgeBasePanel() {
     setVer(v => v + 1)
   }
 
+  const onUpdateMeta = async (doc: KbDoc, patch: { tags: string; source: string; note: string }): Promise<boolean> => {
+    const pid = currentProject()
+    if (!pid) { showToast('请先打开一个项目', 'error'); return false }
+    const res = await updateDocMeta(pid, doc.id, patch)
+    if (!res.ok) {
+      showToast(res.error ?? '更新失败', 'error')
+      return false
+    }
+    setVer(v => v + 1)
+    showToast('已更新资料信息', 'success')
+    return true
+  }
+
   /**
    * 「随导出 / 备份带走」开关（**按项目存**）。
    * 🔴 先 `await` 写盘再 `setState` —— 本项目踩过「写盘前就读、界面与落盘不一致」的坑
@@ -266,9 +291,14 @@ export default function KnowledgeBasePanel() {
   const prog = runner.task?.progress ?? null
   const enabledCount = docs.filter(d => d.enabled).length
   const canIndex = !running && docs.length > 0 && ready
+  const tagOptions = useMemo(() => kbTagOptions(docs), [docs])
+  const visibleDocs = useMemo(
+    () => filterKbDocs(docs, { query: filterText, tag: filterTag }),
+    [docs, filterText, filterTag],
+  )
 
   return (
-    <div className="mt-8 pt-6 border-t border-ink-700">
+    <div className={flat ? '' : 'mt-8 pt-6 border-t border-ink-700'}>
       <div className="flex items-center gap-1.5 mb-1">
         <h2 className="text-base font-bold text-ink-50">我的参考资料</h2>
         <span className="text-12 text-ink-400">长期挂载 · 按需召回</span>
@@ -350,10 +380,27 @@ export default function KnowledgeBasePanel() {
                 value={pasteTitle}
                 onChange={e => setPasteTitle(e.target.value)}
                 placeholder="资料标题（留空则用「粘贴的参考资料」）"
+                aria-label="粘贴资料标题"
               />
-              <button className="shrink-0 text-ink-500 hover:text-ink-200" onClick={() => setPasteOpen(false)} title="收起">
+              <Button variant="icon" size="xs" className="shrink-0" onClick={() => setPasteOpen(false)} title="收起" aria-label="收起粘贴区">
                 <X size={14} />
-              </button>
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                className="min-w-0 flex-1 bg-ink-950 border border-ink-700 rounded-lg text-ink-100 text-11 px-3 py-1.5 outline-none focus:border-amber/40 placeholder:text-ink-600"
+                value={pasteSource}
+                onChange={e => setPasteSource(e.target.value)}
+                placeholder="来源（可选，如：第3章 / 设定集）"
+                aria-label="粘贴资料来源"
+              />
+              <input
+                className="min-w-0 flex-1 bg-ink-950 border border-ink-700 rounded-lg text-ink-100 text-11 px-3 py-1.5 outline-none focus:border-amber/40 placeholder:text-ink-600"
+                value={pasteTags}
+                onChange={e => setPasteTags(e.target.value)}
+                placeholder="标签（逗号分隔，可选）"
+                aria-label="粘贴资料标签"
+              />
             </div>
             <textarea
               className="w-full h-32 bg-ink-950 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-2 outline-none focus:border-amber/40 placeholder:text-ink-600 resize-y"
@@ -373,33 +420,65 @@ export default function KnowledgeBasePanel() {
           </div>
         )}
 
-        {/* 列表 */}
-        {docs.map(d => (
-          <div key={d.id} className="flex items-center gap-2.5 bg-ink-800 border border-ink-700 rounded-lg px-3 py-2">
-            <input
-              type="checkbox"
-              className="accent-amber shrink-0"
-              checked={d.enabled}
-              disabled={running || busy}
-              onChange={e => void onToggle(d, e.target.checked)}
-              title={d.enabled ? '已启用：会被召回' : '未启用：不会被召回'}
-            />
-            <FileText size={13} className={`shrink-0 ${d.enabled ? 'text-amber' : 'text-ink-600'}`} />
-            <div className="min-w-0 flex-1">
-              <div className={`text-12 truncate ${d.enabled ? 'text-ink-100' : 'text-ink-400'}`} title={d.title}>
-                {d.title}
-              </div>
-              <div className="text-10 text-ink-500">
-                {d.sourceType.toUpperCase()} · {d.chars.toLocaleString()} 字
-                {d.chunkCount > 0 ? ` · 已索引 ${d.chunkCount} 块` : ' · 未建索引'}
-              </div>
+        {/* 4.0 · 本地筛选（标题 / 标签 / 来源）：不依赖嵌入模型，不改变启用态 */}
+        {docs.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[10rem] flex-1">
+              <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-500 pointer-events-none" />
+              <input
+                className="h-8 w-full bg-ink-950 border border-ink-700 rounded-lg pl-7 pr-7 text-11 text-ink-200 outline-none focus:border-amber/60 placeholder:text-ink-600"
+                value={filterText}
+                onChange={e => setFilterText(e.target.value)}
+                placeholder="筛选标题 / 标签 / 来源…"
+                aria-label="筛选参考资料"
+              />
+              {filterText && (
+                <button
+                  type="button"
+                  onClick={() => setFilterText('')}
+                  title="清空筛选词"
+                  aria-label="清空筛选词"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-500 hover:text-ink-200 transition-colors"
+                >
+                  <X size={12} />
+                </button>
+              )}
             </div>
-            <Button variant="icon-danger" size="xs" className="shrink-0"
-              disabled={running} onClick={() => void onRemove(d)} title="删除这篇及其索引">
-              <Trash2 size={12} />
+            {tagOptions.length > 0 && (
+              <select
+                className="h-8 bg-ink-950 border border-ink-700 rounded-lg px-2 text-11 text-ink-200 outline-none focus:border-amber/60"
+                aria-label="按标签筛选"
+                value={filterTag}
+                onChange={e => setFilterTag(e.target.value)}
+              >
+                <option value="">全部标签</option>
+                {tagOptions.map(t => <option key={t} value={t}>{t}</option>)}
+              </select>
+            )}
+            {(filterText.trim() || filterTag) && (
+              <span className="text-10 text-ink-500">显示 {visibleDocs.length} / {docs.length} 篇</span>
+            )}
+          </div>
+        )}
+
+        {/* 列表 */}
+        {visibleDocs.length === 0 && docs.length > 0 ? (
+          <div className="rounded-lg border border-dashed border-ink-700 bg-ink-900/40 px-4 py-6 text-center text-11 text-ink-400 space-y-2">
+            <div>没有匹配当前筛选条件的资料（共 {docs.length} 篇）。</div>
+            <Button variant="secondary" size="xs" onClick={() => { setFilterText(''); setFilterTag('') }}>
+              清空筛选
             </Button>
           </div>
-        ))}
+        ) : (
+          <KnowledgeDocList
+            docs={visibleDocs}
+            running={running}
+            busy={busy}
+            onToggle={(d, on) => { void onToggle(d, on) }}
+            onRemove={d => { void onRemove(d) }}
+            onUpdateMeta={onUpdateMeta}
+          />
+        )}
 
         {/* 检索预览 */}
         {docs.length > 0 && (

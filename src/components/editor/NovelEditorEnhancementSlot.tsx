@@ -12,6 +12,7 @@ import type { SlashCommandItem, SlashPopupState } from '@/components/editor/useE
 interface Props {
   writingReady: boolean
   chapterNo: number
+  chapterId?: string | null
   selBar: SelectionBarState | null
   onCloseSelBar: () => void
   onSelectionRewrite: (action: SelectionRewriteAction, range: { start: number; end: number }) => void
@@ -44,6 +45,7 @@ export function NovelEditorEnhancementSlot(p: Props) {
           onReadSelection={p.onReadSelection}
           onAddNote={p.onAddNoteFromSel}
           onMoveToScratchpad={p.onMoveToScratchpad}
+          chapterId={p.chapterId}
           onClose={p.onCloseSelBar}
         />
       )}

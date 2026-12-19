@@ -77,7 +77,8 @@ function main() {
 
   // ⑤ 界面口径（源码闸：防回退成"只能全书"）
   {
-    const modals = readFileSync(path.join(process.cwd(), 'src/components/editor/EditorModals.tsx'), 'utf8')
+    // 4.0 Phase 0：搜索替换面板原样抽到独立组件，断言口径不变、只改读取的文件
+    const modals = readFileSync(path.join(process.cwd(), 'src/components/editor/SearchReplacePanel.tsx'), 'utf8')
     const editor = readFileSync(path.join(process.cwd(), 'src/components/editor/NovelEditor.tsx'), 'utf8')
     ok('弹窗用纯函数搜（不自己再算一遍）', modals.includes('searchChapters(corpus, q)'))
     ok('可替换数用 replaceableCount', modals.includes('replaceableCount(hits)'))

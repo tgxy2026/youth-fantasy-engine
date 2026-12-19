@@ -205,3 +205,62 @@ export function scanAllPatterns(
   }
   return map
 }
+
+export interface PatternCountHit {
+  pattern: string
+  count: number
+  firstIndex: number
+}
+
+/**
+ * 单趟统计每个模式各自不重叠的出现次数与首次出现下标（零 per-match 对象分配）。
+ * 语义与逐词 `text.indexOf(word, idx + word.length)` 完全等价。
+ */
+export function scanPatternCounts(text: string, patterns: readonly string[]): PatternCountHit[] {
+  if (!text || patterns.length === 0) return []
+  const ac = getOrBuildAutomaton(patterns)
+  if (!ac) return []
+
+  const { rootTrans, next, fail, out, patterns: pats, lengths } = ac
+  const nPats = pats.length
+  const counts = new Int32Array(nPats)
+  const firstIdx = new Int32Array(nPats)
+  firstIdx.fill(-1)
+  const lastEnd = new Int32Array(nPats)
+
+  let state = 0
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i)
+    if (state === 0) {
+      state = rootTrans[ch]
+      if (state === 0) continue
+    } else {
+      while (state > 0) {
+        const nx = next[state].get(ch)
+        if (nx !== undefined) { state = nx; break }
+        state = fail[state]
+      }
+      if (state === 0) state = rootTrans[ch]
+    }
+    const matched = out[state]
+    if (matched.length === 0) continue
+    const end = i + 1
+    for (let k = 0; k < matched.length; k++) {
+      const pIdx = matched[k]
+      const start = end - lengths[pIdx]
+      if (start >= lastEnd[pIdx]) {
+        if (counts[pIdx] === 0) firstIdx[pIdx] = start
+        counts[pIdx]++
+        lastEnd[pIdx] = end
+      }
+    }
+  }
+
+  const hits: PatternCountHit[] = []
+  for (let p = 0; p < nPats; p++) {
+    if (counts[p] > 0) {
+      hits.push({ pattern: pats[p], count: counts[p], firstIndex: firstIdx[p] })
+    }
+  }
+  return hits
+}

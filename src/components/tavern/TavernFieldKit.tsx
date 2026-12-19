@@ -34,10 +34,10 @@ export const GRID2 = 'grid grid-cols-1 gap-4 sm:grid-cols-2'
 
 /**
  * 「是否展开每个数值项下面的分段说明」。
- * 24 个数值项全摊开会把页面拉到 3000px 以上，所以页头给了一个总开关（默认展开 —— 说明本来就该先看到）。
+ * 24 个数值项全摊开会把页面拉到 3000px 以上，所以页头给了一个总开关（默认收起，可随时点击展开）。
  * 用 context 而不是逐项传 prop：开关是**全局的**，24 处各传一遍只会多出 24 个噪音。
  */
-export const ShowBands = createContext(true)
+export const ShowBands = createContext(false)
 
 /**
  * 分组外壳。
@@ -119,7 +119,7 @@ function BandTable({ guide, value }: { guide: ParamGuide; value: number }) {
   )
 }
 
-/** 常驻分段表：受页头总开关 ShowBands 控制（默认展开）。档位化字段不走这里，改收进 ⓘ 气泡 */
+/** 常驻分段表：受页头总开关 ShowBands 控制（默认收起）。档位化字段不走这里，改收进 ⓘ 气泡 */
 function RangeGuide({ guide, value }: { guide: ParamGuide; value: number }) {
   const show = useContext(ShowBands)
   if (!show) return null

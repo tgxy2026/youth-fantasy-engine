@@ -15,6 +15,7 @@ const path = require('node:path')
 const crypto = require('node:crypto')
 const { pathToFileURL } = require('node:url')
 const { _electron } = require('playwright')
+const { editor } = require('./editor-probe.cjs')
 
 const ROOT = path.resolve(__dirname, '../../..')
 const { createV3Store } = require(path.join(ROOT, 'shared/v3Store.cjs'))
@@ -127,10 +128,10 @@ async function clickVisible(page, name, tries = 6) {
 
     // ② backend-selection：正文落盘到 <userData>/data-v3 或 <userData>/youth-fantasy-engine-data.json（IPC→文件，不是 IDB）
     await clickVisible(page, '正文编辑')
-    const editor = page.locator('textarea.novel-textarea').first()
-    await editor.waitFor()
-    const before = await editor.inputValue()
-    await editor.fill(DRAFT + '\n' + before)
+    const ed = editor(page)
+    await ed.waitFor()
+    const before = await ed.inputValue()
+    await ed.fill(DRAFT + '\n' + before)
     await page.keyboard.press('Control+s')
     let onDisk = ''
     for (let i = 0; i < 60; i++) {
@@ -148,10 +149,10 @@ async function clickVisible(page, name, tries = 6) {
     if (await showAll2.isVisible().catch(() => false)) await showAll2.click().catch(() => {})
     await page.getByRole('button', { name: '正文编辑', exact: true }).first().waitFor({ timeout: 90_000 })
     await clickVisible(page, '正文编辑')
-    const editor2 = page.locator('textarea.novel-textarea').first()
-    await editor2.waitFor()
+    const ed2 = editor(page)
+    await ed2.waitFor()
     await sleep(1500)
-    const after = await editor2.inputValue()
+    const after = await ed2.inputValue()
     const diskAfter = await readDiskText()
     check('restart-readback', after.includes(DRAFT) && diskAfter.includes(DRAFT), 'ui=' + after.includes(DRAFT) + ' disk=' + diskAfter.includes(DRAFT))
 

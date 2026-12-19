@@ -82,7 +82,7 @@ export default function TableSheetModals({
         />
       )}
       {showFeedbackAI && (
-        <FeedbackAIPanel rows={rows.map(r => r.data)} onClose={() => setShowFeedbackAI(false)} />
+        <FeedbackAIPanel rows={rows.map(r => r.data)} onClose={() => setShowFeedbackAI(false)} onNavigate={onNavigate} />
       )}
       {showDedupAI && (
         <TermDedupPanel rows={rows.map(r => r.data)} onClose={() => setShowDedupAI(false)} />

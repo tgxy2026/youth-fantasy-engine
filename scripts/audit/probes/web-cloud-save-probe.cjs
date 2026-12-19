@@ -25,6 +25,7 @@ const { spawn } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
 const { chromium } = require('playwright')
 const { openEditorNavigation, ensureDataToolsOpen } = require('./workspace-entry.cjs')
+const { editor } = require('./editor-probe.cjs')
 
 const ROOT = path.resolve(__dirname, '../../..')
 const checks = []
@@ -115,7 +116,7 @@ async function openProjectEditor(page) {
   await page.locator('[data-project-card]').filter({ has: page.getByRole('heading', { name: PROJECT_TITLE, exact: true }) })
     .getByRole('button', { name: '打开项目', exact: true }).click()
   await openEditorNavigation(page, 45000)
-  await page.getByPlaceholder(EDITOR).waitFor({ timeout: 15000 })
+  await editor(page).waitFor({ timeout: 15000 })
   const guide = page.locator('[data-guide-card]').first()
   if (await guide.waitFor({ timeout: 2500 }).then(() => true).catch(() => false)) {
     await page.getByRole('button', { name: '跳过本页' }).click({ timeout: 1500 }).catch(() => {})
@@ -482,8 +483,8 @@ process.on('message',async message=>{
       await A.page.goto(origin + '/', { waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT })
       await waitUser(A.page)
       await openProjectEditor(A.page)
-      const editor = A.page.getByPlaceholder(EDITOR)
-      check('write-failure-fixture', (await editor.inputValue()) === ORIGINAL, await editor.inputValue())
+      const ed = editor(A.page)
+      check('write-failure-fixture', (await ed.inputValue()) === ORIGINAL, await ed.inputValue())
       // 等启动期那次自动保存落完：否则挡板一上来就被它吃掉，后面看到的错会变成"假故障"
       await until(async () => !(await A.page.getByText('正在写入', { exact: true }).count())
         && !(await A.page.getByText('保存中…', { exact: true }).count()), 30000)
@@ -491,11 +492,11 @@ process.on('message',async message=>{
 
       // ---- ① 配额 413：服务端自己拒绝，不是前端假报 ----
       await setQuota(512)
-      await editor.fill(DRAFT)
+      await ed.fill(DRAFT)
       await A.page.keyboard.press('Control+s')
       await until(async () => /HTTP 413/.test(await diskErrorTitle()), 30000)
       check('quota-rejected-visible', /HTTP 413/.test(await diskErrorTitle()), await diskErrorTitle())
-      check('quota-preserves-draft', (await editor.inputValue()) === DRAFT)
+      check('quota-preserves-draft', (await ed.inputValue()) === DRAFT)
       const afterQuota = chapterContent(await persistedText())
       check('quota-not-persisted', afterQuota === ORIGINAL, afterQuota)
       await A.page.screenshot({ path: path.join(runRoot, 'quota-rejected.png') })
@@ -508,11 +509,11 @@ process.on('message',async message=>{
       blocked = true
       const keptBytes = await fs.readFile(keptDataFile)
       await setQuota(originalQuota)
-      await editor.fill(DRAFT2)
+      await ed.fill(DRAFT2)
       await A.page.keyboard.press('Control+s')
       await until(async () => /HTTP 500/.test(await diskErrorTitle()), 40000)
       check('server-error-visible', /HTTP 500/.test(await diskErrorTitle()), await diskErrorTitle())
-      check('failure-preserves-draft', (await editor.inputValue()) === DRAFT2)
+      check('failure-preserves-draft', (await ed.inputValue()) === DRAFT2)
       const stillDir = (await fs.stat(activeDataFile)).isDirectory()
       check('accepted-vs-persisted',
         stillDir && hash(await fs.readFile(keptDataFile)) === hash(keptBytes)
@@ -539,7 +540,7 @@ process.on('message',async message=>{
     // 不改库就直接导入的话，"导入回到导出那一刻"什么都证明不了，所以中间先改成别的样子并落盘。
     {
       const roundtripFile = path.join(runRoot, 'roundtrip-export.json')
-      const editor = A.page.getByPlaceholder(EDITOR)
+      const ed = editor(A.page)
 
       // ---------- 播种：密钥 + 侧车（走页面自己的登录会话，与产品同一条接口）----------
       // 不先放一枚密钥 / 一行向量，「导出里没有密钥」「侧车有没有内联」都是空话。
@@ -592,7 +593,7 @@ process.on('message',async message=>{
         !exportedText.includes(SECRET) && !exportedMetaKeys.includes('aiProviders'),
         `文件里含密钥=${exportedText.includes(SECRET)} / meta 含 aiProviders=${exportedMetaKeys.includes('aiProviders')}`)
 
-      await editor.fill(AFTER)
+      await ed.fill(AFTER)
       await A.page.keyboard.press('Control+s')
       await until(async () => chapterContent(await fs.readFile(activeDataFile, 'utf8')) === AFTER, 25000)
       check('roundtrip-changed', true, 'server library now differs from the export')
@@ -608,7 +609,7 @@ process.on('message',async message=>{
       await waitUser(A.page)
       await openProjectEditor(A.page)
       await until(async () => chapterContent(await fs.readFile(activeDataFile, 'utf8')) === DRAFT2, 30000)
-      const shown = await A.page.getByPlaceholder(EDITOR).inputValue()
+      const shown = await editor(A.page).inputValue()
       check('roundtrip-import-readback',
         shown === DRAFT2 && chapterContent(await fs.readFile(activeDataFile, 'utf8')) === DRAFT2, shown)
       await A.page.screenshot({ path: path.join(runRoot, 'roundtrip-import.png') })
@@ -670,18 +671,18 @@ process.on('message',async message=>{
       await stale.goto(origin + '/', { waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT }); await openProjectEditor(stale)
       await A.page.reload({ waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT }); await openProjectEditor(A.page)
       const winner = DRAFT2 + '第一窗口成功提交。', loser = DRAFT2 + '第二窗口的冲突草稿。'
-      await A.page.getByPlaceholder(EDITOR).fill(winner); await A.page.keyboard.press('Control+s')
+      await editor(A.page).fill(winner); await A.page.keyboard.press('Control+s')
       await until(async () => chapterContent(await fs.readFile(activeDataFile, 'utf8')) === winner)
       check('two-tabs-conditional-write', true)
       let puts = 0
       stale.on('request', request => { if (new URL(request.url()).pathname === '/api/data' && request.method() === 'PUT') puts++ })
       const rejected = stale.waitForResponse(reply => new URL(reply.url()).pathname === '/api/data' && reply.request().method() === 'PUT' && reply.status() === 409)
-      await stale.getByPlaceholder(EDITOR).fill(loser); await stale.keyboard.press('Control+s')
+      await editor(stale).fill(loser); await stale.keyboard.press('Control+s')
       releaseWrites()
       await rejected
       await stale.getByRole('alert').filter({ hasText: '已停止本窗口保存' }).waitFor()
       check('stale-save-rejected', true)
-      check('conflict-keeps-draft', (await stale.getByPlaceholder(EDITOR).inputValue()) === loser)
+      check('conflict-keeps-draft', (await editor(stale).inputValue()) === loser)
       check('conflict-preserves-server', chapterContent(await fs.readFile(activeDataFile, 'utf8')) === winner)
       const downloaded = stale.waitForEvent('download')
       await ensureDataToolsOpen(stale)
@@ -709,7 +710,7 @@ process.on('message',async message=>{
         if (route.request().method() === 'PUT') await new Promise(r => setTimeout(r, 4000))
         await route.continue().catch(() => {})
       })
-      await A.page.getByPlaceholder(EDITOR).fill(slowDraft)
+      await editor(A.page).fill(slowDraft)
       await A.page.keyboard.press('Control+s')
       await new Promise(r => setTimeout(r, 800))
       await A.page.close()                       // 🔴 真实关页，不是派发 beforeunload
@@ -728,7 +729,7 @@ process.on('message',async message=>{
       await reopened.goto(origin + '/', { waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT })
       await waitUser(reopened)
       await openProjectEditor(reopened)
-      const reopenedText = await reopened.getByPlaceholder(EDITOR).inputValue()
+      const reopenedText = await editor(reopened).inputValue()
       check('close-during-save.reopen-readback', reopenedText === afterChapter, reopenedText.slice(0, 24))
       A.page = reopened
 
@@ -740,12 +741,12 @@ process.on('message',async message=>{
       if (!revokePrevious.ok()) throw new Error('revoke-others failed: ' + revokePrevious.status())
       const beforeReplace = await fs.readFile(activeDataFile, 'utf8')
       const draft = '账号在别处登录时正在写的草稿：不许丢，也不许静默当已保存。'
-      await A.page.getByPlaceholder(EDITOR).fill(draft)
+      await editor(A.page).fill(draft)
       await A.page.keyboard.press('Control+s')
       const toast = A.page.getByText(/已在别处登录/).first()
       await toast.waitFor({ timeout: 25000 })
       check('replace-session.rejected', true, ((await toast.textContent()) || '').trim().slice(0, 120))
-      check('replace-session.draft-kept', (await A.page.getByPlaceholder(EDITOR).inputValue()) === draft)
+      check('replace-session.draft-kept', (await editor(A.page).inputValue()) === draft)
       check('replace-session.server-unchanged', (await fs.readFile(activeDataFile, 'utf8')) === beforeReplace,
         '会话被拒后服务端数据竟然变了')
       await B2.ctx.close().catch(() => {})

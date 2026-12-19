@@ -29,6 +29,8 @@ export const SENSITIVE_META_KEYS: readonly string[] = [
   'app.search', // 检索服务密钥
   // 3.8.0 · S1-2：语音转写 OpenAI 兼容 apiKey（原先只靠二级递归探测兜底，清单里没有它）
   'transcribeConfig',
+  // 4.0 · Phase E：AI 插图工坊配置（含 OpenAI 兼容 secretRef / 端点；本机专属，不随云同步 / 导出）
+  'illustrationConfig',
 ]
 
 /**

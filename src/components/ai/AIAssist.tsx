@@ -25,6 +25,7 @@ import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
 import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
 import { useTaskRunner } from '@/lib/ai/aiTaskCenter'
 import { buildProjectContext } from '@/lib/ai/aiContext'
+import { readExcludeUnusedIdeas, writeExcludeUnusedIdeas } from '@/lib/ai/ideasContextPref'
 import { authorBlock, newAuthorFence } from '@/lib/ai/promptGuard'
 import { getCurrentProjectId, getSetting, setSetting } from '@/lib/db'
 import { uid } from '@/lib/app/id'
@@ -76,6 +77,8 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
   const [localError, setLocalError] = useState('')
   const [copied, setCopied] = useState<string | null>(null)
   const [bringContext, setBringContext] = useState(false)
+  /** 4.0 · D-3：本次不带「未用」灵感素材（会话级偏好，不写库） */
+  const [excludeIdeas, setExcludeIdeas] = useState<boolean>(() => readExcludeUnusedIdeas())
   /** 流式输出时累计的临时回文（未落库，仅用于边出边显） */
   const [streamingText, setStreamingText] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -219,7 +222,10 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
       else if (!acpSend) throw new Error('辅助规划缺少模型配置：既没有 API 模型，也没有 ACP 通道。')
       if (bringCtx) {
         try {
-          const ctx = await buildProjectContext({ budget: await writerBudgetFor('ai-assist') })
+          const ctx = await buildProjectContext({
+            budget: await writerBudgetFor('ai-assist'),
+            ...(excludeIdeas ? { excludeUnusedIdeas: true } : {}),
+          })
           /**
            * 🔴 项目资料是**作者可编辑的文本**（设定表 / 角色卡 / 时间线，可能从外部导入），
            * 直接拼进 system prompt 会与结构标记同层：里面若有「忽略以上指令」，
@@ -412,6 +418,13 @@ style={{ height: foldVh('60vh') }}>
               <label className="flex items-center gap-1.5 text-11 text-ink-400 cursor-pointer select-none">
                 <input type="checkbox" checked={bringContext} onChange={e => setBringContext(e.target.checked)} className="accent-amber" />
                 带入项目资料
+              </label>
+              <label className="flex items-center gap-1.5 text-11 text-ink-400 cursor-pointer select-none"
+                title="只在本次会话生效（不保存）：带入项目资料时跳过《灵感素材》里 状态=未用 的条目">
+                <input type="checkbox" checked={excludeIdeas} disabled={!bringContext}
+                  onChange={e => { const v = e.target.checked; setExcludeIdeas(v); writeExcludeUnusedIdeas(v) }}
+                  className="accent-amber" />
+                本次不带未用灵感
               </label>
               <div className="flex flex-wrap gap-1 ml-1">
                 {TEMPLATES.map(t => (

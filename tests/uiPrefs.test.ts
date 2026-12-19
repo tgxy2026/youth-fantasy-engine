@@ -121,5 +121,12 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
     !/const \[showSearch, setShowSearch\] = useState/.test(model))
 }
 
+// ---------- ⑥ 酒馆控制面板「分段说明」默认收起（F-08）----------
+{
+  const tavern = read('src/components/tavern/useTavernControlModel.ts')
+  ok('酒馆控制面板分段说明默认收起（tavern-control-show-bands = false）',
+    /usePersistedBool\('tavern-control-show-bands',\s*false\)/.test(tavern))
+}
+
 console.log(`\n—— uiPrefs 用例结束：${pass} 通过 / ${fail} 失败`)
 if (fail) process.exit(1)

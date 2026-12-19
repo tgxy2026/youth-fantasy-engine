@@ -16,58 +16,26 @@
  *   · 擦除时被子孙占用的格保留并跳过。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PointerEvent as RPointerEvent } from 'react'
 import * as db from '@/lib/db'
 import type { CardRecord, TableRow } from '@/lib/types'
-import { TABS } from '@/lib/schema'
-import { uid } from '@/lib/app/id'
-import { tableLeaseKey, waitForAgentForm } from '@/lib/agentHost/formLease'
-import { showToast, confirmDialog } from '@/components/dialogs/dialogs'
-import { CUSTOM_OPTIONS_EVENT, resolveOptions, type ResolvedOption } from '@/components/common/CustomSelect'
+import { showToast } from '@/components/dialogs/dialogs'
+import type { ResolvedOption } from '@/components/common/CustomSelect'
 import { MAP_CARTO_STYLES, MAP_CARTO_STYLE_IDS, type MapCartoStyleId } from '@/lib/settings/palette'
 import { usePersistedEnum } from '@/lib/settings/uiPrefs'
 import {
-  BUILTIN_CATEGORIES, G, hashNum, locEquals, cardLocEquals, parseCells, serializeCells,
+  BUILTIN_CATEGORIES, hashNum, locEquals, cardLocEquals,
   shapeOf, shapeOfCells, buildChildMap, subtreeIds, cellKey,
-  parseKmPerCell, resolveChildMap, buildMapBreadcrumbs,
-  worldToHex, offsetToAxial, translateHexCell,
+  parseKmPerCell, resolveChildMap, buildMapBreadcrumbs, translateHexCell,
 } from '@/components/world/geoMapGeometry'
 import type { SpaceShape, Marker, Linked } from '@/components/world/geoMapGeometry'
-import { applyBrush, rectCells, type BrushRules } from '@/components/world/geoMapPaint'
-
-type MapTool = 'select' | 'paint' | 'erase'
-type ViewState = { x: number; y: number; k: number }
-
-/** 一次可撤销的格子改动（一个范围一格前后串） */
-interface CellEdit { id: string; before: string; after: string }
-
-/** 框选笔划：按下时记下起点与对照规则，松手时一次性落库 */
-interface StrokeState {
-  id: string
-  action: 'paint' | 'erase'
-  before: string
-  base: Set<string>
-  rules: BrushRules
-  start: { gx: number; gy: number }
-}
-
-type Drag =
-  | { kind: 'node'; name: string; startVX: number; startVY: number; startHex: { gx: number; gy: number }; origView: ViewState; moved: boolean }
-  | { kind: 'pan' | 'pan2' | 'stroke'; startVX: number; startVY: number; origView: ViewState; moved: boolean }
-
-interface HotActions {
-  undo: () => Promise<void>
-  redo: () => Promise<void>
-  chooseTool: (t: MapTool) => void
-  finishPaint: () => void
-  tool: MapTool
-  mapMode: '格子' | '图片'
-  pickerOpen: boolean
-  addPos: { x: number; y: number } | null
-  setAddPos: (v: { x: number; y: number } | null) => void
-  selected: string | null
-  setSelected: (v: string | null) => void
-}
+import type { MapTool, ViewState, CellEdit, StrokeState, Drag, MapUndoEntry } from '@/components/world/geoMapModelTypes'
+import { GEO_MAP_PINS_FIELD } from '@/components/world/geoMapPins'
+import { useGeoMapPins } from '@/components/world/useGeoMapPins'
+import { useGeoMapDataLoader } from '@/components/world/useGeoMapDataLoader'
+import { useGeoMapViewport } from '@/components/world/useGeoMapViewport'
+import { useGeoMapMarkerOps } from '@/components/world/useGeoMapMarkerOps'
+import { useGeoMapHotkeys } from '@/components/world/useGeoMapHotkeys'
+import { useGeoMapPointer } from '@/components/world/useGeoMapPointer'
 
 export function useGeoMapModel() {
   /** 全部地理行（跨所有地图）；画布只渲染当前地图的那一批 */
@@ -116,6 +84,8 @@ export function useGeoMapModel() {
   const [dragOverride, setDragOverride] = useState<Map<string, { dq: number; dr: number }>>(new Map())
   const [addPos, setAddPos] = useState<{ x: number; y: number } | null>(null)
   const [layers, setLayers] = useState({ foreshadow: true, character: false, timeline: false })
+  /** 默认只读浏览模式（F-07A）：打开地图或切换地图时默认 false，需显式点「编辑地图」进入 */
+  const [editing, setEditingState] = useState(false)
   /** 工具模式：选择 / 画笔 / 橡皮 */
   const [tool, setTool] = useState<MapTool>('select')
   /** 正在绘制的范围 id（null = 未进入绘制） */
@@ -125,13 +95,26 @@ export function useGeoMapModel() {
   const pendingToolRef = useRef<'paint' | 'erase'>('paint')
   /** 框选预览矩形（1km 格坐标，含起点与当前点） */
   const [boxPreview, setBoxPreview] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null)
+  /** 标尺测距（世界坐标）：start/end 与是否已固定第二点 */
+  const [measureStart, setMeasureStart] = useState<{ x: number; y: number } | null>(null)
+  const [measureEnd, setMeasureEnd] = useState<{ x: number; y: number } | null>(null)
+  const [measureFixed, setMeasureFixed] = useState(false)
+  const resetMeasure = useCallback(() => {
+    setMeasureStart(null)
+    setMeasureEnd(null)
+    setMeasureFixed(false)
+  }, [])
   /** 指针当前悬停的格（绘制态显示一个格框） */
   const [hoverCell, setHoverCell] = useState<{ gx: number; gy: number } | null>(null)
   /** 笔划进行中的即时格子集合（不落库，松手后一次提交） */
   const [draft, setDraft] = useState<{ id: string; cells: Set<string> } | null>(null)
-  /** 撤销 / 重做栈（每项一次笔划 / 框选 / 移动） */
-  const [undoStack, setUndoStack] = useState<CellEdit[][]>([])
-  const [redoStack, setRedoStack] = useState<CellEdit[][]>([])
+  /** 撤销 / 重做栈（每项一次笔划 / 框选 / 移动 / 图钉改动） */
+  const [undoStack, setUndoStack] = useState<MapUndoEntry[]>([])
+  const [redoStack, setRedoStack] = useState<MapUndoEntry[]>([])
+  const pushUndoEntry = useCallback((entry: MapUndoEntry) => {
+    setUndoStack(prev => [...prev.slice(-29), entry])
+    setRedoStack([])
+  }, [])
   const editBusy = useRef(false)
   const undoStackRef = useRef(undoStack)
   undoStackRef.current = undoStack
@@ -146,51 +129,9 @@ export function useGeoMapModel() {
   const pendingFocusNameRef = useRef<string | null>(null)
   const lastNodeClickRef = useRef<{ id: string; ts: number } | null>(null)
 
-  // ---------- 数据加载 ----------
-  const loadCategories = useCallback(async () => {
-    const payload = await db.getCustomOptions('geography', '类别')
-    setCatOptions(resolveOptions(BUILTIN_CATEGORIES, payload))
-  }, [])
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    await waitForAgentForm(db.getCurrentProjectId(), tableLeaseKey('geography'))
-    await waitForAgentForm(db.getCurrentProjectId(), tableLeaseKey('geomaps'))
-    // 🔴 六维审计 P1：原先没有 try/catch/finally —— 任何读取 reject 都会让 setLoading(false)
-    //    永不执行，地图页永久停在加载态。错误如实提示 + finally 必复位。
-    try {
-      const [gRows, fsRows, tlRows, mapRowsAll, charTabs] = await Promise.all([
-        db.getTableRows('geography'),
-        db.getTableRows('foreshadow'),
-        db.getTableRows('timeline'),
-        db.getTableRows('geomaps'),
-        Promise.all(TABS.filter(t => t.type === 'card' && t.group === '角色管理').map(t => db.getCardRecords(t.id))),
-      ])
-      setAllRows(gRows)
-      setMaps(mapRowsAll)
-      setMapId(prev => (prev && mapRowsAll.some(m => m.id === prev) ? prev : (mapRowsAll[0]?.id ?? '')))
-      setFs(fsRows)
-      setTl(tlRows)
-      setChars(charTabs.flat())
-      await loadCategories()
-    } catch (e) {
-      showToast('地图数据加载失败：' + (e instanceof Error ? e.message : String(e)), 'error')
-    } finally {
-      setLoading(false)
-    }
-  }, [loadCategories])
-  useEffect(() => { void load() }, [load])
-
-  // 别处（表格里的下拉）增删类别时，图例与下拉同步刷新
-  useEffect(() => {
-    const onChanged = (e: Event) => {
-      const d = (e as CustomEvent<{ tabId: string; colName: string }>).detail
-      if (!d || d.tabId !== 'geography' || d.colName !== '类别') return
-      void loadCategories()
-    }
-    window.addEventListener(CUSTOM_OPTIONS_EVENT, onChanged)
-    return () => window.removeEventListener(CUSTOM_OPTIONS_EVENT, onChanged)
-  }, [loadCategories])
+  const { load } = useGeoMapDataLoader({
+    setAllRows, setMaps, setMapId, setFs, setTl, setChars, setCatOptions, setLoading,
+  })
 
   // 容器尺寸实测（必须用 clientWidth/clientHeight：界面缩放下 rect 是缩放后像素）
   useEffect(() => {
@@ -325,6 +266,16 @@ export function useGeoMapModel() {
     return map
   }, [markers, fs, tl, chars])
 
+  // ---------- 图钉（4.0 Phase B）----------
+  const pinsState = useGeoMapPins({
+    curMap, mapId, mapMode, selectedMarker: selected, addPos, markers, spaceShapes,
+    setMaps, setSelectedMarker: setSelected, setAddPos, pushUndoEntry,
+  })
+  const {
+    pins, pinsCorrupted, selectedPin, selectedPinId, pinDragPos, setPinDragPos,
+    danglingPinIds, selectPin, addPinAt, movePin, updatePin, removePin,
+  } = pinsState
+
   // ---------- 坐标换算（屏幕 → viewBox → 世界 → 格） ----------
   const toViewBox = useCallback((clientX: number, clientY: number) => {
     const svg = svgRef.current
@@ -340,66 +291,53 @@ export function useGeoMapModel() {
     const z = Number(document.documentElement.style.zoom) || 1
     return { x: (clientX - r.left) / z, y: (clientY - r.top) / z }
   }, [])
-  /** viewBox 坐标 → 世界坐标（去掉平移缩放） */
-  const vbToWorld = (vx: number, vy: number, v: ViewState = view) => ({ x: (vx - v.x) / v.k, y: (vy - v.y) / v.k })
-  /** 世界坐标 → 最近的 odd-r 六边形格坐标（全局唯一一处换算） */
-  const cellOf = (wx: number, wy: number) => worldToHex(wx, wy, G)
-
+  const setEditing = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    setEditingState(prev => {
+      const val = typeof next === 'function' ? next(prev) : next
+      if (!val) {
+        dragRef.current = null
+        strokeRef.current = null
+        setTool(cur => (cur === 'measure' ? 'measure' : 'select'))
+        setPaintTarget(null)
+        setAddPos(null)
+        setBoxPreview(null)
+        setDraft(null)
+        setHoverCell(null)
+        setPickerOpen(false)
+        setDragOverride(new Map())
+      }
+      return val
+    })
+  }, [])
   // 切入/切出纯图片静态模式时复位交互状态，并允许重新适配视口
   useEffect(() => {
     autoFitDone.current = false
     viewTouched.current = false
+    setEditingState(false)
     if (mapMode !== '图片') return
     dragRef.current = null
     strokeRef.current = null
     setTool('select'); setPaintTarget(null); setSelected(null); setAddPos(null)
     setBoxPreview(null); setDraft(null); setHoverCell(null); setPickerOpen(false)
     setDragOverride(new Map())
-  }, [mapMode])
+    resetMeasure()
+  }, [mapMode, resetMeasure])
 
-  /** 居中内容：纯图片模式仅适配图片尺寸；六边形模式适配全部已绘制空间 */
-  const fitView = useCallback(() => {
-    const bboxes: { x: number; y: number; w: number; h: number }[] = []
-    if (mapMode === '图片') {
-      if (mapImage && mapImageSize) bboxes.push({ x: 0, y: 0, w: mapImageSize.w, h: mapImageSize.h })
-    } else {
-      for (const s of rawShapes.values()) if (s.cells.size > 0) bboxes.push(s.bbox)
-    }
-    if (bboxes.length === 0) { setView({ x: 0, y: 0, k: 1 }); return }
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    for (const b of bboxes) {
-      minX = Math.min(minX, b.x); minY = Math.min(minY, b.y)
-      maxX = Math.max(maxX, b.x + b.w); maxY = Math.max(maxY, b.y + b.h)
-    }
-    const bw = (maxX - minX) || 1, bh = (maxY - minY) || 1
-    const pad = Math.max(28, Math.min(vp.w, vp.h) * 0.045)
-    const k = Math.min(3, Math.max(0.04, Math.min((vp.w - pad * 2) / bw, (vp.h - pad * 2) / bh)))
-    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2
-    setView({ k, x: vp.w / 2 - cx * k, y: vp.h / 2 - cy * k })
-  }, [rawShapes, vp, mapMode, mapImage, mapImageSize])
+  const { fitView, fitToMarker, zoomBy } = useGeoMapViewport({
+    vp, setView, rawShapes, mapMode, mapImage, mapImageSize, svgRef, loading,
+    rowCount: rows.length, toViewBox, viewTouched,
+  })
 
-  /** 把某个范围放进视野（双击左侧树 / 详情「定位」） */
-  const fitToMarker = useCallback((id: string) => {
-    const shape = rawShapes.get(id)
-    if (!shape || shape.cells.size === 0) return
-    viewTouched.current = true
-    const pad = Math.max(36, Math.min(vp.w, vp.h) * 0.12)
-    const k = Math.min(3, Math.max(0.04, Math.min((vp.w - pad * 2) / shape.bbox.w, (vp.h - pad * 2) / shape.bbox.h)))
-    setView({
-      k,
-      x: vp.w / 2 - (shape.bbox.x + shape.bbox.w / 2) * k,
-      y: vp.h / 2 - (shape.bbox.y + shape.bbox.h / 2) * k,
-    })
-  }, [rawShapes, vp.w, vp.h])
-
-  // 换地图：清视图适配标记、选中/工具/撤销栈（撤销栈按地图隔离）
+  // 换地图：清视图适配标记、编辑态/选中/工具/撤销栈（撤销栈按地图隔离）
   useEffect(() => {
     autoFitDone.current = false
     viewTouched.current = false
+    setEditingState(false)
     setSelected(null); setAddPos(null); setHover(null); setHoverCell(null)
     setTool('select'); setPaintTarget(null); setDraft(null); setBoxPreview(null); setPickerOpen(false)
     setUndoStack([]); setRedoStack([])
-  }, [mapId])
+    resetMeasure()
+  }, [mapId, resetMeasure])
 
   useEffect(() => {
     // 只在「首次打开这张图、且用户还没动过视图」时自动适配一次；若带返回定位名则优先居中该地点
@@ -451,34 +389,6 @@ export function useGeoMapModel() {
     setMapId(targetMapId)
   }, [mapId])
 
-  /** 点击式缩放（触摸设备没有滚轮；算式与滚轮同一套锚点） */
-  const zoomBy = useCallback((factor: number) => {
-    viewTouched.current = true
-    setView(v => {
-      const k = Math.min(3, Math.max(0.04, v.k * factor))
-      const cx = vp.w / 2, cy = vp.h / 2
-      const wx = (cx - v.x) / v.k; const wy = (cy - v.y) / v.k
-      return { k, x: cx - wx * k, y: cy - wy * k }
-    })
-  }, [vp.w, vp.h])
-
-  useEffect(() => {
-    const svg = svgRef.current
-    if (!svg) return
-    const onWheel = (ev: WheelEvent) => {
-      viewTouched.current = true
-      ev.preventDefault()
-      const p = toViewBox(ev.clientX, ev.clientY)
-      setView(v => {
-        const k = Math.min(3, Math.max(0.04, v.k * Math.exp(-ev.deltaY * 0.0012)))
-        const wx = (p.x - v.x) / v.k; const wy = (p.y - v.y) / v.k
-        return { k, x: p.x - wx * k, y: p.y - wy * k }
-      })
-    }
-    svg.addEventListener('wheel', onWheel, { passive: false })
-    return () => svg.removeEventListener('wheel', onWheel)
-  }, [loading, rows.length, toViewBox])
-
   // ---------- 工具 / 绘制入口 ----------
   /** 沿「层级归属」向上的全部祖先 id */
   const ancestorsOf = (id: string): Set<string> => {
@@ -500,11 +410,12 @@ export function useGeoMapModel() {
     showToast('已退出绘制', 'info')
   }
   const startPaint = (id: string, t: 'paint' | 'erase' = 'paint') => {
-    if (!byId.get(id)) return
+    if (!editing || !byId.get(id)) return
     setPaintTarget(id); setTool(t); setSelected(id); setAddPos(null)
     setBoxPreview(null); setDraft(null); setHoverCell(null); setPickerOpen(false)
   }
   const openPicker = (t: 'paint' | 'erase' = 'paint') => {
+    if (!editing) return
     pendingToolRef.current = t
     setPickerOpen(true)
   }
@@ -512,10 +423,42 @@ export function useGeoMapModel() {
     setPickerOpen(false)
     startPaint(id, pendingToolRef.current)
   }
-  /** 点工具：选「选择」= 退出绘制；选「画笔 / 橡皮」= 有选中范围直接画，否则开选择器 */
+  /** 点工具：选「选择」= 退出绘制；选「画笔 / 橡皮 / 图钉」仅编辑态允许；「标尺」只读态也允许 */
   const chooseTool = (t: MapTool) => {
     if (t === 'select') {
-      if (tool !== 'select' || paintTarget) finishPaint()
+      if (tool === 'paint' || tool === 'erase') {
+        finishPaint()
+        return
+      }
+      if (tool === 'pin' || tool === 'measure') {
+        setTool('select')
+        resetMeasure()
+        selectPin(null)
+        return
+      }
+      if (paintTarget) finishPaint()
+      return
+    }
+    if (t !== 'measure' && !editing) return
+    if (t === 'pin' || t === 'measure') {
+      if (tool === t) {
+        setTool('select')
+        resetMeasure()
+        selectPin(null)
+        return
+      }
+      dragRef.current = null
+      strokeRef.current = null
+      setPaintTarget(null)
+      setBoxPreview(null)
+      setDraft(null)
+      setHoverCell(null)
+      setPickerOpen(false)
+      setSelected(null)
+      setAddPos(null)
+      selectPin(null)
+      resetMeasure()
+      setTool(t)
       return
     }
     if (paintTarget) { setTool(t); return }
@@ -526,8 +469,7 @@ export function useGeoMapModel() {
   // ---------- 撤销 / 重做 ----------
   const pushUndo = (edits: CellEdit[]) => {
     if (!edits.length) return
-    setUndoStack(prev => [...prev.slice(-29), edits])
-    setRedoStack([])
+    pushUndoEntry({ kind: 'cells', edits })
   }
   const applyCellEdits = async (edits: CellEdit[], side: 'before' | 'after'): Promise<boolean> => {
     if (editBusy.current) return false
@@ -552,20 +494,44 @@ export function useGeoMapModel() {
       editBusy.current = false
     }
   }
+  /** 图钉撤销：把《地图》行的「地点图钉」整串写回 before/after */
+  const applyPinRaw = async (mapId: string, raw: string): Promise<boolean> => {
+    if (editBusy.current) return false
+    editBusy.current = true
+    try {
+      const fresh = await db.getTableRows('geomaps')
+      const r = fresh.find(x => x.id === mapId)
+      if (!r) return false
+      if ((r.data[GEO_MAP_PINS_FIELD] || '') === raw) return true
+      const upd: TableRow = { ...r, data: { ...r.data, [GEO_MAP_PINS_FIELD]: raw } }
+      await db.saveTableRow(upd)
+      setMaps(prev => prev.map(x => (x.id === mapId ? upd : x)))
+      return true
+    } catch (err) {
+      showToast('撤销 / 重做保存失败：' + (err instanceof Error ? err.message : String(err)), 'error')
+      return false
+    } finally {
+      editBusy.current = false
+    }
+  }
+  const applyUndoEntry = async (entry: MapUndoEntry, side: 'before' | 'after'): Promise<boolean> => {
+    if (entry.kind === 'cells') return applyCellEdits(entry.edits, side)
+    return applyPinRaw(entry.mapId, side === 'before' ? entry.before : entry.after)
+  }
   const undo = async () => {
-    if (editBusy.current || dragRef.current) return
+    if (!editing || editBusy.current || dragRef.current) return
     const entry = undoStackRef.current[undoStackRef.current.length - 1]
     if (!entry) return
-    if (!(await applyCellEdits(entry, 'before'))) return
+    if (!(await applyUndoEntry(entry, 'before'))) return
     setUndoStack(prev => prev.slice(0, -1))
     setRedoStack(prev => [...prev.slice(-29), entry])
     showToast('已撤销上一步', 'info')
   }
   const redo = async () => {
-    if (editBusy.current || dragRef.current) return
+    if (!editing || editBusy.current || dragRef.current) return
     const entry = redoStackRef.current[redoStackRef.current.length - 1]
     if (!entry) return
-    if (!(await applyCellEdits(entry, 'after'))) return
+    if (!(await applyUndoEntry(entry, 'after'))) return
     setRedoStack(prev => prev.slice(0, -1))
     setUndoStack(prev => [...prev.slice(-29), entry])
     showToast('已重做', 'info')
@@ -586,393 +552,46 @@ export function useGeoMapModel() {
   }
 
   // ---------- 指针交互 ----------
-  const onPointerDown = (e: RPointerEvent<SVGElement>, kind: 'node' | 'pan', _mk?: Marker) => {
-    viewTouched.current = true
-    const rightBtn = e.button === 2
-    if (e.button !== 0 && !rightBtn && e.pointerType === 'mouse') return
-    e.preventDefault()
-    svgRef.current?.setPointerCapture(e.pointerId)
-    const v = toViewBox(e.clientX, e.clientY)
-    // 🔴 纯图片静态模式：仅允许画布平移，禁止编辑 / 绘制 / 选中地点
-    if (mapMode === '图片') {
-      dragRef.current = { kind: 'pan', startVX: v.x, startVY: v.y, origView: view, moved: false }
-      return
-    }
-    if (tool !== 'select') {
-      if (rightBtn) {
-        // 绘制模式右键拖动 = 平移；右键原地松开 = 退出绘制
-        dragRef.current = { kind: 'pan2', startVX: v.x, startVY: v.y, origView: view, moved: false }
-        return
-      }
-      if (!paintTarget || !byId.get(paintTarget)) return
-      // 笔划开始：冻结一份对照规则（祖先 / 异系 / 子孙）
-      const base = new Set(rawShapes.get(paintTarget)?.cells ?? [])
-      const ancIds = ancestorsOf(paintTarget)
-      const ancestorSets: Set<string>[] = []
-      for (const a of ancIds) {
-        const s = rawShapes.get(a)
-        if (s && s.cells.size > 0) ancestorSets.push(s.cells)
-      }
-      const foreignSets: Set<string>[] = []
-      for (const mk of markers) {
-        if (mk.id === paintTarget || ancIds.has(mk.id)) continue
-        const s = rawShapes.get(mk.id)
-        if (s && s.cells.size > 0) foreignSets.push(s.cells)
-      }
-      const descendantSets: Set<string>[] = []
-      for (const dId of subtreeCache.get(paintTarget) ?? [paintTarget]) {
-        if (dId === paintTarget) continue
-        const s = rawShapes.get(dId)
-        if (s && s.cells.size > 0) descendantSets.push(s.cells)
-      }
-      const w = vbToWorld(v.x, v.y)
-      strokeRef.current = {
-        id: paintTarget, action: tool, before: serializeCells(base), base,
-        rules: { ancestorSets, foreignSets, descendantSets }, start: cellOf(w.x, w.y),
-      }
-      dragRef.current = { kind: 'stroke', startVX: v.x, startVY: v.y, origView: view, moved: false }
-      return
-    }
-    if (kind === 'node' && _mk) {
-      e.stopPropagation()
-      const w = vbToWorld(v.x, v.y)
-      dragRef.current = { kind: 'node', name: _mk.id, startVX: v.x, startVY: v.y, startHex: cellOf(w.x, w.y), origView: view, moved: false }
-    } else {
-      dragRef.current = { kind: 'pan', startVX: v.x, startVY: v.y, origView: view, moved: false }
-    }
-  }
+  const { onPointerDown, onPointerMove, onPointerUp, onPointerLeave } = useGeoMapPointer({
+    view, setView, viewTouched, tool, editing, mapMode, paintTarget, hoverCell, toViewBox, svgRef, dragRef, strokeRef,
+    lastNodeClickRef, rawShapes, markers, byId, nameToMarker, subtreeCache, childMapByMarkerId,
+    dragOverride, rows, setHoverCell, setBoxPreview, setDraft, setDragOverride, setSelected,
+    setAddPos, setAllRows, enterChildMap, persistCells, finishPaint, ancestorsOf, pushUndo,
+    pins, onPinClick: selectPin,
+    onPinDrop: (id, x, y) => { void movePin(id, x, y) },
+    setPinDragPos,
+    onPinAdd: pos => { void addPinAt(pos) },
+    onMeasurePoint: handleMeasurePoint,
+    onMeasureHover: handleMeasureHover,
+  })
 
-  const onPointerMove = (e: RPointerEvent<SVGElement>) => {
-    const d = dragRef.current
-    const v = toViewBox(e.clientX, e.clientY)
-    if (!d) {
-      // 绘制态：只更新悬停格预览
-      if (mapMode !== '图片' && tool !== 'select') {
-        const w = vbToWorld(v.x, v.y)
-        const c = cellOf(w.x, w.y)
-        setHoverCell(prev => (prev && prev.gx === c.gx && prev.gy === c.gy ? prev : c))
-      } else if (hoverCell) setHoverCell(null)
+  const {
+    createMarker, updateSelected, clearCoords, deleteMarker, gotoTable,
+    createChildMapForMarker, bindChildMap, unbindChildMap,
+  } = useGeoMapMarkerOps({
+    rows, selected, paintTarget, maps, allRows, curMapName, mapId, addPos,
+    setAllRows, setMaps, setSelected, setAddPos, setMapId, finishPaint, load,
+    clearPendingFocusName: () => { pendingFocusNameRef.current = null },
+  })
+
+  // ---------- 标尺取点 ----------
+  function handleMeasurePoint(w: { x: number; y: number }) {
+    if (!measureStart || measureFixed) {
+      setMeasureStart(w)
+      setMeasureEnd(null)
+      setMeasureFixed(false)
       return
     }
-    const dvx = v.x - d.startVX; const dvy = v.y - d.startVY
-    if (!d.moved && Math.hypot(dvx, dvy) > 3) d.moved = true
-    if (!d.moved) return
-    if (d.kind === 'pan' || d.kind === 'pan2') {
-      setView(prev => ({ x: d.origView.x + dvx, y: d.origView.y + dvy, k: prev.k }))
-      return
-    }
-    if (d.kind === 'stroke') {
-      const s = strokeRef.current
-      if (!s) return
-      const w = vbToWorld(v.x, v.y)
-      const c = cellOf(w.x, w.y)
-      const box = { x0: s.start.gx, y0: s.start.gy, x1: c.gx, y1: c.gy }
-      setBoxPreview(box)
-      const cells = rectCells(box.x0, box.y0, box.x1, box.y1)
-      // 过大时只给预览框、不计算草稿（松手会提示缩小）
-      setDraft(cells ? { id: s.id, cells: applyBrush(s.base, cells, s.action, s.rules).next } : null)
-      return
-    }
-    if (d.kind === 'node') {
-      const rootId = d.name
-      const rootMk = byId.get(rootId)
-      const rootShape = rawShapes.get(rootId)
-      if (!rootMk || !rootShape || rootShape.cells.size === 0) return
-      const w = vbToWorld(v.x, v.y, d.origView)
-      const curHex = cellOf(w.x, w.y)
-      const startAx = offsetToAxial(d.startHex.gx, d.startHex.gy)
-      const curAx = offsetToAxial(curHex.gx, curHex.gy)
-      let dq = curAx.q - startAx.q
-      let dr = curAx.r - startAx.r
-      const pMk = rootMk.parent ? nameToMarker.get(rootMk.parent) : null
-      const pShape = pMk ? rawShapes.get(pMk.id) : null
-      if (pShape && pShape.cells.size > 0) {
-        const fits = (mq: number, mr: number): boolean => {
-          for (const k of rootShape.cells) {
-            const [gx, gy] = k.split(',').map(Number)
-            const shifted = translateHexCell(gx, gy, mq, mr)
-            if (!pShape.cells.has(cellKey(shifted.gx, shifted.gy))) return false
-          }
-          return true
-        }
-        if (!fits(dq, dr)) {
-          if (fits(dq, 0)) dr = 0
-          else if (fits(0, dr)) dq = 0
-          else { dq = 0; dr = 0 }
-        }
-      }
-      if (dq === 0 && dr === 0) return
-      setDragOverride(prev => {
-        const map = new Map(prev)
-        for (const id of subtreeCache.get(rootId) ?? [rootId]) map.set(id, { dq, dr })
-        return map
-      })
-    }
+    setMeasureEnd(w)
+    setMeasureFixed(true)
   }
-
-  const onPointerUp = (e: RPointerEvent<SVGElement>) => {
-    const d = dragRef.current
-    dragRef.current = null
-    if (!d) return
-    if (d.kind === 'pan2') {
-      if (!d.moved) finishPaint()
-      return
-    }
-    if (d.kind === 'stroke') {
-      const s = strokeRef.current
-      strokeRef.current = null
-      setBoxPreview(null)
-      setDraft(null)
-      if (!s) return
-      const v = toViewBox(e.clientX, e.clientY)
-      const w = vbToWorld(v.x, v.y)
-      const end = cellOf(w.x, w.y)
-      // 拖拽 = 框选矩形批量；单击 = 单格
-      const cells = d.moved
-        ? rectCells(s.start.gx, s.start.gy, end.gx, end.gy)
-        : [cellKey(s.start.gx, s.start.gy)]
-      if (!cells) {
-        showToast('框选范围过大（超过 20000 格），请缩小范围重试', 'error')
-        return
-      }
-      const out = applyBrush(s.base, cells, s.action, s.rules)
-      if (out.added === 0 && out.removed === 0) {
-        showToast(out.skipped > 0 ? `${out.skipped} 格越界、重叠或被占，未修改` : '没有可修改的格子', 'info')
-        return
-      }
-      const after = serializeCells(out.next)
-      void persistCells(s.id, s.before, after).then(() => {
-        if (out.skipped > 0) {
-          showToast(`已修改 ${out.added + out.removed} 格；${out.skipped} 格因越界 / 重叠 / 子孙占用被跳过`, 'info')
-        }
-      })
-      return
-    }
-    if (d.kind === 'node' && d.name) {
-      if (!d.moved) {
-        const now = Date.now()
-        const prev = lastNodeClickRef.current
-        const childMap = childMapByMarkerId.get(d.name)
-        if (prev && prev.id === d.name && now - prev.ts < 360 && childMap) {
-          lastNodeClickRef.current = null
-          enterChildMap(childMap.id)
-          showToast(`已进入「${childMap.data['名称'] || '下级详图'}」`, 'info')
-          return
-        }
-        lastNodeClickRef.current = { id: d.name, ts: now }
-        setSelected(d.name); setAddPos(null)
-        return
-      }
-      lastNodeClickRef.current = null
-      const ids = [...new Set(subtreeCache.get(d.name) ?? [d.name])]
-      const updates: { r: TableRow; upd: TableRow }[] = []
-      const edits: CellEdit[] = []
-      for (const id of ids) {
-        const off = dragOverride.get(id)
-        if (!off || (!off.dq && !off.dr)) continue
-        const r = rows.find(x => x.id === id)
-        if (!r) continue
-        const before = r.data['地图格子'] || ''
-        const cur = parseCells(before)
-        if (cur.size === 0) continue
-        const moved = new Set<string>()
-        for (const k of cur) {
-          const [gx, gy] = k.split(',').map(Number)
-          const shifted = translateHexCell(gx, gy, off.dq, off.dr)
-          moved.add(cellKey(shifted.gx, shifted.gy))
-        }
-        const after = serializeCells(moved)
-        if (after === before) continue
-        updates.push({ r, upd: { ...r, data: { ...r.data, '地图格子': after } } })
-        edits.push({ id, before, after })
-      }
-      setDragOverride(new Map())
-      if (updates.length) {
-        void (async () => {
-          try {
-            for (const u of updates) await db.saveTableRow(u.upd)
-            setAllRows(prev => prev.map(x => updates.find(u => u.r.id === x.id)?.upd ?? x))
-            pushUndo(edits)
-          } catch (err) {
-            showToast('移动保存失败：' + (err instanceof Error ? err.message : String(err)), 'error')
-          }
-        })()
-      }
-      return
-    }
-    // 空白处：未发生位移即视为「点击空白新增」（纯图片模式下禁用）
-    // （setPointerCapture 会把 click 转投到 svg，判定必须在 pointerup 里做，不能依赖 click）
-    if (d.kind === 'pan' && !d.moved && mapMode !== '图片') {
-      const v = toViewBox(e.clientX, e.clientY)
-      const w = vbToWorld(v.x, v.y)
-      setSelected(null)
-      setAddPos({ x: w.x, y: w.y })
-    }
-  }
-
-  const onPointerLeave = () => {
-    if (!dragRef.current) setHoverCell(null)
-  }
-
-  // ---------- 数据写入（与旧版同口径） ----------
-  const createMarker = async (name: string, category: string, parent: string) => {
-    if (!addPos || !name.trim()) return
-    const pid = db.getCurrentProjectId()
-    const row: TableRow = {
-      id: uid(), projectId: pid, tabId: 'geography', order: allRows.length,
-      data: {
-        '名称': name.trim(),
-        '类别': category || '区域', ...(parent ? { '层级归属': parent } : {}),
-        // 就地新增的地点默认落在当前地图上，否则新点会立刻从画布上消失
-        ...(curMapName ? { '所属地图': curMapName } : {}),
-      },
-    }
-    await db.saveTableRow(row)
-    setAllRows(prev => [...prev, row])
-    setAddPos(null)
-    setSelected(row.id)
-    showToast(`已登记「${name.trim()}」，在右侧点「开始绘制」为它画出地理形状`, 'success')
-  }
-
-  const updateSelected = async (patch: Record<string, string>) => {
-    if (!selected) return
-    const r = rows.find(x => x.id === selected)
-    if (!r) return
-    const updated: TableRow = { ...r, data: { ...r.data, ...patch } }
-    await db.saveTableRow(updated)
-    setAllRows(prev => prev.map(x => x.id === selected ? updated : x))
-  }
-  const clearCoords = async () => {
-    if (!selected) return
-    const nm = rows.find(x => x.id === selected)?.data['名称'] || '该范围'
-    const ok = await confirmDialog({
-      title: `清空「${nm}」的绘制？`,
-      message: '这个范围画好的所有格子会被清掉并从地图上消失，《地理风物》档案仍完整保留。\n\n确定清空吗？',
-      confirmText: '清空绘制',
-      cancelText: '取消',
-    })
-    if (!ok) return
-    await updateSelected({ '地图格子': '' })
-    if (paintTarget === selected) finishPaint()
-    setSelected(null)
-    showToast(`已清空「${nm}」的绘制（《地理风物》条目保留）`, 'info')
-  }
-  const deleteMarker = async () => {
-    if (!selected) return
-    const r = rows.find(x => x.id === selected)
-    const nm = r?.data['名称'] || '该地点'
-    const ok = await confirmDialog({
-      title: `删除地点「${nm}」？`,
-      message:
-        '注意：这是「连库删除」：\n'
-        + `《地理风物》里的「${nm}」整条档案（范围与面积、相对地理位置、行程时间等全部字段）会一起消失，且无法撤销。\n\n`
-        + '如果只是想擦掉它画好的格子、但保留档案 —— 请改用「清空绘制」。',
-      confirmText: '确认两边一起删除',
-      cancelText: '取消',
-      danger: true,
-    })
-    if (!ok) return
-    await db.deleteTableRow(selected)
-    setAllRows(prev => prev.filter(x => x.id !== selected))
-    if (paintTarget === selected) finishPaint()
-    setSelected(null)
-    showToast(`已删除「${nm}」（地图与《地理风物》同步移除）`, 'success')
-  }
-  const gotoTable = () => window.dispatchEvent(new CustomEvent('yfe:navigate', { detail: 'geography' }))
-
-  /** 为某地点一键新建下级详图并直接进入 */
-  const createChildMapForMarker = async (
-    mk: Marker,
-    opts: { name: string; kmPerCell: string; note: string; placeName?: string; parentMapName?: string },
-  ) => {
-    const name = opts.name.trim()
-    if (!name) return
-    if (maps.some(m => (m.data['名称'] || '') === name)) {
-      showToast('已有同名地图，换个名字', 'error')
-      return
-    }
-    const newId = uid()
-    const row: TableRow = {
-      id: newId,
-      projectId: db.getCurrentProjectId(),
-      tabId: 'geomaps',
-      order: maps.length,
-      data: {
-        '编号': '',
-        '名称': name,
-        '每格公里': String(parseKmPerCell(opts.kmPerCell)),
-        '说明': opts.note.trim(),
-        '对应地点': (opts.placeName ?? mk.name).trim(),
-        '上级地图': (opts.parentMapName ?? curMapName).trim(),
-      },
-    }
-    await db.saveTableRow(row)
-    await load()
-    pendingFocusNameRef.current = null
-    setMapId(newId)
-    showToast(`已创建并进入详图「${name}」`, 'success')
-  }
-
-  /** 将一张已有地图绑定为当前选中地点的下级详图 */
-  const bindChildMap = async (targetMapId: string, markerName: string) => {
-    const target = maps.find(m => m.id === targetMapId)
-    if (!target || target.id === mapId) return
-    const updated: TableRow = {
-      ...target,
-      data: { ...target.data, '对应地点': markerName.trim(), '上级地图': curMapName },
-    }
-    await db.saveTableRow(updated)
-    setMaps(prev => prev.map(m => (m.id === targetMapId ? updated : m)))
-    showToast(`已将「${target.data['名称'] || ''}」关联为「${markerName}」的详图`, 'success')
-  }
-
-  /** 解除下级详图绑定 */
-  const unbindChildMap = async (targetMapId: string) => {
-    const target = maps.find(m => m.id === targetMapId)
-    if (!target) return
-    const updated: TableRow = {
-      ...target,
-      data: { ...target.data, '对应地点': '', '上级地图': '' },
-    }
-    await db.saveTableRow(updated)
-    setMaps(prev => prev.map(m => (m.id === targetMapId ? updated : m)))
-    showToast('已解除详图关联', 'info')
+  function handleMeasureHover(w: { x: number; y: number } | null) {
+    if (!measureStart || measureFixed) return
+    setMeasureEnd(w)
   }
 
   // ---------- 键盘快捷键 ----------
-  const hotRef = useRef<HotActions | null>(null)
-  hotRef.current = { undo, redo, chooseTool, finishPaint, tool, mapMode, pickerOpen, addPos, setAddPos, selected, setSelected }
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const h = hotRef.current
-      if (!h) return
-      if (h.mapMode === '图片') return
-      const el = e.target as HTMLElement | null
-      const tag = el?.tagName || ''
-      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el?.isContentEditable
-      if (e.isComposing) return
-      const mod = e.ctrlKey || e.metaKey
-      const key = e.key.toLowerCase()
-      if (key === 'escape') {
-        if (h.pickerOpen) return
-        if (h.tool !== 'select') { e.preventDefault(); h.finishPaint(); return }
-        if (h.addPos) { e.preventDefault(); h.setAddPos(null); return }
-        if (inField) return
-        if (h.selected) h.setSelected(null)
-        return
-      }
-      if (inField) return
-      if (mod && key === 'z') { e.preventDefault(); if (e.shiftKey) void h.redo(); else void h.undo(); return }
-      if (mod && key === 'y') { e.preventDefault(); void h.redo(); return }
-      if (mod || e.altKey) return
-      if (h.pickerOpen) return
-      if (key === 'v') h.chooseTool('select')
-      else if (key === 'b') h.chooseTool('paint')
-      else if (key === 'e') h.chooseTool('erase')
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  useGeoMapHotkeys({ undo, redo, chooseTool, finishPaint, tool, editing, mapMode, pickerOpen, addPos, setAddPos, selected, setSelected })
 
   const selMarker = markers.find(m => m.id === selected) || null
   const selLinked = selected ? linked.get(selected) : undefined
@@ -1039,6 +658,8 @@ export function useGeoMapModel() {
     layers,
     setLayers,
     // 工具 / 绘制
+    editing,
+    setEditing,
     tool,
     paintTarget,
     chooseTool,
@@ -1056,5 +677,25 @@ export function useGeoMapModel() {
     canUndo: undoStack.length > 0,
     canRedo: redoStack.length > 0,
     vp,
+    // 图钉（4.0 Phase B）
+    pins,
+    pinsCorrupted,
+    selectedPin,
+    selectedPinId,
+    pinDragPos,
+    setPinDragPos,
+    danglingPinIds,
+    selectPin,
+    addPinAt,
+    movePin,
+    updatePin,
+    removePin,
+    // 标尺（4.0 Phase B）
+    measureStart,
+    measureEnd,
+    measureFixed,
+    handleMeasurePoint,
+    handleMeasureHover,
+    resetMeasure,
   }
 }

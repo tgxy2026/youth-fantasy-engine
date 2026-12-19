@@ -5,6 +5,7 @@
  */
 
 import { contextSnippet } from '@/lib/ai/contextSnippet'
+import { scanPatternCounts } from '@/lib/editor/ahoCorasick'
 
 /** 内置基础词库（按类别）。刻意从简：真实平台词库请自行导入。 */
 export const BUILTIN_WORDS: Record<string, string[]> = {
@@ -23,26 +24,28 @@ export interface SensitiveHit {
   context: string
 }
 
-/** 扫描文本，返回命中列表（按出现次数降序） */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** 扫描文本，返回命中列表（按出现次数降序；Aho-Corasick 单趟扫描） */
 export function scanText(text: string, customWords: string[] = []): SensitiveHit[] {
+  if (!text) return []
   const words = new Set<string>()
   for (const list of Object.values(BUILTIN_WORDS)) for (const w of list) words.add(w)
   for (const w of customWords) {
     const t = w.trim()
     if (t) words.add(t)
   }
-  const hits: SensitiveHit[] = []
-  for (const word of words) {
-    let count = 0
-    let firstIdx = -1
-    let idx = text.indexOf(word)
-    while (idx !== -1) {
-      if (count === 0) firstIdx = idx
-      count++
-      idx = text.indexOf(word, idx + word.length)
-    }
-    if (count > 0) {
-      hits.push({ word, count, context: contextSnippet(text, firstIdx, word.length) })
+  if (words.size === 0) return []
+  const rawHits = scanPatternCounts(text, [...words])
+  const hits: SensitiveHit[] = new Array(rawHits.length)
+  for (let i = 0; i < rawHits.length; i++) {
+    const h = rawHits[i]
+    hits[i] = {
+      word: h.pattern,
+      count: h.count,
+      context: contextSnippet(text, h.firstIndex, h.pattern.length),
     }
   }
   return hits.sort((a, b) => b.count - a.count)
@@ -52,11 +55,13 @@ export function scanText(text: string, customWords: string[] = []): SensitiveHit
  * 按词长降序替换：先处理较长的词，避免「短词包含于长词」时短词先被替换、
  * 导致长词残留（如先替换「赌博」→■■，再找不到「网络赌博」）。 */
 export function replaceHits(text: string, hits: SensitiveHit[], token = '■■'): string {
-  let out = text
-  for (const h of [...hits].sort((a, b) => b.word.length - a.word.length)) {
-    out = out.split(h.word).join(token)
-  }
-  return out
+  if (!text || hits.length === 0) return text
+  const unique = [...new Set(hits.map(h => h.word).filter(Boolean))]
+  if (unique.length === 0) return text
+  if (unique.length === 1) return text.split(unique[0]).join(token)
+  unique.sort((a, b) => b.length - a.length)
+  const re = new RegExp(unique.map(escapeRegExp).join('|'), 'g')
+  return text.replace(re, () => token)
 }
 
 // ============ 自定义敏感词（settingsKV::customSensitiveWords 跨项目共享） ============

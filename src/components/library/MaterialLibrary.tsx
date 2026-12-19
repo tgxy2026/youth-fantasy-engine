@@ -1,6 +1,7 @@
 import { PANEL_CLS } from '@/components/common/Panel'
 import { useState, useMemo } from 'react'
-import { Search, ChevronDown } from 'lucide-react'
+import { usePersistedEnum } from '@/lib/settings/uiPrefs'
+import { BookOpen, ChevronDown, Database, Search, X } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS } from '@/components/common/PageHeader'
@@ -20,6 +21,8 @@ const MATERIAL_CATEGORIES = rawMaterialCategories as unknown as MaterialCategory
 import KnowledgeBasePanel from '@/components/library/KnowledgeBasePanel'
 
 export default function MaterialLibrary() {
+  /** 4.0 · D-5：页内两段 —— 内置参考（只读）/ 我的资料（项目级参考资料，给 AI 读）；偏好持久化到 uiPrefs */
+  const [segment, setSegment] = usePersistedEnum<'builtin' | 'mine'>('material-library-segment', ['builtin', 'mine'], 'builtin')
   const [catId, setCatId] = useState(MATERIAL_CATEGORIES[0].id)
   const cat = MATERIAL_CATEGORIES.find(c => c.id === catId) ?? MATERIAL_CATEGORIES[0]
   const [blockId, setBlockId] = useState(cat.blocks[0].id)
@@ -31,51 +34,78 @@ export default function MaterialLibrary() {
         <div className="flex items-center gap-2">
           <h1 className={PAGE_TITLE_CLASS}>素材资料</h1>
           <HelpPopover title="素材资料怎么用" side="right">
-            {'这里是一份\u300c只读\u300d的写作参考，卡壳时翻一翻：\n\n· 五类素材：人物设计 / 故事结构 / 世界框架 / 情绪爽点 / 描写笔法；\n· 上方切换分类，左侧选条目，右侧读全文；\n· 内容为内置素材，不能编辑 —— 想沉淀属于你自己作品的设定，' +
-              '请用「世界构建」「创作管理」下的正式表格（它们才会进 AI 的上下文）。'}
+            {'这一页分成两段，顶部按钮可切换：\n\n· 内置参考（只读研读）：五类素材 —— 人物设计 / 故事结构 / 世界框架 / 情绪爽点 / 描写笔法；上方切换分类，左侧选条目，右侧读全文；内置素材不能编辑。\n· 我的资料（给 AI 读）：项目级参考资料，可导入 txt / md / docx 或粘贴，支持标签 / 来源；默认不启用，勾选「启用」后才按片段召回进 AI 上下文；正文摘录也能从这里或正文选区存进来。\n\n· 想沉淀属于自己作品的设定，请用「世界构建」「创作管理」下的正式表格（它们会进 AI 上下文）。'}
           </HelpPopover>
         </div>
-        <p className={PAGE_DESCRIPTION_CLASS}>人物 / 结构 / 世界 / 爽点 / 描写五类内置参考，只读研读。</p>
+        <p className={PAGE_DESCRIPTION_CLASS}>
+          {segment === 'mine'
+            ? '项目级参考资料：导入 / 粘贴 / 摘录，按需启用召回给 AI 读。'
+            : '人物 / 结构 / 世界 / 爽点 / 描写五类内置参考，只读研读。'}
+        </p>
       </header>
 
-      {/* 分类子页签：点开素材资料后出现，类似灵感工具下的子页签（灵感启发 / 检查工具 / 素材资料） */}
-      <div className="flex gap-1 flex-wrap mb-3">
-        {MATERIAL_CATEGORIES.map(c => (
-          <Button
-            key={c.id}
-            variant="toggle"
-            shape="pill"
-            size="sm"
-            selected={c.id === catId}
-            onClick={() => { setCatId(c.id); setBlockId(c.blocks[0].id) }}
-          >
-            {c.name}
-          </Button>
-        ))}
+      {/* 4.0 · D-5：页内两段（内置参考 / 我的资料），不新增顶级页签 */}
+      <div className="flex gap-1 flex-wrap mb-3" role="tablist" aria-label="素材资料分区">
+        <Button
+          variant="toggle"
+          shape="pill"
+          size="sm"
+          selected={segment === 'builtin'}
+          onClick={() => setSegment('builtin')}
+        >
+          <BookOpen size={12} /> 内置参考（只读研读）
+        </Button>
+        <Button
+          variant="toggle"
+          shape="pill"
+          size="sm"
+          selected={segment === 'mine'}
+          onClick={() => setSegment('mine')}
+        >
+          <Database size={12} /> 我的资料（给 AI 读）
+        </Button>
       </div>
 
-      {/* 板块页签（分类内） */}
-      <div className="flex gap-1 flex-wrap mb-4">
-        {cat.blocks.map(b => (
-          <Button
-            key={b.id}
-            variant="toggle"
-            size="sm"
-            selected={b.id === activeBlock.id}
-            onClick={() => setBlockId(b.id)}
-          >
-            {b.title}
-          </Button>
-        ))}
-      </div>
+      {segment === 'mine' ? (
+        <KnowledgeBasePanel flat />
+      ) : (
+        <>
+          {/* 分类子页签：点开素材资料后出现，类似灵感工具下的子页签（灵感启发 / 检查工具 / 素材资料） */}
+          <div className="flex gap-1 flex-wrap mb-3">
+            {MATERIAL_CATEGORIES.map(c => (
+              <Button
+                key={c.id}
+                variant="toggle"
+                shape="pill"
+                size="sm"
+                selected={c.id === catId}
+                onClick={() => { setCatId(c.id); setBlockId(c.blocks[0].id) }}
+              >
+                {c.name}
+              </Button>
+            ))}
+          </div>
 
-      <div className={PANEL_CLS}>
-        <BlockView block={activeBlock} />
-      </div>
+          {/* 板块页签（分类内） */}
+          <div className="flex gap-1 flex-wrap mb-4">
+            {cat.blocks.map(b => (
+              <Button
+                key={b.id}
+                variant="toggle"
+                size="sm"
+                selected={b.id === activeBlock.id}
+                onClick={() => setBlockId(b.id)}
+              >
+                {b.title}
+              </Button>
+            ))}
+          </div>
 
-      {/* 我的参考资料（2.8.0 · 台账 #017）—— 挂在本页末尾，刻意**不新增页签**：
-          上面是「人看的只读素材」，这里是「给 AI 读的挂载资料」，同属"手边能翻的东西"。 */}
-      <KnowledgeBasePanel />
+          <div className={PANEL_CLS}>
+            <BlockView block={activeBlock} />
+          </div>
+        </>
+      )}
     </div>
   )
 }
@@ -155,13 +185,30 @@ function CharGrid({ types }: { types: CharType[] }) {
             value={q}
             onChange={e => setQ(e.target.value)}
             placeholder="搜索类型名 / 适配定位 / 关键词…"
-            className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-ink-950 border border-ink-700 text-ink-200 text-12 outline-none focus:border-amber placeholder:text-ink-600"
+            aria-label="搜索性格类型"
+            className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-ink-950 border border-ink-700 text-ink-200 text-12 outline-none focus:border-amber placeholder:text-ink-600"
           />
+          {q && (
+            <button
+              type="button"
+              onClick={() => setQ('')}
+              title="清空搜索"
+              aria-label="清空搜索"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-500 hover:text-ink-200 transition-colors"
+            >
+              <X size={12} />
+            </button>
+          )}
         </div>
       </div>
 
       {filtered.length === 0 && (
-        <div className="text-center text-ink-500 text-13 py-10">没有匹配「{q}」的性格类型</div>
+        <div className="rounded-lg border border-dashed border-ink-700 bg-ink-900/40 text-center text-ink-400 text-13 py-10 space-y-2">
+          <div>没有匹配「{q}」的性格类型</div>
+          <Button variant="secondary" size="xs" onClick={() => { setQ(''); setGender('all') }}>
+            清空搜索
+          </Button>
+        </div>
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -174,7 +221,7 @@ function CharGrid({ types }: { types: CharType[] }) {
             >
               <button
                 onClick={() => setExpanded(open ? null : t.id)}
-                className="w-full text-left px-3.5 py-3 flex items-start justify-between gap-2 hover:bg-ink-800/60 transition-colors"
+                className="w-full text-left px-3.5 py-3 flex items-start justify-between gap-2 hover:bg-ink-700/40 transition-colors"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">

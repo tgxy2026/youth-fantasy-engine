@@ -17,6 +17,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
 const { chromium } = require('playwright')
+const { editor } = require('./editor-probe.cjs')
 
 for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy']) delete process.env[k]
 
@@ -156,7 +157,7 @@ async function closeModal(page) {
   await closeModal(page)
   await shot('01-editor')
 
-  const ta = page.locator('textarea.novel-textarea').first()
+  const ta = editor(page)
   await ta.click()
   await page.keyboard.press('Control+End')
 
@@ -218,7 +219,7 @@ async function closeModal(page) {
   check('AI-01：明确写「不是你的密钥 / 模型名 / 参数配置出错」',
     /不是你的密钥/.test(textAfter))
   check('AI-01：拒答不当作正文写进编辑器',
-    await page.evaluate(() => !(document.querySelector('textarea.novel-textarea')?.value || '').includes('我无法协助')),
+    await page.evaluate(() => !(document.querySelector('.cm-content[aria-label="正文编辑区"]')?.value || '').includes('我无法协助')),
   )
 
   const requestsSnapshot = await stats().catch(() => [])

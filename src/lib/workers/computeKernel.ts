@@ -4,7 +4,7 @@
  * 将全文检索建索引与打分、语义切块与哈希比对、余弦批量评分、数据体检表扫、
  * 大文本导出拼装与世界包指纹计算集中到单一真源，避免主线程卡顿与多份重复实现。
  */
-import { tokenize } from '@/lib/editor/tokenize'
+import { forEachToken, tokenize } from '@/lib/editor/tokenize'
 import { chunkChapter, hashOf, type Chunk } from '@/lib/semantic/chunk'
 import { chapterSeqMap, orphanChapters } from '@/lib/outline/chapterSeq'
 import type { AuditIssue, AuditLocation } from '@/lib/audit/audit'
@@ -45,8 +45,10 @@ export interface KernelSearchResult extends KernelSearchDoc {
 
 export interface SearchIndexData {
   docs: KernelSearchDoc[]
-  inv: Map<string, Map<number, number>>
-  titleTok: Map<number, Set<string>>
+  /** 紧凑倒排表：[docIdx, tf, docIdx, tf, ...]（docIdx 单调递增，免除嵌套 Map 开销） */
+  inv: Map<string, number[]>
+  /** 按文档下标直访的标题词集 */
+  titleTok: Set<string>[]
 }
 
 const MAX_HITS_PER_CHAPTER = 3
@@ -96,18 +98,24 @@ export function computeChapterHitOffsets(doc: KernelSearchDoc, query: string): n
 }
 
 export function buildSearchIndexData(docs: KernelSearchDoc[]): SearchIndexData {
-  const inv = new Map<string, Map<number, number>>()
-  const titleTok = new Map<number, Set<string>>()
-  docs.forEach((d, i) => {
-    titleTok.set(i, new Set(tokenize(d.title)))
-    const tf = new Map<string, number>()
-    for (const t of tokenize(d.body)) tf.set(t, (tf.get(t) ?? 0) + 1)
-    for (const [t, c] of tf) {
-      let m = inv.get(t)
-      if (!m) { m = new Map(); inv.set(t, m) }
-      m.set(i, (m.get(i) ?? 0) + c)
-    }
-  })
+  const inv = new Map<string, number[]>()
+  const titleTok: Set<string>[] = new Array(docs.length)
+  for (let i = 0; i < docs.length; i++) {
+    const d = docs[i]
+    const tSet = new Set<string>()
+    forEachToken(d.title, t => { tSet.add(t) })
+    titleTok[i] = tSet
+    forEachToken(d.body, t => {
+      const arr = inv.get(t)
+      if (!arr) {
+        inv.set(t, [i, 1])
+      } else if (arr[arr.length - 2] === i) {
+        arr[arr.length - 1]++
+      } else {
+        arr.push(i, 1)
+      }
+    })
+  }
   return { docs, inv, titleTok }
 }
 
@@ -116,21 +124,29 @@ export function querySearchIndexData(index: SearchIndexData, raw: string, limit 
   if (!q) return []
   const qTok = tokenize(q)
   if (qTok.length === 0) return []
-  const scoreMap = new Map<number, number>()
-  for (const t of qTok) {
-    const m = index.inv.get(t)
-    if (!m) continue
-    for (const [i, tf] of m) {
-      let s = tf
-      if (index.titleTok.get(i)?.has(t)) s += 5
-      scoreMap.set(i, (scoreMap.get(i) ?? 0) + s)
+  const docCount = index.docs.length
+  const scores = new Int32Array(docCount)
+  const touched: number[] = []
+  for (let ti = 0; ti < qTok.length; ti++) {
+    const t = qTok[ti]
+    const postings = index.inv.get(t)
+    if (!postings) continue
+    for (let p = 0; p < postings.length; p += 2) {
+      const i = postings[p]
+      const tf = postings[p + 1]
+      const prev = scores[i]
+      if (prev === 0) touched.push(i)
+      const bonus = index.titleTok[i].has(t) ? 5 : 0
+      scores[i] = prev + tf + bonus
     }
   }
   // 先按得分降序排序候选文档，仅对前 limit 条计算正文偏移与摘要（百章长书避免全量 toLowerCase/切片开销）
-  const ranked = [...scoreMap.entries()].sort((a, b) => b[1] - a[1])
+  touched.sort((a, b) => scores[b] - scores[a])
   const out: KernelSearchResult[] = []
-  for (const [i, score] of ranked) {
+  for (let k = 0; k < touched.length; k++) {
     if (out.length >= limit) break
+    const i = touched[k]
+    const score = scores[i]
     const d = index.docs[i]
     const hits = computeChapterHitOffsets(d, q)
     if (hits.length > 1) {
@@ -139,14 +155,14 @@ export function querySearchIndexData(index: SearchIndexData, raw: string, limit 
         out.push({
           ...d, id: `${d.id}#${n + 1}`, score,
           snippet: makeSearchSnippet(d.body, q, d.contentStart! + at),
-          matchAt: at, matchLength: q.trim().length, hitIndex: n + 1, hitCount: hits.length,
+          matchAt: at, matchLength: q.length, hitIndex: n + 1, hitCount: hits.length,
         })
       }
       continue
     }
     out.push({
       ...d, score, snippet: makeSearchSnippet(d.body, q),
-      ...(hits.length === 1 ? { matchAt: hits[0], matchLength: q.trim().length } : {}),
+      ...(hits.length === 1 ? { matchAt: hits[0], matchLength: q.length } : {}),
     })
   }
   return out
@@ -455,11 +471,27 @@ export function scanTableHealthKernel(input: HealthScanInput): HealthIssueDraft[
 
 // ============ 4. 大体量正文导出渲染 & 世界包指纹 ============
 
+/** O(C) 按卷分组并按章序排好，消除导出三路径重复的 O(V×C) filter 扫描 */
+function groupChaptersByVolume(chapters: Chapter[]): Map<string, Chapter[]> {
+  const byVol = new Map<string, Chapter[]>()
+  for (let i = 0; i < chapters.length; i++) {
+    const ch = chapters[i]
+    let arr = byVol.get(ch.volumeId)
+    if (!arr) { arr = []; byVol.set(ch.volumeId, arr) }
+    arr.push(ch)
+  }
+  for (const arr of byVol.values()) {
+    if (arr.length > 1) arr.sort((a, b) => a.order - b.order)
+  }
+  return byVol
+}
+
 export function renderChaptersToTxt(chapters: Chapter[], volumes: Volume[]): string {
+  const byVol = groupChaptersByVolume(chapters)
   const parts: string[] = []
   for (const vol of volumes) {
-    const chs = chapters.filter(c => c.volumeId === vol.id).sort((a, b) => a.order - b.order)
-    if (chs.length === 0) continue
+    const chs = byVol.get(vol.id)
+    if (!chs || chs.length === 0) continue
     parts.push(`\n\n─────────────\n${vol.title}\n─────────────\n`)
     for (const ch of chs) parts.push(`\n${ch.title}\n\n${ch.content || '（本章暂无内容）'}\n`)
   }
@@ -500,10 +532,11 @@ export function renderBookToMarkdown(
       })
       .join('\n')
 
+  const byVol = groupChaptersByVolume(chapters)
   const parts = [`${h(1)} ${projectName}`, '']
   for (const vol of volumes) {
-    const chs = chapters.filter(c => c.volumeId === vol.id).sort((a, b) => a.order - b.order)
-    if (chs.length === 0) continue
+    const chs = byVol.get(vol.id)
+    if (!chs || chs.length === 0) continue
     parts.push(`${h(2)} ${vol.title}`, '')
     for (const ch of chs) parts.push(`${h(3)} ${ch.title}`, '', mdBody(ch.content), '')
   }
@@ -551,10 +584,11 @@ export function renderBookToPlatformText(
     if (t) parts.push(t, '')
     parts.push(splitExportParagraphs(ch.content).join(gap === 'compact' ? '\n' : '\n\n'), '')
   }
+  const byVol = groupChaptersByVolume(chapters)
   const parts: string[] = []
   for (const vol of volumes) {
-    const chs = chapters.filter(c => c.volumeId === vol.id).sort((a, b) => a.order - b.order)
-    if (chs.length === 0) continue
+    const chs = byVol.get(vol.id)
+    if (!chs || chs.length === 0) continue
     if (withVolTitle) parts.push(vol.title, '')
     for (const ch of chs) emitChapter(parts, ch)
   }

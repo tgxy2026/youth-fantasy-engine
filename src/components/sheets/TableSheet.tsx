@@ -42,6 +42,7 @@ import { useTableGridNav } from '@/components/sheets/useTableGridNav'
 import TableSheetViewModes from '@/components/sheets/TableSheetViewModes'
 import TableMoreMenu from '@/components/sheets/TableMoreMenu'
 import TableSheetModals from '@/components/sheets/TableSheetModals'
+import ChangelogImpactEntry from '@/components/sheets/ChangelogImpactPanel'
 import AtlasView from '@/components/atlas/AtlasView'
 import { isTemplateTab } from '@/lib/templates/eligible'
 import type { AtlasColumn } from '@/lib/atlas/columns'
@@ -500,6 +501,10 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
             <Button variant="secondary" onClick={() => setShowDedupAI(true)} disabled={!writingReady} className="flex items-center gap-1.5 transition-colors shrink-0 disabled:hover:bg-ink-800" title={!writingReady ? blockedHint : '用 AI 查找同义/重复的术语，建议合并归一'}>
               <Sparkles size={14} /> AI 查重
             </Button>
+          )}
+          {/* 设定变更：影响面分析（4.0 Phase D）—— 只读扫描正文与关联设定，只提示不改稿 */}
+          {tab.id === 'changelog' && (
+            <ChangelogImpactEntry rows={rows} drafts={model.drafts} onNavigate={onNavigate} />
           )}
         </div>
       </header>

@@ -202,10 +202,15 @@ export function createContextAssembler(
     // 同标题保留**最后一条**：第二遍铺底重装时，前面那条（丢弃/裁剪）已被 `unmarkDropped`
     // 清掉，这里只处理“先裁后整段”这类升级，不再需要编造任何长度。
     const finalEntries: AssembledEntry[] = []
+    const entryIndex = new Map<string, number>()
     for (const e of entries) {
-      const i = finalEntries.findIndex(x => x.title === e.title)
-      if (i >= 0) finalEntries[i] = e
-      else finalEntries.push(e)
+      const idx = entryIndex.get(e.title)
+      if (idx !== undefined) {
+        finalEntries[idx] = e
+      } else {
+        entryIndex.set(e.title, finalEntries.length)
+        finalEntries.push(e)
+      }
     }
     return {
       text, sections: [...sections], dropped: [...dropped], trimmed: [...trimmed],

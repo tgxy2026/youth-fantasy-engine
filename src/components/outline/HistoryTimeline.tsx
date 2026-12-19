@@ -277,8 +277,7 @@ export default function HistoryTimeline({ rows, calendars, calendarRule = DEFAUL
               const { text: txt, tooltip } = timelineBreakInfo(groups, bi, calendarRule)
               const w = txt.length * 6.4 + 12
               return (
-                <g key={`brk-${bi}`}>
-                  <title>{tooltip}</title>
+                <g key={`brk-${bi}`} data-hover-title={tooltip}>
                   <path
                     d={`M ${xm - 7} ${axisY + 7} L ${xm + 0.5} ${axisY - 7} M ${xm - 0.5} ${axisY + 7} L ${xm + 7} ${axisY - 7}`}
                     fill="none" style={{ stroke: 'rgb(var(--graph-accent))' }} strokeWidth={1.6} strokeLinecap="round" pointerEvents="none"
@@ -296,6 +295,7 @@ export default function HistoryTimeline({ rows, calendars, calendarRule = DEFAUL
               return (
                 <path
                   key={`bk-${b.id}`}
+                  data-hover-title={b.label}
                   d={path}
                   fill="none"
                   className={mono ? undefined : (b.neg ? 'stroke-rose-400' : color.stroke)}
@@ -311,9 +311,7 @@ export default function HistoryTimeline({ rows, calendars, calendarRule = DEFAUL
                   }}
                   onMouseEnter={() => setHover(b.id)}
                   onMouseLeave={() => setHover(null)}
-                >
-                  <title>{b.label}</title>
-                </path>
+                />
               )
             })}
           </svg>

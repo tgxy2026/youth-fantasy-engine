@@ -65,8 +65,10 @@ console.log('—— collapseHeaderAlign：Button 左对齐死类名闸（3.1.2�
   const wf = read('src/components/app/WritingWorkflow.tsx')
   ok('④ 继续创作标题行：无 justify-between，快捷钮紧随 h2',
     wf.includes('<div className="flex flex-wrap items-center gap-2 mb-3">'))
-  ok('④ 项目起步清单标题行：无 justify-between，展开/收起钮紧随 h2',
-    wf.includes('<div className="flex items-center gap-2">'))
+  ok('④ 项目起步清单 / 章节收藏集 / 章节规划板 收成一行三钮：同排、都左对齐、标题在钮内，无 justify-between',
+    (wf.match(/className="w-full flex items-center !justify-start text-left"/g) ?? []).length === 3
+    && wf.includes('role="group" aria-label="规划与资料（点开查看）"')
+    && !/<Button\b[^>]*className="[^"]*justify-between/.test(wf))
   ok('④ 章节规划板：折叠箭头并入标题 span 尾部（不单独占行末位）',
     wf.includes('只读视图</span>{boardOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>'))
 }

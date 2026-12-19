@@ -11,6 +11,7 @@ const path = require('node:path')
 const crypto = require('node:crypto')
 const { _electron, chromium } = require('playwright')
 const { ensureDataToolsOpen } = require('./workspace-entry.cjs')
+const { editor } = require('./editor-probe.cjs')
 const ROOT = path.resolve(__dirname, '../../..')
 const PID = 'reliability-project'
 const CH = 'reliability-chapter'
@@ -92,7 +93,7 @@ async function main() {
     await page.getByRole('button', { name: '稍后再说', exact: true }).click({ timeout: 5000 }).catch(() => {})
     await dismiss()
     await page.getByRole('navigation').getByRole('button', { name: '正文编辑', exact: true }).click()
-    await page.getByPlaceholder('开始写作…（自动保存 · Ctrl+S 立即保存）').waitFor()
+    await editor(page).waitFor()
     await dismiss()
     const actualAppData = await app.evaluate(({ app }) => app.getPath('appData'))
     evidence.initialURL = page.url()
@@ -104,7 +105,7 @@ async function main() {
       return recordRewriteCandidate({ projectId: PID, chapterId: CH, beforeText: BEFORE, text: AFTER, summary: '过期拒绝验收' })
     }, { PID, CH, BEFORE, AFTER })
     check('候选通过生产登记入口保存', intake.ok, intake)
-    await page.getByPlaceholder('开始写作…（自动保存 · Ctrl+S 立即保存）').fill(MANUAL)
+    await editor(page).fill(MANUAL)
     await page.keyboard.press('Control+s')
     await page.waitForFunction(async ({ CH, MANUAL }) => {
       const data = JSON.parse((await window.electronStore.load()).text)

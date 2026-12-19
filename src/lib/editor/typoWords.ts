@@ -3,6 +3,7 @@
 // 扫描正文返回命中与上下文，支持一键替换。
 
 import { contextSnippet } from '@/lib/ai/contextSnippet'
+import { scanPatternCounts } from '@/lib/editor/ahoCorasick'
 
 export interface TypoHit {
   word: string
@@ -63,22 +64,39 @@ const BUILTIN_TYPOS: { word: string; suggest: string }[] = [
   { word: '再接再励', suggest: '再接再厉' },
 ]
 
-/** 把一行上下文里的命中词高亮出来（供 UI 使用，不改写原文） */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** 把一行上下文里的命中词高亮出来（供 UI 使用，不改写原文；Aho-Corasick 单趟扫描） */
 export function scanTypos(text: string, dict?: { word: string; suggest: string }[]): TypoHit[] {
+  if (!text) return []
   const list = dict ?? BUILTIN_TYPOS
+  if (list.length === 0) return []
+  const words: string[] = []
+  const seen = new Set<string>()
+  for (const item of list) {
+    if (!item.word || seen.has(item.word)) continue
+    seen.add(item.word)
+    words.push(item.word)
+  }
+  if (words.length === 0) return []
+  const byWord = new Map<string, { count: number; firstIndex: number }>()
+  for (const h of scanPatternCounts(text, words)) {
+    byWord.set(h.pattern, { count: h.count, firstIndex: h.firstIndex })
+  }
+  if (byWord.size === 0) return []
   const hits: TypoHit[] = []
   for (const { word, suggest } of list) {
     if (!word) continue
-    let idx = text.indexOf(word)
-    if (idx === -1) continue
-    let count = 0
-    let context = ''
-    while (idx !== -1) {
-      count++
-      if (!context) context = contextSnippet(text, idx, word.length)
-      idx = text.indexOf(word, idx + word.length)
-    }
-    hits.push({ word, suggest, count, context })
+    const found = byWord.get(word)
+    if (!found) continue
+    hits.push({
+      word,
+      suggest,
+      count: found.count,
+      context: contextSnippet(text, found.firstIndex, word.length),
+    })
   }
   return hits
 }
@@ -91,9 +109,17 @@ export function scanTypos(text: string, dict?: { word: string; suggest: string }
  * 2026-09-17 审计：这里原先漏了排序，属两份实现漂移，已补齐。
  */
 export function replaceTypos(text: string, hits: TypoHit[]): string {
-  let out = text
-  for (const h of [...hits].sort((a, b) => b.word.length - a.word.length)) {
-    out = out.split(h.word).join(h.suggest)
+  if (!text || hits.length === 0) return text
+  const map = new Map<string, string>()
+  for (const h of hits) {
+    if (h.word && !map.has(h.word)) map.set(h.word, h.suggest)
   }
-  return out
+  if (map.size === 0) return text
+  if (map.size === 1) {
+    const [word, suggest] = map.entries().next().value as [string, string]
+    return text.split(word).join(suggest)
+  }
+  const sorted = [...map.keys()].sort((a, b) => b.length - a.length)
+  const re = new RegExp(sorted.map(escapeRegExp).join('|'), 'g')
+  return text.replace(re, m => map.get(m) ?? m)
 }

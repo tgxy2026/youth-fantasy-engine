@@ -232,6 +232,28 @@ for (const tabId of ['relations', 'faction-rels']) {
 }
 ok('关系表无重复条目（有向对 + 关系类型）', dupErrors.length === 0, dupErrors.join(' | '))
 
+// ---------- ⑦ 4.0 补全数据验收：图钉 / 快照 / 批注 / 节拍 / 推演报告 / 跑团 / 世界包 ----------
+{
+  const mainMap = geoMaps.find(m => m.data['名称'] === '苍澜大陆·总图') ?? geoMaps[0]
+  const rawPins = String(mainMap?.data['地点图钉'] ?? '')
+  let parsedPins: { v?: number; pins?: Array<{ id: string; geoId?: string }> } = {}
+  try { parsedPins = JSON.parse(rawPins) } catch { parsedPins = {} }
+  ok('主地图预置图钉且至少 2 个关联地理风物行',
+    parsedPins.v === 1 && (parsedPins.pins?.length ?? 0) >= 3 && parsedPins.pins!.filter(p => p.geoId).length >= 2,
+    rawPins.slice(0, 120))
+
+  const snaps = await db.getAllSnapshots()
+  ok('示范章节含历史快照（创作轨迹页开箱可见）', snaps.length >= 4, `实际 ${snaps.length} 份`)
+
+  const allChs = await db.getAllChapters()
+  const ch1 = allChs.find(c => c.title.includes('第1章')) ?? allChs[0]
+  const ch1Notes = ch1 ? await db.getSetting<{ notes?: unknown[] }>(`chapterNotes392:${ch1.id}`, {}) : {}
+  const ch1Beats = ch1 ? await db.getSetting<{ beats?: unknown[] }>(`chapterBeats392:${ch1.id}`, {}) : {}
+  ok('第 1 章预置段落批注与场景节拍',
+    (ch1Notes.notes?.length ?? 0) >= 1 && (ch1Beats.beats?.length ?? 0) >= 3,
+    `notes=${ch1Notes.notes?.length ?? 0} beats=${ch1Beats.beats?.length ?? 0}`)
+}
+
 if (errors.length) {
   console.log('\n—— 引用问题明细 ——')
   for (const e of errors) console.log('  ✗ ' + e)

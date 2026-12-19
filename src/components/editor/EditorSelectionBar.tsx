@@ -3,10 +3,12 @@
  *
  * `onMouseDown` 阻止默认聚焦转移，保证点击按钮时 `<textarea>` 选区不被清掉。
  */
-import { Archive, Headphones, MessageSquarePlus, Sparkles, Wand2 } from 'lucide-react'
+import { useState } from 'react'
+import { Archive, BookmarkPlus, Headphones, MessageSquarePlus, Sparkles, Wand2 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Z } from '@/lib/app/zLayer'
 import type { SelectionBarState } from '@/components/editor/useEditorSelectionBar'
+import SelectionCaptureMenu from '@/components/editor/SelectionCaptureMenu'
 
 export type SelectionRewriteAction = '润色' | '扩写' | '精简' | '去AI味'
 
@@ -18,21 +20,25 @@ interface Props {
   onReadSelection: (range: { start: number; end: number }) => void
   onAddNote: (range: { start: number; end: number }) => void
   onMoveToScratchpad: (range: { start: number; end: number }) => void
+  /** 当前章 id（供「存为灵感素材 / 参考资料」拼来源） */
+  chapterId?: string | null
   onClose: () => void
 }
 
 export function EditorSelectionBar({
-  bar, writingReady, onRewrite, onWcpPolish, onReadSelection, onAddNote, onMoveToScratchpad, onClose,
+  bar, writingReady, onRewrite, onWcpPolish, onReadSelection, onAddNote, onMoveToScratchpad, chapterId, onClose,
 }: Props) {
   const range = { start: bar.start, end: bar.end }
+  const [captureOpen, setCaptureOpen] = useState(false)
   return (
     <div
       role="toolbar"
       aria-label="选区快捷操作"
       onMouseDown={e => e.preventDefault()}
-      className="absolute flex flex-wrap items-center gap-0.5 px-1.5 py-1 rounded-lg border border-ink-600/90 bg-ink-900/95 backdrop-blur-sm shadow-xl text-11"
+      className="absolute flex flex-col items-start gap-1"
       style={{ left: bar.left, top: bar.top, zIndex: Z.pagePanel, maxWidth: 'calc(100% - 16px)' }}
     >
+      <div className="flex flex-wrap items-center gap-0.5 px-1.5 py-1 rounded-lg border border-ink-600/90 bg-ink-900/95 backdrop-blur-sm shadow-xl text-11">
       <span className="px-1.5 text-10 text-amber font-medium tabular-nums select-none">
         {bar.words} 字
       </span>
@@ -89,6 +95,26 @@ export function EditorSelectionBar({
       >
         <Archive size={10} className="mr-0.5" /> 废稿
       </Button>
+      <span className="w-px h-3.5 bg-ink-700 mx-0.5" />
+      <Button
+        variant="bare"
+        size="xs"
+        onClick={() => setCaptureOpen(v => !v)}
+        aria-expanded={captureOpen}
+        className="px-1.5 py-0.5 rounded text-ink-300 hover:bg-ink-800 hover:text-amber"
+        title="把选中片段存为灵感素材或参考资料（不改正文）"
+      >
+        <BookmarkPlus size={10} className="mr-0.5" /> 存为
+      </Button>
+      </div>
+      {captureOpen && (
+        <SelectionCaptureMenu
+          text={bar.text}
+          chapterId={chapterId}
+          onClose={() => setCaptureOpen(false)}
+          onDone={() => { setCaptureOpen(false); onClose() }}
+        />
+      )}
     </div>
   )
 }
