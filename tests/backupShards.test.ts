@@ -272,5 +272,33 @@ const norm = (b: BundleLike) => stable({
     /mediaPayloadIdOf\(projectId, shards\.media\.blobs\.map/.test(src))
 }
 
+// ---------- ⑮ 跨端闸：真实 mediaPayloadIdOf 输出必须通过三处外置 ID 白名单 ----------
+{
+  const extractRe = (file: string, name: string): RegExp => {
+    const m = read(file).match(new RegExp(`const ${name} = \\/(.+)\\/`))
+    if (!m) throw new Error(`找不到 ${file} 中的 ${name}`)
+    return new RegExp(m[1])
+  }
+  const rules: Array<[string, RegExp]> = [
+    ['electron/main.cjs', extractRe('electron/main.cjs', 'BLOB_ID_RE')],
+    ['shared/casStore.cjs', extractRe('shared/casStore.cjs', 'ID_RE')],
+    ['scripts/storage/blobFs.mjs', extractRe('scripts/storage/blobFs.mjs', 'BLOB_ID_RE')],
+  ]
+  const sampleRefs = [mediaRef(PNG), mediaRef(JPG)]
+  const validIds = [
+    mediaPayloadIdOf('p1', sampleRefs),
+    mediaPayloadIdOf('12345678-1234-4234-8234-1234567890ab', sampleRefs),
+    '__all__',
+    'abc_123-xyz',
+  ]
+  const badIds = ['.', '..', '.lead', 'trail.', 'mid..dot', '../escape', 'a/b', 'a\\b', '', 'a'.repeat(97)]
+  for (const [file, re] of rules) {
+    const rejected = validIds.filter(id => !re.test(id))
+    const accepted = badIds.filter(id => re.test(id))
+    ok(`⑮ ${file} 放行全部合法分片/UUID ID`, rejected.length === 0, rejected.join(', '))
+    ok(`⑮ ${file} 严格拦截穿越/双点/超长 ID`, accepted.length === 0, accepted.join(', '))
+  }
+}
+
 console.log(`\n—— backupShards 用例结束：${pass} 通过 / ${fail} 失败 ——`)
 if (fail > 0) process.exit(1)

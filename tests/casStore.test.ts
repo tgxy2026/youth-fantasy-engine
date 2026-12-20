@@ -350,5 +350,33 @@ const tmpRoot = () => fs.mkdtempSync(path.join(os.tmpdir(), 'yfe-cas-'))
   fs.rmSync(root, { recursive: true, force: true })
 }
 
+// ---------- ⑨ 媒体分片 ID（含安全单点与 36 位 UUID）与路径穿越防线 ----------
+{
+  const root = tmpRoot()
+  const cas = createCasStore({ root })
+  const mediaId = 'media-12345678-1234-4234-8234-1234567890ab-m1a2b3c4d5e6.1k'
+  const payload = JSON.stringify({ id: mediaId, kind: 'media', media: { blobs: [], links: [] } })
+
+  const w = await cas.write('backupPayloads', mediaId, payload)
+  ok('⑨ 含单点且超 64 位的媒体分片 ID 写入成功', w.ok === true, String(w.error))
+  const r = await cas.read('backupPayloads', mediaId)
+  ok('⑨ 媒体分片 ID 读回一致', r.ok === true && r.text === payload, String(r.error))
+  const v = cas.verify('backupPayloads', mediaId)
+  ok('⑨ 媒体分片 ID 校验通过', v.ok === true, JSON.stringify(v))
+  ok('⑨ listIds 包含该媒体分片 ID', cas.listIds('backupPayloads').ids.includes(mediaId))
+  const rm = await cas.remove('backupPayloads', mediaId)
+  ok('⑨ 媒体分片 ID 删除成功且不再列出', rm.ok === true && !cas.listIds('backupPayloads').ids.includes(mediaId))
+
+  const badIds = ['.', '..', '.lead', 'trail.', 'mid..dot', '../escape', 'a/b', 'a\\b', '', 'a'.repeat(97)]
+  const leaked: string[] = []
+  for (const bad of badIds) {
+    const rw = await cas.write('backupPayloads', bad, '{}')
+    const rr = await cas.read('backupPayloads', bad)
+    if (rw.ok || rr.ok) leaked.push(bad || '(empty)')
+  }
+  ok('⑨ 非法/穿越/超长 ID 仍被严格拒绝', leaked.length === 0, leaked.join(', '))
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
 console.log(`\n———— casStore：${pass} 通过 / ${fail} 失败 ————`)
 if (fail > 0) process.exit(1)

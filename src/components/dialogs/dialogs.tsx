@@ -109,7 +109,7 @@ function renderToasts() {
   if (!toastRoot) {
     toastRoot = document.createElement('div')
     // 只设 class，层级由 style.zIndex 从 zLayer 真源取（Tailwind 的任意值 class 无法引用常量）
-    toastRoot.className = 'fixed top-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none'
+    toastRoot.className = 'fixed top-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none'
     toastRoot.style.zIndex = String(Z.toast)
     // 结构锚点：通知也是界面，探针/读屏都要能定位它（文案会变，锚点不变）
     toastRoot.dataset.toast = ''
@@ -181,10 +181,10 @@ function ToastItem({ entry, onDismiss }: { entry: ToastEntry; onDismiss: () => v
     type === 'success' ? <CheckCircle2 size={14} /> : type === 'error' ? <AlertCircle size={14} /> : <Info size={14} />
   const cls =
     type === 'success'
-      ? 'text-success border-success/30 bg-success/10'
+      ? 'text-success border-success/50 bg-ink-900/95 backdrop-blur-md'
       : type === 'error'
-        ? 'text-danger border-danger/30 bg-danger/10'
-        : 'text-info border-info/30 bg-info/10'
+        ? 'text-danger border-danger/50 bg-ink-900/95 backdrop-blur-md'
+        : 'text-info border-info/50 bg-ink-900/95 backdrop-blur-md'
   return (
     <div className={`pointer-events-auto flex items-center gap-2 px-4 py-2 rounded-lg border shadow-2xl text-12 ${cls} animate-[fadeInUp_0.2s_ease]`}>
       {icon}

@@ -59,7 +59,8 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 53（2026-12-13 · 3.9.5）：新增 image-spec-guide（插图规格与 AI 生图提示词）并接入注册表与检索；
 //   发版口径同步到 3.9.5。
 // 60（2026-12-19 · 4.0.0）：新增 whats-new-400 接入 version-index，发版口径同步至 4.0.0。
-export const CONTENT_VERSION = 60
+// 61（2026-12-20 · 4.0.1）：新增 whats-new-401 热修说明接入 version-index，发版口径同步至 4.0.1。
+export const CONTENT_VERSION = 61
 
 /** 这套内容核对时对应的软件版本 */
 export const SUPPORTED_APP_VERSION = '4.0.1'

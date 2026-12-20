@@ -22,8 +22,8 @@ import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs'
  * @param {(from:string,to:string)=>void} deps.renameWithRetry  Windows 上 rename 可能 EPERM，需要重试
  */
 export function createBlobFs({ blobDir, blobStores, owner, renameWithRetry }) {
-  /** id 字符集：真实主键是 uid（字母数字）或 whole 布局的固定键 `__all__` */
-  const BLOB_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+  /** id 字符集：uid / `__all__` / 媒体分片 ID（允许单个内部点号，严格拦截 `..`、首尾点号与分隔符） */
+  const BLOB_ID_RE = /^[A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,95}$/
 
   function resolvePath(store, id) {
     if (typeof store !== 'string' || !blobStores.has(store)) return null

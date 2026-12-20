@@ -22,7 +22,7 @@ const ipcSidecarApi: SidecarApi = {
   async read(store, id) {
     const r = await desktopIpcApi().payloadRead(store, id)
     if (r.missing) return undefined
-    if (!r.ok) throw new Error('外置载荷读取失败')
+    if (!r.ok) throw new Error(r.error || '外置载荷读取失败')
     return r.value
   },
   async write(store, id, value) {
@@ -43,7 +43,7 @@ const ipcSidecarApi: SidecarApi = {
   },
   async listIds(store) {
     const r = await desktopIpcApi().payloadList(store)
-    if (!r.ok || !Array.isArray(r.ids)) throw new Error('外置载荷目录读取失败')
+    if (!r.ok || !Array.isArray(r.ids)) throw new Error(r.error || '外置载荷目录读取失败')
     return r.ids
   },
   async verify(store, id) {

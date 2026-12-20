@@ -41,7 +41,8 @@ const DEFAULT_GRACE_MS = 24 * 60 * 60 * 1000
 /** 清单版本 */
 const MANIFEST_VERSION = 1
 
-const ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+// 允许安全的单个内部点号（媒体分片 ID 形如 `media-<projectId>-m<hash>.<len>`），严格拦截 `..`、首尾点号与路径分隔符
+const ID_RE = /^[A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,95}$/
 const STORE_RE = /^[A-Za-z0-9_]{1,32}$/
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex')

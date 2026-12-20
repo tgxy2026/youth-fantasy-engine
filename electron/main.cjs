@@ -404,7 +404,8 @@ app.whenReady().then(async () => {
   const BLOB_STORES = new Set(
     (STORE_SCHEMA.stores || []).filter(s => s.external && s.external.desktop).map(s => s.name),
   )
-  const BLOB_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+  // 允许安全的单个内部点号（媒体分片 ID 形如 `media-<projectId>-m<hash>.<len>`），严格拦截 `..`、首尾点号与路径分隔符
+  const BLOB_ID_RE = /^[A-Za-z0-9_-](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,95}$/
   registerPayloadIpc({ ipcMain, blobStores: BLOB_STORES, blobIdRe: BLOB_ID_RE, cas, dataFile, ownsCurrentData })
 
 
