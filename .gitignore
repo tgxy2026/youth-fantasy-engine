@@ -71,3 +71,6 @@ dist-verify-*/
 #   .workbuddy 根下这份 HANDOFF 是 2026-10-16 的陈旧副本（正文第一行就写着"请先读 memory/HANDOFF.md"），
 #   留着是历史留档、不进仓库；真源在 .workbuddy/memory/HANDOFF.md
 .workbuddy/HANDOFF.md
+
+# 多平台推广窗口生成的本地素材与运营台账（保留在磁盘，不进版本库防误提交）
+推广素材归档/
