@@ -175,19 +175,19 @@ export default function GeoMapFloatingHud({
         </div>
       )}
 
-      {/* 动态双色刻度比例尺（左下角，纯图片模式隐藏） */}
+      {/* 动态双色刻度比例尺（左下角，纯图片模式隐藏；半透明衬底保证深浅 6 套地图与 9 套主题下均清晰） */}
       {!isImageMode && !loading && (
-        <div className="absolute left-3 bottom-4 pointer-events-none select-none flex flex-col gap-1" style={{ zIndex: Z.pageHandle }}>
-          <div className="flex items-end justify-between text-9 tabular-nums text-ink-400" style={{ width: scaleBar.widthPx }}>
+        <div className="absolute left-3 bottom-4 pointer-events-none select-none flex flex-col gap-1 rounded-lg border border-ink-700/75 bg-ink-900/85 backdrop-blur px-2.5 py-1.5 shadow-sm" style={{ zIndex: Z.pageHandle }}>
+          <div className="flex items-end justify-between text-9 tabular-nums text-ink-300" style={{ width: scaleBar.widthPx }}>
             <span>0</span>
             <span>{scaleBar.halfLabel}</span>
-            <span className="text-ink-200 font-medium">{scaleBar.label}</span>
+            <span className="text-ink-100 font-medium">{scaleBar.label}</span>
           </div>
           <div className="flex h-1.5 rounded-sm overflow-hidden border border-ink-600/80" style={{ width: scaleBar.widthPx }}>
             <span className="flex-1 bg-amber/90" />
             <span className="flex-1 bg-ink-900/90" />
           </div>
-          <span className="text-9 text-ink-500">1 格 = {formatDistance(kmPerCell)}</span>
+          <span className="text-9 text-ink-400">1 格 = {formatDistance(kmPerCell)}</span>
         </div>
       )}
 
