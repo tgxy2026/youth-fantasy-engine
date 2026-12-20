@@ -1,6 +1,7 @@
 // ============ 示范项目种子数据（陈渊 · 苍澜大陆 · 青岚宗） ============
 import * as db from '@/lib/db'
-import type { Volume, Chapter, ChapterStatus, TableRow, CardRecord } from '@/lib/types'
+import type { Volume, Chapter, ChapterStatus, TableRow, CardRecord, AiModeTag, AiTextSpan } from '@/lib/types'
+import { AI_ORIGIN_KEY } from '@/lib/ai/aiOrigin'
 import { TABS } from '@/lib/schema'
 import { uid } from '@/lib/app/id'
 import { countWords } from '@/lib/editor/textStats'
@@ -63,6 +64,27 @@ function formByExamples(tabId: string, overrides: Record<string, string> = {}): 
   }
   for (const [name, val] of Object.entries(overrides)) data[fieldKey(tabId, name)] = val
   return data
+}
+
+/** 4.0.2 示范：为表单页签指定字段写入 AI 来源标识（字段显示名 → 调用模式），只取数据里实际存在的键 */
+function withDemoAiOrigin(data: Record<string, string>, marks: Record<string, AiModeTag>): Record<string, string> {
+  const map: Record<string, AiModeTag> = {}
+  for (const [label, mode] of Object.entries(marks)) {
+    const key = Object.keys(data).find(k => k === label || k.endsWith(`::${label}`))
+    if (key && !key.startsWith('__')) map[key] = mode
+  }
+  if (Object.keys(map).length === 0) return data
+  return { ...data, [AI_ORIGIN_KEY]: JSON.stringify(map) }
+}
+
+/** 4.0.2 示范：按片段定位所在整段，生成正文 AI 片段区间（找不到片段时跳过） */
+function spanParagraph(content: string, snippet: string, mode: AiModeTag): AiTextSpan | null {
+  const hit = content.indexOf(snippet)
+  if (hit < 0) return null
+  const start = content.lastIndexOf('\n', hit) + 1
+  const next = content.indexOf('\n', hit)
+  const end = next < 0 ? content.length : next
+  return end > start ? { start, end, mode } : null
 }
 
 function card(tabId: string, name: string, order: number, overrides: Record<string, string> = {}): CardRecord {
@@ -146,11 +168,26 @@ async function doCreateDemoProject(): Promise<string> {
     db.setCurrentProject(p.id)
 
     // 1) 表单型页签（3.7.5：正式简介留空，首页简介才显示招牌句）
-    await db.saveFormData('positioning', { ...formByExamples('positioning', { 正式简介: '' }), ...VOL3_FORM_OVERRIDES.positioning })
-    await db.saveFormData('worldbase', formByExamples('worldbase'))
-    await db.saveFormData('power', { ...formByExamples('power'), ...VOL3_FORM_OVERRIDES.power })
-    await db.saveFormData('master', { ...formByExamples('master'), ...VOL3_FORM_OVERRIDES.master })
-    await db.saveFormData('style', { ...formByExamples('style'), ...VOL3_FORM_OVERRIDES.style })
+    //    4.0.2 示范：部分字段带 AI 生成来源标识（字段旁徽章 / 页头汇总胶囊 / 手动修改弹确认）
+    await db.saveFormData('positioning', withDemoAiOrigin(
+      { ...formByExamples('positioning', { 正式简介: '' }), ...VOL3_FORM_OVERRIDES.positioning },
+      { 核心卖点: 'api', 差异化亮点: 'api', 目标读者画像: 'acp', 一句话简介: 'wcp' },
+    ))
+    await db.saveFormData('worldbase', withDemoAiOrigin(formByExamples('worldbase'), {
+      世界核心规则: 'api', 当前时代背景: 'acp', 世界终极真相: 'mcp',
+    }))
+    await db.saveFormData('power', withDemoAiOrigin(
+      { ...formByExamples('power'), ...VOL3_FORM_OVERRIDES.power },
+      { 力量来源与路线: 'api', 突破条件: 'acp', 体系等级总表: 'mcp' },
+    ))
+    await db.saveFormData('master', withDemoAiOrigin(
+      { ...formByExamples('master'), ...VOL3_FORM_OVERRIDES.master },
+      { 主角弧光: 'api', 大结局: 'acp', 主线一句话: 'wcp' },
+    ))
+    await db.saveFormData('style', withDemoAiOrigin(
+      { ...formByExamples('style'), ...VOL3_FORM_OVERRIDES.style },
+      { 叙事人称: 'api', 对话风格: 'acp', 禁忌清单: 'mcp' },
+    ))
 
     // 1b) 大纲卡片（分卷大纲 / 章节细纲）
     for (const [tabId, name, order, data] of OUTLINE_CARDS) {
@@ -198,6 +235,21 @@ async function doCreateDemoProject(): Promise<string> {
         mkChapter(volumes[2].id, idx + 1, m.title, contentMap[`CH${22 + idx}`], m.summary, '完稿'),
       ),
     ]
+    // 4.0.2 示范：部分章节写入正文 AI 片段（编辑器行内 .deco-ai-span，手动改到自动去除）
+    const demoChapterAiSpans: Record<number, Array<[string, AiModeTag]>> = {
+      0: [['三月初一，青岚山的雾', 'api'], ['高台上每隔片刻就响起执事拉长调子的唱名', 'acp']],
+      1: [['陈渊在脑海里发问', 'mcp'], ['不远处悬着那座巴掌高的青铜小塔', 'wcp']],
+      2: [['碗口粗的青冈硬柴应声对半裂开', 'wcp']],
+      20: [['洛青坐在三十步外的锈地上', 'api']],
+    }
+    for (const [idx, specs] of Object.entries(demoChapterAiSpans)) {
+      const ch = chs[Number(idx)]
+      if (!ch) continue
+      const spans = specs
+        .map(([snippet, mode]) => spanParagraph(ch.content, snippet, mode))
+        .filter((s): s is AiTextSpan => s !== null)
+      if (spans.length > 0) ch.aiSpans = spans
+    }
     await withRankSuppressed(async () => { for (const ch of chs) await db.saveChapter(ch) })
     await settleSeedRank(p.id, chs.map(ch => ch.content))
 
