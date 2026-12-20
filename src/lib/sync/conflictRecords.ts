@@ -30,7 +30,7 @@ export function isRestorableConflictStore(store: string): store is RestorableCon
  */
 const RECORD_FIELDS: Record<RestorableConflictStore, readonly string[]> = {
   chapters: ['id', 'projectId', 'volumeId', 'order', 'title', 'content', 'summary',
-    'status', 'wordCount', 'createdAt', 'updatedAt', 'excludeFromNumbering', 'aiAssist'],
+    'status', 'wordCount', 'createdAt', 'updatedAt', 'excludeFromNumbering', 'aiAssist', 'aiSpans'],
   cardRecords: ['id', 'projectId', 'tabId', 'name', 'data', 'order', 'createdAt', 'portrait', 'portrait2'],
   tableRows: ['id', 'projectId', 'tabId', 'data', 'order', 'updatedAt', 'createdAt', 'atlasImage'],
 }

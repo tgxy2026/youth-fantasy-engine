@@ -1,4 +1,4 @@
-import type { CardRecord, TabDef } from '@/lib/types'
+import type { AiModeTag, CardRecord, TabDef } from '@/lib/types'
 import type { VisCtx } from '@/lib/schema'
 import type { TemplateField } from '@/lib/ai'
 import type { ImportRowResult } from '@/lib/storage/tableIO'
@@ -25,10 +25,10 @@ interface Props {
   cardAiExisting: Record<string, string> | undefined
   showFill: boolean
   setShowFill: (v: boolean) => void
-  handleFill: (values: Record<string, string>) => Promise<boolean | undefined> | boolean | undefined
+  handleFill: (values: Record<string, string>, mode?: AiModeTag) => Promise<boolean | undefined> | boolean | undefined
   showFillExisting: boolean
   setShowFillExisting: (v: boolean) => void
-  handleFillExisting: (values: Record<string, string>) => Promise<boolean | undefined> | boolean | undefined
+  handleFillExisting: (values: Record<string, string>, mode?: AiModeTag) => Promise<boolean | undefined> | boolean | undefined
   showImport: boolean
   setShowImport: (v: boolean) => void
   handleImport: (picked: ImportRowResult[]) => Promise<void>

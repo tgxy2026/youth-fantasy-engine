@@ -23,7 +23,7 @@ import {
 import {
   buildMapLabelLayouts, categoryTextureId,
 } from '@/components/world/geoMapLayout'
-import type { GeoMapPin } from '@/components/world/geoMapPins'
+import type { GeoMapPin } from '@/lib/world/geoMapPins'
 import type { ViewState } from '@/components/world/geoMapModelTypes'
 
 export const EXPORT_FONT_FAMILY = "'Noto Serif SC','Source Han Serif SC','Microsoft YaHei','PingFang SC',sans-serif"

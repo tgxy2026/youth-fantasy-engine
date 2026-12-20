@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react'
 import * as db from '@/lib/db'
-import type { Chapter } from '@/lib/types'
+import type { AiTextSpan, Chapter } from '@/lib/types'
 import type { RecordRef } from '@/lib/revision/revisionTypes'
 import { usePersistedBool } from '@/lib/settings/uiPrefs'
 import { countWords } from '@/lib/editor/textStats'
@@ -42,6 +42,8 @@ interface Args {
   activeId: string | null
   chapters: Chapter[]
   draftContent: string
+  /** 当前章正文里未手动修改过的 AI 原生片段（正文行内标识） */
+  aiSpans: readonly AiTextSpan[]
   withPunct: boolean
   refNames: RefName[]
   refRanges: TextDecorationRange[]
@@ -63,7 +65,7 @@ interface Args {
 
 export function useEditorEnhancements(args: Args) {
   const {
-    loaded, projectId, activeId, chapters, draftContent, withPunct,
+    loaded, projectId, activeId, chapters, draftContent, aiSpans, withPunct,
     refNames, refRanges, highlightOn, taRef, selRef, onContentChange,
     openChapter, setShowRefs, setJieWenJiOpen, setModal, typewriter, setTypewriter,
     openWcpExport, wrapW, showRefs,
@@ -342,7 +344,8 @@ export function useEditorEnhancements(args: Args) {
   }, [aux.notesCtrl.notes, draftContent])
 
   const decorationActive = Boolean(
-    highlightOn || focusDim || ttsActiveSeg || noteRanges.length > 0 || (styleWarnOn && (telemetry?.styleWarnRanges.length ?? 0) > 0),
+    highlightOn || focusDim || ttsActiveSeg || noteRanges.length > 0 || aiSpans.length > 0
+    || (styleWarnOn && (telemetry?.styleWarnRanges.length ?? 0) > 0),
   )
 
   const decorationRanges = useMemo<TextDecorationRange[]>(() => {
@@ -355,13 +358,16 @@ export function useEditorEnhancements(args: Args) {
     }
     if (ttsActiveSeg) all.push({ start: ttsActiveSeg.start, end: ttsActiveSeg.end, kind: 'tts-active' })
     if (noteRanges.length > 0) all.push(...noteRanges)
+    for (const sp of aiSpans) {
+      if (sp.end > sp.start) all.push({ start: sp.start, end: sp.end, kind: 'ai-generated', meta: sp.mode })
+    }
     if (styleWarnOn && telemetry?.styleWarnRanges.length) {
       for (const r of telemetry.styleWarnRanges) {
         if (!r.meta || draftContent.slice(r.start, r.end) === r.meta) all.push(r)
       }
     }
     return all
-  }, [decorationActive, highlightOn, refRanges, focusDim, draftContent, selSpan.start, selSpan.end, ttsActiveSeg, noteRanges, styleWarnOn, telemetry])
+  }, [decorationActive, highlightOn, refRanges, focusDim, draftContent, selSpan.start, selSpan.end, ttsActiveSeg, noteRanges, aiSpans, styleWarnOn, telemetry])
 
   const locateRange = useCallback((start: number, end: number) => {
     const ta = taRef.current

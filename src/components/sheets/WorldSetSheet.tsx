@@ -43,6 +43,9 @@ import { Z } from '@/lib/app/zLayer'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
 import PromptModal from '@/components/dialogs/PromptModal'
 import SchemaFieldGrid from '@/components/common/SchemaFieldGrid'
+import { AiOriginSummaryPill, useAiOriginGuard } from '@/components/common/AiOriginBadge'
+import { clearAiField, countAiFields, hasAiField, markAiFields } from '@/lib/ai/aiOrigin'
+import type { AiModeTag } from '@/lib/types'
 import FieldAliasButton, { moduleAliasTargets } from '@/components/sheets/FieldAliasButton'
 import ModuleFieldManagerButton from '@/components/sheets/ModuleFieldManager'
 import { supportsModuleCustomFields, useModuleCustomFields } from '@/lib/forms/customFields'
@@ -231,8 +234,38 @@ export default function WorldSetSheet({ tab }: Props) {
     setDirty(false)
   }
 
+  const originGuard = useAiOriginGuard()
+  const fieldLabelOf = (key: string) => templates.find(t => t.key === key)?.label || key.replace(/^.*::/, '')
+
+  /** 把 AI 产出的一批字段值并入当前层草稿，并记下调用来源模式 */
+  const applyAiValues = (values: Record<string, string>, mode: AiModeTag = 'api') => {
+    const next = { ...draftRef.current }
+    const keys: string[] = []
+    for (const [k, v] of Object.entries(values)) {
+      if (v && v.trim()) { next[k] = v; keys.push(k) }
+    }
+    draftRef.current = keys.length ? markAiFields(next, keys, mode) : next
+    if (keys.length) { dirtyRef.current = true; setDraft(draftRef.current); setDirty(true) }
+  }
+
   const setField = (key: string, value: string) => {
-    draftRef.current = { ...draftRef.current, [key]: value }; dirtyRef.current = true
+    const prev = draftRef.current
+    if (prev[key] === value) return
+    const origin = hasAiField(prev, key)
+    if (origin) {
+      originGuard.schedulePrompt({
+        sessionKey: `worldset:${tab.id}:${isMain ? 'main' : (sel || 'sub')}:${key}`,
+        fieldLabel: fieldLabelOf(key),
+        mode: origin,
+        onConfirmRemove: () => {
+          draftRef.current = clearAiField(draftRef.current, key)
+          dirtyRef.current = true
+          setDraft(draftRef.current)
+          setDirty(true)
+        },
+      })
+    }
+    draftRef.current = { ...prev, [key]: value }; dirtyRef.current = true
     setDraft(draftRef.current)
     setDirty(true)
   }
@@ -358,6 +391,7 @@ export default function WorldSetSheet({ tab }: Props) {
             ⇒ 原先挂在这里的 `GenrePackSwitcher` + `TabVisibilityControl` 已整体移除。
           */}
           <div className="ml-auto flex items-center gap-2">
+            {countAiFields(draft) > 0 && <AiOriginSummaryPill count={countAiFields(draft)} />}
             <FieldAliasButton
               tabId={tab.id}
               tabName={tab.name}
@@ -578,9 +612,9 @@ export default function WorldSetSheet({ tab }: Props) {
           sketchPlaceholder={isMain
             ? '例如：这是一个以「灵气复苏」为背景的东方玄幻世界，主角走吞噬进化路线……'
             : '例如：这个副本是一个三国背景的武侠世界，主角在此只能动用肉身武力……'}
-          onSubmit={values => {
-            // 与 FormSheet 同款：只采纳非空值（AI 没填的字段保持原样）
-            for (const [k, v] of Object.entries(values)) if (v && v.trim()) setField(k, v)
+          onSubmit={(values, mode = 'api') => {
+            // 与 FormSheet 同款：只采纳非空值（AI 没填的字段保持原样），并记 AI 来源
+            applyAiValues(values, mode)
             setShowFill(false)
           }}
           onClose={() => setShowFill(false)}
@@ -596,9 +630,9 @@ export default function WorldSetSheet({ tab }: Props) {
           initialSketch={freeDraft}
           sketchLabel="待整理的草稿（来自草稿箱，可随手改）"
           title={`AI 整理 · ${isMain ? '全书统一（母级）' : `子世界「${selSub?.name ?? ''}」`}`}
-          onSubmit={values => {
-            // 与 FormSheet 同款：只采纳非空值（AI 没填的字段保持原样）
-            for (const [k, v] of Object.entries(values)) if (v && v.trim()) setField(k, v)
+          onSubmit={(values, mode = 'api') => {
+            // 与 FormSheet 同款：只采纳非空值（AI 没填的字段保持原样），并记 AI 来源
+            applyAiValues(values, mode)
             setShowOrganize(false)
           }}
           onClose={() => setShowOrganize(false)}

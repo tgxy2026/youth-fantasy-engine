@@ -138,7 +138,9 @@ test('宽表列窗口已接线，且行窗口 / 横向锚点 / 键盘导航仍�
   assert.match(sheet, /useRowWindow\(\{/)
   assert.match(sheet, /useTableWorkspaceScroll\(\{/)
   assert.match(sheet, /onKeyDown=\{onGridKeyDown\}/)
-  assert.match(sheet, /w-10 px-2 py-2\.5[\s\S]{0,200}ROW_ACTION_COL_W/)
+  // 4.0.2：表头首列改复选框列后，行首操作列改成 th/td 同用 style.width = ROW_ACTION_COL_W 单一真源
+  assert.match(sheet, /width: ROW_ACTION_COL_W/)
+  assert.match(row, /width: ROW_ACTION_COL_W/)
   assert.doesNotMatch(row, /data-col-light[\s\S]{0,300}(CustomSelect|CharacterSelect|CalendarPicker)/)
 })
 console.log(`tablePerformance：${passed} 通过 / 0 失败`)

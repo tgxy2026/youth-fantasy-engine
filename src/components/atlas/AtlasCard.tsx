@@ -9,6 +9,7 @@
  */
 import { ImageOff } from 'lucide-react'
 import SafeImage from '@/components/common/SafeImage'
+import { BatchCheckbox } from '@/components/common/BatchActionBar'
 import type { TableRow } from '@/lib/types'
 import { atlasDisplayValue } from '@/lib/atlas/schema'
 import type { AtlasImage, ResolvedAtlasField } from '@/lib/atlas/types'
@@ -31,6 +32,10 @@ interface Props {
   /** 密度（方案 §3.1 必交付项）：紧凑 / 标准 / 宽松 */
   density?: 'compact' | 'standard' | 'loose'
   selected: boolean
+  /** 批量勾选态（4.0.2） */
+  checked?: boolean
+  batchActive?: boolean
+  onToggleCheck?: (shiftKey: boolean) => void
   onOpen: () => void
   tabIndex?: number
   onFocus?: () => void
@@ -43,7 +48,7 @@ const DENSITY = {
   loose: { img: 'h-28', pad: 'p-4', name: 'text-14', gap: 'mt-2' },
 } as const
 
-export default function AtlasCard({ row, nameKey, badges, summaryFields, hiddenCount = 0, image, density = 'standard', selected, onOpen, tabIndex, onFocus }: Props) {
+export default function AtlasCard({ row, nameKey, badges, summaryFields, hiddenCount = 0, image, density = 'standard', selected, checked = false, batchActive = false, onToggleCheck, onOpen, tabIndex, onFocus }: Props) {
   const d = DENSITY[density]
   const name = (row.data[nameKey] ?? '').trim() || '未命名条目'
   // 🔴 逐行过滤：这一行填了哪几个摘要字段就显示哪几个（不同条目条数本就不同）
@@ -52,19 +57,36 @@ export default function AtlasCard({ row, nameKey, badges, summaryFields, hiddenC
     .filter(s => s.value.length > 0)
 
   return (
-    <button
-      type="button"
-      data-workspace-record={row.id}
-      onClick={onOpen}
-      tabIndex={tabIndex}
-      onFocus={onFocus}
-      aria-current={selected ? 'true' : undefined}
-      className={`h-full flex flex-col text-left rounded-xl border overflow-hidden transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
-        selected
-          ? 'border-amber ring-1 ring-amber/40 bg-amber/10'
-          : 'border-ink-700 bg-ink-850 hover:border-ink-600 hover:bg-ink-800'
-      }`}
-    >
+    <div className="group relative h-full">
+      {onToggleCheck && (
+        <div
+          className={`absolute left-2 top-2 z-10 flex items-center justify-center rounded-md border border-ink-600/80 bg-ink-900/85 p-1 backdrop-blur-sm shadow-sm transition-opacity ${
+            checked || batchActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+          }`}
+          title="勾选用于批量操作（按住 Shift 点击可连选）"
+        >
+          <BatchCheckbox
+            checked={checked}
+            onToggle={onToggleCheck}
+            label={`选择「${name}」`}
+          />
+        </div>
+      )}
+      <button
+        type="button"
+        data-workspace-record={row.id}
+        onClick={onOpen}
+        tabIndex={tabIndex}
+        onFocus={onFocus}
+        aria-current={selected ? 'true' : undefined}
+        className={`w-full h-full flex flex-col text-left rounded-xl border overflow-hidden transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
+          checked
+            ? 'border-amber/70 ring-1 ring-amber/40 bg-amber/10'
+            : selected
+              ? 'border-amber ring-1 ring-amber/40 bg-amber/10'
+              : 'border-ink-700 bg-ink-850 hover:border-ink-600 hover:bg-ink-800'
+        }`}
+      >
       {/* 图片区：方案要求「卡片统一图片区域」——有图无图都是 4:3，同一排卡片才对得齐；
           图本身 object-contain（等比完整显示、不裁切），无图只放一个淡图标 */}
       <div className="relative bg-ink-900/70 border-b border-ink-700/60" style={{ aspectRatio: '4 / 3' }}>
@@ -124,6 +146,7 @@ export default function AtlasCard({ row, nameKey, badges, summaryFields, hiddenC
           </div>
         )}
       </div>
-    </button>
+      </button>
+    </div>
   )
 }

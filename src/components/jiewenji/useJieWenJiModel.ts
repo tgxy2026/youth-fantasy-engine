@@ -35,6 +35,7 @@ import { acpStructuredText } from '@/lib/agentHost/acpStructured'
 import { longTaskReuseKey } from '@/lib/agentHost/acpRegistry'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { applyProofReplacement, reanchorIssues, APPLY_FAILURE_TEXT } from '@/lib/editor/proofApply'
+import { resolveActiveAiMode } from '@/lib/ai/aiOrigin'
 import type { Props } from '@/components/jiewenji/jieWenJiParts'
 import { useJieWenJiLedgerPost } from '@/components/jiewenji/useJieWenJiLedgerPost'
 import { Mode, ProofScope, PROOF_ORDER, PROOF_META, ProofState, blankProof, CONTINUE_PICKS, INSTRUCTIONS } from '@/components/jiewenji/jieWenJiParts'
@@ -345,7 +346,7 @@ export function useJieWenJiModel(props: Props) {
       showToast(error instanceof Error ? error.message : '选区已失效，请重新生成。', 'info')
       return
     }
-    onApplyAdvice?.(rewrite.data.rewritten, getSelectionRange?.() ?? null)
+    onApplyAdvice?.(rewrite.data.rewritten, getSelectionRange?.() ?? null, resolveActiveAiMode(!!rewriteOwner.current?.generation))
   }
 
   // ============ 续写（2.9.2 · ③）：接本章末尾往下写 → 建议段 ============
@@ -607,7 +608,7 @@ export function useJieWenJiModel(props: Props) {
         snapshot: resultSnapshot,
         generatedText: cont.text,
         currentContent: live.content,
-        onApplyAdvice: (txt, sel) => onApplyAdvice?.(txt, sel),
+        onApplyAdvice: (txt, sel) => onApplyAdvice?.(txt, sel, resolveActiveAiMode(!!resultSnapshot.acpGeneration)),
       }).then(res => {
         if (res.conflict) {
           showToast(res.reason ?? '检测到正文在生成期间已被改动，已将续写保存为候选审阅', 'info')

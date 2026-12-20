@@ -23,11 +23,19 @@ import { characterProfileFacts } from '@/lib/world/characterProfile'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { useWritingReady } from '@/lib/agentHost/useWritingReady'
 import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
+import { useCardBatchActions } from '@/components/common/useCardBatchActions'
+import { CardBatchHeader } from '@/components/common/CardBatchHeader'
+import { BatchCheckbox } from '@/components/common/BatchActionBar'
+import { useEntityRenameFlow } from '@/components/dialogs/useEntityRenameFlow'
+import { TAB_TO_ENTITY_KIND } from '@/lib/world/entityRename'
 import FieldAliasButton from '@/components/sheets/FieldAliasButton'
 import ModuleFieldManagerButton from '@/components/sheets/ModuleFieldManager'
 import { MasterDetail, MasterList, useMasterFilter, useMasterQuery } from '@/components/common/MasterDetail'
 import { useMasterRecordNavigation } from '@/components/common/useMasterRecordNavigation'
 import { aiCapabilityOf } from '@/lib/ai/aiScope'
+import { AiOriginSummaryPill, useAiOriginGuard } from '@/components/common/AiOriginBadge'
+import { clearAiField, countAiFields, hasAiField, markAiFields, markAiRecord } from '@/lib/ai/aiOrigin'
+import type { AiModeTag } from '@/lib/types'
 import { Button } from '@/components/common/Button'
 import { SaveFab } from '@/components/common/SaveFab'
 import { LoadingState } from '@/components/common/LoadingState'
@@ -331,7 +339,7 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
   }
 
   // AI 新增：草图 → 模型补全全部字段 → 直接建卡（key 即 `模块::字段`，与渲染一致）
-  const handleFill = async (values: Record<string, string>) => {
+  const handleFill = async (values: Record<string, string>, mode: AiModeTag = 'api') => {
     const owner = captureCandidateOwner()
     // R8：建卡后会自动切到新卡，先把当前卡的脏草稿落库（失败则中止）
     if (await blockedByMigration('ai-writeback')) return false
@@ -341,12 +349,13 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
     if (!await flushCurrentDraft()) return false
     if (!owner.current()) return false
     const name = (nameStorageKey ? values[nameStorageKey] : '')?.trim() || `未命名${noun}`
+    const producedKeys = Object.entries(accepted).filter(([, v]) => String(v ?? '').trim()).map(([k]) => k)
     const rec: CardRecord = {
       id: uid(),
       projectId: owner.projectId,
       tabId: tab.id,
       name,
-      data: { ...accepted },
+      data: producedKeys.length ? markAiRecord({ ...accepted }, mode, producedKeys) : { ...accepted },
       order: records.length,
     }
     await saveCardRecord(rec)
@@ -362,17 +371,20 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
    * 🔴 与 handleFill 的区别：那个是「AI 新增」（凭空建一张新卡），这个是「AI 补全」（在已有卡上补空白）。
    * 采用后只写回 draft（不落库），由作者核对后点保存；dirty 是 draft 与库中记录的比对，会自动亮起。
    */
-  const handleFillExisting = (values: Record<string, string>) => {
+  const handleFillExisting = (values: Record<string, string>, mode: AiModeTag = 'api') => {
     if (!draft) return false
     const accepted = acceptAiValues(values)
     if (!accepted) return false
     const next = { ...draft, data: { ...draft.data } }
+    const applied: string[] = []
     for (const [k, v] of Object.entries(accepted)) {
       // 只补空白：生成期间作者手填的内容不覆盖（模型可能按过期空白清单返回它）
       const cur = ((next.data[k] ?? '') as string).trim()
       if (cur) continue
       if (v && v.trim()) next.data[k] = v
+      if (v && v.trim()) applied.push(k)
     }
+    if (applied.length) next.data = markAiFields(next.data, applied, mode)
     setDraft(next)
     setShowFillExisting(false)
   }
@@ -391,13 +403,43 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
       setDraft(rec)
     } else {
       if (!draft || v === draft.name) return
-      // R9：标题改了但「姓名」字段还空着 → 顺手补上，免得导出 / 判重时两边对不上。
-      // 已填过姓名的不动 —— 作者可能故意让标题与姓名不同（标题「陈渊（主角）」、姓名「陈渊」）。
-      // 3.2.0：采用模板后「姓名栏」以模板的 nameFieldId 为准（见 nameStorageKey）。
-      const np = nameStorageKey
-      const next: CardRecord = { ...draft, name: v }
-      if (np && !(draft.data[np] ?? '').trim()) next.data = { ...draft.data, [np]: v }
-      setDraft(next)
+      const oldName = draft.name
+      const newName = v
+      const targetId = draft.id
+      const applyLocalName = () => {
+        const np = nameStorageKey
+        const next: CardRecord = { ...draft, name: newName }
+        if (np && !(draft.data[np] ?? '').trim()) next.data = { ...draft.data, [np]: newName }
+        setDraft(next)
+      }
+      const entityKind = TAB_TO_ENTITY_KIND[tab.id] ?? 'other-card'
+      await renameFlow.start({
+        entityKind,
+        oldName,
+        newName,
+        sourceId: targetId,
+        sourceTabId: tab.id,
+        onCommitName: async () => {
+          applyLocalName()
+          // 若当前卡已无其他未保存差异，同步先写库确保下游引用与主卡名一致
+          const np = nameStorageKey
+          const nextRec: CardRecord = { ...draft, name: newName }
+          if (np && !(draft.data[np] ?? '').trim()) nextRec.data = { ...draft.data, [np]: newName }
+          try {
+            await saveCardRecord(nextRec)
+            setRecords(list => list.map(r => (r.id === targetId ? nextRec : r)))
+            setDraft(nextRec)
+          } catch { /* 若写库失败保留草稿供用户手动保存 */ }
+        },
+        onAfterSync: async touched => {
+          if (touched.includes(tab.id)) {
+            const refreshed = await getCardRecords(tab.id)
+            setRecords(refreshed)
+            const latest = refreshed.find(r => r.id === targetId)
+            if (latest) setDraft(latest)
+          }
+        },
+      })
     }
   }
 
@@ -546,8 +588,24 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
     }
   }
 
+  const originGuard = useAiOriginGuard()
+  const fieldLabelOf = (key: string) => key.replace(/^.*::/, '')
+
   const updateField = (path: string, value: string) => {
     if (!draft) return
+    if ((draft.data[path] ?? '') !== value) {
+      const origin = hasAiField(draft.data, path)
+      if (origin) {
+        originGuard.schedulePrompt({
+          sessionKey: `character:${tab.id}:${draft.id}:${path}`,
+          fieldLabel: fieldLabelOf(path),
+          mode: origin,
+          onConfirmRemove: () => {
+            setDraft(d => (d ? { ...d, data: clearAiField(d.data, path) } : d))
+          },
+        })
+      }
+    }
     setDraft({ ...draft, data: { ...draft.data, [path]: value } })
   }
 
@@ -564,6 +622,12 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
 
   // Ctrl/Cmd+S（2.7.3：收敛到 useSaveHotkey）
   useSaveHotkey(() => void save(), dirty)
+
+  const batch = useCardBatchActions({
+    tab, ownerKey: getCurrentProjectId(), noun: nounCard,
+    records, shownRecords, activeId, flushBeforeMutate: flushCurrentDraft, setRecords, setActiveId,
+  })
+  const renameFlow = useEntityRenameFlow()
 
   const directoryOwner = captureCandidateOwner()
   const onDirectoryKey = useMasterRecordNavigation(shownRecords.map(record => record.id), selectCard, directoryOwner.current)
@@ -598,6 +662,7 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
             ⇒ 窄窗口下标题被压成一条竖缝（本页需 992px，1000px 窗口只有 728px）。
             改成「放不下就折行」：左栏 flex-1 + 保底 14rem；工具条 ml-auto + 内部可折行。 */}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {draft && countAiFields(draft.data) > 0 && <AiOriginSummaryPill count={countAiFields(draft.data)} />}
           <Button variant="toggle" selected={dirty}
             onClick={save}
             disabled={!dirty || manualSave.saving}
@@ -684,24 +749,47 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
             : undefined}
           emptyHint={listEmptyHint}
           isEmpty={shownRecords.length === 0}
+          header={
+            <CardBatchHeader
+              batchMode={batch.batchMode}
+              busy={batch.busy}
+              count={records.length}
+              selectedCount={batch.selectedCount}
+              visibleCount={batch.visibleCount}
+              allVisibleSelected={batch.allVisibleSelected}
+              moveTargets={batch.moveTargets}
+              onToggleMode={batch.toggleBatchMode}
+              onSelectAll={batch.selectAllVisible}
+              onExit={batch.exitBatch}
+              onDelete={() => void batch.batchDelete()}
+              onExportJson={batch.batchExportJson}
+              onMoveTo={id => void batch.batchMoveTo(id)}
+            />
+          }
         >
           {shownRecords.map(rec => {
             const isActive = activeId === rec.id
             const isDirty = isActive && dirty
+            const isChecked = batch.selectedIds.has(rec.id)
             const current = isActive && draft ? draft : rec
             const preview = characterProfileFacts(profileFields, current.data)[0]
             return (
               <div
                 key={rec.id}
-                onClick={() => { void selectCard(rec.id) }}
+                onClick={e => { if (batch.batchMode) batch.toggle(rec.id, e.shiftKey); else void selectCard(rec.id) }}
                 title={rec.name}
                 className={`group cursor-pointer rounded-lg border px-3 py-2.5 transition-all duration-150
-                  ${isActive
-                    ? 'bg-amber/15 border-amber/30 text-amber'
-                    : 'bg-ink-850 border-ink-700 text-ink-300 hover:border-ink-500'}`}
+                  ${isChecked
+                    ? 'bg-amber/15 border-amber/50 text-amber'
+                    : isActive
+                      ? 'bg-amber/15 border-amber/30 text-amber'
+                      : 'bg-ink-850 border-ink-700 text-ink-300 hover:border-ink-500'}`}
               >
                 <div className="flex items-center gap-2">
-                  <Button variant="bare" className="min-w-0 flex-1 !justify-start" data-master-choice={rec.id} onKeyDown={event => onDirectoryKey(event, rec.id)} onClick={event => { event.stopPropagation(); void selectCard(rec.id) }} aria-pressed={isActive} aria-label={'选择'+noun+'：'+current.name}>
+                  {batch.batchMode && (
+                    <BatchCheckbox checked={isChecked} onToggle={shift => batch.toggle(rec.id, shift)} label={`选择「${current.name}」`} />
+                  )}
+                  <Button variant="bare" className="min-w-0 flex-1 !justify-start" data-master-choice={rec.id} onKeyDown={event => onDirectoryKey(event, rec.id)} onClick={event => { event.stopPropagation(); if (batch.batchMode) batch.toggle(rec.id, event.shiftKey); else void selectCard(rec.id) }} aria-pressed={isActive} aria-label={'选择'+noun+'：'+current.name}>
                     <UserRound size={13} className="shrink-0" />
                     <span className="text-13 font-medium truncate">{current.name}</span>
                   </Button>
@@ -779,6 +867,7 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
         onNavigate={onNavigate}
         onNavigateReference={onNavigateReference}
       />
+      {renameFlow.modal}
     </div>
   )
 }

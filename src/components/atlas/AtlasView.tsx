@@ -103,6 +103,10 @@ interface Props {
    * 「另有 N 个字段不适用于本条目」提示需要一个回调把作者送过去。
    */
   onOpenFieldSettings?: () => void
+  /** 批量勾选（4.0.2：与表格视图复用同一套勾选与 TableBatchBar） */
+  selectedIds?: Set<string>
+  onToggleSelect?: (rowId: string, shiftKey: boolean) => void
+  onSelectAllVisible?: () => void
 }
 
 /** 详情侧栏默认宽度（方案 §3.1：默认 420px，允许 360～600 拖动 —— 拖动留到 F4） */
@@ -118,6 +122,7 @@ const DENSITY_LABEL: Record<Density, string> = { compact: '紧凑', standard: '�
 export default function AtlasView({
   tab, ctx, refOptions, rows, aliases, config, templateDef, onEditInTable, onSaveImage, imageUsage = 0, imageLimit, onExportPackage, onImportPackage,
   cellValue, onCellChange, dirtyOf, saving, onSave, onRevert, onOpenFieldSettings, dirtyCount = 0,
+  selectedIds, onToggleSelect, onSelectAllVisible,
   focusRowId, onFocusConsumed,
   projectId,
 }: Props) {
@@ -438,6 +443,16 @@ export default function AtlasView({
                   />
                 </>
               )}
+              {onToggleSelect && onSelectAllVisible && orderedRows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onSelectAllVisible}
+                  className="text-10 px-2.5 h-8 rounded-lg border border-ink-700 bg-ink-800 text-ink-300 hover:border-amber/40 hover:text-amber transition-colors"
+                  title="全选当前筛选出的全部卡片，进行批量删除 / 改字段 / 导出"
+                >
+                  全选 ({orderedRows.length})
+                </button>
+              )}
               {onExportPackage && (
                 <button
                   type="button"
@@ -500,6 +515,9 @@ export default function AtlasView({
                   summaryFields={atlasFieldsForCategory(allSummaryFields, row.data['类别'])}
                   hiddenCount={hiddenByRow.get(row.id) ?? 0}
                   selected={row.id === selectedId}
+                  checked={!!selectedIds?.has(row.id)}
+                  batchActive={!!selectedIds && selectedIds.size > 0}
+                  onToggleCheck={onToggleSelect ? shift => onToggleSelect(row.id, shift) : undefined}
                   tabIndex={row.id === activeCard ? 0 : -1}
                   onFocus={() => setFocusCardId(row.id)}
                   onOpen={() => {

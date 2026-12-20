@@ -221,7 +221,7 @@ async function main() {
       const r = await invoke(toolName, args, configFile) as { ok?: boolean; value?: unknown } | null
       if (!r || r.ok !== true || !('value' in r)) { envelopeFail = `${toolName} :: ${JSON.stringify(r)}`; break }
     }
-    ok('68 个工具成功信封全部为 {ok:true,value}', BRIDGE_TOOL_NAMES.length === 68 && envelopeFail === '', envelopeFail || String(BRIDGE_TOOL_NAMES.length))
+    ok('75 个工具成功信封全部为 {ok:true,value}', BRIDGE_TOOL_NAMES.length === 75 && envelopeFail === '', envelopeFail || String(BRIDGE_TOOL_NAMES.length))
 
     // stop() 会把 host 文件端口清零（桥报 HOST_CONFIG_INCOMPLETE）；
     // 这里留一份停机前的有效配置，模拟「配置还在、宿主进程已退出」。

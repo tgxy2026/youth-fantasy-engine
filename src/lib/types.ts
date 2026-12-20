@@ -217,6 +217,21 @@ export interface Chapter {
    * 🔴 只由 `lib/aiAssist.ts` 的 `withAiAssist()` 写入，别在别处手搓。
    */
   aiAssist?: AiAssistStat
+  /**
+   * AI 原生片段区间（4.0.2）—— **可选**：记录正文中仍未经用户手动修改的 AI 生成片段，
+   * 编辑器里以淡色下划线标记；用户手动编辑到该片段时立即自动移除（无需二次确认）。
+   */
+  aiSpans?: AiTextSpan[]
+}
+
+/** AI 调用模式来源标识（4.0.2）：API / ACP / MCP / WCP */
+export type AiModeTag = 'api' | 'acp' | 'mcp' | 'wcp'
+
+/** 正文中 AI 原生生成且尚未被用户手动编辑的文本区间 */
+export interface AiTextSpan {
+  start: number
+  end: number
+  mode: AiModeTag
 }
 
 export interface CardRecord {

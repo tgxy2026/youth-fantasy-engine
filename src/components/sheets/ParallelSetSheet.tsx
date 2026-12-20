@@ -38,6 +38,9 @@ import { Z } from '@/lib/app/zLayer'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
 import PromptModal from '@/components/dialogs/PromptModal'
 import SchemaFieldGrid from '@/components/common/SchemaFieldGrid'
+import { AiOriginSummaryPill, useAiOriginGuard } from '@/components/common/AiOriginBadge'
+import { clearAiField, countAiFields, hasAiField, markAiFields } from '@/lib/ai/aiOrigin'
+import type { AiModeTag } from '@/lib/types'
 import FieldAliasButton, { moduleAliasTargets } from '@/components/sheets/FieldAliasButton'
 import ModuleFieldManagerButton from '@/components/sheets/ModuleFieldManager'
 import { supportsModuleCustomFields, useModuleCustomFields } from '@/lib/forms/customFields'
@@ -257,8 +260,36 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
   // 🔴 Ctrl/Cmd+S 保存当前条目（2.7.3 补：与 WorldSetSheet 同一批漏挂）
   useSaveHotkey(() => void flush(), dirty)
 
+  const originGuard = useAiOriginGuard()
+  const fieldLabelOf = (key: string) => templates.find(t => t.key === key)?.label || key.replace(/^.*::/, '')
+
+  /** 把 AI 产出的一批字段值并入当前条目草稿，并记下调用来源模式 */
+  const applyAiValues = (values: Record<string, string>, mode: AiModeTag = 'api') => {
+    const next = { ...draftRef.current }
+    const keys: string[] = []
+    for (const [k, v] of Object.entries(values)) {
+      if (v && v.trim()) { next[k] = v; keys.push(k) }
+    }
+    draftRef.current = keys.length ? markAiFields(next, keys, mode) : next
+    if (keys.length) { setDraft(draftRef.current); setDirty(true) }
+  }
+
   const setField = (key: string, value: string) => {
-    setDraft(prev => ({ ...prev, [key]: value }))
+    const prev = draftRef.current
+    if (prev[key] === value) return
+    const origin = hasAiField(prev, key)
+    if (origin) {
+      originGuard.schedulePrompt({
+        sessionKey: `parallelset:${tab.id}:${sel || 'sub'}:${key}`,
+        fieldLabel: fieldLabelOf(key),
+        mode: origin,
+        onConfirmRemove: () => {
+          setDraft(curr => clearAiField(curr, key))
+          setDirty(true)
+        },
+      })
+    }
+    setDraft(curr => ({ ...curr, [key]: value }))
     setDirty(true)
   }
 
@@ -399,6 +430,7 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
             <AIDataSourceNote feature={tab.id} />
           </HelpPopover>
           <div className="ml-auto flex items-center gap-2">
+            {countAiFields(draft) > 0 && <AiOriginSummaryPill count={countAiFields(draft)} />}
             <FieldAliasButton
               tabId={tab.id}
               tabName={tab.name}
@@ -591,9 +623,9 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
           }] : []}
           title={`AI 补全 · 「${selSub.name}」`}
           sketchPlaceholder={`例如：这是一个${subLabel}，它的权力结构、关键人物、与相邻${subLabel}的关系……`}
-          onSubmit={values => {
-            // 与 FormSheet 同款：只采纳非空值（AI 没填的字段保持原样）
-            for (const [k, v] of Object.entries(values)) if (v && v.trim()) setField(k, v)
+          onSubmit={(values, mode = 'api') => {
+            // 与 FormSheet 同款：只采纳非空值（AI 没填的字段保持原样），并记 AI 来源
+            applyAiValues(values, mode)
             setShowFill(false)
           }}
           onClose={() => setShowFill(false)}
@@ -610,8 +642,8 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
           initialSketch={draft[FREE_DRAFT_KEY] ?? ''}
           sketchLabel="待整理的草稿（来自草稿箱，可随手改）"
           title={`AI 整理 · 「${selSub.name}」`}
-          onSubmit={values => {
-            for (const [k, v] of Object.entries(values)) if (v && v.trim()) setField(k, v)
+          onSubmit={(values, mode = 'api') => {
+            applyAiValues(values, mode)
             setShowOrganize(false)
           }}
           onClose={() => setShowOrganize(false)}

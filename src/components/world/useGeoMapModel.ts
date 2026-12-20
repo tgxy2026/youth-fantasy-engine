@@ -29,7 +29,7 @@ import {
 } from '@/components/world/geoMapGeometry'
 import type { SpaceShape, Marker, Linked } from '@/components/world/geoMapGeometry'
 import type { MapTool, ViewState, CellEdit, StrokeState, Drag, MapUndoEntry } from '@/components/world/geoMapModelTypes'
-import { GEO_MAP_PINS_FIELD } from '@/components/world/geoMapPins'
+import { GEO_MAP_PINS_FIELD } from '@/lib/world/geoMapPins'
 import { useGeoMapPins } from '@/components/world/useGeoMapPins'
 import { useGeoMapDataLoader } from '@/components/world/useGeoMapDataLoader'
 import { useGeoMapViewport } from '@/components/world/useGeoMapViewport'

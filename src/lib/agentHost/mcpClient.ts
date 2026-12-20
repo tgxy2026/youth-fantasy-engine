@@ -62,7 +62,7 @@ export const MCP_PRESETS: McpPreset[] = [
   {
     id: 'full',
     label: '全权托管',
-    summary: '全部 21 项写动作；仅连接完全可信的本地 Agent',
+    summary: `全部 ${AGENT_ACTIONS.length} 项写动作；仅连接完全可信的本地 Agent`,
     actions: [...AGENT_ACTIONS],
   },
 ]

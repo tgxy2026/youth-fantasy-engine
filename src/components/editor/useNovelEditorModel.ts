@@ -20,7 +20,7 @@
  *   · 界面缩放生效：量尺寸用 offsetHeight/clientWidth，绝不 getBoundingClientRect。
  */
 import { useEffect, useState, useCallback, useRef, useMemo, useLayoutEffect } from 'react'
-import type { Volume, Chapter } from '@/lib/types'
+import type { Volume, Chapter, AiModeTag } from '@/lib/types'
 import type { EditorSurface } from '@/lib/editor/editorSurface'
 import * as db from '@/lib/db'
 import { countWords } from '@/lib/editor/textStats'
@@ -50,6 +50,7 @@ import { latestChapterTarget } from '@/lib/outline/chapterAppend'
 import { useEditorChapterTarget } from '@/components/editor/useEditorChapterTarget'
 import { useNovelEditorHighlight } from '@/components/editor/useNovelEditorHighlight'
 import { useNovelEditorGhost } from '@/components/editor/useNovelEditorGhost'
+import { useEditorAiOrigin } from '@/components/editor/useEditorAiOrigin'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { useManualSummary } from '@/components/editor/useManualSummary'
 import { useEditorLayout } from '@/components/editor/useEditorLayout'
@@ -135,6 +136,10 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   // draftContent：当前章节的未保存内容（draftRef 同步镜像，供自动保存定时器读取最新值，防止 2 秒防抖期间 updateContent 的改动被旧值覆盖）
   const [draftContent, setDraftContent] = useState<string>('')
   const draftRef = useRef('')
+  /** 4.0.2：正文 AI 原生片段标识（行内高亮；用户改到哪段就自动移除哪段，无确认弹窗） */
+  const aiOrigin = useEditorAiOrigin()
+  const aiOriginRef = useRef(aiOrigin)
+  aiOriginRef.current = aiOrigin
 
   const [saving, setSaving] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
@@ -303,13 +308,18 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
       if (leaving && skipFlushRef.current !== leaving.id && draftRef.current !== leaving.content) {
         const text = draftRef.current
         // 先同步内存态（快速切回时读到的是最新稿），落库走该章的串行队列
+        const spansAtLeave = aiOriginRef.current.withSpans({ ...leaving, content: text }).aiSpans
         const optimistic: Chapter = { ...leaving, content: text, wordCount: countWords(text), updatedAt: Date.now() }
+        if (spansAtLeave?.length) optimistic.aiSpans = spansAtLeave
+        else delete optimistic.aiSpans
         setChapters(prev => prev.map(c => (c.id === leaving.id ? optimistic : c)))
         // 🔴 切章冲刷失败必须可见（2026-09-19 六维审计 P2-10）：原先没有 catch，
         //    落库失败时这段稿子静默丢失，作者只看到字数没变。
         void enqueueSave(leaving.id, async () => {
           const cur = chaptersRef.current.find(c => c.id === leaving.id) ?? optimistic
           const next: Chapter = { ...cur, content: text, wordCount: countWords(text), updatedAt: Date.now() }
+          if (spansAtLeave?.length) next.aiSpans = spansAtLeave
+          else delete next.aiSpans
           await saveChapterWithAi(next)
           return next
         })
@@ -325,11 +335,15 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
       // ⚠️ 必须与上面同步、不走防抖（2.0.1）：若在 120ms 后才更新镜像，切章瞬间叠层渲染的仍是
       // 上一章正文，视觉上就是「切换/加载缓慢且内容显示异常」。这里直接同帧对齐。
       setDeferredContent(ch.content ?? '')
+      aiOriginRef.current.resetForChapter(ch, ch.content ?? '')
+    } else {
+      aiOriginRef.current.resetForChapter(null, '')
     }
   }, [activeId, setDeferredContent, enqueueSave, saveChapterWithAi])
 
   // 外部 Agent 写入正文后原地刷新当前章（内部再判草稿是否干净；见 useAgentWriteSync 头注释）
-  useAgentWriteSync({ activeId, activeRef, draftRef, setChapters, setVolumes, setDraftContent, setDeferredContent, onStatsChangeRef })
+  useAgentWriteSync({ activeId, activeRef, draftRef, setChapters, setVolumes, setDraftContent, setDeferredContent, onStatsChangeRef,
+    onExternalContent: (oldText, nextText) => aiOriginRef.current.syncForTextChange(oldText, nextText) })
 
   // 🔴 关窗前冲刷草稿（2026-10-17 全量审计 P1）：
   //   1) 向 App 注册「立刻落草稿」的通道（beforeunload/pagehide 时先调它、再写盘）；
@@ -343,9 +357,12 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
       if (!ch || draftRef.current === ch.content) return
       const text = draftRef.current
       const id = ch.id
+      const spansAtFlush = aiOriginRef.current.withSpans({ ...ch, content: text }).aiSpans
       await enqueueSave(id, async () => {
         const cur = chaptersRef.current.find(c => c.id === id) ?? ch
         const next: Chapter = { ...cur, content: text, wordCount: countWords(text), updatedAt: Date.now() }
+        if (spansAtFlush?.length) next.aiSpans = spansAtFlush
+        else delete next.aiSpans
         await saveChapterWithAi(next)
         return next
       })
@@ -375,10 +392,13 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     if (ch && draftRef.current !== ch.content) {
       const text = draftRef.current
       const id = ch.id
+      const spansAtUnmount = aiOriginRef.current.withSpans({ ...ch, content: text }).aiSpans
       // 卸载后仍可入队（闭包持有 ref）；同一章的队列保证与在途保存不互相覆盖
       void enqueueSave(id, async () => {
         const cur = chaptersRef.current.find(c => c.id === id) ?? ch
         const next: Chapter = { ...cur, content: text, wordCount: countWords(text), updatedAt: Date.now() }
+        if (spansAtUnmount?.length) next.aiSpans = spansAtUnmount
+        else delete next.aiSpans
         await saveChapterWithAi(next)
         return next
       }).catch(() => showToast('自动保存失败：' + '离开编辑器时仍有未落库的正文，请回到该章确认', 'error'))
@@ -404,20 +424,27 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     if (!base) return { ok: true }
     const text = content ?? draftRef.current
     if (text === base.content) return { ok: true }
+    const spansAtCommit = aiOrigin.withSpans({ ...base, content: text }).aiSpans
     setSaving(true)
     try {
       const written = await enqueueSave(base.id, async () => {
         // 队列内再读一次：前一笔（标题补丁）刚落库/落状态时，这里能拿到最新标题与状态
         const cur = chaptersRef.current.find(c => c.id === base.id) ?? base
         const next: Chapter = { ...cur, content: text, wordCount: countWords(text), updatedAt: Date.now() }
+        if (spansAtCommit?.length) next.aiSpans = spansAtCommit
+        else delete next.aiSpans
         const { no } = locate(next)
         await Promise.all([saveChapterWithAi(next), syncChapterMaster(next, no, undefined, storageOwner)])
         return next
       })
       // 字段级合并回状态：只覆盖正文相关字段，**绝不**把旧标题/状态/摘要写回界面
-      setChapters(prev => prev.map(c => (c.id === written.id
-        ? { ...c, content: written.content, wordCount: written.wordCount, updatedAt: written.updatedAt }
-        : c)))
+      setChapters(prev => prev.map(c => {
+        if (c.id !== written.id) return c
+        const nextRow: Chapter = { ...c, content: written.content, wordCount: written.wordCount, updatedAt: written.updatedAt }
+        if (written.aiSpans?.length) nextRow.aiSpans = written.aiSpans
+        else delete nextRow.aiSpans
+        return nextRow
+      }))
       setSavedFlash(true)
       clearTimeout(flashTimer.current)
       flashTimer.current = setTimeout(() => setSavedFlash(false), 1500)
@@ -451,6 +478,8 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
 
   // 内容变化：更新草稿 + 2 秒无输入自动保存（自动保存，防丢稿）
   const onContentChange = (v: string) => {
+    // 用户改动到的 AI 片段立即自动移除标识（正文不弹确认框）；其余 AI 片段随文本平移
+    aiOrigin.syncForTextChange(draftRef.current, v)
     draftRef.current = v
     setDraftContent(v)
     // 正文真的变了 → 解除「Esc 抑制」（抑制只管"没动过内容的重渲染"，不能管住作者的下一次落笔）
@@ -509,23 +538,31 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     })
   }
 
-  const updateContent = (content: string) => {
+  const updateContent = (content: string, aiInsert?: { start: number; end: number; mode: AiModeTag }) => {
     // 兼容外部调用（如敏感词替换、FocusLock 退出、时光机恢复等）：直接落库
     // 注意：必须立即落库，不能用防抖——否则在 600ms 内切换章节 / 退出项目会导致本次修改丢失
     // 🔴 基准现读 chaptersRef + 只写正文相关字段（字段级 patch）：
     //    整章写回会用闭包里过期的标题/状态覆盖别的保存路径刚落库的值（2026-10-17 审计 P1）
     const base = activeId ? chaptersRef.current.find(c => c.id === activeId) : null
     if (!base) return
+    const prevText = draftRef.current
+    if (aiInsert) aiOrigin.applyAiInsert(prevText, content, aiInsert)
+    else aiOrigin.syncForTextChange(prevText, content)
+    const spanPatch = aiOrigin.withSpans({ ...base, content }).aiSpans
     const wc = countWords(content)
-    setChapters(prev => prev.map(c => (c.id === base.id
-      ? { ...c, content, wordCount: wc, updatedAt: Date.now() }
-      : c)))
+    setChapters(prev => prev.map(c => {
+      if (c.id !== base.id) return c
+      const nextRow: Chapter = { ...c, content, wordCount: wc, updatedAt: Date.now() }
+      if (spanPatch?.length) nextRow.aiSpans = spanPatch
+      else delete nextRow.aiSpans
+      return nextRow
+    }))
     draftRef.current = content
     setDraftContent(content)
     void enqueueSave(base.id, async () => {
       const cur = chaptersRef.current.find(c => c.id === base.id) ?? base
-      const merged = await db.patchChapter(base.id, { content, wordCount: wc }, storageOwner)
-      const row = merged ?? { ...cur, content, wordCount: wc, updatedAt: Date.now() }
+      const merged = await db.patchChapter(base.id, { content, wordCount: wc, aiSpans: spanPatch ?? [] }, storageOwner)
+      const row = merged ?? { ...cur, content, wordCount: wc, updatedAt: Date.now(), aiSpans: spanPatch ?? [] }
       const { no } = locate(row)
       await syncChapterMaster(row, no, undefined, storageOwner)
       return row
@@ -663,19 +700,21 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     acp: acpWriting ? { generation: acpWriting.generation, name: acpWriting.name, ready: acpWriting.ready } : null,
     // B3 补做：采纳即挂账一笔「续写」产出，随本章下次落库写进 aiAssist
     onAiAssist: (chars: number) => noteAiAssist('continued', chars),
+    // 4.0.2：采纳的这句 AI 文本身份（正文行内标识，手动改到即自动去掉）
+    onAiInsert: range => aiOrigin.markAiRange(range.start, range.end, range.mode),
     // 章首语境：当前章前文不足 2000 字时，伴写拿上一章末尾补齐
     prevChapterTail,
   })
 
   /** 建议段模式：AI 改稿以标记块写入原文下方，绝不动原文；作者自行取舍。
    *  纯内容计算外抽到 adviceBlock.ts（可独立验证）；这里只保留状态 / UI 接线。 */
-  const insertAdvice = (rewritten: string, sel: { start: number; end: number } | null) => {
+  const insertAdvice = (rewritten: string, sel: { start: number; end: number } | null, mode: AiModeTag = 'api') => {
     const r = computeAdviceInsert(draftContent, sel, rewritten)
     if (!r.ok) {
       showToast('该位置已有建议段，请先处理或清除后再写入', 'info')
       return
     }
-    updateContent(r.next)
+    updateContent(r.next, { start: r.bodyStart, end: r.bodyEnd, mode })
     // 🔴 B3 补做：选区改稿的产出也计入 —— 算**建议段正文**的字数（不含两端标记行）。
     //    这段是 AI 生成的，作者采不采用由他定，但"产出过"这件事要如实记（口径同其它来源）。
     noteAiAssist('polished', r.polishedChars)
@@ -706,6 +745,9 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     volumes, chapters, active, activeId, chaptersRef, draftRef, skipFlushRef,
     saveChapterWithAi, storageOwner, setExpandedPersist, setChapters, setActiveId,
     setDraftContent, setDeferredContent, load, locate, namePrompt, setNamePrompt, onStatsChange,
+    onExternalReplace: (id, _oldText, nextText) => {
+      if (id === activeId) aiOrigin.syncForTextChange(draftRef.current, nextText)
+    },
   })
 
   const restoreSnapshot = (
@@ -722,9 +764,15 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     syncChapterMaster: (ch, no, owner) => syncChapterMaster(ch, no, undefined, owner),
     setSaving,
     applySaved: (written, text) => {
-      setChapters(prev => prev.map(c => (c.id === written.id
-        ? { ...c, content: written.content, wordCount: written.wordCount, updatedAt: written.updatedAt }
-        : c)))
+      // 恢复到历史快照 = 回到人工旧稿：清空该章 AI 片段标识（避免标识错位贴在旧文上）
+      aiOriginRef.current.resetForChapter(written.aiSpans ? written : null, text)
+      setChapters(prev => prev.map(c => {
+        if (c.id !== written.id) return c
+        const nextRow: Chapter = { ...c, content: written.content, wordCount: written.wordCount, updatedAt: written.updatedAt }
+        if (written.aiSpans?.length) nextRow.aiSpans = written.aiSpans
+        else delete nextRow.aiSpans
+        return nextRow
+      }))
       draftRef.current = text
       setDraftContent(text)
       setSavedFlash(true)
@@ -752,7 +800,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     // 章节树交互（改名 / 增删 / 拖拽重排）；setExpanded 已是持久化包装（签名兼容 Dispatch）
     expanded, setExpanded: setExpandedPersist, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态，见 savedFlash 附近的说明）
-    draftContent, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load,
+    draftContent, aiSpans: aiOrigin.aiSpans, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load,
     // 挂载捕获的存储归属：全文替换等编辑器内手动落库共用，迟到回执不得写进切换后的账号/存储
     storageOwner,
     // 引用名高亮（Worker 扫描输出区间直接喂给 CM6 DecorationSet）

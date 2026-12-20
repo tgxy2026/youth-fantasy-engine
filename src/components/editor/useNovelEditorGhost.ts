@@ -28,6 +28,8 @@ import { aiInlineSuggest, type InlineSuggestLength } from '@/lib/ai/aiTasks'
 import { buildInlineBriefing } from '@/lib/ai/aiContext'
 import { buildStyleNote, loadStyleDims, saveStyleDims } from '@/lib/tavern/companionStyle'
 import { isCancelled } from '@/lib/ai'
+import { resolveActiveAiMode } from '@/lib/ai/aiOrigin'
+import type { AiModeTag } from '@/lib/types'
 import { isRefusal } from '@/lib/aiCore/transport'
 import {
   GHOST_DEBOUNCE_MS, GHOST_CONTEXT_CHARS, GHOST_MAX_FAILS, GHOST_CACHE_MAX, stitchGhostBefore,
@@ -65,10 +67,12 @@ type GhostArgs = {
    * 由编辑器模型挂起，随该章下次落库写进 `aiAssist`。不传则完全不记账（本 hook 仍可独立使用）。
    */
   onAiAssist?: (chars: number) => void
+  /** 采纳建议时回报插入的 AI 文本区间（供正文 AI 标识自动记账；模式 API / ACP） */
+  onAiInsert?: (range: { start: number; end: number; mode: AiModeTag }) => void
 }
 
 export function useNovelEditorGhost({
-  activeId, draftContent, aiReady, acp = null, caret, setCaret, selRef, taRef, ghostDismissed, draftRef, onContentChange, onAiAssist, prevChapterTail = '',
+  activeId, draftContent, aiReady, acp = null, caret, setCaret, selRef, taRef, ghostDismissed, draftRef, onContentChange, onAiAssist, onAiInsert, prevChapterTail = '',
 }: GhostArgs) {
   /** 伴写就绪：API 模型已配置，或桌面 ACP 已连接 */
   const ready = aiReady || acp?.ready === true
@@ -98,7 +102,10 @@ export function useNovelEditorGhost({
   const [companionStyleSpec, setCompanionStyleSpec] = useState(() => localStorage.getItem('novel-companion-stylespec') !== '0')
   const [styleNotePrompt, setStyleNotePrompt] = useState(false)
   /** 当前 ghost 建议：null = 无建议；at = 该建议针对的光标位置（防止错位插入） */
-  const [ghost, setGhost] = useState<{ text: string; at: number } | null>(null)
+  const [ghost, setGhost] = useState<{ text: string; at: number; mode: AiModeTag } | null>(null)
+  /** 当前 ACP 代次镜像（effect 里读 ref，不把轮询对象塞进依赖里） */
+  const acpGenRef = useRef<string | undefined>(undefined)
+  acpGenRef.current = acp?.generation
   const [ghostBusy, setGhostBusy] = useState(false)
 
   const ghostAbort = useRef<AbortController | null>(null)
@@ -187,6 +194,8 @@ export function useNovelEditorGhost({
 
   /** 发起一次伴写请求（防抖后调用）。连续失败到阈值即熔断，不再打扰作者 */
   const fireGhost = useCallback(async (before: string, at: number, key: string, avoid = '') => {
+    /** 本次伴写实际走的调用模式：ACP 已连接走 ACP，否则走内置 API 模型 */
+    const ghostMode: AiModeTag = resolveActiveAiMode(!!acp?.generation)
     ghostAbort.current?.abort()
     const ac = new AbortController()
     ghostAbort.current = ac
@@ -235,7 +244,7 @@ export function useNovelEditorGhost({
         if (!oldest.done) ghostCache.current.delete(oldest.value)
       }
       // 空串 = 模型没给出合适建议 → 静默不显示（宁缺毋滥：显示烂建议比不显示更烦人）
-      if (text) setGhost({ text, at })
+      if (text) setGhost({ text, at, mode: ghostMode })
     } catch (e) {
       if (ac.signal.aborted || isCancelled(e)) return
       // 🔴 3.0 · W1-3：模型拒答是「内容被平台拒绝」，**不会因重试自愈** —— 立即提示 + 熔断，
@@ -298,9 +307,10 @@ export function useNovelEditorGhost({
     // 位置变了就撤掉旧建议（避免"建议属于旧光标位置"造成错位插入）
     setGhost(g => (g && g.at === at ? g : null))
     const key = ghostKey(ghostBefore(at))
+    const pendingMode: AiModeTag = resolveActiveAiMode(!!acpGenRef.current)
     const cached = ghostCache.current.get(key)
     if (cached !== undefined) {
-      if (cached) setGhost({ text: cached, at })
+      if (cached) setGhost({ text: cached, at, mode: pendingMode })
       return
     }
     const timer = window.setTimeout(() => { void fireGhost(ghostBefore(at), at, key) }, GHOST_DEBOUNCE_MS)
@@ -347,6 +357,7 @@ export function useNovelEditorGhost({
     const pos = at + ghost.text.length
     const produced = ghost.text.length   // 先取长度：下面 setGhost(null) 之后这个建议就没了
     const ghostText = ghost.text
+    const ghostMode = ghost.mode
     setGhost(null)
     // 走 CM6 原生事务保留撤销栈
     const curTa = taRef.current
@@ -358,6 +369,7 @@ export function useNovelEditorGhost({
       onContentChange(next)
     }
     onAiAssist?.(produced)
+    onAiInsert?.({ start: at, end: pos, mode: ghostMode })
     selRef.current = { start: pos, end: pos }
     setCaret(pos)
     return true

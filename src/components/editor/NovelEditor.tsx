@@ -41,6 +41,8 @@ import { NovelEditorWcpMenu } from '@/components/editor/NovelEditorWcpMenu'
 import { NovelEditorPrimaryBar, NovelEditorEmptyState } from '@/components/editor/NovelEditorToolbar'
 import { NovelEditorEnhancementSlot } from '@/components/editor/NovelEditorEnhancementSlot'
 import { useEditorEnhancements } from '@/components/editor/useEditorEnhancements'
+import { AiOriginSummaryPill } from '@/components/common/AiOriginBadge'
+import { totalAiSpanChars } from '@/lib/ai/aiOrigin'
 import { ChapterBeatsBar } from '@/components/editor/ChapterBeatsBar'
 import { EditorSplitReferencePane } from '@/components/editor/EditorSplitReferencePane'
 
@@ -83,7 +85,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     // 章节树交互（改名 / 增删 / 拖拽重排）
     expanded, setExpanded, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态）
-    draftContent, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
+    draftContent, aiSpans: draftAiSpans, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
     // 引用名高亮区间（Worker 扫描后直传 CM6）
     refRanges, referenced, refNames,
     // 编辑区 refs 与光标同步
@@ -202,6 +204,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
   // 在写作面板切了口径，这里立刻跟着变。只影响显示，落库 `wordCount` 不受影响。
   const [withPunct, setWithPunct] = useWordCountWithPunct()
   const [orphanChapters, setOrphanChapters] = useState<Chapter[]>([])
+  const [orphanDismissed, setOrphanDismissed] = useState(false)
   useEffect(() => {
     if (!loaded || chapters.length > 0) { setOrphanChapters([]); return }
     let alive = true
@@ -210,13 +213,18 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     }).catch(() => { if (alive) setOrphanChapters([]) })
     return () => { alive = false }
   }, [loaded, chapters.length])
+  const orphanSummary = useMemo(() => db.summarizeOrphanChapters(orphanChapters), [orphanChapters])
 
   const handleReattachOrphans = async () => {
     const pid = db.getCurrentProjectId()
     if (!pid || orphanChapters.length === 0) return
+    const sample = orphanSummary.sampleTitles.join('、')
+    const demoWarn = orphanSummary.looksLikeDemo
+      ? '\n\n⚠️ 提醒：这些章节标题匹配内置示范项目《吞天神脉（示范）》，可能是先前删除/重建示范项目后的残留，建议点「清理残留」而非补挂到你的作品中！'
+      : ''
     const ok = await confirmDialog({
       title: '补挂未归属的旧章节记录',
-      message: `检测到 ${orphanChapters.length} 条未归属任何现存项目的章节记录（包含 ${orphanChapters.filter(c => (c.content ?? '').trim().length > 0).length} 章非空正文）。确认将其归属到当前项目「${projectName}」吗？操作仅补写项目归属，不改动正文内容。`,
+      message: `检测到 ${orphanSummary.total} 条未归属现存项目的章节记录（含 ${orphanSummary.nonEmptyCount} 章非空正文；示例：${sample}${orphanSummary.total > 5 ? '…' : ''}）。${demoWarn}\n\n确认将其归属到当前项目「${projectName}」吗？操作仅补写项目归属，不改动正文内容。`,
       confirmText: '确认补挂',
     })
     if (!ok) return
@@ -227,6 +235,25 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
       showToast(n > 0 ? `已恢复并补挂 ${n} 章到当前项目` : '未发现可补挂的孤儿章节', n > 0 ? 'success' : 'info')
     } catch {
       showToast('补挂失败，原记录未受影响', 'error')
+    }
+  }
+
+  const handlePurgeOrphans = async () => {
+    if (orphanChapters.length === 0) return
+    const sample = orphanSummary.sampleTitles.join('、')
+    const ok = await confirmDialog({
+      title: '清理未归属的残留章节',
+      message: `确定永久删除这 ${orphanSummary.total} 条未归属任何现存项目的残留章节？（示例：${sample}${orphanSummary.total > 5 ? '…' : ''}）\n\n仅清理归属失效的孤儿记录，不会影响当前项目或任何现存作品。`,
+      confirmText: `清理 ${orphanSummary.total} 条`,
+      danger: true,
+    })
+    if (!ok) return
+    try {
+      const n = await db.purgeOrphanChapters(orphanChapters.map(c => c.id))
+      setOrphanChapters([])
+      showToast(n > 0 ? `已清理 ${n} 条残留孤儿章节` : '没有可清理的孤儿章节', 'success')
+    } catch {
+      showToast('清理失败，原记录未受影响', 'error')
     }
   }
   // 段首缩进参考线的间距：按当前单位换算（全角 ≈ 1em / 半角 ≈ 0.5em / Tab ≈ 2em）
@@ -262,7 +289,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
   })
   const mention = useEditorMention({ enabled: loaded, refNames, taRef, selRef, onContentChange, chapterId: active?.id ?? null })
   const enhancements = useEditorEnhancements({
-    loaded, projectId: db.getCurrentProjectId(), activeId, chapters, draftContent, withPunct,
+    loaded, projectId: db.getCurrentProjectId(), activeId, chapters, draftContent, aiSpans: draftAiSpans, withPunct,
     refNames, refRanges, highlightOn, taRef, selRef, onContentChange,
     openChapter: treeOpenChapter, setShowRefs, setShowSearch, setJieWenJiOpen,
     setModal: m => setModal(m), typewriter, setTypewriter, openWcpExport, wrapW, showRefs,
@@ -325,6 +352,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
       toggleExcludeNumbering={treeToggleExcludeNumbering} runExport={runExport}
       exportOpen={exportOpen} setExportOpen={setExportOpen}
       setExportFormatTab={setExportFormatTab} setImportOpen={setImportOpen}
+      onBatchMutated={async () => { await load(); onStatsChange?.() }}
     />
   )
   const companionTools = (
@@ -439,6 +467,14 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               {/* 3.7.3 · WCP：正文续写 / 片段润色两个就近入口 + 回流。
                   用带文字的 secondary 按钮（不使用幽灵样式），与工具栏其余入口同高。 */}
               <NovelEditorWcpMenu openWcpExport={openWcpExport} openWcpImport={openWcpImport} />
+              {draftAiSpans.length > 0 && (
+                <AiOriginSummaryPill
+                  count={draftAiSpans.length}
+                  label={`AI 片段 ${totalAiSpanChars(draftAiSpans).toLocaleString()} 字`}
+                  title="浅蓝底 + 虚线的正文片段由 AI 生成且尚未手动修改；直接改到那一段，标识会自动移除（不需确认）"
+                  className="shrink-0"
+                />
+              )}
               <Button variant="bare" aria-pressed={showRefs} data-refs-trigger onClick={() => afterSearchSubmit(() => setShowRefs(o => !o))} className={`h-8 px-3 text-12 border shrink-0 ${showRefs ? 'bg-amber/12 text-amber border-amber/30' : 'border-transparent text-ink-300 hover:text-amber hover:bg-ink-800/70'}`} title="本章资料：查看细纲、固定资料与正文引用">
                 <Users size={14} /> 本章资料
               </Button>
@@ -648,10 +684,23 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
           </>
         ) : (
           <div className="flex-1 min-h-0 flex flex-col">
-            {orphanChapters.length > 0 && (
+            {orphanChapters.length > 0 && !orphanDismissed && (
               <div role="status" className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2 text-12 text-amber">
-                <span>检测到 {orphanChapters.length} 条未归属任何现存项目的旧章节记录，可能因旧版迁移归属为空而未能显示。</span>
-                <Button variant="secondary" size="xs" onClick={() => void handleReattachOrphans()}>一键补挂到本项目</Button>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p>
+                    {orphanSummary.looksLikeDemo
+                      ? `检测到 ${orphanSummary.total} 条疑似内置示范项目《吞天神脉（示范）》的残留章节（可能因先前删除/重建示范项目中断所致），并非本项目正文。`
+                      : `检测到 ${orphanSummary.total} 条未归属任何现存项目的章节记录（空归属 ${orphanSummary.emptyPidCount} / 已删项目残留 ${orphanSummary.danglingPidCount}）。`}
+                  </p>
+                  <p className="text-11 text-amber/80 truncate">
+                    示例：{orphanSummary.sampleTitles.join('、')}{orphanSummary.total > 5 ? '…' : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <Button variant="secondary" size="xs" onClick={() => void handlePurgeOrphans()}>清理残留</Button>
+                  <Button variant="secondary" size="xs" onClick={() => void handleReattachOrphans()}>一键补挂到本项目</Button>
+                  <Button variant="bare" size="xs" onClick={() => setOrphanDismissed(true)} className="px-1.5 text-amber/75 hover:text-amber">忽略</Button>
+                </div>
               </div>
             )}
             <NovelEditorEmptyState

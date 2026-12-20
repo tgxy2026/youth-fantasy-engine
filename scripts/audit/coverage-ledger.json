@@ -242,6 +242,24 @@
       "trigger": "改读失败锁写状态机、OwnedOperation 校验或细纲拆入节拍口径时必须补",
       "coveredBy": "tests/editorEnhancements.test.ts",
       "remaining": "三态规范化、三段退避重定位、跨项目隔离与同键串行队列已由纯函数单测覆盖；剩余靠真机：切章加载竞态与按钮禁用态渲染"
+    },
+    {
+      "file": "src/components/common/useCardBatchActions.ts",
+      "risk": "data",
+      "status": "partial",
+      "why": "4.0.2 · 卡片页签（角色卡 / 大纲）批量选择、批量删除与批量移动的 React 编排 hook；批量变更语义由 entityRename / fixes402 间接覆盖，本仓不引 DOM 测试栈",
+      "trigger": "改批量选择范围、删除/移动失败回滚或按钮禁用口径时必须补",
+      "coveredBy": "tests/entityRename.test.ts",
+      "remaining": "批量操作复用既有保存/重名守卫与卡片移动逻辑；剩余靠真机：勾选、Shift 连选、批量删除/移动交互"
+    },
+    {
+      "file": "src/components/common/CardBatchHeader.tsx",
+      "risk": "data",
+      "status": "partial",
+      "why": "4.0.2 · 卡片页签批量选择工具条（全选/取消、已选计数、批量动作按钮）纯展示组件，本仓不引 DOM 测试栈",
+      "trigger": "改批量选择范围、删除/移动失败回滚或按钮禁用口径时必须补",
+      "coveredBy": "tests/fixes402.test.ts",
+      "remaining": "展示层按钮与 aria；剩余靠真机：视觉布局与键盘可达性"
     }
   ]
 }

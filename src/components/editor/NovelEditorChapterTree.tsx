@@ -13,6 +13,8 @@ import { flattenChapters } from '@/lib/outline/chapterSeq'
 import { chapterTreeWindow } from '@/lib/editor/chapterTreeWindow'
 import { getCurrentProjectId } from '@/lib/db/core'
 import { chapterWriteIssues } from '@/lib/outline/chapterWriteLog'
+import { BatchActionBar, BatchCheckbox, BatchDangerButton, BatchToggleButton } from '@/components/common/BatchActionBar'
+import { CHAPTER_STATUS_OPTIONS, useChapterTreeBatch } from '@/components/editor/useChapterTreeBatch'
 
 /** 展开卷后最多同时渲染的章节行数；超过它按窗口切片（千章长篇不一次铺满 DOM） */
 const CHAPTER_TREE_WINDOW_SIZE = 120
@@ -77,6 +79,8 @@ interface Props {
   setExportFormatTab: (t: 'platform' | 'markdown' | 'docx' | null) => void
   /** 3.0.1：打开「批量导入正文」弹窗 —— 弹窗本体挂在 NovelEditor 上 */
   setImportOpen: Dispatch<SetStateAction<boolean>>
+  /** 批量章节操作完成后的回调 */
+  onBatchMutated?: () => Promise<void> | void
 }
 
 /**
@@ -91,7 +95,7 @@ function NovelEditorChapterTree({
   overKey, setOverKey, dragKind, setDragKind, setDragId, resetDrag, handleDrop, moveByKeyboard,
   setNamePrompt, nextChapterNo, latestTarget, activeId, openChapter, chapterSeqs,
   removeVolume, removeChapter, toggleExcludeNumbering, runExport,
-  exportOpen, setExportOpen, setExportFormatTab, setImportOpen,
+  exportOpen, setExportOpen, setExportFormatTab, setImportOpen, onBatchMutated,
 }: Props) {
   /** 新建章节菜单开合（提示词弹窗由父组件管，这里只管这一小块 UI） */
   const [addOpen, setAddOpen] = useState(false)
@@ -189,6 +193,13 @@ function NovelEditorChapterTree({
   }, [openChapterIds, windowRange])
   const hiddenBefore = windowRange.start
   const hiddenAfter = Math.max(0, openChapterIds.length - windowRange.end)
+  const batch = useChapterTreeBatch({
+    projectId: getCurrentProjectId(),
+    volumes,
+    chapters,
+    visibleChapterIds: openChapterIds,
+    onReload: onBatchMutated,
+  })
   return (
       <div
         data-guide="chapter-tree"
@@ -330,6 +341,13 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
               )}
             </div>
             {/* 3.7.5（Q-03）：阅读模式入口 —— 与导入 / 新建卷 / 新建章节 同排同款，只放图标 */}
+            <BatchToggleButton
+              active={batch.batchMode}
+              onClick={batch.toggleBatchMode}
+              disabled={chapters.length === 0}
+              title="批量管理章节：批量改状态 / 移卷 / 移入回收站"
+              compact
+            />
             <ReaderLaunchButton
               projectId={activeChapter?.projectId ?? volumes[0]?.projectId ?? ''}
               projectName={projectName}
@@ -399,6 +417,63 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
             </div>
           </div>
         </div>
+
+        {batch.batchMode && (
+          <div className="px-2 py-1.5 border-b border-ink-700/70 shrink-0">
+            <BatchActionBar
+              compact
+              alwaysShow
+              selectedCount={batch.selectedCount}
+              visibleCount={batch.visibleCount}
+              allVisibleSelected={batch.allVisibleSelected}
+              onSelectAll={batch.selectAllVisible}
+              onClear={batch.exitBatch}
+              unit="章"
+            >
+              <select
+                aria-label="批量修改章节状态"
+                defaultValue=""
+                disabled={batch.busy}
+                onChange={e => {
+                  const v = e.target.value as ChapterStatus | ''
+                  e.target.value = ''
+                  if (v) void batch.batchSetStatus(v)
+                }}
+                className="h-6 rounded-lg border border-ink-700 bg-ink-800 px-1 text-10 text-ink-200 outline-none focus:border-amber/50"
+              >
+                <option value="">状态…</option>
+                {CHAPTER_STATUS_OPTIONS.map(s => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+              {volumes.length > 1 && (
+                <select
+                  aria-label="批量移动章节到分卷"
+                  defaultValue=""
+                  disabled={batch.busy}
+                  onChange={e => {
+                    const v = e.target.value
+                    e.target.value = ''
+                    if (v) void batch.batchMoveToVolume(v)
+                  }}
+                  className="h-6 max-w-[96px] rounded-lg border border-ink-700 bg-ink-800 px-1 text-10 text-ink-200 outline-none focus:border-amber/50"
+                >
+                  <option value="">移卷…</option>
+                  {volumes.map(v => (
+                    <option key={v.id} value={v.id}>{v.title}</option>
+                  ))}
+                </select>
+              )}
+              <BatchDangerButton
+                compact
+                label={`删(${batch.selectedCount})`}
+                busy={batch.busy}
+                onClick={() => void batch.batchDelete()}
+                title="批量移入回收站（可恢复）"
+              />
+            </BatchActionBar>
+          </div>
+        )}
 
         <div ref={listRef} className="flex-1 overflow-y-auto py-2 px-2">
           {realVolumes(volumes).length === 0 && (
@@ -494,13 +569,14 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                   <div className="ml-3 border-l border-ink-700 pl-1 mt-0.5 space-y-0.5">
                     {visibleChs.map(ch => {
                       const isActive = activeId === ch.id
+                      const isChecked = batch.selectedIds.has(ch.id)
                       return (
                         <div
                           key={ch.id}
                           data-chapter-id={ch.id}
-                          onClick={() => openChapter(ch.id)}
+                          onClick={e => { if (batch.batchMode) batch.toggle(ch.id, e.shiftKey); else openChapter(ch.id) }}
                           className={`group flex items-center gap-1.5 px-2 py-1.5 rounded cursor-pointer transition-colors
-                            ${isActive ? 'bg-amber/15 text-amber' : 'text-ink-300 hover:bg-ink-800'}
+                            ${isChecked ? 'bg-amber/15 text-amber ring-1 ring-inset ring-amber/40' : isActive ? 'bg-amber/15 text-amber' : 'text-ink-300 hover:bg-ink-800'}
                             ${overKey?.kind === 'ch' && overKey.id === ch.id ? (overKey.pos === 'before' ? 'shadow-[inset_0_2px_0_0_rgb(var(--amber)/0.7)]' : 'shadow-[inset_0_-2px_0_0_rgb(var(--amber)/0.7)]') : ''}`}
                           onDragOver={e => {
                             if (dragKind !== 'ch') return
@@ -530,6 +606,13 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                           >
                             <GripVertical size={12} />
                           </span>
+                            {batch.batchMode && (
+                              <BatchCheckbox
+                                checked={isChecked}
+                                onToggle={shift => batch.toggle(ch.id, shift)}
+                                label={`选择章节「${ch.title}」`}
+                              />
+                            )}
                             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[ch.status]}`} title={ch.status} />
                             {/* 3.6.0 · E：正文已保存但整理没做完 —— 悬停看具体欠哪一步 */}
                             {writeState.map.get(ch.id)?.length ? (

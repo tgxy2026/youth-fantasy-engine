@@ -22,9 +22,9 @@ import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
 const field = 'mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1 text-12 text-ink-200'
 const labelCls = 'block text-11 text-ink-400'
 
-/** 授权动作按用途分组：21 项平铺难以扫描，分组后每组不超过 6 项。 */
+/** 授权动作按用途分组：平铺难以扫描，分组后每组不超过 6 项。 */
 const ACTION_GROUPS: { label: string; actions: AgentAction[] }[] = [
-  { label: '设定与表格', actions: ['setting:create', 'setting:write', 'form:write', 'table:create', 'table:write'] },
+  { label: '设定与表格', actions: ['setting:create', 'setting:write', 'form:write', 'table:create', 'table:write', 'table:delete'] },
   { label: '分卷与章节', actions: ['volume:create', 'volume:write', 'chapter:create', 'chapter:write', 'chapter:delete', 'chapter:restore'] },
   { label: '灵感与地图', actions: ['inspiration:write', 'map:create', 'map:write', 'map:delete', 'canvas:write'] },
   { label: '世界包与备份', actions: ['world:read', 'world:write', 'backup:restore'] },

@@ -15,6 +15,8 @@ import AtlasCellInput from '@/components/atlas/AtlasCellInput'
 import type { ResolvedAtlasField } from '@/lib/atlas/types'
 import type { TabDef } from '@/lib/types'
 import { useFieldDisplayLabels } from '@/lib/templates/useFieldRenames'
+import { hasAiField } from '@/lib/ai/aiOrigin'
+import { AiOriginBadge } from '@/components/common/AiOriginBadge'
 
 interface Props {
   /** schema 的模块清单 */
@@ -59,13 +61,17 @@ export default function SchemaFieldGrid({ modules, data, onFieldChange, twoColum
 
   const renderCustomRow = (cf: ResolvedAtlasField) => {
     const val = data[cf.key] ?? ''
+    const origin = hasAiField(data, cf.key)
     return (
       <div key={cf.key} className="px-3 py-3 grid grid-cols-1 @min-[32rem]/fields:grid-cols-[160px_minmax(0,1fr)] gap-2 @min-[32rem]/fields:gap-4 hover:bg-ink-800/30 transition-colors">
         <div>
-          <div
-            className="text-13 font-medium text-ink-100"
-            title={cf.description || `自定义字段（存储键 ${cf.key}，改名不影响已填内容）`}
-          >{cf.label}</div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className="text-13 font-medium text-ink-100"
+              title={cf.description || `自定义字段（存储键 ${cf.key}，改名不影响已填内容）`}
+            >{cf.label}</span>
+            {origin && <AiOriginBadge mode={origin} compact />}
+          </div>
           {cf.description && <FieldDescription label={cf.label} description={cf.description} />}
         </div>
         <div>
@@ -104,10 +110,13 @@ export default function SchemaFieldGrid({ modules, data, onFieldChange, twoColum
               return (
                 <div key={key} className="px-3 py-3 grid grid-cols-1 @min-[32rem]/fields:grid-cols-[160px_minmax(0,1fr)] gap-2 @min-[32rem]/fields:gap-4 hover:bg-ink-800/30 transition-colors">
                   <div>
-                    <div
-                      className="text-13 font-medium text-ink-100"
-                      title={aliasLabels[key] === field.name ? undefined : `${field.name}（存储键不变，AI 按当前名称理解）`}
-                    >{aliasLabels[key]}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className="text-13 font-medium text-ink-100"
+                        title={aliasLabels[key] === field.name ? undefined : `${field.name}（存储键不变，AI 按当前名称理解）`}
+                      >{aliasLabels[key]}</span>
+                      {hasAiField(data, key) && <AiOriginBadge mode={hasAiField(data, key)!} compact />}
+                    </div>
                     <FieldDescription label={aliasLabels[key] ?? field.name} description={field.desc} help={field.help} />
                   </div>
                   <div>

@@ -1,6 +1,8 @@
 import type { RefObject } from 'react'
 import { Info } from 'lucide-react'
 import type { CardRecord, TabDef } from '@/lib/types'
+import { AiOriginBadge } from '@/components/common/AiOriginBadge'
+import { hasAiField } from '@/lib/ai/aiOrigin'
 import { CARD_TABLE_REF_FIELDS } from '@/lib/schema'
 import { getCurrentProjectId } from '@/lib/db'
 import FieldDescription from '@/components/common/FieldDescription'
@@ -72,6 +74,7 @@ export function CharacterDetailPane({
                           <div>
                             <div className="flex flex-wrap items-baseline gap-x-2">
                               <div className="text-12 font-medium text-ink-100" title={labelTitle}>{field.label}</div>
+                              {hasAiField(draft.data, key) && <AiOriginBadge mode={hasAiField(draft.data, key)!} compact />}
                               <FieldDescription label={field.label} description={field.desc} />
                             </div>
                             {cardPending.has(key) ? <p className="mt-1 text-11 text-amber">含义待确认：不供 AI 参考或填写</p>

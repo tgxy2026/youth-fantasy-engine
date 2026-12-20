@@ -16,6 +16,7 @@ import FieldAliasButton, { moduleAliasTargets } from '@/components/sheets/FieldA
 import ModuleFieldManagerButton from '@/components/sheets/ModuleFieldManager'
 import { useModuleCustomFields } from '@/lib/forms/customFields'
 import { aiCapabilityOf } from '@/lib/ai/aiScope'
+import { AiOriginSummaryPill } from '@/components/common/AiOriginBadge'
 
 export default function OutlineHeader({
   tab,
@@ -27,6 +28,7 @@ export default function OutlineHeader({
   draft,
   filledCount,
   totalFields,
+  aiOriginCount = 0,
   aliasTargets,
   canCustomFields,
   customState,
@@ -49,6 +51,7 @@ export default function OutlineHeader({
   draft: CardRecord | null
   filledCount: number
   totalFields: number
+  aiOriginCount?: number
   aliasTargets: ReturnType<typeof moduleAliasTargets>
   canCustomFields: boolean
   customState: ReturnType<typeof useModuleCustomFields>
@@ -85,6 +88,7 @@ export default function OutlineHeader({
         </div>
         <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 pt-0.5">
           <span className="text-11 text-ink-500">{recordCount} 个{noun}</span>
+          {aiOriginCount > 0 && <AiOriginSummaryPill count={aiOriginCount} />}
           {/* Narrow toolbars already show the save button state; don't reserve another invisible status slot. */}
           <span className={`hidden @min-[64rem]/workspace:inline text-11 transition-opacity ${saved ? 'opacity-100 text-success' : 'opacity-0'}`}>
             <Check size={11} className="inline -mt-0.5 mr-0.5" />已提交

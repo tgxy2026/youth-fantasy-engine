@@ -65,8 +65,13 @@ import { usePersistedEnum, readStringPref, writeStringPref } from '@/lib/setting
 import { showToast, confirmDialog } from '@/components/dialogs/dialogs'
 import { useTableAtlasConfig } from './useTableAtlasConfig'
 import { useTableAiWriteback } from './useTableAiWriteback'
+import { useTableAiOrigin } from './useTableAiOrigin'
+import { hasAiRecord } from '@/lib/ai/aiOrigin'
 import { useTableCalendars } from './useTableCalendars'
 import { useTableTree } from './useTableTree'
+import { useEntityRenameFlow } from '@/components/dialogs/useEntityRenameFlow'
+import { TAB_TO_ENTITY_KIND } from '@/lib/world/entityRename'
+import { getTableRows } from '@/lib/db'
 
 /**
  * 行首操作列宽（px）—— 🔴 **单一真源，三处必须同源**，不许各写各的：
@@ -92,6 +97,8 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
   const { rows, setRows, rowsRef, drafts, setDrafts, draftsRef, loaded, loadError, retry,
     saving, flushRecords, saveState, ownerKey: recordOwnerKey, projectId: recordProjectId, isCurrent: isRecordCurrent,
     beginOperation } = useTableRecordWorkspace(tab.id, () => validateBeforeSave.current())
+  /** 4.0.2：AI 来源标识 —— 手动改带标识的单元格时确认移除；AI 写回草稿后补记来源 */
+  const { guardManualEdit, markDraftFields } = useTableAiOrigin({ tabId: tab.id, rowsRef, draftsRef, setDrafts })
   // 数据体检 / 跨组件跳转：聚焦并高亮目标行
   const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({})
   // history / timeline 两个页签提供"表格 ⇄ 时间轴"视图切换
@@ -280,16 +287,42 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
   }, [tab.id, recordOwnerKey])
 
   /** 历法配置（仅历史事件 / 时间脉络）与改名级联（实现见该 hook） */
-  const { calendars, saveCalendars } = useTableCalendars({
+  const { calendars, saveCalendars: saveCalendarsRaw } = useTableCalendars({
     tabId: tab.id, ownerKey: recordOwnerKey, isCurrent: isRecordCurrent, beginOperation, setRows, setDrafts,
   })
+  const renameFlow = useEntityRenameFlow()
+  const saveCalendars = useCallback(async (
+    next: typeof calendars,
+    renames: Array<{ from: string; to: string }> = [],
+  ) => {
+    if (renames.length === 0) {
+      await saveCalendarsRaw(next, [])
+      return
+    }
+    await saveCalendarsRaw(next, [])
+    // 统一走实体改名影响面预览弹窗；用户可按需勾选同步 history/timeline「历法」与自由文本
+    const first = renames[0]
+    await renameFlow.start({
+      entityKind: 'calendar',
+      oldName: first.from,
+      newName: first.to,
+      onCommitName: () => {},
+      onAfterSync: async touched => {
+        if (touched.includes(tab.id)) {
+          const fresh = await getTableRows(tab.id)
+          if (isRecordCurrent()) setRows(fresh)
+        }
+      },
+    })
+  }, [saveCalendarsRaw, renameFlow, tab.id, isRecordCurrent, setRows])
 
   // 历法规则（一年几个月 / 每月几天）—— 项目级，月/日下拉与"持续时长"都按它算
   const { rule: calendarRule, setRule: setCalendarRule } = useCalendarRule()
 
   const dirtyKeys = Object.keys(drafts)
 
-  const setCellDraft = (rowId: string, colName: string, value: string) => {
+  const setCellDraft = (rowId: string, colName: string, value: string, opts?: { skipAiGuard?: boolean }) => {
+    if (!opts?.skipAiGuard) guardManualEdit(rowId, colName, value)
     setDrafts(prev => {
       const prevData = prev[rowId] ?? rowsRef.current.find(r => r.id === rowId)?.data ?? {}
       const base = { ...prevData, [colName]: value }
@@ -341,6 +374,22 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     const err = validateCodes()
     if (err) { setCodeError(err); return false }
     setCodeError(null)
+    // 保存前记录本表主名（名称 / 事件名称）发生变化的行，落盘后弹出级联改名影响面预览
+    const entityKind = TAB_TO_ENTITY_KIND[tab.id]
+    const primaryCol = tab.displayCol
+    const pendingRenames: Array<{ rowId: string; oldName: string; newName: string }> = []
+    if (entityKind && primaryCol && entityKind !== 'other-card' && entityKind !== 'character') {
+      for (const [rowId, patch] of Object.entries(draftsRef.current)) {
+        if (!Object.prototype.hasOwnProperty.call(patch, primaryCol)) continue
+        const prevRow = rowsRef.current.find(r => r.id === rowId)
+        if (!prevRow) continue
+        const oldName = String(prevRow.data[primaryCol] ?? '').trim()
+        const newName = String(patch[primaryCol] ?? '').trim()
+        if (oldName && newName && oldName !== newName) {
+          pendingRenames.push({ rowId, oldName, newName })
+        }
+      }
+    }
     try {
       const result = await flushRecords()
       if (!result.ok) throw result.error
@@ -349,12 +398,29 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
       setSaved(complete)
       clearTimeout(savedTimer.current)
       savedTimer.current = setTimeout(() => setSaved(false), 1500)
+      if (complete && entityKind && pendingRenames.length > 0) {
+        const first = pendingRenames[0]
+        void renameFlow.start({
+          entityKind,
+          oldName: first.oldName,
+          newName: first.newName,
+          sourceId: first.rowId,
+          sourceTabId: tab.id,
+          onCommitName: () => {},
+          onAfterSync: async touched => {
+            if (touched.includes(tab.id)) {
+              const fresh = await getTableRows(tab.id)
+              if (isRecordCurrent()) setRows(fresh)
+            }
+          },
+        })
+      }
       return complete
     } catch (error) {
       if (owner.current()) showToast('保存失败：' + (error instanceof Error ? error.message : String(error)), 'error')
       return false
     }
-  }, [validateCodes, tab.id, flushRecords, draftsRef, isRecordCurrent])
+  }, [validateCodes, tab.id, tab.displayCol, flushRecords, draftsRef, rowsRef, isRecordCurrent, renameFlow, setRows])
 
   // Ctrl/Cmd+S（2.7.3：收敛到 useSaveHotkey）
   useSaveHotkey(() => void saveAll(), dirtyKeys.length > 0)
@@ -414,7 +480,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
 
   /** AI 写回（建行补全 / 补全本行 / 批量整理）—— 三段基准复核与类型校验见该 hook */
   const { tableFields, handleFill, handleFillRow, handleOrganize } = useTableAiWriteback({
-    tab, codeCol, rows, rowsRef, drafts, setRows, setCellDraft, setShowFill, setFillRow,
+    tab, codeCol, rows, rowsRef, drafts, setRows, setCellDraft, markDraftFields, setShowFill, setFillRow,
     atlasFieldOf, beginOperation, aiWriteTemplate,
     writeOpen: showFill || !!fillRow || showOrganize,
     // 关系网分组视图：把新整理出的关系所属分组展开，作者一眼能看到成果
@@ -674,6 +740,12 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
 
   /** 编号是否无效（与同表其它行重复）：输入时即红框提示。
    *  🔴 2026-09-29：去掉「命中退役编号池也判无效」—— 编号改为补最小空号，删除后的编号允许复用。 */
+  /** 带 AI 标识的行数（草稿合并后口径；页头汇总胶囊用） */
+  const aiOriginRowCount = useMemo(
+    () => rows.reduce((n, r) => n + (hasAiRecord({ ...r.data, ...(drafts[r.id] ?? {}) }) ? 1 : 0), 0),
+    [rows, drafts],
+  )
+
   const isInvalidCode = (row: TableRow): boolean => {
     if (!codeCol) return false
     const code = cellVal(row, codeCol).trim()
@@ -684,7 +756,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
 
   return {
     // 落库与装载
-    rows, setRows, drafts, setDrafts, saving, saved, dirtyKeys, saveAll, loaded, loadError, retry, saveState, recordOwnerKey, beginOperation,
+    rows, setRows, drafts, setDrafts, saving, saved, dirtyKeys, saveAll, loaded, loadError, retry, saveState, recordOwnerKey, beginOperation, aiOriginRowCount,
     // 行编辑
     setCellDraft, cellVal, isRowDirty, isInvalidCode, addRow, removeRow, revertCellDrafts,
     // 排序与筛选
@@ -706,6 +778,8 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     relationGroups, relGroupOpen, setRelGroupOpen, relRowOpen, setRelRowOpen,
     // 历法
     calendars, saveCalendars,
+    // 统一实体改名影响面预览弹窗（4.0.2）
+    renameModal: renameFlow.modal,
     // 历法规则（一年几个月 / 每月几天）
     calendarRule, setCalendarRule,
     // AI 入口

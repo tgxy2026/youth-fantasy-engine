@@ -8,8 +8,8 @@ import { useEffect, useState } from 'react'
 import { MapPin, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Field } from '@/components/world/GeoMapDialogs'
-import type { GeoMapPin } from '@/components/world/geoMapPins'
-import { MAX_PIN_NAME_LEN } from '@/components/world/geoMapPins'
+import type { GeoMapPin } from '@/lib/world/geoMapPins'
+import { MAX_PIN_NAME_LEN } from '@/lib/world/geoMapPins'
 
 export default function GeoMapPinCard({
   pin, markers, dangling, geoLinked, onUpdate, onDelete, onClose,

@@ -23,6 +23,7 @@ export type TextDecorationKind =
   | 'ref-mark'
   | 'style-warn'
   | 'note-anchor'
+  | 'ai-generated'
 
 export interface TextDecorationRange {
   start: number

@@ -5,7 +5,7 @@ import {
   GEO_MAP_PINS_FIELD, GEO_MAP_PINS_VERSION, MAX_PIN_NAME_LEN, MAX_PINS_PER_MAP,
   addGeoMapPin, isPinDangling, nextPinName, parseGeoMapPins, removeGeoMapPin,
   serializeGeoMapPins, updateGeoMapPin, type GeoMapPin,
-} from '../src/components/world/geoMapPins'
+} from '../src/lib/world/geoMapPins'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, extra = '') {

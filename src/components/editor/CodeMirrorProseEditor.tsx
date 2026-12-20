@@ -732,7 +732,7 @@ export function CodeMirrorProseEditor({
     })
   }, [fontSize, paddingBottom, placeholder])
 
-  // 装饰区间（段落聚焦 / TTS 朗读 / 批注锚点 / 文体提示 / 引用高亮）与 AI ghost 同步
+  // 装饰区间（段落聚焦 / TTS 朗读 / 批注锚点 / 文体提示 / 引用高亮 / AI 生成片段）与 AI ghost 同步
   useEffect(() => {
     const view = viewRef.current
     if (!view) return

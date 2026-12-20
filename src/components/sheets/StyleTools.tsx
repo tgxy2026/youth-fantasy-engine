@@ -20,6 +20,8 @@ import { downloadText } from '@/lib/storage/zip'
 import { useAIReady } from '@/lib/ai/useAIReady'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
+import { resolveActiveAiMode } from '@/lib/ai/aiOrigin'
+import type { AiModeTag } from '@/lib/types'
 import { AI_DISABLED_HINT, blockedHintFor } from '@/lib/ai/aiScope'
 import { aiInferStyle, STYLE_INFER_MATERIAL_LIMIT } from '@/lib/aiTasks/styleInfer'
 import type { StyleSuggestion } from '@/lib/aiTasks/styleInfer'
@@ -34,7 +36,7 @@ interface Props {
   /** 读**当前草稿**（不是已落库值）：作者刚改完就导出/反推，拿到的必须是最新的 */
   readData: () => Record<string, string>
   /** 并入草稿：只改 keys 指定的字段，其余保持当前值；由 FormSheet 置 dirty */
-  applyValues: (values: Record<string, string>, keys: readonly string[]) => void
+  applyValues: (values: Record<string, string>, keys: readonly string[], mode?: AiModeTag) => void
 }
 
 interface ImportPreview {
@@ -61,6 +63,8 @@ export default function StyleTools({ tab, readData, applyValues }: Props) {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
   const abortRef = useRef<AbortController | null>(null)
+  /** 最近一次「按章反推」实际使用的调用模式（API / ACP），并入草稿时写入 AI 标识 */
+  const inferModeRef = useRef<AiModeTag>('api')
   const runRef = useRef(0)
 
   const chapter = chapters.find(c => c.id === chapterId)
@@ -109,6 +113,7 @@ export default function StyleTools({ tab, readData, applyValues }: Props) {
     const run = ++runRef.current
     setLoading(true); setError(''); setSuggestions([]); setPicked(new Set())
     const acp = acpWriting?.ready ? { generation: acpWriting.generation, name: acpWriting.name } : null
+    inferModeRef.current = resolveActiveAiMode(!!acp)
     try {
       const list = await aiInferStyle({
         material: material.slice(0, STYLE_INFER_MATERIAL_LIMIT),
@@ -156,7 +161,7 @@ export default function StyleTools({ tab, readData, applyValues }: Props) {
     if (keys.length === 0) { showToast('还没勾选任何建议', 'info'); return }
     const values: Record<string, string> = {}
     for (const s of suggestions) if (picked.has(s.key)) values[s.key] = s.value
-    applyValues(values, keys)
+    applyValues(values, keys, inferModeRef.current)
     showToast(`已并入草稿 ${keys.length} 项（记得保存）`, 'success')
     setInferOpen(false)
     resetInfer()

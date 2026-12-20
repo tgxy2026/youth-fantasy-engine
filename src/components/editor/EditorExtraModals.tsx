@@ -4,7 +4,9 @@ import * as db from '@/lib/db'
 import { countWords } from '@/lib/editor/textStats'
 import type { Chapter, Volume } from '@/lib/types'
 import { diffLines, diffStats } from '@/lib/editor/textDiff'
-import { History, Trash2, Lock, Eye, EyeOff } from 'lucide-react'
+import { History, Trash2, Lock, Eye, EyeOff, RotateCcw } from 'lucide-react'
+import { BatchActionBar, BatchCheckbox, BatchDangerButton } from '@/components/common/BatchActionBar'
+import { useBatchSelection } from '@/components/common/useBatchSelection'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { Modal as BaseModal } from '@/components/dialogs/Modal'
 import { createNamedChapterSnapshot } from '@/components/editor/createNamedSnapshot'
@@ -246,10 +248,13 @@ export function VersionHistory({ projectId, chapterId, current, onRestore, onClo
 export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClose: () => void }) {
   const [items, setItems] = useState<db.TrashItem[]>([])
   const [volumes, setVolumes] = useState<Volume[]>([])
+  const [busy, setBusy] = useState(false)
   useEffect(() => {
     Promise.all([db.listTrash(), db.getAllVolumes()]).then(([t, v]) => { setItems(t); setVolumes(v) })
   }, [])
   const fmt = (t: number) => new Date(t).toLocaleDateString()
+  const trashIds = items.map(t => t.id)
+  const sel = useBatchSelection({ ownerKey: 'trash-bin', allIds: trashIds, visibleIds: trashIds })
 
   const restore = async (id: string) => {
     await db.restoreFromTrash(id)
@@ -261,6 +266,38 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
     await db.purgeTrashItem(id)
     setItems(await db.listTrash())
   }
+  const batchRestore = async () => {
+    if (busy || sel.selectedCount === 0) return
+    const targets = items.filter(t => sel.selectedIds.has(t.id))
+    setBusy(true)
+    let ok = 0, fail = 0
+    try {
+      for (const t of targets) {
+        try { await db.restoreFromTrash(t.id); ok++ } catch { fail++ }
+      }
+      setItems(await db.listTrash())
+      sel.clear()
+      onChanged()
+      if (fail) showToast(`已恢复 ${ok} 章，${fail} 章失败`, 'error')
+      else showToast(`已恢复 ${ok} 章`, 'success')
+    } finally { setBusy(false) }
+  }
+  const batchPurge = async () => {
+    if (busy || sel.selectedCount === 0) return
+    const targets = items.filter(t => sel.selectedIds.has(t.id))
+    if (!await confirmDialog({ title: '批量彻底删除', message: `确定彻底删除选中的 ${targets.length} 个章节？不可恢复！`, confirmText: `删除 ${targets.length} 章`, danger: true })) return
+    setBusy(true)
+    let ok = 0, fail = 0
+    try {
+      for (const t of targets) {
+        try { await db.purgeTrashItem(t.id); ok++ } catch { fail++ }
+      }
+      setItems(await db.listTrash())
+      sel.clear()
+      if (fail) showToast(`已彻底删除 ${ok} 章，${fail} 章失败`, 'error')
+      else showToast(`已彻底删除 ${ok} 章`, 'success')
+    } finally { setBusy(false) }
+  }
 
   return (
     <ToolModal title={`回收站（${items.length}）`} icon={<Trash2 size={16} />} onClose={onClose}>
@@ -268,9 +305,26 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
         <div className="py-8 text-center text-12 text-ink-500">回收站是空的——删除的章节会先放到这里，随时可恢复</div>
       ) : (
         <>
+          <BatchActionBar
+            selectedCount={sel.selectedCount}
+            visibleCount={sel.visibleCount}
+            allVisibleSelected={sel.allVisibleSelected}
+            onSelectAll={sel.selectAllVisible}
+            onClear={sel.clear}
+            unit="章"
+            className="mb-3"
+          >
+            <Button variant="secondary" size="sm" disabled={busy} onClick={() => void batchRestore()} className="flex items-center gap-1">
+              <RotateCcw size={12} /> 批量恢复
+            </Button>
+            <BatchDangerButton label={`彻底删除 (${sel.selectedCount})`} busy={busy} onClick={() => void batchPurge()} />
+          </BatchActionBar>
           <div className="space-y-1.5">
-            {items.map(t => (
-              <div key={t.id} className="flex items-center gap-2 px-3 py-2.5 bg-ink-800 border border-ink-700 rounded-lg">
+            {items.map(t => {
+              const checked = sel.selectedIds.has(t.id)
+              return (
+              <div key={t.id} onClick={e => sel.toggle(t.id, e.shiftKey)} className={`flex items-center gap-2.5 px-3 py-2.5 border rounded-lg cursor-pointer transition-colors ${checked ? 'bg-amber/10 border-amber/40' : 'bg-ink-800 border-ink-700 hover:border-ink-600'}`}>
+                <BatchCheckbox checked={checked} onToggle={shift => sel.toggle(t.id, shift)} label={`选择「${t.title}」`} />
                 <div className="flex-1 min-w-0">
                   <div className="text-12 text-ink-100 truncate">{t.title}</div>
                   <div className="text-10 text-ink-500">
@@ -278,16 +332,20 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
                     {!volumes.some(v => v.id === t.volumeId) && <span className="text-amber ml-1">（原卷已删，恢复后放入「已恢复章节」卷）</span>}
                   </div>
                 </div>
-                <Button variant="bare" onClick={() => restore(t.id)} className="px-2.5 py-1 bg-success/10 text-success border border-success/25 rounded-md text-11 hover:bg-success/20 transition-colors">恢复</Button>
-                <Button variant="bare" onClick={() => purge(t.id)} className="px-2.5 py-1 bg-danger/10 text-danger border border-danger/25 rounded-md text-11 hover:bg-danger/20 transition-colors">彻底删除</Button>
+                <Button variant="bare" onClick={e => { e.stopPropagation(); void restore(t.id) }} className="px-2.5 py-1 bg-success/10 text-success border border-success/25 rounded-md text-11 hover:bg-success/20 transition-colors">恢复</Button>
+                <Button variant="bare" onClick={e => { e.stopPropagation(); void purge(t.id) }} className="px-2.5 py-1 bg-danger/10 text-danger border border-danger/25 rounded-md text-11 hover:bg-danger/20 transition-colors">彻底删除</Button>
               </div>
-            ))}
+              )
+            })}
           </div>
           {items.length > 1 && (
-            <div className="mt-4 text-right">
+            <div className="mt-4 flex items-center justify-between">
+              <button type="button" onClick={sel.allVisibleSelected ? sel.clear : sel.selectAllVisible} className="text-11 text-ink-400 hover:text-amber transition-colors">
+                {sel.allVisibleSelected ? '取消全选' : `全选全部 (${items.length})`}
+              </button>
               <Button variant="bare"
-                onClick={async () => { if (await confirmDialog({ title: '清空回收站', message: `彻底清空 ${items.length} 个章节？不可恢复！`, danger: true })) { await db.emptyTrash(); setItems([]); } }}
-                className="px-3 py-1.5 text-11 text-danger hover:text-danger transition-colors"
+                onClick={async () => { if (await confirmDialog({ title: '清空回收站', message: `彻底清空 ${items.length} 个章节？不可恢复！`, danger: true })) { await db.emptyTrash(); setItems([]); sel.clear() } }}
+                className="px-3 py-1.5 text-11 text-ink-400 hover:text-danger transition-colors"
               >清空回收站</Button>
             </div>
           )}

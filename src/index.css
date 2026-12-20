@@ -610,6 +610,17 @@
   text-decoration: underline wavy;
   text-underline-offset: 3px;
 }
+/* AI 原生片段（4.0.2）：纯黑虚线 + 偏移（与纯黑文字区分，不依赖灰底） */
+[data-theme='mono'] .deco-ai-span {
+  text-decoration: underline dashed;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+[data-theme='mono'] .ai-origin-badge {
+  background-color: #FFFFFF;
+  color: #000000;
+  border-color: #000000;
+}
 /* AI ghost 伴写建议：黑字 + 虚下划线（线型区分「建议 ≠ 正文」，不依赖灰） */
 [data-theme='mono'] .ai-ghost {
   color: #000000;
@@ -954,6 +965,17 @@ button:disabled { cursor: not-allowed; }
 .deco-style-warn {
   text-decoration: underline wavy rgb(var(--amber) / 0.75);
   text-underline-offset: 3px;
+}
+/* AI 原生生成片段（4.0.2）：柔和信息蓝底色 + 细虚下划线，与琥珀色批注/警告自然区分 */
+.deco-ai-span {
+  background: rgb(var(--info) / 0.09);
+  border-bottom: 1.5px dashed rgb(var(--info) / 0.58);
+  border-radius: 3px;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+.deco-ai-span:hover {
+  background: rgb(var(--info) / 0.14);
+  border-bottom-color: rgb(var(--info) / 0.8);
 }
 
 /* ---------- AI 伴写 ghost 建议（2.2.0） ---------- */

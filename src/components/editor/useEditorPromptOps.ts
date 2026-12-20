@@ -1,5 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import type { Chapter, Volume } from '@/lib/types'
+import { normalizeAiSpans, updateAiSpansOnEdit } from '@/lib/ai/aiOrigin'
 import * as db from '@/lib/db'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 import { countWords } from '@/lib/editor/textStats'
@@ -29,13 +30,15 @@ interface Opts {
   namePrompt: { kind: string; title: string; def: string; payload?: unknown } | null
   setNamePrompt: (v: null) => void
   onStatsChange?: () => void
+  /** 外部整段替换当前章正文（如全局搜索替换）时同步正文 AI 片段标识 */
+  onExternalReplace?: (chapterId: string, oldText: string, nextText: string) => void
 }
 
 /** 编辑器卷章命名提交、删除与全文替换回写 */
 export function useEditorPromptOps({
   volumes, chapters, active, activeId, chaptersRef, draftRef, skipFlushRef,
   saveChapterWithAi, storageOwner, setExpandedPersist, setChapters, setActiveId,
-  setDraftContent, setDeferredContent, load, locate, namePrompt, setNamePrompt, onStatsChange,
+  setDraftContent, setDeferredContent, load, locate, namePrompt, setNamePrompt, onStatsChange, onExternalReplace,
 }: Opts) {
   const {
     doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doRenameVolume, doRenameChapter,
@@ -84,9 +87,14 @@ export function useEditorPromptOps({
     const ch = chaptersRef.current.find(c => c.id === id)
     if (!ch) return
     const wc = countWords(content)
-    const next = { ...ch, content, wordCount: wc, updatedAt: Date.now() }
+    const oldText = ch.content ?? ''
+    const shifted = updateAiSpansOnEdit(normalizeAiSpans(ch.aiSpans ?? [], oldText.length), oldText, content)
+    const next: Chapter = { ...ch, content, wordCount: wc, updatedAt: Date.now() }
+    if (shifted.length) next.aiSpans = shifted
+    else delete next.aiSpans
     setChapters(prev => prev.map(c => (c.id === id ? next : c)))
     if (activeId === id) {
+      onExternalReplace?.(id, draftRef.current, content)
       draftRef.current = content
       setDraftContent(content)
       setDeferredContent(content)

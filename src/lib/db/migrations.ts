@@ -114,6 +114,7 @@ async function migrateGeoMaps(): Promise<number> {
   let defaultName = maps[0]?.data?.['名称']
   if (!maps.length) {
     const legacyKm = await getSetting<number>('geoMapCellKm', 1)
+    const now = Date.now()
     defaultName = '默认地图'
     await ops.put('tableRows', {
       id: uid(),
@@ -126,7 +127,8 @@ async function migrateGeoMaps(): Promise<number> {
         '说明': '升级时自动创建：承接升级前的全部地图内容。',
       },
       order: 0,
-      createdAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
     })
     changed++
   }

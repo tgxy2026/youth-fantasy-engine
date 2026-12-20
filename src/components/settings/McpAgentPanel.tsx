@@ -192,6 +192,9 @@ export default function McpAgentPanel({ status, granted, hasProject, stdio, onAp
         </label>}
       </div>
       {live?.bridgeFile && <p className="break-all text-11 text-ink-500">宿主配置：{live.bridgeFile}</p>}
+      <p className="text-11 text-ink-500 leading-relaxed">
+        未列出的客户端（如 Antigravity 等新工具）无需在下拉里选模板：切到 MCP 模式 + 开启连接 + 保存项目授权，即可使用通用 Streamable HTTP（<span className="font-mono">/mcp</span>）或 stdio 桥接入。
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="secondary" onClick={() => void generate()} disabled={isStdioClient ? !(stdio?.script ?? '').trim() : !live?.port}>生成配置</Button>
         {!isStdioClient && <>

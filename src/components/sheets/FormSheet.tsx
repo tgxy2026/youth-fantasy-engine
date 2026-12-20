@@ -11,6 +11,9 @@ import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
 import { isNumericPowerField } from '@/lib/schema'
 import SchemaFieldGrid from '@/components/common/SchemaFieldGrid'
+import { AiOriginSummaryPill, useAiOriginGuard } from '@/components/common/AiOriginBadge'
+import { clearAiField, countAiFields, hasAiField, markAiFields } from '@/lib/ai/aiOrigin'
+import type { AiModeTag } from '@/lib/types'
 import AITemplateFill from '@/components/ai/AITemplateFill'
 import type { TemplateField, FillContext } from '@/lib/ai'
 import { useWritingReady } from '@/lib/agentHost/useWritingReady'
@@ -174,8 +177,39 @@ export default function FormSheet({ tab }: Props) {
     return () => { alive = false }
   }, [tab.id, storageOwner])
 
+  const originGuard = useAiOriginGuard()
+  const fieldLabelOf = (key: string) => formFields.find(f => f.key === key)?.label || key.replace(/^.*::/, '')
+
+  /** 把一批 AI 产出的字段值合并进草稿，并记下来源模式（API / ACP / …） */
+  const applyAiValues = (values: Record<string, string>, mode: AiModeTag = 'api') => {
+    const next = { ...dataRef.current }
+    const keys: string[] = []
+    for (const [k, v] of Object.entries(values)) {
+      if (v && v.trim()) { next[k] = v; keys.push(k) }
+    }
+    dataRef.current = keys.length ? markAiFields(next, keys, mode) : next
+    if (keys.length) { dirtyRef.current = true; setData(dataRef.current); setDirty(true) }
+  }
+
   const setField = (path: string, value: string) => {
-    dataRef.current = { ...dataRef.current, [path]: value }
+    const prev = dataRef.current
+    if (prev[path] === value) return
+    const origin = hasAiField(prev, path)
+    if (origin) {
+      originGuard.schedulePrompt({
+        sessionKey: `form:${tab.id}:${path}`,
+        fieldLabel: fieldLabelOf(path),
+        mode: origin,
+        onConfirmRemove: () => {
+          const cleaned = clearAiField(dataRef.current, path)
+          dataRef.current = cleaned
+          dirtyRef.current = true
+          setData(cleaned)
+          setDirty(true)
+        },
+      })
+    }
+    dataRef.current = { ...prev, [path]: value }
     dirtyRef.current = true
     setData(dataRef.current)
     setDirty(true)
@@ -213,11 +247,9 @@ export default function FormSheet({ tab }: Props) {
     })()
   }, [tab.name])
 
-  // AI 补全：模型只补空字段（existing 传入已填的），采用后逐字段写入
-  const handleFill = (values: Record<string, string>) => {
-    for (const [k, v] of Object.entries(values)) {
-      if (v && v.trim()) setField(k, v)
-    }
+  // AI 补全：模型只补空字段（existing 传入已填的），采用后逐字段写入并记 AI 来源
+  const handleFill = (values: Record<string, string>, mode: AiModeTag = 'api') => {
+    applyAiValues(values, mode)
     setShowFill(false)
   }
 
@@ -225,10 +257,12 @@ export default function FormSheet({ tab }: Props) {
    * AI 新增（起草全份）：产出字段**整体写入**（已填的也会被替换）—— 与 handleFill 的差别就在这里。
    * 采用后同样只是进本地草稿（要再点「保存」才落库），但切走页签会自动冲刷，所以点按钮前先确认一次。
    */
-  const handleFillNew = (values: Record<string, string>) => {
-    const produced = Object.entries(values).filter(([, v]) => v && v.trim())
-    if (produced.length > 0) {
-      dataRef.current = { ...dataRef.current, ...Object.fromEntries(produced) }; dirtyRef.current = true
+  const handleFillNew = (values: Record<string, string>, mode: AiModeTag = 'api') => {
+    const produced = Object.fromEntries(Object.entries(values).filter(([, v]) => v && v.trim()))
+    const keys = Object.keys(produced)
+    if (keys.length > 0) {
+      dataRef.current = markAiFields({ ...dataRef.current, ...produced }, keys, mode)
+      dirtyRef.current = true
       setData(dataRef.current)
       setDirty(true)
     }
@@ -314,14 +348,15 @@ export default function FormSheet({ tab }: Props) {
               <StyleTools
                 tab={tab}
                 readData={() => dataRef.current}
-                applyValues={(values, keys) => {
+                applyValues={(values, keys, mode = 'api') => {
                   // 🔴 一次性合并后只 setState 一次：逐字段调用 setField 会连发多次渲染，
                   //    且中途若组件卸载（切页签）会只写进去一半。
                   const next = { ...dataRef.current }
-                  for (const k of keys) if (k in values) next[k] = values[k]
-                  dataRef.current = next
+                  const applied: string[] = []
+                  for (const k of keys) if (k in values) { next[k] = values[k]; applied.push(k) }
+                  dataRef.current = applied.length ? markAiFields(next, applied, mode) : next
                   dirtyRef.current = true
-                  setData(next)
+                  setData(dataRef.current)
                   setDirty(true)
                 }}
               />
@@ -352,6 +387,7 @@ export default function FormSheet({ tab }: Props) {
               </Button>
             </>
           )}
+          {countAiFields(data) > 0 && <AiOriginSummaryPill count={countAiFields(data)} />}
           {/* 市场雷达（2.8.0 · 台账 #018）：选题参考工具 —— 只查公开网络 + 模型归纳，只读不写项目数据。
               不放进 aiCap 分支：它不看「本页签是否接 AI 填写」，只看模型是否已配置（弹窗内自行判断）。 */}
           {isPositioning && (
@@ -464,8 +500,8 @@ export default function FormSheet({ tab }: Props) {
           initialSketch={freeDraft}
           sketchLabel="待整理的草稿（来自草稿箱，可随手改）"
           title={`AI 整理 · ${tab.name}`}
-          onSubmit={values => {
-            for (const [k, v] of Object.entries(values)) if (v && v.trim()) setField(k, v)
+          onSubmit={(values, mode = 'api') => {
+            applyAiValues(values, mode)
             setShowOrganize(false)
           }}
           onClose={() => setShowOrganize(false)}

@@ -21,13 +21,17 @@ import { LONG_REL_COLS, rowBadgeClass } from '@/components/sheets/tableSheetShar
 import { readAliases } from '@/lib/settings/aliases'
 import type { TableSheetModel } from '@/components/sheets/useTableSheetModel'
 
-export default function TableRelationGroups({ tab, model, ctx, onOpenMentions }: {
+export default function TableRelationGroups({ tab, model, ctx, onOpenMentions, selectedIds, onToggleSelect, onToggleGroup }: {
   tab: TabDef
   model: TableSheetModel
   /** 可见性上下文：透传给角色选择 / 跨表引用下拉 */
   ctx: VisCtx
   /** 打开「资料提及」面板（3.1 P1）：主名称 + readAliases 别称列表 */
   onOpenMentions?: (name: string, aliases: string[]) => void
+  /** 批量勾选（4.0.2） */
+  selectedIds?: Set<string>
+  onToggleSelect?: (rowId: string, shiftKey: boolean) => void
+  onToggleGroup?: (rowIds: string[]) => void
 }) {
   const {
     rows,
@@ -69,31 +73,46 @@ export default function TableRelationGroups({ tab, model, ctx, onOpenMentions }:
         const relTypes = [...new Set(
           g.rows.map(r => String(r.data['关系类型'] ?? '').trim()).filter(Boolean),
         )]
+        const groupRowIds = g.rows.map(r => r.id)
+        const groupAllSelected = !!selectedIds && groupRowIds.length > 0 && groupRowIds.every(id => selectedIds.has(id))
         return (
           <div key={g.key} className={`rounded-xl border overflow-hidden ${g.unnamed ? 'border-dashed border-ink-600 bg-ink-850/50' : 'border-ink-700 bg-ink-850'}`}>
-            <Button variant="bare"
-              onClick={() => {
-                const next = new Set(relGroupOpen)
-                if (next.has(g.key)) next.delete(g.key); else next.add(g.key)
-                setRelGroupOpen(next)
-              }}
-              className="w-full !flex items-center gap-2 px-3.5 py-2.5 hover:bg-ink-800/60 transition-colors text-left !justify-start"
-            >
-              <span className="text-ink-500">{gOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
-              <Users size={12} className="text-amber/80 shrink-0" />
-              <span className="text-13 font-semibold text-ink-100 truncate">{g.name}</span>
-              <span className="text-10 text-ink-500 shrink-0">{g.rows.length} 条关系</span>
-              {relTypes.length > 0 && (
-                <span className="ml-auto flex items-center gap-1 min-w-0 shrink-0">
-                  {relTypes.slice(0, 3).map(t => (
-                    <span key={t} className="px-1.5 py-px text-10 rounded bg-ink-800 text-ink-400 border border-ink-700 whitespace-nowrap">{t}</span>
-                  ))}
-                  {relTypes.length > 3 && (
-                    <span className="text-10 text-ink-600 whitespace-nowrap" title={relTypes.slice(3).join('、')}>+{relTypes.length - 3}</span>
-                  )}
-                </span>
+            <div className="flex items-center hover:bg-ink-800/60 transition-colors">
+              {selectedIds && onToggleGroup && (
+                <label className="pl-3 pr-1 py-2.5 flex items-center cursor-pointer shrink-0" title="全选 / 取消全选本组关系">
+                  <input
+                    type="checkbox"
+                    checked={groupAllSelected}
+                    onChange={() => onToggleGroup(groupRowIds)}
+                    aria-label={`选择「${g.name}」组的全部关系`}
+                    className="h-3.5 w-3.5 rounded border-ink-600 bg-ink-900 accent-amber cursor-pointer"
+                  />
+                </label>
               )}
-            </Button>
+              <Button variant="bare"
+                onClick={() => {
+                  const next = new Set(relGroupOpen)
+                  if (next.has(g.key)) next.delete(g.key); else next.add(g.key)
+                  setRelGroupOpen(next)
+                }}
+                className="flex-1 !flex items-center gap-2 px-3.5 py-2.5 text-left !justify-start"
+              >
+                <span className="text-ink-500">{gOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
+                <Users size={12} className="text-amber/80 shrink-0" />
+                <span className="text-13 font-semibold text-ink-100 truncate">{g.name}</span>
+                <span className="text-10 text-ink-500 shrink-0">{g.rows.length} 条关系</span>
+                {relTypes.length > 0 && (
+                  <span className="ml-auto flex items-center gap-1 min-w-0 shrink-0">
+                    {relTypes.slice(0, 3).map(t => (
+                      <span key={t} className="px-1.5 py-px text-10 rounded bg-ink-800 text-ink-400 border border-ink-700 whitespace-nowrap">{t}</span>
+                    ))}
+                    {relTypes.length > 3 && (
+                      <span className="text-10 text-ink-600 whitespace-nowrap" title={relTypes.slice(3).join('、')}>+{relTypes.length - 3}</span>
+                    )}
+                  </span>
+                )}
+              </Button>
+            </div>
             {gOpen && (
               <div className="border-t border-ink-700/60 px-3 py-2.5 space-y-2">
                 {g.rows.map(row => {
@@ -104,9 +123,20 @@ export default function TableRelationGroups({ tab, model, ctx, onOpenMentions }:
                   const rOpen = relRowOpen.has(row.id)
                   const bg = rowBadgeClass(tab.id, row.data)
                   const dirty = isRowDirty(row)
+                  const rowSelected = !!selectedIds?.has(row.id)
                   return (
-                    <div key={row.id} className={`group rounded-lg border ${bg ?? ''} ${dirty ? 'border-amber/40' : 'border-ink-700/70'} hover:border-ink-600 transition-colors`}>
+                    <div key={row.id} className={`group rounded-lg border ${rowSelected ? 'bg-amber/10 border-amber/40' : `${bg ?? ''} ${dirty ? 'border-amber/40' : 'border-ink-700/70'}`} hover:border-ink-600 transition-colors`}>
                       <div className="flex items-center gap-2 px-3 py-2">
+                        {selectedIds && onToggleSelect && (
+                          <input
+                            type="checkbox"
+                            checked={rowSelected}
+                            onChange={() => { /* handled in onClick */ }}
+                            onClick={e => { e.stopPropagation(); onToggleSelect(row.id, e.shiftKey) }}
+                            aria-label="选择此条关系"
+                            className="h-3.5 w-3.5 rounded border-ink-600 bg-ink-900 accent-amber cursor-pointer shrink-0"
+                          />
+                        )}
                         <Button variant="bare"
                           onClick={() => {
                             const next = new Set(relRowOpen)

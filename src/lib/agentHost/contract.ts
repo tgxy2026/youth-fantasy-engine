@@ -16,9 +16,9 @@ import type { Project, Chapter } from '@/lib/types'
 // ---------- 授权范围 ----------
 
 /** 写动作（读取不受这些动作约束：默认只读，允许读） */
-export type AgentAction = 'setting:create' | 'setting:write' | 'form:write' | 'table:create' | 'table:write' | 'volume:create' | 'volume:write' | 'chapter:create' | 'chapter:write' | 'chapter:delete' | 'inspiration:write' | 'map:create' | 'map:write' | 'map:delete' | 'canvas:write' | 'world:read' | 'world:write' | 'backup:restore' | 'chapter:restore' | 'report:write' | 'task:write'
+export type AgentAction = 'setting:create' | 'setting:write' | 'form:write' | 'table:create' | 'table:write' | 'table:delete' | 'volume:create' | 'volume:write' | 'chapter:create' | 'chapter:write' | 'chapter:delete' | 'inspiration:write' | 'map:create' | 'map:write' | 'map:delete' | 'canvas:write' | 'world:read' | 'world:write' | 'backup:restore' | 'chapter:restore' | 'report:write' | 'task:write'
 
-export const AGENT_ACTIONS: readonly AgentAction[] = ['setting:create', 'setting:write', 'form:write', 'table:create', 'table:write', 'volume:create', 'volume:write', 'chapter:create', 'chapter:write', 'chapter:delete', 'inspiration:write', 'map:create', 'map:write', 'map:delete', 'canvas:write', 'world:read', 'world:write', 'backup:restore', 'chapter:restore', 'report:write', 'task:write']
+export const AGENT_ACTIONS: readonly AgentAction[] = ['setting:create', 'setting:write', 'form:write', 'table:create', 'table:write', 'table:delete', 'volume:create', 'volume:write', 'chapter:create', 'chapter:write', 'chapter:delete', 'inspiration:write', 'map:create', 'map:write', 'map:delete', 'canvas:write', 'world:read', 'world:write', 'backup:restore', 'chapter:restore', 'report:write', 'task:write']
 
 /** 动作的中文说明（界面与错误文案共用，避免两处各写一份） */
 export const AGENT_ACTION_LABELS: Record<AgentAction, string> = {
@@ -27,6 +27,7 @@ export const AGENT_ACTION_LABELS: Record<AgentAction, string> = {
   'form:write': '修改作品表单',
   'table:create': '创建设定表条目',
   'table:write': '修改设定表条目',
+  'table:delete': '删除设定表条目',
   'volume:create': '创建分卷',
   'volume:write': '修改分卷',
   'chapter:create': '创建章节',
@@ -123,11 +124,15 @@ export const AGENT_TOOL_NAMES = {
   readPlotCanvas: 'yfe_read_plot_canvas',
   createSettingCard: 'yfe_create_setting_card',
   updateSettingCard: 'yfe_update_setting_card',
+  previewEntityRename: 'yfe_preview_entity_rename',
+  renameEntity: 'yfe_rename_entity',
   createWorldSet: 'yfe_create_world_set',
   setWorldSetActive: 'yfe_set_world_set_active',
   updateForm: 'yfe_update_form',
   createTableRow: 'yfe_create_table_row',
+  batchCreateTableRows: 'yfe_batch_create_table_rows',
   updateTableRow: 'yfe_update_table_row',
+  deleteTableRow: 'yfe_delete_table_row',
   createVolume: 'yfe_create_volume',
   createChapter: 'yfe_create_chapter',
   appendChapter: 'yfe_append_chapter',
@@ -141,7 +146,10 @@ export const AGENT_TOOL_NAMES = {
   updateMap: 'yfe_update_map',
   deleteMap: 'yfe_delete_map',
   createMapPlace: 'yfe_create_map_place',
+  batchCreateMapPlaces: 'yfe_batch_create_map_places',
+  deleteMapPlace: 'yfe_delete_map_place',
   updateMapPlaceCells: 'yfe_update_map_place_cells',
+  updateMapPins: 'yfe_update_map_pins',
   createPlotCard: 'yfe_create_plot_card',
   updatePlotCard: 'yfe_update_plot_card',
   deletePlotCard: 'yfe_delete_plot_card',

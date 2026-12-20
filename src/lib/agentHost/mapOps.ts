@@ -25,16 +25,47 @@ import { validateImport } from '@/lib/storage/tableIO'
 import { validateTableFields } from '@/lib/agentHost/validateTableFields'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 import type { TableRow } from '@/lib/types'
+import { GEO_MAP_PINS_FIELD, parseGeoMapPins } from '@/lib/world/geoMapPins'
 
 const MAX_MAP_DESCRIPTION = 2_000
 const MAX_CELLS = 50_000
 const MAX_CELLS_PER_CHANGE = 20_000
 const MAX_CELL_COORD = 10_000
+const MAX_BG_IMAGE_CHARS = 1_100_000
+const BG_IMAGE_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/
 const GEOMAP_TAB = 'geomaps'
 const GEOGRAPHY_TAB = 'geography'
 const CELL_FIELD = '地图格子'
 
-function readString(args: Record<string, unknown>, key: string, max: number, required = true): string {
+export function rowUpdatedAt(row: { updatedAt?: number; createdAt?: number }): number {
+  if (typeof row.updatedAt === 'number' && Number.isInteger(row.updatedAt) && row.updatedAt >= 0) return row.updatedAt
+  if (typeof row.createdAt === 'number' && Number.isInteger(row.createdAt) && row.createdAt >= 0) return row.createdAt
+  return 0
+}
+
+function validateKmPerCell(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return null
+  const num = Number(trimmed)
+  if (!Number.isFinite(num) || num < 0.001 || num > 100_000) return null
+  return String(num)
+}
+
+function validateBackgroundMode(raw: string): '格子' | '图片' | null {
+  const trimmed = raw.trim()
+  if (trimmed === '格子' || trimmed === '图片') return trimmed
+  return null
+}
+
+function validateBackgroundImage(raw: string): { ok: true; value: string } | { ok: false; error: string } {
+  if (raw === '') return { ok: true, value: '' }
+  if (raw.length > MAX_BG_IMAGE_CHARS) return { ok: false, error: '底图 dataURL 超过上限（约 800KB）。' }
+  if (!BG_IMAGE_RE.test(raw)) return { ok: false, error: '底图必须是 data:image/(png|jpeg|webp);base64,... 格式。' }
+  return { ok: true, value: raw }
+}
+
+export function readString(args: Record<string, unknown>, key: string, max: number, required = true): string {
   const raw = args[key]
   if (raw === undefined || raw === null) {
     if (required) throw new AgentContentInputError(`参数 ${key} 必填（非空字符串）`)
@@ -46,7 +77,7 @@ function readString(args: Record<string, unknown>, key: string, max: number, req
   return raw
 }
 
-function readNumber(args: Record<string, unknown>, key: string, required = true): number {
+export function readNumber(args: Record<string, unknown>, key: string, required = true): number {
   const raw = args[key]
   if (raw === undefined || raw === null) {
     if (required) throw new AgentContentInputError(`参数 ${key} 必填（整数）`)
@@ -108,13 +139,13 @@ function readCellList(args: Record<string, unknown>, key: string): string[] {
   return out
 }
 
-async function requireOpenProject(projectId: string, deps: AgentExecutorDeps): Promise<AgentToolResult | null> {
+export async function requireOpenProject(projectId: string, deps: AgentExecutorDeps): Promise<AgentToolResult | null> {
   if (!(await deps.getProjects()).some(project => project.id === projectId)) return fail('PROJECT_NOT_FOUND', `项目不存在：${projectId}`)
   if (deps.currentProjectId() !== projectId) return fail('PROJECT_NOT_OPEN', '请先在引擎中打开该项目。')
   return null
 }
 
-async function flushAndVerify(
+export async function flushAndVerify(
   owner: OwnedOperation,
   deps: AgentExecutorDeps,
   verify: () => Promise<boolean>,
@@ -133,7 +164,7 @@ async function flushAndVerify(
 }
 
 /** 只把用户可写列交给字段校验：自动编号与隐藏列不在 Agent 写入白名单内。 */
-function writableFields(tab: { columns?: { name: string; hidden?: boolean }[] }, data: Record<string, string>): Record<string, string> {
+export function writableFields(tab: { columns?: { name: string; hidden?: boolean }[] }, data: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(data)) {
     const column = tab.columns?.find(item => item.name === key)
@@ -143,16 +174,16 @@ function writableFields(tab: { columns?: { name: string; hidden?: boolean }[] },
   return out
 }
 
-function mapNameOf(row: TableRow): string {
+export function mapNameOf(row: TableRow): string {
   return typeof row.data['名称'] === 'string' ? row.data['名称'].trim() : ''
 }
 
-function rowsOfMap(all: TableRow[], mapName: string): TableRow[] {
+export function rowsOfMap(all: TableRow[], mapName: string): TableRow[] {
   return all.filter(row => (row.data['所属地图'] ?? '') === mapName)
 }
 
 /** 地点 id → 其全部子孙 id（沿「层级归属」向下）。 */
-function descendantIds(rows: TableRow[], id: string): Set<string> {
+export function descendantIds(rows: TableRow[], id: string): Set<string> {
   const byName = new Map(rows.map(row => [mapNameOf(row), row]))
   const children = new Map<string, string[]>()
   for (const row of rows) {
@@ -193,9 +224,23 @@ function ancestorIds(rows: TableRow[], row: TableRow): string[] {
 export async function createMap(args: Record<string, unknown>, scope: AgentScope, deps: AgentExecutorDeps): Promise<AgentToolResult> {
   const projectId = readString(args, 'projectId', 200)
   const name = readString(args, 'name', MAX_NAME_CHARS).trim()
-  const kilometers = readString(args, 'kilometersPerCell', 2).trim()
+  const rawKm = readString(args, 'kilometersPerCell', 32).trim()
+  const kilometers = validateKmPerCell(rawKm)
+  if (!kilometers) return fail('BAD_REQUEST', 'kilometersPerCell 必须是 0.001 ~ 100000 之间的正数字符串（例如 "0.05"、"0.1"、"1"、"10"、"100"）。')
   const description = readString(args, 'description', MAX_MAP_DESCRIPTION, false)
-  if (kilometers !== '1' && kilometers !== '10') return fail('BAD_REQUEST', 'kilometersPerCell 只能是 "1" 或 "10"。')
+  const linkedPlace = readString(args, 'linkedPlace', MAX_NAME_CHARS, false).trim()
+  const parentMap = readString(args, 'parentMap', MAX_NAME_CHARS, false).trim()
+  const rawBgMode = readString(args, 'backgroundMode', 16, false).trim()
+  const bgMode = rawBgMode ? validateBackgroundMode(rawBgMode) : '格子'
+  if (!bgMode) return fail('BAD_REQUEST', 'backgroundMode 只能是 "格子" 或 "图片"。')
+  let bgImage = ''
+  if (args.backgroundImage !== undefined) {
+    const rawBg = readString(args, 'backgroundImage', MAX_BG_IMAGE_CHARS, false)
+    const checked = validateBackgroundImage(rawBg)
+    if (!checked.ok) return fail('BAD_REQUEST', checked.error)
+    bgImage = checked.value
+  }
+  if (parentMap && parentMap === name) return fail('BAD_REQUEST', '上级地图不能是地图自身。')
   if (!agentActionAllowed(scope, projectId, 'map:create')) return fail('SCOPE_DENIED', '该项目未授权创建地图。')
   const blocked = deps.storageBlockReason()
   if (blocked) return fail('STORAGE_BLOCKED', `引擎存储当前不可写入：${blocked}`)
@@ -213,13 +258,20 @@ export async function createMap(args: Record<string, unknown>, scope: AgentScope
     if (isTabMigrationActive(projectId, GEOMAP_TAB)) return fail('STORAGE_BLOCKED', '地图表正在迁移模板，请稍后重试。')
     const existing = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOMAP_TAB)).filter(row => row.projectId === projectId)
     if (existing.some(row => mapNameOf(row) === name)) return fail('BAD_REQUEST', `地图名称已存在：${name}`)
+    if (parentMap && !existing.some(row => mapNameOf(row) === parentMap)) return fail('BAD_REQUEST', `上级地图不存在：${parentMap}`)
+    if (linkedPlace) {
+      const geos = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOGRAPHY_TAB)).filter(row => row.projectId === projectId)
+      if (!geos.some(row => mapNameOf(row) === linkedPlace)) return fail('BAD_REQUEST', `对应地点不存在于《地理风物》：${linkedPlace}`)
+    }
     const columns = tab.columns ?? []
     const data: Record<string, string> = Object.fromEntries(columns.map(column => [column.name, '']))
     data['名称'] = name
     data['每格公里'] = kilometers
     data['说明'] = description
-    data['底图模式'] = '格子'
-    data['底图'] = ''
+    data['底图模式'] = bgMode
+    data['底图'] = bgImage
+    data['对应地点'] = linkedPlace
+    data['上级地图'] = parentMap
     if (columns.some(column => column.name === '编号') && AUTONUM_GROUPS.has(tab.group)) data['编号'] = nextAutoCode(GEOMAP_TAB, existing)
     const fieldError = await validateTableFields(owner, tab, writableFields(tab, data))
     if (fieldError) return fail(fieldError.code, fieldError.message)
@@ -238,11 +290,18 @@ export async function createMap(args: Record<string, unknown>, scope: AgentScope
     }, '创建地图后未能确认保存')
     if (failure) return failure
     deps.notify({ projectId, kind: 'table', tabId: GEOMAP_TAB })
-    return { ok: true, value: { mapId: row.id, name, code: data['编号'] || undefined, kilometersPerCell: kilometers, saved: true } }
+    return {
+      ok: true,
+      value: {
+        mapId: row.id, name, code: data['编号'] || undefined, kilometersPerCell: kilometers,
+        linkedPlace: linkedPlace || '', parentMap: parentMap || '', backgroundMode: bgMode,
+        hasBackgroundImage: !!bgImage, updatedAt: now, saved: true,
+      },
+    }
   } finally { release() }
 }
 
-/** 修改地图名称 / 档位 / 说明；改名时级联更新《地理风物》的「所属地图」。 */
+/** 修改地图名称 / 档位 / 说明 / 跨图穿透 / 底图；改名时级联更新《地理风物》的「所属地图」及子地图「上级地图」。 */
 export async function updateMap(args: Record<string, unknown>, scope: AgentScope, deps: AgentExecutorDeps): Promise<AgentToolResult> {
   const projectId = readString(args, 'projectId', 200)
   const mapId = readString(args, 'mapId', 200)
@@ -250,11 +309,30 @@ export async function updateMap(args: Record<string, unknown>, scope: AgentScope
   const expectedUpdatedAt = readNumber(args, 'expectedUpdatedAt')
   const name = readString(args, 'name', MAX_NAME_CHARS, false).trim()
   const description = readString(args, 'description', MAX_MAP_DESCRIPTION, false)
-  const kilometers = readString(args, 'kilometersPerCell', 2, false).trim()
+  const rawKm = readString(args, 'kilometersPerCell', 32, false).trim()
   const writesDescription = args.description !== undefined
   const writesKm = args.kilometersPerCell !== undefined
-  if (!name && !writesDescription && !writesKm) return fail('BAD_REQUEST', 'name / description / kilometersPerCell 至少改一项。')
-  if (writesKm && kilometers !== '1' && kilometers !== '10') return fail('BAD_REQUEST', 'kilometersPerCell 只能是 "1" 或 "10"。')
+  const writesLinkedPlace = args.linkedPlace !== undefined
+  const writesParentMap = args.parentMap !== undefined
+  const writesBgMode = args.backgroundMode !== undefined
+  const writesBgImage = args.backgroundImage !== undefined
+  const linkedPlace = writesLinkedPlace ? readString(args, 'linkedPlace', MAX_NAME_CHARS, false).trim() : ''
+  const parentMap = writesParentMap ? readString(args, 'parentMap', MAX_NAME_CHARS, false).trim() : ''
+  const bgMode = writesBgMode ? validateBackgroundMode(readString(args, 'backgroundMode', 16)) : null
+  let bgImage = ''
+  if (writesBgImage) {
+    const checked = validateBackgroundImage(readString(args, 'backgroundImage', MAX_BG_IMAGE_CHARS, false))
+    if (!checked.ok) return fail('BAD_REQUEST', checked.error)
+    bgImage = checked.value
+  }
+  if (!name && !writesDescription && !writesKm && !writesLinkedPlace && !writesParentMap && !writesBgMode && !writesBgImage) {
+    return fail('BAD_REQUEST', 'name / description / kilometersPerCell / linkedPlace / parentMap / backgroundMode / backgroundImage 至少改一项。')
+  }
+  const kilometers = writesKm ? validateKmPerCell(rawKm) : null
+  if (writesKm && !kilometers) {
+    return fail('BAD_REQUEST', 'kilometersPerCell 必须是 0.001 ~ 100000 之间的正数字符串（例如 "0.05"、"0.1"、"1"、"10"、"100"）。')
+  }
+  if (writesBgMode && !bgMode) return fail('BAD_REQUEST', 'backgroundMode 只能是 "格子" 或 "图片"。')
   if (!agentActionAllowed(scope, projectId, 'map:write')) return fail('SCOPE_DENIED', '该项目未授权修改地图。')
   const blocked = deps.storageBlockReason()
   if (blocked) return fail('STORAGE_BLOCKED', `引擎存储当前不可写入：${blocked}`)
@@ -271,46 +349,81 @@ export async function updateMap(args: Record<string, unknown>, scope: AgentScope
     const map = await owner.store.get<TableRow>('tableRows', mapId)
     if (!map || map.projectId !== projectId || map.tabId !== GEOMAP_TAB) return fail('NOT_FOUND', `地图不存在：${mapId}`)
     const oldName = mapNameOf(map)
+    const currentUpdatedAt = rowUpdatedAt(map)
     if (oldName !== expectedName) return fail('CONFLICT', '地图名称已变化，请重新读取。', { mapId, name: oldName })
-    if (map.updatedAt !== expectedUpdatedAt) return fail('CONFLICT', '地图已在引擎中更新，请重新读取。', { mapId, updatedAt: map.updatedAt })
+    if (currentUpdatedAt !== expectedUpdatedAt) return fail('CONFLICT', '地图已在引擎中更新，请重新读取。', { mapId, updatedAt: currentUpdatedAt })
     const maps = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOMAP_TAB)).filter(row => row.projectId === projectId)
+    const nextName = name || oldName
     if (name && name !== oldName && maps.some(row => row.id !== mapId && mapNameOf(row) === name)) {
       return fail('BAD_REQUEST', `地图名称已存在：${name}`)
     }
+    if (writesParentMap && parentMap) {
+      if (parentMap === nextName) return fail('BAD_REQUEST', '上级地图不能是地图自身。')
+      if (!maps.some(row => row.id !== mapId && mapNameOf(row) === parentMap)) {
+        return fail('BAD_REQUEST', `上级地图不存在：${parentMap}`)
+      }
+    }
+    if (writesLinkedPlace && linkedPlace) {
+      const geos = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOGRAPHY_TAB)).filter(row => row.projectId === projectId)
+      if (!geos.some(row => mapNameOf(row) === linkedPlace)) {
+        return fail('BAD_REQUEST', `对应地点不存在于《地理风物》：${linkedPlace}`)
+      }
+    }
     let refsUpdated = 0
+    let childMapsUpdated = 0
     if (name && name !== oldName) {
       const geos = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOGRAPHY_TAB)).filter(row => row.projectId === projectId)
       const refs = rowsOfMap(geos, oldName)
       for (const ref of refs) {
-        await owner.store.put('tableRows', { ...ref, data: { ...ref.data, '所属地图': name }, updatedAt: deps.now() })
+        await owner.store.put('tableRows', { ...ref, data: { ...ref.data, '所属地图': name }, updatedAt: Math.max(deps.now(), rowUpdatedAt(ref) + 1) })
         refsUpdated++
       }
+      for (const other of maps) {
+        if (other.id !== mapId && (other.data['上级地图'] ?? '') === oldName) {
+          await owner.store.put('tableRows', { ...other, data: { ...other.data, '上级地图': name }, updatedAt: Math.max(deps.now(), rowUpdatedAt(other) + 1) })
+          childMapsUpdated++
+        }
+      }
     }
+    const nextUpdatedAt = Math.max(deps.now(), currentUpdatedAt + 1)
     const next: TableRow = {
       ...map,
       data: {
         ...map.data,
         ...(name ? { '名称': name } : {}),
         ...(writesDescription ? { '说明': description } : {}),
-        ...(writesKm ? { '每格公里': kilometers } : {}),
+        ...(writesKm && kilometers ? { '每格公里': kilometers } : {}),
+        ...(writesLinkedPlace ? { '对应地点': linkedPlace } : {}),
+        ...(writesParentMap ? { '上级地图': parentMap === nextName ? '' : parentMap } : {}),
+        ...(writesBgMode && bgMode ? { '底图模式': bgMode } : {}),
+        ...(writesBgImage ? { '底图': bgImage } : {}),
       },
-      updatedAt: deps.now(),
+      updatedAt: nextUpdatedAt,
     }
     await owner.store.put('tableRows', next)
     void touchProject(projectId, owner.store)
     const failure = await flushAndVerify(owner, deps, async () => {
       const saved = await owner.store.get<TableRow>('tableRows', mapId)
-      if (!saved || mapNameOf(saved) !== (name || oldName)) return false
+      if (!saved || mapNameOf(saved) !== nextName) return false
       if (refsUpdated) {
         const geos = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOGRAPHY_TAB)).filter(row => row.projectId === projectId)
-        return rowsOfMap(geos, name || oldName).length >= refsUpdated
+        return rowsOfMap(geos, nextName).length >= refsUpdated
       }
       return true
     }, '修改地图后未能确认保存')
     if (failure) return failure
     deps.notify({ projectId, kind: 'table', tabId: GEOMAP_TAB })
     if (refsUpdated) deps.notify({ projectId, kind: 'table', tabId: GEOGRAPHY_TAB })
-    return { ok: true, value: { mapId, name: name || oldName, kilometersPerCell: next.data['每格公里'], description: next.data['说明'], referencesUpdated: refsUpdated, saved: true } }
+    return {
+      ok: true,
+      value: {
+        mapId, name: nextName, kilometersPerCell: next.data['每格公里'], description: next.data['说明'],
+        linkedPlace: next.data['对应地点'] || '', parentMap: next.data['上级地图'] || '',
+        backgroundMode: next.data['底图模式'] === '图片' ? '图片' : '格子',
+        hasBackgroundImage: !!next.data['底图'],
+        updatedAt: nextUpdatedAt, referencesUpdated: refsUpdated, childMapsUpdated, saved: true,
+      },
+    }
   } finally { releaseGeo(); releaseMap() }
 }
 
@@ -333,7 +446,8 @@ export async function deleteMap(args: Record<string, unknown>, scope: AgentScope
     owner.assertCurrent()
     const map = await owner.store.get<TableRow>('tableRows', mapId)
     if (!map || map.projectId !== projectId || map.tabId !== GEOMAP_TAB) return fail('NOT_FOUND', `地图不存在：${mapId}`)
-    if (map.updatedAt !== expectedUpdatedAt) return fail('CONFLICT', '地图已在引擎中更新，请重新读取。', { mapId, updatedAt: map.updatedAt })
+    const currentMapUpdatedAt = rowUpdatedAt(map)
+    if (currentMapUpdatedAt !== expectedUpdatedAt) return fail('CONFLICT', '地图已在引擎中更新，请重新读取。', { mapId, updatedAt: currentMapUpdatedAt })
     const name = mapNameOf(map)
     const geos = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOGRAPHY_TAB)).filter(row => row.projectId === projectId)
     const refs = rowsOfMap(geos, name)
@@ -341,6 +455,12 @@ export async function deleteMap(args: Record<string, unknown>, scope: AgentScope
       return fail('DEPENDENCY_BLOCKED', `地图仍被 ${refs.length} 条《地理风物》引用，未删除。请先修改这些条目的「所属地图」。`, {
         mapId, references: refs.slice(0, 20).map(row => ({ id: row.id, name: mapNameOf(row) })), total: refs.length,
       })
+    }
+    const maps = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOMAP_TAB)).filter(row => row.projectId === projectId)
+    for (const other of maps) {
+      if (other.id !== mapId && (other.data['上级地图'] ?? '') === name) {
+        await owner.store.put('tableRows', { ...other, data: { ...other.data, '上级地图': '' }, updatedAt: Math.max(deps.now(), rowUpdatedAt(other) + 1) })
+      }
     }
     await owner.store.del('tableRows', mapId)
     void touchProject(projectId, owner.store)
@@ -378,7 +498,9 @@ export async function createMapPlace(args: Record<string, unknown>, scope: Agent
     if (!map || map.projectId !== projectId || map.tabId !== GEOMAP_TAB) return fail('NOT_FOUND', `地图不存在：${mapId}`)
     const mapName = mapNameOf(map)
     const existing = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOGRAPHY_TAB)).filter(row => row.projectId === projectId)
-    if (existing.some(row => mapNameOf(row) === name)) return fail('BAD_REQUEST', `地点名称已存在：${name}`)
+    if (existing.some(row => mapNameOf(row) === name)) {
+      return fail('BAD_REQUEST', `地点名称「${name}」已存在。《地理风物》的「名称」在全项目内全局唯一（用于跨图引用与正文联想）；若详图需要同名地标，请加前缀或后缀区分（如「${name}·详图」或「${mapName}-${name}」）。`)
+    }
     if (parent && !existing.some(row => mapNameOf(row) === parent && (row.data['所属地图'] ?? '') === mapName)) {
       return fail('BAD_REQUEST', `同一地图下不存在父级地点：${parent}`)
     }
@@ -411,15 +533,22 @@ export async function createMapPlace(args: Record<string, unknown>, scope: Agent
   } finally { releaseGeo(); releaseMap() }
 }
 
-/** 增量涂 / 擦格子；写入前核对地点版本与格子指纹。 */
+/** 增量涂 / 擦或全量替换地图格子；写入前核对地点版本与格子指纹。 */
 export async function updateMapPlaceCells(args: Record<string, unknown>, scope: AgentScope, deps: AgentExecutorDeps): Promise<AgentToolResult> {
   const projectId = readString(args, 'projectId', 200)
   const placeId = readString(args, 'placeId', 200)
   const expectedUpdatedAt = readNumber(args, 'expectedUpdatedAt')
   const expectedCellsHash = readString(args, 'expectedCellsHash', 64)
+  const hasReplace = args.replace !== undefined
+  const replaces = hasReplace ? readCellList(args, 'replace') : []
   const adds = readCellList(args, 'add')
   const removes = readCellList(args, 'remove')
-  if (!adds.length && !removes.length) return fail('BAD_REQUEST', 'add 与 remove 至少提供一项。')
+  if (hasReplace && (args.add !== undefined || args.remove !== undefined)) {
+    return fail('BAD_REQUEST', 'replace 不能与 add / remove 同时传入。')
+  }
+  if (!hasReplace && !adds.length && !removes.length) {
+    return fail('BAD_REQUEST', 'add / remove / replace 至少提供一项（清空可传 replace: []）。')
+  }
   if (!agentActionAllowed(scope, projectId, 'map:write')) return fail('SCOPE_DENIED', '该项目未授权绘制地图。')
   const blocked = deps.storageBlockReason()
   if (blocked) return fail('STORAGE_BLOCKED', `引擎存储当前不可写入：${blocked}`)
@@ -433,34 +562,49 @@ export async function updateMapPlaceCells(args: Record<string, unknown>, scope: 
     owner.assertCurrent()
     const row = await owner.store.get<TableRow>('tableRows', placeId)
     if (!row || row.projectId !== projectId || row.tabId !== GEOGRAPHY_TAB) return fail('NOT_FOUND', `地点不存在：${placeId}`)
-    if (row.updatedAt !== expectedUpdatedAt) return fail('CONFLICT', '地点已在引擎中更新，请重新读取。', { placeId, updatedAt: row.updatedAt })
+    const currentUpdatedAt = rowUpdatedAt(row)
+    if (currentUpdatedAt !== expectedUpdatedAt) return fail('CONFLICT', '地点已在引擎中更新，请重新读取。', { placeId, updatedAt: currentUpdatedAt })
     const mapName = String(row.data['所属地图'] ?? '')
     const all = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOGRAPHY_TAB)).filter(item => item.projectId === projectId)
-    const current = parseCells(row.data[CELL_FIELD])
+    // 跨图是独立坐标系：祖先包含 / 子孙占用 / 重叠校验只在同一张地图内生效。
+    const sameMap = rowsOfMap(all, mapName)
+    const oldCells = parseCells(row.data[CELL_FIELD])
+    const current = new Set(oldCells)
     const hash = cellsHash(current)
     if (hash !== expectedCellsHash) return fail('CONFLICT', '地点格子已变化，请重新读取格子指纹。', { placeId, cellsHash: hash, cells: current.size })
 
-    const descendants = descendantIds(all, placeId)
-    for (const cell of removes) {
+    const effectiveAdds = hasReplace ? replaces.filter(cell => !oldCells.has(cell)) : adds
+    const effectiveRemoves = hasReplace
+      ? (() => {
+        const nextSet = new Set(replaces)
+        return [...oldCells].filter(cell => !nextSet.has(cell))
+      })()
+      : removes
+
+    const descendants = descendantIds(sameMap, placeId)
+    for (const cell of effectiveRemoves) {
       if (descendants.size) {
-        const blocker = all.find(item => descendants.has(item.id) && parseCells(item.data[CELL_FIELD]).has(cell))
+        const blocker = sameMap.find(item => descendants.has(item.id) && parseCells(item.data[CELL_FIELD]).has(cell))
         if (blocker) return fail('DEPENDENCY_BLOCKED', `格子 ${cell} 被子孙范围「${mapNameOf(blocker)}」占用，未擦除。`, { cell, blockerId: blocker.id })
       }
       current.delete(cell)
     }
-    if (current.size + adds.length > MAX_CELLS) return fail('BAD_REQUEST', `格子总数超过上限 ${MAX_CELLS}。`)
+    if (hasReplace) {
+      if (new Set(replaces).size > MAX_CELLS) return fail('BAD_REQUEST', `格子总数超过上限 ${MAX_CELLS}。`)
+    } else if (current.size + effectiveAdds.length > MAX_CELLS) {
+      return fail('BAD_REQUEST', `格子总数超过上限 ${MAX_CELLS}。`)
+    }
 
-    const ancestors = ancestorIds(all, row)
+    const ancestors = ancestorIds(sameMap, row)
     const chain = new Set([placeId, ...ancestors, ...descendants])
-    for (const cell of adds) {
+    for (const cell of effectiveAdds) {
       for (const ancestorId of ancestors) {
-        const ancestor = all.find(item => item.id === ancestorId)
+        const ancestor = sameMap.find(item => item.id === ancestorId)
         const shape = ancestor ? parseCells(ancestor.data[CELL_FIELD]) : new Set<string>()
         if (shape.size && !shape.has(cell)) return fail('BAD_REQUEST', `格子 ${cell} 超出祖先范围「${ancestor ? mapNameOf(ancestor) : ancestorId}」。`)
       }
-      for (const other of all) {
+      for (const other of sameMap) {
         if (chain.has(other.id)) continue
-        if ((other.data['所属地图'] ?? '') !== mapName) continue
         if (parseCells(other.data[CELL_FIELD]).has(cell)) {
           return fail('BAD_REQUEST', `格子 ${cell} 已被无祖先关系的范围「${mapNameOf(other)}」占用。`, { cell, otherId: other.id })
         }
@@ -468,7 +612,8 @@ export async function updateMapPlaceCells(args: Record<string, unknown>, scope: 
       current.add(cell)
     }
     const nextHash = cellsHash(current)
-    const updated: TableRow = { ...row, data: { ...row.data, [CELL_FIELD]: serializeCells(current) }, updatedAt: deps.now() }
+    const nextUpdatedAt = Math.max(deps.now(), currentUpdatedAt + 1)
+    const updated: TableRow = { ...row, data: { ...row.data, [CELL_FIELD]: serializeCells(current) }, updatedAt: nextUpdatedAt }
     await owner.store.put('tableRows', updated)
     void touchProject(projectId, owner.store)
     const failure = await flushAndVerify(owner, deps, async () => {
@@ -477,32 +622,53 @@ export async function updateMapPlaceCells(args: Record<string, unknown>, scope: 
     }, '绘制格子后未能确认保存')
     if (failure) return failure
     deps.notify({ projectId, kind: 'table', tabId: GEOGRAPHY_TAB })
-    return { ok: true, value: { placeId, cells: current.size, cellsHash: nextHash, added: adds.filter(cell => !parseCells(row.data[CELL_FIELD]).has(cell)).length, removed: removes.length, saved: true } }
+    return {
+      ok: true,
+      value: {
+        placeId, mode: hasReplace ? 'replace' : 'delta', cells: current.size, cellsHash: nextHash,
+        updatedAt: nextUpdatedAt,
+        added: [...current].filter(cell => !oldCells.has(cell)).length,
+        removed: [...oldCells].filter(cell => !current.has(cell)).length,
+        saved: true,
+      },
+    }
   } finally { release() }
 }
-/** 列出当前项目地图摘要。 */
+/** 列出当前项目地图摘要（含跨图穿透信息、图钉数与可选完整图钉列表）。 */
 export async function listMaps(args: Record<string, unknown>, deps: AgentExecutorDeps): Promise<AgentToolResult> {
   const projectId = readString(args, 'projectId', 200)
+  const includePins = args.includePins === true
   const projectError = await requireOpenProject(projectId, deps)
   if (projectError) return projectError
   const owner = deps.captureOwner(projectId)
   const maps = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOMAP_TAB))
     .filter(row => row.projectId === projectId).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
-    .map(row => ({ id: row.id, code: row.data['编号'], name: row.data['名称'],
-      kilometersPerCell: row.data['每格公里'], description: row.data['说明'],
-      backgroundMode: row.data['底图模式'] === '图片' ? '图片' : '格子', updatedAt: row.updatedAt }))
+    .map(row => {
+      const parsedPins = parseGeoMapPins(row.data[GEO_MAP_PINS_FIELD])
+      return {
+        id: row.id, code: row.data['编号'], name: row.data['名称'],
+        kilometersPerCell: row.data['每格公里'], description: row.data['说明'],
+        linkedPlace: row.data['对应地点'] || '', parentMap: row.data['上级地图'] || '',
+        backgroundMode: row.data['底图模式'] === '图片' ? '图片' : '格子',
+        hasBackgroundImage: !!row.data['底图'],
+        pinCount: parsedPins.pins.length,
+        ...(includePins ? { pins: parsedPins.pins, pinsCorrupted: parsedPins.corrupted } : {}),
+        updatedAt: rowUpdatedAt(row),
+      }
+    })
   owner.assertCurrent()
   return { ok: true, value: { projectId, maps } }
 }
 
-/** 分页列出属于指定地图的地点，并给出格子指纹供绘制使用。 */
+/** 分页列出属于指定地图的地点，并给出格子指纹（可选返回实际格子坐标）。 */
 export async function listMapPlaces(args: Record<string, unknown>, deps: AgentExecutorDeps): Promise<AgentToolResult> {
   const projectId = readString(args, 'projectId', 200)
   const mapId = readString(args, 'mapId', 200)
+  const includeCells = args.includeCells === true
   const offset = args.offset === undefined ? 0 : Number(args.offset)
   const limit = args.limit === undefined ? 20 : Number(args.limit)
   if (!Number.isInteger(offset) || offset < 0) return fail('BAD_REQUEST', 'offset 必须是非负整数。')
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail('BAD_REQUEST', 'limit 必须在 1 到 100 之间。')
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail('BAD_REQUEST', 'limit 必须在 1 到 100 之间（如需更多数据，请配合 offset 分页读取）。')
   const projectError = await requireOpenProject(projectId, deps)
   if (projectError) return projectError
   const owner = deps.captureOwner(projectId)
@@ -513,9 +679,23 @@ export async function listMapPlaces(args: Record<string, unknown>, deps: AgentEx
   const places = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', GEOGRAPHY_TAB))
     .filter(row => row.projectId === projectId && row.data['所属地图'] === name)
     .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
-  return { ok: true, value: { projectId, mapId, mapName: name, total: places.length, offset,
-    places: places.slice(offset, offset + limit).map(row => ({ id: row.id, name: row.data['名称'],
-      code: row.data['编号'], category: row.data['类别'], parent: row.data['层级归属'],
-      position: row.data['地理位置'], description: row.data['备注'], updatedAt: row.updatedAt,
-      cells: parseCells(row.data[CELL_FIELD]).size, cellsHash: cellsHash(parseCells(row.data[CELL_FIELD])) })) } }
+  const page = places.slice(offset, offset + limit)
+  const hasMore = offset + page.length < places.length
+  return {
+    ok: true,
+    value: {
+      projectId, mapId, mapName: name, total: places.length, offset, limit,
+      hasMore, nextOffset: hasMore ? offset + page.length : null,
+      places: page.map(row => {
+        const parsed = parseCells(row.data[CELL_FIELD])
+        return {
+          id: row.id, name: row.data['名称'],
+          code: row.data['编号'], category: row.data['类别'], parent: row.data['层级归属'],
+          position: row.data['地理位置'], description: row.data['备注'], updatedAt: rowUpdatedAt(row),
+          cells: parsed.size, cellsHash: cellsHash(parsed),
+          ...(includeCells ? { cellList: [...parsed].sort() } : {}),
+        }
+      }),
+    },
+  }
 }

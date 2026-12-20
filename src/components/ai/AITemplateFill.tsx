@@ -45,6 +45,8 @@ import { acpStructuredText } from '@/lib/agentHost/acpStructured'
 import { confirmDialog } from '@/components/dialogs/dialogs'
 import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
 import { applyFieldLabels } from '@/lib/templates/labels'
+import { resolveActiveAiMode } from '@/lib/ai/aiOrigin'
+import type { AiModeTag } from '@/lib/types'
 import { useFieldGating } from '@/lib/templates/useFieldLabels'
 
 interface Props {
@@ -141,7 +143,9 @@ export default function AITemplateFill({
   const [result, setResult] = useState<Record<string, string> | null>(null)
   const [aiFilled, setAiFilled] = useState<string[]>([])
   const [source, setSource] = useState<DraftSource | null>(null)
-  const adoption = useCandidateApply(onSubmit, onClose)
+    /** 本次补全实际使用的调用模式（run 时记账；apply 时连同 values 一并回调，供 AI 标识使用） */
+  const runModeRef = useRef<AiModeTag>('api')
+  const adoption = useCandidateApply(values => onSubmit(values, runModeRef.current), onClose)
   const search = useSearchSettings()
 
   // ---------- 草稿本（全局能力，见 props.draftScope） ----------
@@ -313,6 +317,7 @@ export default function AITemplateFill({
       if (!current()) return
       setSource(material.source)
       const generation = acpWriting?.generation
+      runModeRef.current = resolveActiveAiMode(!!generation)
       const acpText = generation
         ? acpStructuredText({
           task: 'fill', generation, agentName: acpWriting?.name ?? 'ACP Agent',
@@ -372,7 +377,7 @@ export default function AITemplateFill({
         }
         callChat={callChat}
         onClose={onClose}
-        onApply={onSubmit}
+        onApply={values => onSubmit(values, resolveActiveAiMode(false))}
         applyLabel="采用候选并填入"
         /**
          * 存档作用域（3.1.3）：优先复用草稿本的 `draftScope` —— 它已经是「页签 / 记录 / 行」

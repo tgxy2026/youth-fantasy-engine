@@ -30,10 +30,12 @@ export interface AgentWriteSyncDeps {
   setDraftContent: (value: string) => void
   setDeferredContent: (value: string) => void
   onStatsChangeRef: { current: (() => void) | undefined }
+  /** 外部 Agent 写入正文后同步/清理 AI 片段标识（4.0.2） */
+  onExternalContent?: (oldText: string, nextText: string) => void
 }
 
 export function useAgentWriteSync(deps: AgentWriteSyncDeps): void {
-  const { activeId, activeRef, draftRef, setChapters, setVolumes, setDraftContent, setDeferredContent, onStatsChangeRef } = deps
+  const { activeId, activeRef, draftRef, setChapters, setVolumes, setDraftContent, setDeferredContent, onStatsChangeRef, onExternalContent } = deps
   // 供 Agent 写操作判断「该章是否正被编辑」：打开中的章拒绝删除 / 覆盖由执行器统一处理。
   useEffect(() => {
     setAgentActiveChapter(activeId)
@@ -91,6 +93,8 @@ export function useAgentWriteSync(deps: AgentWriteSyncDeps): void {
           try { owner.assertCurrent() } catch { return previous }
           return alive && sequence === refreshSequence && activeRef.current === current ? list : previous
         })
+        const prevText = draftRef.current
+        onExternalContent?.(prevText, next.content ?? '')
         draftRef.current = next.content ?? ''
         setDraftContent(next.content ?? '')
         setDeferredContent(next.content ?? '')
@@ -99,5 +103,5 @@ export function useAgentWriteSync(deps: AgentWriteSyncDeps): void {
     }
     window.addEventListener('yfe:agent-write', onAgentWrite)
     return () => { alive = false; window.removeEventListener('yfe:agent-write', onAgentWrite) }
-  }, [activeRef, draftRef, setChapters, setVolumes, setDraftContent, setDeferredContent, onStatsChangeRef])
+  }, [activeRef, draftRef, setChapters, setVolumes, setDraftContent, setDeferredContent, onStatsChangeRef, onExternalContent])
 }

@@ -11,6 +11,8 @@ import { usePaneWorkspaceScroll } from '@/components/common/usePaneWorkspaceScro
 import { Button } from '@/components/common/Button'
 import { SaveFab } from '@/components/common/SaveFab'
 import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
+import { useCardBatchActions } from '@/components/common/useCardBatchActions'
+import { useEntityRenameFlow } from '@/components/dialogs/useEntityRenameFlow'
 import { moduleAliasTargets } from '@/components/sheets/FieldAliasButton'
 import { supportsModuleCustomFields, useModuleCustomFields } from '@/lib/forms/customFields'
 import { useFieldDisplayLabels } from '@/lib/templates/useFieldRenames'
@@ -20,6 +22,9 @@ import { createRecordDraftFlusher } from '@/lib/editor/recordDraftFlush'
 import type { TemplateField, FillContext } from '@/lib/ai'
 import { chapterNoFromName, nextChapterNo } from '@/lib/outline/chapterNo'
 import OutlineHeader from '@/components/outline/OutlineHeader'
+import { useAiOriginGuard } from '@/components/common/AiOriginBadge'
+import { clearAiField, countAiFields, hasAiField, markAiFields, markAiRecord } from '@/lib/ai/aiOrigin'
+import type { AiModeTag } from '@/lib/types'
 import OutlineWorkspace from '@/components/outline/OutlineWorkspace'
 import OutlineModals from '@/components/outline/OutlineModals'
 import { useWcpInboxOpenRequest } from '@/components/wcp/useWcpInboxWatch'
@@ -238,8 +243,28 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
       setDraft(rec)
     } else {
       if (!draft || v.trim() === draft.name) return
-      setDraft({ ...draft, name: v.trim(), data: { ...draft.data, [nameKey]: v.trim() } })
-      setSaved(false)
+      const oldName = draft.name
+      const newName = v.trim()
+      const targetId = draft.id
+      await renameFlow.start({
+        entityKind: 'other-card',
+        oldName,
+        newName,
+        sourceId: targetId,
+        sourceTabId: tab.id,
+        onCommitName: () => {
+          setDraft({ ...draft, name: newName, data: { ...draft.data, [nameKey]: newName } })
+          setSaved(false)
+        },
+        onAfterSync: async touched => {
+          if (touched.includes(tab.id)) {
+            const refreshed = await getCardRecordsFor(getCurrentProjectId(), tab.id)
+            setRecords(refreshed)
+            const latest = refreshed.find(r => r.id === targetId)
+            if (latest) setDraft(latest)
+          }
+        },
+      })
     }
   }
 
@@ -308,8 +333,25 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
     setDraft(d => (d && (d.id === a.id || d.id === b.id) ? next.find(r => r.id === d.id)! : d))
   }
 
+  const originGuard = useAiOriginGuard()
+  const fieldLabelOf = (key: string) => cardFields.find(f => f.key === key)?.label || key.replace(/^.*::/, '')
+
   const updateField = (path: string, value: string) => {
     if (!draft) return
+    if ((draft.data[path] ?? '') !== value) {
+      const origin = hasAiField(draft.data, path)
+      if (origin) {
+        originGuard.schedulePrompt({
+          sessionKey: `outline:${tab.id}:${draft.id}:${path}`,
+          fieldLabel: fieldLabelOf(path),
+          mode: origin,
+          onConfirmRemove: () => {
+            setDraft(d => (d ? { ...d, data: clearAiField(d.data, path) } : d))
+            setSaved(false)
+          },
+        })
+      }
+    }
     const next: CardRecord = { ...draft, data: { ...draft.data, [path]: value } }
     // 编辑名称字段时同步目录名
     if (path === nameKey && value.trim()) next.name = value.trim()
@@ -322,14 +364,15 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
    * 🔴 新条目排在目录**最上方**（order = 当前最小 order − 1），与本页「新建{分卷/章节}」一致
    *    （本页是创建时间倒序）。名称取本页的名称字段，取不到才用「未命名」。
    */
-  const handleFillNew = async (values: Record<string, string>) => {
+  const handleFillNew = async (values: Record<string, string>, mode: AiModeTag = 'api') => {
     const owner = captureCandidateOwner()
     if (!owner.current()) return false
     const name = (values[nameKey] ?? '').trim() || `未命名${noun}`
     const newOrder = records.length ? Math.min(...records.map(r => r.order)) - 1 : 0
+    const producedKeys = Object.entries(values).filter(([, v]) => v && v.trim()).map(([k]) => k)
     const rec: CardRecord = {
       id: uid(), projectId: owner.projectId, tabId: tab.id,
-      name, data: { ...values }, order: newOrder,
+      name, data: producedKeys.length ? markAiRecord({ ...values }, mode, producedKeys) : { ...values }, order: newOrder,
     }
     // 同口径：落库失败就不切换选择、也不关弹窗（作者还能改完再提交一次）
     try {
@@ -356,18 +399,26 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
    * 🔴 与 handleFillNew 的区别：那个是「AI 新增」（凭空建一条），这个是「AI 补全」（在已有条目上补空白）。
    * 采用后只写回 draft（不落库），由作者核对后点保存；dirty 是 draft 与库中记录的比对，会自动亮起。
    */
-  const handleFillExisting = (values: Record<string, string>) => {
-    if (!draft) return false
-    const next: CardRecord = { ...draft, data: { ...draft.data } }
+  /** 合并 AI 产出的非空字段进当前卡草稿，并记下本次字段的 AI 来源 */
+  const mergeAiValues = (base: CardRecord, values: Record<string, string>, mode: AiModeTag): CardRecord => {
+    const next: CardRecord = { ...base, data: { ...base.data } }
+    const applied: string[] = []
     for (const [k, v] of Object.entries(values)) if (v && v.trim()) next.data[k] = v
+    for (const [k, v] of Object.entries(values)) if (v && v.trim()) applied.push(k)
+    if (applied.length) next.data = markAiFields(next.data, applied, mode)
+    return next
+  }
+
+  const handleFillExisting = (values: Record<string, string>, mode: AiModeTag = 'api') => {
+    if (!draft) return false
+    const next = mergeAiValues(draft, values, mode)
     setDraft(next)
     setShowFillExisting(false)
   }
 
-  const handleOrganize = (values: Record<string, string>) => {
+  const handleOrganize = (values: Record<string, string>, mode: AiModeTag = 'api') => {
     if (!draft) return
-    const next: CardRecord = { ...draft, data: { ...draft.data } }
-    for (const [k, v] of Object.entries(values)) if (v && v.trim()) next.data[k] = v
+    const next = mergeAiValues(draft, values, mode)
     setDraft(next)
     setShowOrganize(false)
   }
@@ -466,6 +517,17 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
   // Ctrl/Cmd+S（2.7.3：收敛到 useSaveHotkey）
   useSaveHotkey(() => void save(), dirty)
 
+  const batch = useCardBatchActions({
+    tab, ownerKey, noun: tab.name, records, shownRecords, activeId,
+    flushBeforeMutate: async () => {
+      if (!dirtyRef.current) return true
+      const result = await flushDraft()
+      return result.ok
+    },
+    setRecords, setActiveId,
+  })
+  const renameFlow = useEntityRenameFlow()
+
   const onDirectoryKey = useMasterRecordNavigation(shownRecords.map(record => record.id), (id, valid) => switchTo(id, undefined, valid), isCurrent)
   if (loadError === ownerKey) return <section role="alert" className="rounded-lg border border-danger/30 bg-ink-850 p-5">
     <h2 className="text-15 font-semibold text-ink-100">大纲目录暂时无法读取</h2>
@@ -492,6 +554,7 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
         draft={draft}
         filledCount={filledCount}
         totalFields={totalFields}
+        aiOriginCount={draft ? countAiFields(draft.data) : 0}
         aliasTargets={aliasTargets}
         canCustomFields={canCustomFields}
         customState={customState}
@@ -547,6 +610,7 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
         writingReady={writingReady}
         blockedHint={blockedHint}
         onOrganize={() => setShowOrganize(true)}
+        batch={batch}
       />
 
       {/* 浮动保存按钮 */}
@@ -581,6 +645,7 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
         onSubmitName={submitNamePrompt}
         onCancelName={() => setNamePrompt(null)}
       />
+      {renameFlow.modal}
     </div>
   )
 }

@@ -14,7 +14,7 @@ import {
   type Marker, type SpaceShape,
 } from '@/components/world/geoMapGeometry'
 import { applyBrush, rectCells } from '@/components/world/geoMapPaint'
-import type { GeoMapPin } from '@/components/world/geoMapPins'
+import type { GeoMapPin } from '@/lib/world/geoMapPins'
 import type { CellEdit, Drag, MapTool, StrokeState, ViewState } from '@/components/world/geoMapModelTypes'
 
 interface PointerArgs {

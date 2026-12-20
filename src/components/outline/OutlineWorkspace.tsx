@@ -13,8 +13,13 @@ import { UNSAVED_CHANGES_HINT } from '@/lib/constants'
 import AutoTextarea from '@/components/common/AutoTextarea'
 import SettingDraftBox from '@/components/common/SettingDraftBox'
 import AtlasCellInput from '@/components/atlas/AtlasCellInput'
+import { AiOriginBadge } from '@/components/common/AiOriginBadge'
+import { hasAiField } from '@/lib/ai/aiOrigin'
 import { Button } from '@/components/common/Button'
 import { MasterDetail, MasterList } from '@/components/common/MasterDetail'
+import { CardBatchHeader } from '@/components/common/CardBatchHeader'
+import { BatchCheckbox } from '@/components/common/BatchActionBar'
+import type { useCardBatchActions } from '@/components/common/useCardBatchActions'
 import { FREE_DRAFT_KEY, isInternalFieldKey } from '@/lib/world/worldSets'
 import type { useModuleCustomFields } from '@/lib/forms/customFields'
 
@@ -45,6 +50,7 @@ export default function OutlineWorkspace({
   writingReady,
   blockedHint,
   onOrganize,
+  batch,
 }: {
   tab: TabDef
   isVolume: boolean
@@ -72,6 +78,7 @@ export default function OutlineWorkspace({
   writingReady: boolean
   blockedHint: string
   onOrganize: () => void
+  batch?: ReturnType<typeof useCardBatchActions>
 }) {
   return (
     <MasterDetail>
@@ -88,29 +95,52 @@ export default function OutlineWorkspace({
           : undefined}
         emptyHint={recordCount === 0 ? `还没有${noun}大纲` : '没有匹配的条目'}
         isEmpty={shownRecords.length === 0}
+        header={batch && (
+          <CardBatchHeader
+            batchMode={batch.batchMode}
+            busy={batch.busy}
+            count={recordCount}
+            selectedCount={batch.selectedCount}
+            visibleCount={batch.visibleCount}
+            allVisibleSelected={batch.allVisibleSelected}
+            onToggleMode={batch.toggleBatchMode}
+            onSelectAll={batch.selectAllVisible}
+            onExit={batch.exitBatch}
+            onDelete={() => void batch.batchDelete()}
+            onExportJson={batch.batchExportJson}
+          />
+        )}
       >
         {shownRecords.map((rec, i) => {
           const isActive = activeId === rec.id
           const isDirty = isActive && dirty
+          const isChecked = !!batch?.selectedIds.has(rec.id)
           return (
             <div
               key={rec.id}
               data-outline-record={rec.id}
               data-workspace-record={rec.id}
-              onClick={() => onSelect(rec.id)}
+              onClick={e => { if (batch?.batchMode) batch.toggle(rec.id, e.shiftKey); else onSelect(rec.id) }}
               title={rec.name}
               className={`group cursor-pointer rounded-lg border px-2.5 py-2.5 transition-all duration-150
-                ${isActive
-                  ? 'bg-amber/15 border-amber/30 text-amber'
-                  : 'bg-ink-850 border-ink-700 text-ink-300 hover:border-ink-500'}`}
+                ${isChecked
+                  ? 'bg-amber/15 border-amber/50 text-amber'
+                  : isActive
+                    ? 'bg-amber/15 border-amber/30 text-amber'
+                    : 'bg-ink-850 border-ink-700 text-ink-300 hover:border-ink-500'}`}
             >
-              <button type="button" data-master-choice={rec.id} onKeyDown={event => onDirectoryKey(event, rec.id)} aria-label={`选择${noun}大纲：${rec.name}`} aria-pressed={isActive}
-                onClick={event => { event.stopPropagation(); onSelect(rec.id) }}
-                className="flex w-full items-center gap-1.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber">
-                {isVolume ? <BookOpen size={13} className="shrink-0" /> : <FileText size={13} className="shrink-0" />}
-                <span className="text-13 font-medium truncate flex-1">{rec.name}</span>
-                {isDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber shrink-0" title={UNSAVED_CHANGES_HINT} />}
-              </button>
+              <div className="flex w-full items-center gap-1.5">
+                {batch?.batchMode && (
+                  <BatchCheckbox checked={isChecked} onToggle={shift => batch.toggle(rec.id, shift)} label={`选择${noun}大纲：${rec.name}`} />
+                )}
+                <button type="button" data-master-choice={rec.id} onKeyDown={event => onDirectoryKey(event, rec.id)} aria-label={`选择${noun}大纲：${rec.name}`} aria-pressed={isActive}
+                  onClick={event => { event.stopPropagation(); if (batch?.batchMode) batch.toggle(rec.id, event.shiftKey); else onSelect(rec.id) }}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber">
+                  {isVolume ? <BookOpen size={13} className="shrink-0" /> : <FileText size={13} className="shrink-0" />}
+                  <span className="text-13 font-medium truncate flex-1">{rec.name}</span>
+                  {isDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber shrink-0" title={UNSAVED_CHANGES_HINT} />}
+                </button>
+              </div>
               <div className="text-10 text-ink-500 mt-0.5 truncate">
                 {Object.entries(rec.data)
                   // 🔴 内部字段（设定草稿箱）不参与摘要 —— 否则列表里会显示那段没整理的草稿，
@@ -185,10 +215,13 @@ export default function OutlineWorkspace({
                       return (
                         <div key={key} data-workspace-field={key} className="px-4 py-3 grid grid-cols-[140px_1fr] gap-3 hover:bg-ink-800/40 transition-colors">
                           <div>
-                            <div
-                              className="text-12 font-medium text-ink-100"
-                              title={aliasLabels[key] === field.name ? undefined : `${field.name}（存储键不变，AI 按当前名称理解）`}
-                            >{aliasLabels[key]}</div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className="text-12 font-medium text-ink-100"
+                                title={aliasLabels[key] === field.name ? undefined : `${field.name}（存储键不变，AI 按当前名称理解）`}
+                              >{aliasLabels[key]}</span>
+                              {hasAiField(draft.data, key) && <AiOriginBadge mode={hasAiField(draft.data, key)!} compact />}
+                            </div>
                             {field.desc && <div className="field-desc mt-0.5">{field.desc}</div>}
                           </div>
                           <div>
@@ -212,7 +245,10 @@ export default function OutlineWorkspace({
                   {modCustoms.map(cf => (
                       <div key={cf.key} data-workspace-field={cf.key} className="px-4 py-3 grid grid-cols-[140px_1fr] gap-3 hover:bg-ink-800/40 transition-colors">
                         <div>
-                          <div className="text-12 font-medium text-ink-100" title={cf.description || `自定义字段（${cf.key}）`}>{cf.label}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-12 font-medium text-ink-100" title={cf.description || `自定义字段（${cf.key}）`}>{cf.label}</span>
+                            {hasAiField(draft.data, cf.key) && <AiOriginBadge mode={hasAiField(draft.data, cf.key)!} compact />}
+                          </div>
                           {cf.description && <div className="field-desc mt-0.5">{cf.description}</div>}
                         </div>
                         <div><AtlasCellInput field={cf} value={draft.data[cf.key] ?? ""} onChange={v => updateField(cf.key, v)} /></div>
@@ -237,7 +273,10 @@ export default function OutlineWorkspace({
                       {extraCustoms.map(cf => (
                         <div key={cf.key} data-workspace-field={cf.key} className="px-4 py-3 grid grid-cols-[140px_1fr] gap-3 hover:bg-ink-800/40 transition-colors">
                           <div>
-                            <div className="text-12 font-medium text-ink-100" title={cf.description || `自定义字段（${cf.key}）`}>{cf.label}</div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-12 font-medium text-ink-100" title={cf.description || `自定义字段（${cf.key}）`}>{cf.label}</span>
+                              {hasAiField(draft.data, cf.key) && <AiOriginBadge mode={hasAiField(draft.data, cf.key)!} compact />}
+                            </div>
                             {cf.description && <div className="field-desc mt-0.5">{cf.description}</div>}
                           </div>
                           <div><AtlasCellInput field={cf} value={draft.data[cf.key] ?? ""} onChange={v => updateField(cf.key, v)} /></div>

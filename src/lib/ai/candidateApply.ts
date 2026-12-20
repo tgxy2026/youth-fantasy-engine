@@ -1,5 +1,8 @@
 export type CandidateApplyResult = void | boolean
-export type CandidateSubmit = (values: Record<string, string>) => CandidateApplyResult | Promise<CandidateApplyResult>
+import type { AiModeTag } from '@/lib/types'
+
+/** mode 可选：AI 补全弹窗会把本次实际使用的调用模式（API / ACP）一并带回，供 AI 标识记账。 */
+export type CandidateSubmit = (values: Record<string, string>, mode?: AiModeTag) => CandidateApplyResult | Promise<CandidateApplyResult>
 
 /** A UI submission receipt is not a persistence receipt. Never close or clear a candidate on failure. */
 export function createCandidateApplyGuard(options: {

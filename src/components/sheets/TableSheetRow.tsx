@@ -14,6 +14,8 @@ import type { TabDef, TableRow } from '@/lib/types'
 import { SABC_LABELS, isVolumeLedgerTab } from '@/lib/schema'
 import type { VisCtx } from '@/lib/schema'
 import { Button } from '@/components/common/Button'
+import { AiOriginBadge } from '@/components/common/AiOriginBadge'
+import { hasAiRecord } from '@/lib/ai/aiOrigin'
 import CalendarPicker from '@/components/common/CalendarPicker'
 import CustomSelect from '@/components/common/CustomSelect'
 import CharacterSelect from '@/components/world/CharacterSelect'
@@ -70,6 +72,9 @@ export interface TableSheetRowProps {
   isHighlighted?: boolean
   isCollapsed?: boolean
   isCodeInvalid?: boolean
+  /** 批量勾选状态（4.0.2） */
+  isSelected?: boolean
+  onToggleSelect?: (rowId: string, shiftKey: boolean) => void
   /** 横向列窗口：窗口外的列只挂轻量文本占位（不挂下拉 / 日期 / 角色选择等重控件） */
   liveColumns: ColumnWindow
   ctx: VisCtx
@@ -92,6 +97,8 @@ function areTableRowPropsEqual(prev: TableSheetRowProps, next: TableSheetRowProp
     prev.isHighlighted !== next.isHighlighted ||
     prev.isCollapsed !== next.isCollapsed ||
     prev.isCodeInvalid !== next.isCodeInvalid ||
+    prev.isSelected !== next.isSelected ||
+    prev.onToggleSelect !== next.onToggleSelect ||
     prev.liveColumns.start !== next.liveColumns.start ||
     prev.liveColumns.end !== next.liveColumns.end ||
     prev.liveColumns.enabled !== next.liveColumns.enabled ||
@@ -121,7 +128,7 @@ function areTableRowPropsEqual(prev: TableSheetRowProps, next: TableSheetRowProp
   )
 }
 
-function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, dupHint, onConvert, isCodeInvalid, liveColumns, ctx }: TableSheetRowProps) {
+function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, dupHint, onConvert, rowDraft, isCodeInvalid, isSelected, onToggleSelect, liveColumns, ctx }: TableSheetRowProps) {
   const {
     rowRefs,
     hlRowId,
@@ -158,6 +165,8 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
     const isCodeLikeCol = (n: string) => n === codeCol || n === '章节号'
     // 合并 draft 后的最终数据，用于行底色
     const bg = rowBadgeClass(tab.id, row.data)
+    /** 4.0.2：整行或任一字段仍带 AI 标识（草稿补丁覆盖后的口径） */
+    const originMode = hasAiRecord({ ...row.data, ...(rowDraft ?? {}) })
     const rowDirty = isRowDirty(row)
     const rowInvalid = isCodeInvalid ?? isInvalidCode(row)
     // 章节总表 / 各卷台账联动行：id 形如 ch-<chapterId>，提供直达写作入口
@@ -177,16 +186,42 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
         key={row.id}
         data-workspace-record={row.id}
         ref={el => { rowRefs.current[row.id] = el }}
-        className={`group hover:bg-ink-800/50 transition-colors ${bg ?? (index % 2 === 1 ? 'bg-ink-900/20' : '')} ${rowDirty ? 'bg-amber/5' : ''} ${hlRowId === row.id ? 'ring-2 ring-success/80 bg-success/10' : ''}`}
+        className={`group hover:bg-ink-800/50 transition-colors ${isSelected ? 'bg-amber/10' : (bg ?? (index % 2 === 1 ? 'bg-ink-900/20' : ''))} ${rowDirty ? 'bg-amber/5' : ''} ${hlRowId === row.id ? 'ring-2 ring-success/80 bg-success/10' : ''}`}
       >
-        <td className="px-2 py-1.5 text-center text-ink-500 text-10 ws-num border-r border-ink-700/25 relative">
-          {index + 1}
+        <td className="px-1.5 py-1.5 text-center text-ink-500 text-10 ws-num border-r border-ink-700/25 relative">
+          {!isMaster && onToggleSelect ? (
+            <label
+              data-nodrag
+              className="inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer select-none"
+              title="勾选用于批量操作（按住 Shift 点击可连选）"
+              onClick={e => {
+                e.stopPropagation()
+                if ((e.target as HTMLElement).tagName === 'INPUT') {
+                  onToggleSelect(row.id, e.shiftKey)
+                }
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={!!isSelected}
+                onChange={() => { /* handled in onClick to capture shiftKey */ }}
+                aria-label={`选择第 ${index + 1} 行`}
+                className="h-3.5 w-3.5 rounded border-ink-600 bg-ink-900 accent-amber cursor-pointer"
+              />
+              <span className="text-9 leading-none text-ink-500">{index + 1}</span>
+            </label>
+          ) : index + 1}
           {rowDirty && <span className="absolute left-0 top-1 w-0.5 h-5 bg-amber rounded-r" />}
           {dupHint && (
             <span
               className="absolute right-0.5 top-1 w-1.5 h-1.5 rounded-full bg-amber/90"
               title={`${dupHint.exact ? '与 ' : '近似于 '}${dupHint.peers.join('、')} 重复。只提示，不会自动合并或删除。`}
             />
+          )}
+          {originMode && (
+            <span className="mt-1 flex justify-center">
+              <AiOriginBadge mode={originMode} compact title={`含 AI（${originMode.toUpperCase()}）生成且尚未人工修改的内容；手动改某一格时会询问是否移除该格的 AI 标识`} />
+            </span>
           )}
         </td>
         {/* 🔴 行首操作列 2×2（OPT-008，主人 2026-10-17）：原为 w-7(28px) 窄列 flex-col 竖排，

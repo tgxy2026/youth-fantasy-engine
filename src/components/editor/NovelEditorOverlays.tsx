@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import type { Chapter, Volume } from '@/lib/types'
+import type { Chapter, Volume , AiModeTag } from '@/lib/types'
 import type { IndentUnit } from '@/lib/editor/indent'
 import type { ProofLocateTarget } from '@/components/editor/proofLocateChannel'
 import type { WcpSceneId } from '@/lib/wcp/wcpTypes'
@@ -30,7 +30,7 @@ interface Props {
   setModal: (m: EditorModalKind) => void
   active: Chapter | null
   draftContent: string
-  updateContent: (c: string) => void
+  updateContent: (c: string, aiInsert?: { start: number; end: number; mode: AiModeTag }) => void
   restoreSnapshot: (chId: string, snapId: string, content: string) => Promise<{ ok: boolean; message: string }>
   load: () => Promise<void>
   onStatsChange?: () => void
@@ -59,7 +59,7 @@ interface Props {
   jieWenJiAction?: JieWenJiActionRequest | null
   openingText: string
   getSelText: () => string | null
-  insertAdvice: (rewritten: string, sel: { start: number; end: number } | null) => void
+  insertAdvice: (rewritten: string, sel: { start: number; end: number } | null, mode?: AiModeTag) => void
   clearAdvice: () => void
   pageGuide: ReturnType<typeof usePageGuide>
   namePrompt: { kind: string; title: string; def: string } | null
@@ -166,16 +166,19 @@ export function NovelEditorOverlays(p: Props) {
             content={draftContent}
             onAppendBody={text => {
               const head = draftContent.trimEnd()
-              updateContent(head ? `${head}\n\n${text}` : text)
+              const next = head ? `${head}\n\n${text}` : text
+              // WCP 续写回流：标成 WCP 来源的 AI 片段（手动改到即自动去掉）
+              updateContent(next, { start: next.length - text.length, end: next.length, mode: 'wcp' })
             }}
-            onReplaceBody={text => updateContent(text)}
+            onReplaceBody={text => updateContent(text, { start: 0, end: text.length, mode: 'wcp' })}
             onReplaceSelection={text => {
               const sel = selRef.current
               if (!sel || sel.end <= sel.start) {
                 showToast('没有选中片段，无法替换。', 'error')
                 return false
               }
-              updateContent(draftContent.slice(0, sel.start) + text + draftContent.slice(sel.end))
+              const next = draftContent.slice(0, sel.start) + text + draftContent.slice(sel.end)
+              updateContent(next, { start: sel.start, end: sel.start + text.length, mode: 'wcp' })
               return true
             }}
           />

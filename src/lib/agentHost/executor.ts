@@ -23,6 +23,10 @@ import { getAgentActiveChapter } from '@/lib/editor/activeChapter'
 import { addInspiration, AgentContentInputError, deleteChapter, deleteInspiration, listChapterTrash, listInspirations, restoreChapter, updateInspiration, updateVolume } from '@/lib/agentHost/contentOps'
 import { parseChapterRange, readChapterRange } from '@/lib/agentHost/chapterRange'
 import { createMap, createMapPlace, deleteMap, listMapPlaces, listMaps, updateMap, updateMapPlaceCells } from '@/lib/agentHost/mapOps'
+import { batchCreateMapPlaces, deleteMapPlace, updateMapPins } from '@/lib/agentHost/mapExtraOps'
+import { deleteTableRowTool } from '@/lib/agentHost/deleteTableRow'
+import { batchCreateTableRows } from '@/lib/agentHost/batchTableOps'
+import { previewEntityRename, renameEntity } from '@/lib/agentHost/entityRenameOps'
 import {
   createPlotCard, deletePlotCard, readPlotCanvas, updatePlotCard, updatePlotConnections,
 } from '@/lib/agentHost/canvasOps'
@@ -137,11 +141,14 @@ export function defaultExecutorDeps(): AgentExecutorDeps {
 const WRITE_TOOL_SET = new Set<string>([
   AGENT_TOOL_NAMES.createSettingCard,
   AGENT_TOOL_NAMES.updateSettingCard,
+  AGENT_TOOL_NAMES.renameEntity,
   AGENT_TOOL_NAMES.createWorldSet,
   AGENT_TOOL_NAMES.setWorldSetActive,
   AGENT_TOOL_NAMES.updateForm,
   AGENT_TOOL_NAMES.createTableRow,
+  AGENT_TOOL_NAMES.batchCreateTableRows,
   AGENT_TOOL_NAMES.updateTableRow,
+  AGENT_TOOL_NAMES.deleteTableRow,
   AGENT_TOOL_NAMES.createVolume,
   AGENT_TOOL_NAMES.createChapter,
   AGENT_TOOL_NAMES.appendChapter,
@@ -158,7 +165,10 @@ AGENT_TOOL_NAMES.addInspiration,
   AGENT_TOOL_NAMES.updateMap,
   AGENT_TOOL_NAMES.deleteMap,
   AGENT_TOOL_NAMES.createMapPlace,
+  AGENT_TOOL_NAMES.batchCreateMapPlaces,
+  AGENT_TOOL_NAMES.deleteMapPlace,
   AGENT_TOOL_NAMES.updateMapPlaceCells,
+  AGENT_TOOL_NAMES.updateMapPins,
   AGENT_TOOL_NAMES.createPlotCard,
   AGENT_TOOL_NAMES.updatePlotCard,
   AGENT_TOOL_NAMES.deletePlotCard,
@@ -419,7 +429,7 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
     const tabId = str(args, 'tabId', 120)
     const offset = args.offset === undefined ? 0 : num(args, 'offset')
     const limit = args.limit === undefined ? 20 : num(args, 'limit')
-    if (limit < 1 || limit > 100) return fail('BAD_REQUEST', 'limit 必须在 1 到 100 之间。')
+    if (limit < 1 || limit > 100) return fail('BAD_REQUEST', 'limit 必须在 1 到 100 之间（如需更多数据，请配合 offset 分页读取）。')
     const project = await projectOf(projectId)
     if ('ok' in project) return project
     const tab = TABS.find(item => item.id === tabId && item.type === 'table')
@@ -428,9 +438,14 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
     const owner = deps.captureOwner(projectId)
     const rows = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', tabId))
       .filter(row => row.projectId === projectId).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
-    return { ok: true, value: { projectId, tabId, total: rows.length, offset, rows: rows.slice(offset, offset + limit).map(row => ({
-      id: row.id, order: row.order, updatedAt: row.updatedAt, fields: Object.fromEntries(Object.entries(row.data).filter(([key]) => columns.has(key))),
-    })) } }
+    const page = rows.slice(offset, offset + limit)
+    const hasMore = offset + page.length < rows.length
+    return { ok: true, value: { projectId, tabId, total: rows.length, offset, limit,
+      hasMore, nextOffset: hasMore ? offset + page.length : null,
+      rows: page.map(row => ({
+        id: row.id, order: row.order, updatedAt: typeof row.updatedAt === 'number' && Number.isInteger(row.updatedAt) ? row.updatedAt : (row.createdAt || 0),
+        fields: Object.fromEntries(Object.entries(row.data).filter(([key]) => columns.has(key))),
+      })) } }
   }
 
   function cardTabs(): TabDef[] {
@@ -638,11 +653,15 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
             case AGENT_TOOL_NAMES.readPlotCanvas: return await readPlotCanvas(call.args, deps)
             case AGENT_TOOL_NAMES.createSettingCard: return await createSettingCard(call.args, scope)
             case AGENT_TOOL_NAMES.updateSettingCard: return await updateSettingCard(call.args, scope, deps, call.requestId)
+            case AGENT_TOOL_NAMES.previewEntityRename: return await previewEntityRename(call.args, deps)
+            case AGENT_TOOL_NAMES.renameEntity: return await renameEntity(call.args, scope, deps)
             case AGENT_TOOL_NAMES.createWorldSet: return await createWorldSet(call.args, scope)
             case AGENT_TOOL_NAMES.setWorldSetActive: return await setWorldSetActive(call.args, scope, deps)
             case AGENT_TOOL_NAMES.updateForm: return await updateForm(call.args, scope)
             case AGENT_TOOL_NAMES.createTableRow: return await createTableRow(call.args, scope)
+            case AGENT_TOOL_NAMES.batchCreateTableRows: return await batchCreateTableRows(call.args, scope, deps)
             case AGENT_TOOL_NAMES.updateTableRow: return await updateTableRow(call.args, scope, deps, call.requestId)
+            case AGENT_TOOL_NAMES.deleteTableRow: return await deleteTableRowTool(call.args, scope, deps)
             case AGENT_TOOL_NAMES.createVolume: return await createVolume(call.args, scope)
             case AGENT_TOOL_NAMES.createChapter: return await createChapter(call.args, scope)
             case AGENT_TOOL_NAMES.appendChapter: return await appendOrReplace(call.args, scope, 'append')
@@ -669,7 +688,10 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
             case AGENT_TOOL_NAMES.updateMap: return await updateMap(call.args, scope, deps)
             case AGENT_TOOL_NAMES.deleteMap: return await deleteMap(call.args, scope, deps)
             case AGENT_TOOL_NAMES.createMapPlace: return await createMapPlace(call.args, scope, deps)
+            case AGENT_TOOL_NAMES.batchCreateMapPlaces: return await batchCreateMapPlaces(call.args, scope, deps)
+            case AGENT_TOOL_NAMES.deleteMapPlace: return await deleteMapPlace(call.args, scope, deps)
             case AGENT_TOOL_NAMES.updateMapPlaceCells: return await updateMapPlaceCells(call.args, scope, deps)
+            case AGENT_TOOL_NAMES.updateMapPins: return await updateMapPins(call.args, scope, deps)
             case AGENT_TOOL_NAMES.createPlotCard: return await createPlotCard(call.args, scope, deps)
             case AGENT_TOOL_NAMES.updatePlotCard: return await updatePlotCard(call.args, scope, deps)
             case AGENT_TOOL_NAMES.deletePlotCard: return await deletePlotCard(call.args, scope, deps)

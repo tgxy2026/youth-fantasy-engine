@@ -15,7 +15,7 @@ import type { Marker, SpaceShape } from '@/components/world/geoMapGeometry'
 import {
   GEO_MAP_PINS_FIELD, MAX_PINS_PER_MAP, isPinDangling, nextPinName, parseGeoMapPins,
   removeGeoMapPin, serializeGeoMapPins, updateGeoMapPin, type GeoMapPin,
-} from '@/components/world/geoMapPins'
+} from '@/lib/world/geoMapPins'
 import type { MapUndoEntry } from '@/components/world/geoMapModelTypes'
 
 interface Args {

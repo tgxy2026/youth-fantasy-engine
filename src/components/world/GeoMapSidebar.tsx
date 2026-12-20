@@ -6,7 +6,7 @@
  */
 import { useMemo, useState } from 'react'
 import {
-  Layers, Plus, Trash2, Pencil, MapPin, ArrowUpRight, ChevronRight,
+  Layers, Plus, Trash2, Pencil, MapPin, ArrowUpRight, ChevronRight, Eraser,
 } from 'lucide-react'
 import * as db from '@/lib/db'
 import type { TableRow } from '@/lib/types'
@@ -17,6 +17,9 @@ import {
   parseKmPerCell, formatDistance, type Marker, type SpaceShape,
 } from '@/components/world/geoMapGeometry'
 import { MapInfoModal, type MapInfoSubmit } from '@/components/world/GeoMapDialogs'
+import { useBatchSelection } from '@/components/common/useBatchSelection'
+import { BatchActionBar, BatchCheckbox, BatchDangerButton, BatchToggleButton } from '@/components/common/BatchActionBar'
+import { useEntityRenameFlow } from '@/components/dialogs/useEntityRenameFlow'
 
 /** 范围树（DFS 序）：每棵子树连续，带缩进层级 */
 function buildTreeMarkers(markers: Marker[]): { mk: Marker; depth: number }[] {
@@ -77,7 +80,90 @@ export function GeoMapSidebar({
   const [ask, setAsk] = useState<{ mode: 'add' | 'rename'; target?: TableRow } | null>(null)
   /** 左侧栏页签：范围树 vs 地图列表（纯图片模式强制停在地图页签），避免上下双滚动区互相挤压打架 */
   const [sideTab, setSideTab] = useState<'places' | 'maps'>('places')
+  const [placeBatchMode, setPlaceBatchMode] = useState(false)
+  const renameFlow = useEntityRenameFlow()
   const effectiveTab: 'places' | 'maps' = isImageMode ? 'maps' : sideTab
+  const markerIds = useMemo(() => markers.map(m => m.id), [markers])
+  const placeSel = useBatchSelection({
+    ownerKey: mapId,
+    allIds: markerIds,
+    visibleIds: markerIds,
+    enabled: placeBatchMode && !isImageMode,
+  })
+
+  const exitPlaceBatch = () => {
+    placeSel.clear()
+    setPlaceBatchMode(false)
+  }
+
+  const batchClearCells = async () => {
+    if (busy || placeSel.selectedCount === 0) return
+    const targets = markers.filter(m => placeSel.selectedIds.has(m.id))
+    const ok = await confirmDialog({
+      title: '批量清空格子',
+      message: `确定清空已选中的 ${targets.length} 个地点的已绘格子？（不会删除地点档案本身）`,
+      confirmText: `清空 (${targets.length})`,
+      danger: true,
+    })
+    if (!ok) return
+    setBusy(true)
+    try {
+      const allGeo = await db.getTableRows('geography')
+      let cleared = 0
+      let skipped = 0
+      const selectedNames = new Set(targets.map(t => t.name))
+      for (const mk of targets) {
+        const hasChildOutside = markers.some(o => o.parent === mk.name && !selectedNames.has(o.name) && (spaceShapes.get(o.id)?.cells.size ?? 0) > 0)
+        if (hasChildOutside) { skipped++; continue }
+        const row = allGeo.find(r => r.id === mk.id)
+        if (!row) continue
+        await db.saveTableRow({ ...row, data: { ...row.data, '地图格子': '' } })
+        cleared++
+      }
+      onChanged()
+      if (skipped > 0) showToast(`已清空 ${cleared} 个地点格子，跳过 ${skipped} 个（存在未选中的已绘子级）`, 'info')
+      else showToast(`已清空 ${cleared} 个地点的格子`, 'success')
+      exitPlaceBatch()
+    } catch (e) {
+      showToast('批量清空失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    } finally { setBusy(false) }
+  }
+
+  const batchDeletePlaces = async () => {
+    if (busy || placeSel.selectedCount === 0) return
+    const targets = markers.filter(m => placeSel.selectedIds.has(m.id))
+    const ok = await confirmDialog({
+      title: '批量删除地点',
+      message: `确定从《地理风物》中永久删除已选中的 ${targets.length} 个地点？此操作不可撤销。`,
+      confirmText: `删除 (${targets.length})`,
+      danger: true,
+    })
+    if (!ok) return
+    setBusy(true)
+    try {
+      const allGeo = await db.getTableRows('geography')
+      const targetIds = new Set(targets.map(t => t.id))
+      const targetNames = new Set(targets.map(t => t.name))
+      let deleted = 0
+      let blocked = 0
+      for (const mk of targets) {
+        const hasExternalChild = allGeo.some(r => !targetIds.has(r.id) && (r.data['层级归属'] || '').trim() === mk.name && mk.name)
+        if (hasExternalChild) { blocked++; continue }
+        try {
+          await db.deleteTableRow(mk.id)
+          deleted++
+        } catch { blocked++ }
+      }
+      const linkedMaps = maps.filter(m => targetNames.has((m.data['对应地点'] || '').trim()))
+      onChanged()
+      if (blocked > 0) showToast(`已删除 ${deleted} 个地点，${blocked} 个因仍有子级或写入失败而保留`, 'error')
+      else if (linkedMaps.length > 0) showToast(`已删除 ${deleted} 个地点；提示：${linkedMaps.map(m => m.data['名称']).join('、')} 的「对应地点」仍需重绑`, 'info')
+      else showToast(`已批量删除 ${deleted} 个地点`, 'success')
+      exitPlaceBatch()
+    } catch (e) {
+      showToast('批量删除失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    } finally { setBusy(false) }
+  }
 
   const submitMapInfo = async (v: MapInfoSubmit) => {
     const intent = ask
@@ -105,31 +191,36 @@ export function GeoMapSidebar({
         })
         showToast('已新建地图「' + name + '」', 'success')
       } else if (intent.target) {
-        const old = intent.target.data['名称'] || ''
-        // ⚠️ 名称是《地理风物》「所属地图」及子地图「上级地图」的引用值：改名必须连带更新
-        await db.saveTableRow({
-          ...intent.target,
-          data: {
-            ...intent.target.data,
-            '名称': name,
-            '每格公里': cleanKm,
-            '说明': note,
-            '对应地点': linkedPlace,
-            '上级地图': parentMap === name ? '' : parentMap,
-          },
-        })
-        if (old && old !== name) {
-          for (const r of await db.getTableRows('geography')) {
-            if ((r.data['所属地图'] || '') === old) {
-              await db.saveTableRow({ ...r, data: { ...r.data, '所属地图': name } })
-            }
-          }
-          for (const m of maps) {
-            if (m.id !== intent.target.id && (m.data['上级地图'] || '') === old) {
-              await db.saveTableRow({ ...m, data: { ...m.data, '上级地图': name } })
-            }
-          }
+        const target = intent.target
+        const old = target.data['名称'] || ''
+        const commitMapSave = async () => {
+          await db.saveTableRow({
+            ...target,
+            data: {
+              ...target.data,
+              '名称': name,
+              '每格公里': cleanKm,
+              '说明': note,
+              '对应地点': linkedPlace,
+              '上级地图': parentMap === name ? '' : parentMap,
+            },
+          })
         }
+        if (old && old !== name) {
+          setBusy(false)
+          await renameFlow.start({
+            entityKind: 'geomap',
+            oldName: old,
+            newName: name,
+            sourceId: target.id,
+            sourceTabId: 'geomaps',
+            onCommitName: commitMapSave,
+            onAfterSync: () => { onChanged() },
+          })
+          onChanged()
+          return
+        }
+        await commitMapSave()
         showToast('已保存「' + name + '」设置', 'success')
       }
       onChanged()
@@ -271,8 +362,46 @@ export function GeoMapSidebar({
               <Layers size={10} className="text-amber/80 shrink-0" />
               <span className="truncate">{curMapLabel}</span>
             </button>
-            <span className="shrink-0 text-10 text-ink-500 tabular-nums">{drawnCount}/{markers.length} 已绘</span>
+            <span className="shrink-0 text-10 text-ink-500 tabular-nums">{drawnCount}/{markers.length}</span>
+            {markers.length > 0 && (
+              <BatchToggleButton
+                compact
+                active={placeBatchMode}
+                onClick={() => { if (placeBatchMode) exitPlaceBatch(); else setPlaceBatchMode(true) }}
+                title="批量管理地点：清空格子 / 删除地点"
+              />
+            )}
           </div>
+          {placeBatchMode && (
+            <div className="px-2 py-1.5 border-b border-ink-700/60 shrink-0">
+              <BatchActionBar
+                compact
+                alwaysShow
+                selectedCount={placeSel.selectedCount}
+                visibleCount={placeSel.visibleCount}
+                allVisibleSelected={placeSel.allVisibleSelected}
+                onSelectAll={placeSel.selectAllVisible}
+                onClear={exitPlaceBatch}
+                unit="个"
+              >
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void batchClearCells()}
+                  title="清空选中地点的已绘格子（保留地点档案）"
+                  className="inline-flex items-center gap-1 h-6 px-2 rounded-lg border border-ink-700 bg-ink-800/80 text-10 text-ink-300 hover:text-amber hover:border-amber/40 disabled:opacity-45 transition-colors"
+                >
+                  <Eraser size={10} /> 清格
+                </button>
+                <BatchDangerButton
+                  compact
+                  label={`删(${placeSel.selectedCount})`}
+                  busy={busy}
+                  onClick={() => void batchDeletePlaces()}
+                />
+              </BatchActionBar>
+            </div>
+          )}
           <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2 space-y-0.5">
             {tree.length === 0 && (
               <div className="px-1.5 py-3 text-10 leading-relaxed text-ink-500">
@@ -283,16 +412,22 @@ export function GeoMapSidebar({
               const cells = spaceShapes.get(mk.id)?.cells.size ?? 0
               const col = spaceColors.get(mk.id) || MAP_SPACE_FALLBACK
               const on = selected === mk.id
+              const checked = placeSel.selectedIds.has(mk.id)
               const childMap = childMapByMarkerId.get(mk.id)
               return (
                 <div key={mk.id}
-                  className={'group flex items-center gap-1 rounded-lg pr-1 transition-colors ' + (on ? 'bg-amber/10' : 'hover:bg-ink-800/60')}
+                  className={'group flex items-center gap-1 rounded-lg pr-1 transition-colors ' + (checked ? 'bg-amber/15 ring-1 ring-inset ring-amber/35' : on ? 'bg-amber/10' : 'hover:bg-ink-800/60')}
                   data-touch-row>
-                  <button type="button" onClick={() => onSelect(mk.id)} onDoubleClick={() => onFit(mk.id)}
+                  {placeBatchMode && (
+                    <span className="pl-1.5 shrink-0 flex items-center">
+                      <BatchCheckbox checked={checked} onToggle={shift => placeSel.toggle(mk.id, shift)} label={`选择地点「${mk.name}」`} />
+                    </span>
+                  )}
+                  <button type="button" onClick={e => { if (placeBatchMode) placeSel.toggle(mk.id, e.shiftKey); else onSelect(mk.id) }} onDoubleClick={() => { if (!placeBatchMode) onFit(mk.id) }}
                     onMouseEnter={() => onHover(mk.id)} onMouseLeave={() => onHover(null)}
                     title={`${mk.name}（${mk.category}）· ${cells > 0 ? cells + ' 格' : '未绘制'} · 双击定位`}
                     className="flex-1 min-w-0 flex items-center gap-1.5 py-1.5 text-left"
-                    style={{ paddingLeft: 9 + depth * 12 }}>
+                    style={{ paddingLeft: (placeBatchMode ? 3 : 9) + depth * 12 }}>
                     {depth > 0 && <ChevronRight size={9} className="shrink-0 text-ink-600" aria-hidden="true" />}
                     <span className="w-2 h-2 rounded-full shrink-0" style={{ background: mono ? 'rgb(var(--ink-300))' : col, opacity: cells > 0 ? 1 : 0.3 }} />
                     <span className={'truncate text-12 ' + (on ? 'text-amber font-medium' : cells > 0 ? 'text-ink-200' : 'text-ink-400')}>{mk.name}</span>
@@ -326,6 +461,7 @@ export function GeoMapSidebar({
         onSubmit={v => void submitMapInfo(v)}
         onCancel={() => setAsk(null)}
       />
+      {renameFlow.modal}
     </aside>
   )
 }

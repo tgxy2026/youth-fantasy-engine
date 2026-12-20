@@ -16,6 +16,7 @@ import StorylineView from '@/components/outline/StorylineView'
 import RelationGraph from '@/components/world/RelationGraph'
 import FactionGraph from '@/components/world/FactionGraph'
 import HelpPopover from '@/components/common/HelpPopover'
+import { AiOriginSummaryPill } from '@/components/common/AiOriginBadge'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import AITemplateFill from '@/components/ai/AITemplateFill'
@@ -53,6 +54,8 @@ import DraftSaveFeedback from '@/components/common/DraftSaveFeedback'
 import PageInfoNotes from '@/components/common/PageInfoNotes'
 import { useTableWorkspaceScroll } from './useTableWorkspaceScroll'
 import { columnWindowOf, columnIsLive, type ColumnWindow } from '@/lib/sheets/columnWindow'
+import { useTableBatchSelection } from './useTableBatchSelection'
+import TableBatchBar from './TableBatchBar'
 
 interface Props {
   tab: TabDef
@@ -346,6 +349,14 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
     // eslint-disable-next-line react-hooks/exhaustive-deps -- rows/totalWidth 变化会改变 scrollWidth，需重算
   }, [syncScrollHint, syncColumnWindow, rows.length, totalWidth, tab.id])
 
+  /** 批量勾选与批量操作（4.0.2）：只读汇总母表不开放 */
+  const visibleRowsForBatch = useMemo(() => (tab.id === 'relations' ? filteredRows : bodyRows.map(e => e.row)), [tab.id, filteredRows, bodyRows])
+  const editableBatchColumns = useMemo(() => effectiveColumns.filter(col => !col.hidden && col.name !== model.codeCol), [effectiveColumns, model.codeCol])
+  const batch = useTableBatchSelection({
+    tab, ownerKey: model.recordOwnerKey, isMaster, rows, visibleRows: visibleRowsForBatch, drafts,
+    codeCol: model.codeCol, effectiveColumns, colLabelOf, cellVal, setCellDraft, setRows, setDrafts,
+  })
+
   /** 设定表方向键（见 useTableGridNav） */
   const onGridKeyDown = useTableGridNav()
 
@@ -485,6 +496,9 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
             <Plus size={14} /> {tab.id === 'relations' ? '新增一条关系' : '新增一行'}
           </Button>
           )}
+          {model.aiOriginRowCount > 0 && (
+            <AiOriginSummaryPill count={model.aiOriginRowCount} label={`AI 原生 ${model.aiOriginRowCount} 行`} />
+          )}
           {aiCap !== 'none' && !isMaster && (
             <Button variant="secondary" onClick={() => (aiCap === 'organize' ? setShowOrganize(true) : setShowFill(true))} disabled={!writingReady} className="flex items-center gap-1.5 transition-colors shrink-0 disabled:hover:bg-ink-800" title={ !writingReady ? blockedHint : aiCap === 'organize' ? '让 AI 从章节正文 / 已有设定中整理出尚未登记的条目（不会重复生成）' : 'AI 新增一行：提供粗略设定，由 AI 补全整行字段后落盘（不影响已有行 / 其他表）' }>
               <Sparkles size={14} /> {aiCap === 'organize' ? 'AI 整理' : 'AI 新增'}
@@ -525,6 +539,26 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
 
       {/* history / timeline 页签可切到时间轴视图；人物关系可切到关系图 */}
       <DraftSaveFeedback state={model.saveState} dirty={dirtyKeys.length > 0} onRetry={() => void saveAll()} />
+      {!isMaster && (viewMode === 'table' || viewMode === 'atlas' || tab.id === 'relations') && (
+        <TableBatchBar
+          tab={tab}
+          selectedCount={batch.selectedCount}
+          visibleCount={batch.visibleCount}
+          allVisibleSelected={batch.allVisibleSelected}
+          deleting={batch.deleting}
+          editableColumns={editableBatchColumns}
+          colLabelOf={colLabelOf}
+          filterOptionsOf={filterOptionsOf}
+          refOptions={model.refOptions}
+          calendars={calendars.map(c => c.name)}
+          onSelectAllVisible={batch.selectAllVisible}
+          onClearSelection={batch.clearSelection}
+          onBatchDelete={() => void batch.batchDelete()}
+          onBatchUpdateField={batch.batchUpdateField}
+          onBatchExportCsv={batch.batchExportCsv}
+          onBatchCopyList={batch.batchCopyList}
+        />
+      )}
       {viewMode === 'atlas' && isAtlasCapable ? (
         /* ============ 3.1.3 图鉴视图（卡片墙 + 详情，实现已拆到 components/atlas） ============ */
         <AtlasView
@@ -558,6 +592,9 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
           onSave={saveAll}
           dirtyCount={dirtyKeys.length}
           onRevert={revertCellDrafts}
+          selectedIds={isMaster ? undefined : batch.selectedIds}
+          onToggleSelect={isMaster ? undefined : batch.toggleRow}
+          onSelectAllVisible={isMaster ? undefined : batch.selectAllVisible}
         />
       ) : viewMode === 'graph' ? (
         /* 🔴 3.6.0：视图一律吃 `filteredRows`（= 已并入未保存草稿 + 已应用表头筛选），
@@ -575,7 +612,10 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
   ) : tab.id === 'relations' ? (
     /* ============ 人物关系：按人物分组的文件夹视图（实现已拆到 TableRelationGroups） ============ */
     <TableRelationGroups tab={tab} model={model} ctx={ctx}
-      onOpenMentions={(name, aliases) => setMention({ name, aliases })} />
+      onOpenMentions={(name, aliases) => setMention({ name, aliases })}
+      selectedIds={batch.selectedIds}
+      onToggleSelect={batch.toggleRow}
+      onToggleGroup={ids => batch.toggleMany(ids)} />
   ) : (
         <>
       {/* 表格 */}
@@ -602,7 +642,19 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
             {/* 🔴 sticky 表头：tr 上 sticky + 每个 th 补不透明背景（否则滚动时下面几行会透出来） */}
             <thead>
               <tr className="sticky top-0 z-10 bg-ink-800 border-b border-ink-700">
-                <th className="bg-ink-800 border-r border-ink-700/35 w-10 px-2 py-2.5 align-middle text-ink-500 text-10 font-medium">#</th>
+                <th className={`bg-ink-800 border-r border-ink-700/35 ${isMaster ? 'w-10' : 'w-12'} px-1.5 py-2 align-middle text-ink-500 text-10 font-medium`}>
+                  {!isMaster && visibleRowsForBatch.length > 0 ? (
+                    <input
+                      type="checkbox"
+                      checked={batch.allVisibleSelected}
+                      ref={el => { if (el) el.indeterminate = batch.someVisibleSelected }}
+                      onChange={batch.toggleAllVisible}
+                      aria-label="全选当前筛选结果"
+                      title="全选 / 取消全选当前筛选结果"
+                      className="h-3.5 w-3.5 rounded border-ink-600 bg-ink-900 accent-amber cursor-pointer"
+                    />
+                  ) : '#'}
+                </th>
                 <th className="bg-ink-800 px-1 py-2.5 align-middle" style={{ width: ROW_ACTION_COL_W }} />
                 {effectiveColumns.map((col, colIndex) => !columnIsLive(colIndex, columnWindow) ? (
                   /* 横向窗口外的列：保留同宽表头（含筛选行的占位高度），不挂筛选框 / 拖拽手柄 */
@@ -675,6 +727,8 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
                   isHighlighted={model.hlRowId === entry.row.id}
                   isCollapsed={model.collapsed.has(entry.row.id)}
                   isCodeInvalid={model.isInvalidCode(entry.row)}
+                  isSelected={batch.selectedIds.has(entry.row.id)}
+                  onToggleSelect={batch.toggleRow}
                   liveColumns={columnWindow}
                   ctx={ctx}
                 />
@@ -723,7 +777,7 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
           draftScope={`row::${tab.id}::${fillRow.id}`}
           title={`AI 补全本行空白 · ${tab.name}`}
           sketchPlaceholder="补充这一行已填内容的背景 / 细节，让 AI 补全其余空白字段（已填的不会动）…"
-          onSubmit={values => handleFillRow(fillRow, values)}
+          onSubmit={(values, mode) => handleFillRow(fillRow, values, mode)}
           onClose={() => setFillRow(null)}
         />
       )}
@@ -768,6 +822,7 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
           onDisableAuto={pageGuide.disableAuto}
         />
       )}
+      {model.renameModal}
     </div>
   )
 }

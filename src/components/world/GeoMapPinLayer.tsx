@@ -5,7 +5,7 @@
  * 纯图片模式不渲染本层（调用方控制）；画笔 / 橡皮 / 标尺工具下不拦截指针（点击穿透去涂格/取点）。
  */
 import type { PointerEvent as RPointerEvent } from 'react'
-import type { GeoMapPin } from '@/components/world/geoMapPins'
+import type { GeoMapPin } from '@/lib/world/geoMapPins'
 
 export default function GeoMapPinLayer({
   pins, selectedPinId, danglingPinIds, kSafe, mono, monoInk, interactive, onPinPointerDown,

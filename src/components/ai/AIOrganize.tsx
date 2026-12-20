@@ -1,5 +1,5 @@
 import { foldVh } from '@/lib/settings/theme'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Sparkles, Check, Loader2, AlertCircle, RefreshCw, CircleStop,
   CheckSquare, Square, BookOpen, ClipboardPaste, Database,
@@ -14,6 +14,8 @@ import type { VisCtx } from '@/lib/schema'
 import { useAIReady } from '@/lib/ai/useAIReady'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpStructuredText } from '@/lib/agentHost/acpStructured'
+import { resolveActiveAiMode } from '@/lib/ai/aiOrigin'
+import type { AiModeTag } from '@/lib/types'
 import { confirmDialog } from '@/components/dialogs/dialogs'
 import { useTaskRunner } from '@/lib/ai/aiTaskCenter'
 import { showToast } from '@/components/dialogs/dialogs'
@@ -29,7 +31,7 @@ interface Props {
   calendars?: CalendarDef[]
   ctx: VisCtx
   /** 采用：批量写入选中的新行 */
-  onAdd: (rows: Record<string, string>[]) => Promise<void> | void
+  onAdd: (rows: Record<string, string>[], mode?: AiModeTag) => Promise<void> | void
   onClose: () => void
 }
 
@@ -105,6 +107,8 @@ export default function AIOrganize({ tab, existing, calendars = [], ctx = { type
 
   const stop = () => t.stop()
 
+  const runModeRef = useRef<AiModeTag>('api')
+
   const run = () => {
     // 前置校验放在**起任务之前** —— 「没勾章节」这类问题当场提示即可，不该起一个必然失败的任务
     if (mode === 'chapters' && picked.size === 0) {
@@ -119,6 +123,7 @@ export default function AIOrganize({ tab, existing, calendars = [], ctx = { type
     // ⚠️ 闭包参数**不能叫 `ctx`** —— 会遮蔽组件的 `props.ctx`（VisCtx），
     //    传进 organizeRows 的就不是项目可见性上下文了（tsc 当场抓到过）。
     const generation = acpWriting?.generation
+    runModeRef.current = resolveActiveAiMode(!!generation)
     const agentName = acpWriting?.name ?? 'ACP Agent'
     t.run(async job => {
       // 只要结果不回写：整理出来的只是候选行，作者勾选后才由 onAdd 写入表格，
@@ -174,7 +179,7 @@ export default function AIOrganize({ tab, existing, calendars = [], ctx = { type
     if (rows.length === 0) return
     setAdding(true)
     try {
-      await onAdd(rows)
+      await onAdd(rows, runModeRef.current)
       onClose()
     } catch (e) {
       setApplyErr(e instanceof Error ? e.message : String(e))

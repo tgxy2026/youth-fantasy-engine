@@ -1,6 +1,7 @@
 // ============ 颉文姬 · 共用常量 / 类型 / 小件（C1 · 2.4.2 自 JieWenJi.tsx 拆出）============
 // 🔴 纯搬家：一行未改（只给顶层声明补了 export —— 原文里它们是本文件私有，现被子组件共用）。
 import { ProofreadIssue } from '@/lib/ai/aiTasks'
+import type { AiModeTag } from '@/lib/types'
 import { SettingEntityType, MatchStatus } from '@/lib/settings/settingLedger'
 import type { PostProcessKind, PostProcessStatus } from '@/lib/outline/chapterPostProcess'
 
@@ -26,7 +27,7 @@ export interface Props {
   /** 读取选区起止（供建议段定位） */
   getSelectionRange?: () => { start: number; end: number } | null
   /** 把 AI 改稿写入原文下方的新段落（建议段模式，带标记） */
-  onApplyAdvice?: (rewritten: string, sel: { start: number; end: number } | null) => void
+  onApplyAdvice?: (rewritten: string, sel: { start: number; end: number } | null, mode?: AiModeTag) => void
   /** 清除正文里全部建议段 */
   onClearAdvice?: () => void
   /** 用新文本整体替换正文（校对"替换此条"用） */

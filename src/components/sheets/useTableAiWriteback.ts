@@ -11,7 +11,8 @@
  *   · 编号在循环内累加计算，多行不会拿到同一个编号。
  */
 import { useCallback, useMemo, type SetStateAction } from 'react'
-import type { TableRow, TabDef } from '@/lib/types'
+import type { AiModeTag, TableRow, TabDef } from '@/lib/types'
+import { markAiRecord } from '@/lib/ai/aiOrigin'
 import { getCurrentProjectId, saveTableRow } from '@/lib/db'
 import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
 import { loadAtlasAiWriteTargets, type AtlasAiWriteTargets } from '@/lib/ai/atlasContext'
@@ -36,8 +37,10 @@ type Args = {
   rowsRef: { current: TableRow[] }
   drafts: Record<string, Record<string, string>>
   setRows: (action: SetStateAction<TableRow[]>) => void
-  /** 写入草稿（含「发生时间 → 结束时间」跟随规则，由模型侧实现） */
-  setCellDraft: (rowId: string, colName: string, value: string) => void
+  /** 写入草稿（含「发生时间 → 结束时间」跟随规则，由模型侧实现）；AI 写回时跳出手动编辑守卫 */
+  setCellDraft: (rowId: string, colName: string, value: string, opts?: { skipAiGuard?: boolean }) => void
+  /** 把 AI 写入草稿的字段来源记进该行草稿补丁（保存时随行落库） */
+  markDraftFields: (rowId: string, keys: readonly string[], mode: AiModeTag) => void
   setShowFill: (open: boolean) => void
   setFillRow: (row: TableRow | null) => void
   /** 按存储键找自定义字段定义（内置列返回 null） */
@@ -52,7 +55,7 @@ type Args = {
 }
 
 export function useTableAiWriteback({
-  tab, codeCol, rows, rowsRef, drafts, setRows, setCellDraft, setShowFill, setFillRow,
+  tab, codeCol, rows, rowsRef, drafts, setRows, setCellDraft, markDraftFields, setShowFill, setFillRow,
   atlasFieldOf, beginOperation, aiWriteTemplate, writeOpen, onOrganizeCreated,
 }: Args) {
   /**
@@ -111,21 +114,14 @@ export function useTableAiWriteback({
   }, [tab, aiGenBasisRef])
 
   // AI 补全：建行（自动编号）+ 用模型补全的单元格值填充各列（编号列 locked，不覆盖）
-  const handleFill = async (values: Record<string, string>) => {
+  const handleFill = async (values: Record<string, string>, mode: AiModeTag = 'api') => {
     const owner = captureCandidateOwner()
     // 🔴 R12：先核基准 —— 生成期间字段定义若变过，旧结果一律作废（不拿旧清单写新库）
     const base = await verifyAiWriteBase()
     if (!base) return false
     if (!owner.current()) return false
-    const data: Record<string, string> = {}
-    tab.columns!.forEach(col => { data[col.name] = '' })
-    if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
-      data[codeCol] = nextAutoCode(tab.id, rows, drafts, codeCol)
-    }
-    const row: TableRow = { id: uid(), projectId: owner.projectId, tabId: tab.id, data, order: rows.length, createdAt: Date.now() }
-    await saveTableRow(row)
-    if (!owner.current()) return false
-    setRows(list => [...list, row])
+    // 先逐项校验（未知键 / 自定义字段类型），再建行 —— 才能把真正写入的字段一并记成 AI 来源
+    const accepted: Record<string, string> = {}
     const rejected: string[] = []
     for (const [k, v] of Object.entries(values)) {
       if (k === codeCol) continue
@@ -136,11 +132,26 @@ export function useTableAiWriteback({
         // 3.1.3：自定义字段先过类型校验（与「补全本行」同一口径）
         const r = coerceAiValue(af, v)
         if (!r.ok) { rejected.push(r.reason); continue }
-        if (r.value) setCellDraft(row.id, k, r.value)
+        if (r.value) accepted[k] = r.value
         continue
       }
-      setCellDraft(row.id, k, v)
+      accepted[k] = v
     }
+    const data: Record<string, string> = {}
+    tab.columns!.forEach(col => { data[col.name] = '' })
+    if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
+      data[codeCol] = nextAutoCode(tab.id, rows, drafts, codeCol)
+    }
+    const produced = Object.keys(accepted)
+    const row: TableRow = {
+      id: uid(), projectId: owner.projectId, tabId: tab.id,
+      data: produced.length ? markAiRecord(data, mode, produced) : data,
+      order: rows.length, createdAt: Date.now(),
+    }
+    await saveTableRow(row)
+    if (!owner.current()) return false
+    setRows(list => [...list, row])
+    for (const [k, v] of Object.entries(accepted)) setCellDraft(row.id, k, v, { skipAiGuard: true })
     if (rejected.length > 0) {
       showToast(`AI 返回的 ${rejected.length} 个值没被采用，已跳过：${rejected[0]}`, 'error')
     }
@@ -159,7 +170,7 @@ export function useTableAiWriteback({
    *   · **这一行的内容在生成期间变过** ⇒ 作废（AI 是按"当时还空着哪些格"补的，
    *     作者中途手填过的话，补出来的东西就是基于过期事实的）。
    */
-  const handleFillRow = async (row: TableRow, values: Record<string, string>) => {
+  const handleFillRow = async (row: TableRow, values: Record<string, string>, mode: AiModeTag = 'api') => {
     const owner = captureCandidateOwner()
     const base = await verifyAiWriteBase()
     if (!owner.current()) return false
@@ -176,6 +187,7 @@ export function useTableAiWriteback({
       return false
     }
     const rejected: string[] = []
+    const applied: string[] = []
     for (const [k, v] of Object.entries(values)) {
       if (k === codeCol) continue
       if (!base.allowedKeys.has(k)) { rejected.push(`「${k}」不是这张表的字段`); continue }
@@ -185,11 +197,13 @@ export function useTableAiWriteback({
       if (af) {
         const r = coerceAiValue(af, v)
         if (!r.ok) { rejected.push(r.reason); continue }
-        if (r.value) setCellDraft(row.id, k, r.value)
+        if (r.value) { setCellDraft(row.id, k, r.value, { skipAiGuard: true }); applied.push(k) }
         continue
       }
-      setCellDraft(row.id, k, v)
+      setCellDraft(row.id, k, v, { skipAiGuard: true })
+      applied.push(k)
     }
+    if (applied.length) markDraftFields(row.id, applied, mode)
     if (rejected.length > 0) {
       showToast(`AI 返回的 ${rejected.length} 个值没被采用，已跳过：${rejected[0]}`, 'error')
     }
@@ -202,7 +216,7 @@ export function useTableAiWriteback({
    * 再让他手动按一次「保存」纯属多余；写完仍可在表格里继续改。
    * 编号在循环内累加计算，避免多行拿到同一个编号。
    */
-  const handleOrganize = async (newRows: Record<string, string>[]) => {
+  const handleOrganize = async (newRows: Record<string, string>[], mode: AiModeTag = 'api') => {
     const owner = beginOperation()
     // 🔴 R12：整理也是 AI 写入 —— 同样要核基准（字段定义在生成期间改过就作废）
     const base = await verifyAiWriteBase()
@@ -226,11 +240,12 @@ export function useTableAiWriteback({
         if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
           data[codeCol] = nextAutoCode(tab.id, [...rows, ...created], drafts, codeCol)
         }
+        const producedKeys = Object.keys(data).filter(k => k !== codeCol && String(data[k] ?? '').trim().length > 0)
         const row: TableRow = {
           id: uid(),
           projectId: owner.projectId,
           tabId: tab.id,
-          data,
+          data: producedKeys.length ? markAiRecord(data, mode, producedKeys) : data,
           order: rows.length + created.length,
           createdAt: Date.now(),
         }

@@ -415,6 +415,63 @@ export async function findOrphanChapters(): Promise<Chapter[]> {
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
 }
 
+export interface OrphanChapterSummary {
+  total: number
+  nonEmptyCount: number
+  emptyPidCount: number
+  danglingPidCount: number
+  sampleTitles: string[]
+  looksLikeDemo: boolean
+}
+
+const DEMO_TITLE_MARKS = new Set([
+  '第1章 废脉', '第2章 塔灵', '第3章 劈柴也是修行', '第4章 雨夜截杀', '第5章 外门大比',
+  '第28章 剑破三台', '第29章 残魂镇门', '第30章 剑锁中州',
+])
+
+/** 只读汇总孤儿章节来源特征（空归属 vs 已删项目残留、是否为示范项目《吞天神脉》正文）。 */
+export function summarizeOrphanChapters(orphans: readonly Chapter[]): OrphanChapterSummary {
+  let nonEmptyCount = 0
+  let emptyPidCount = 0
+  let danglingPidCount = 0
+  let demoHits = 0
+  for (const ch of orphans) {
+    if ((ch.content ?? '').trim().length > 0) nonEmptyCount++
+    if (!ch.projectId) emptyPidCount++
+    else danglingPidCount++
+    if (DEMO_TITLE_MARKS.has((ch.title ?? '').trim())) demoHits++
+  }
+  return {
+    total: orphans.length,
+    nonEmptyCount,
+    emptyPidCount,
+    danglingPidCount,
+    sampleTitles: orphans.slice(0, 5).map(c => (c.title || '未命名章节').trim()),
+    looksLikeDemo: demoHits >= 3,
+  }
+}
+
+/**
+ * 用户显式确认后的孤儿章彻底清理：二次校验仍为孤儿后才删除，绝不触碰任何现存正常项目的章节。
+ */
+export async function purgeOrphanChapters(chapterIds: readonly string[]): Promise<number> {
+  if (chapterIds.length === 0) return 0
+  const [allProjects, allChapters] = await Promise.all([
+    ops.getAll<Project>('projects'),
+    ops.getAll<Chapter>('chapters'),
+  ])
+  const validPids = new Set(allProjects.map(p => p.id).filter(Boolean))
+  const idSet = new Set(chapterIds)
+  const victimIds: string[] = []
+  for (const ch of allChapters) {
+    if (!idSet.has(ch.id)) continue
+    if (ch.projectId && validPids.has(ch.projectId)) continue
+    victimIds.push(ch.id)
+  }
+  if (victimIds.length) await ops.bulkDel('chapters', victimIds)
+  return victimIds.length
+}
+
 /**
  * #2 用户显式确认后的孤儿章补挂：二次校验仍为孤儿后再将 projectId 补挂到目标项目，不改正文/标题/字数。
  */

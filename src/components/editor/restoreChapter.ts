@@ -100,7 +100,8 @@ export async function restoreChapter(
       }
       clearTimeout(hooks.autosaveTimer.current)
       writeStarted = true
-      const row = await deps.patchChapter(chapterId, { content, wordCount: wc }, owner)
+      // 恢复到历史快照后旧正文不再带 AI 原生标识（清空该章 aiSpans，避免标识错位）
+      const row = await deps.patchChapter(chapterId, { content, wordCount: wc, aiSpans: [] }, owner)
       if (!row) throw new Error('目标章节已不存在')
       owner.assertCurrent()
       if (!await deps.persist([{ store: 'chapters', value: row }])) throw new Error('正文未确认写入本机')
