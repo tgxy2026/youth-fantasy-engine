@@ -662,7 +662,6 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
             ⇒ 窄窗口下标题被压成一条竖缝（本页需 992px，1000px 窗口只有 728px）。
             改成「放不下就折行」：左栏 flex-1 + 保底 14rem；工具条 ml-auto + 内部可折行。 */}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {draft && countAiFields(draft.data) > 0 && <AiOriginSummaryPill count={countAiFields(draft.data)} />}
           <Button variant="toggle" selected={dirty}
             onClick={save}
             disabled={!dirty || manualSave.saving}
@@ -728,6 +727,8 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
               <EyeOff size={14} /> 隐藏已退场
             </Button>
           )}
+          {/* AI 来源汇总胶囊：统一固定在工具栏最右侧 */}
+          {draft && countAiFields(draft.data) > 0 && <AiOriginSummaryPill count={countAiFields(draft.data)} />}
         </div>
       </header>
       <DraftSaveFeedback state={manualSave} dirty={dirty} onRetry={() => void save()} />

@@ -232,5 +232,37 @@ console.log('—— aiOrigin 402：AI 来源标识 ——')
   ok('时光机恢复：清空该章 AI 片段标识，避免贴错旧文', modal.includes('aiSpans: []'))
 }
 
+// ---------- ⑥ 4.0.2 人工复核 UI 调整闸（胶囊高度 / 表单自适应 / 批量开关） ----------
+{
+  const badge = read('src/components/common/AiOriginBadge.tsx')
+  const editor = read('src/components/editor/NovelEditor.tsx')
+  ok('AI 汇总胶囊按工具栏档位与按钮等高（md h-9 / sm h-8），编辑器传 size="sm"',
+    badge.includes("size === 'sm' ? 'h-8 px-3 text-12' : 'h-9 px-3.5 text-13'")
+    && badge.includes("size?: 'sm' | 'md'") && editor.includes('size="sm"'))
+
+  const grid = read('src/components/common/SchemaFieldGrid.tsx')
+  const atlasInput = read('src/components/atlas/AtlasCellInput.tsx')
+  const cell = read('src/components/sheets/tableSheetShared.tsx')
+  ok('表单类页签文本域随内容自适应（不再 maxRows=3），自定义字段同步 autoGrow',
+    grid.includes('maxHeight={0}') && !grid.includes('maxRows') && grid.includes('<AtlasCellInput') && grid.includes('autoGrow')
+    && atlasInput.includes('autoGrow?: boolean') && atlasInput.includes('maxHeight={0}'))
+  ok('表格单元格仍保留三行上限 + 悬停看全文（仅表单页签自适应）',
+    cell.includes('const CELL_MAX_H = 78') && cell.includes('data-hover-detail="1"') && atlasInput.includes('<CellTextarea'))
+
+  const sheet = read('src/components/sheets/TableSheet.tsx')
+  const row = read('src/components/sheets/TableSheetRow.tsx')
+  const bar = read('src/components/sheets/TableBatchBar.tsx')
+  ok('表格默认不显示批量复选框：表头改批量处理开关，批量模式下才传行勾选回调',
+    sheet.includes('<BatchToggleButton') && sheet.includes('isMaster || !batchMode ? undefined : batch.toggleRow')
+    && !sheet.includes('aria-label="全选当前筛选结果"') && sheet.includes('batchMode={batchMode}') && sheet.includes('onExitBatch={exitBatchMode}'))
+  ok('批量行首复选框在左、序号在右同一行（不再 flex-col 上下堆叠）',
+    row.includes('inline-flex flex-row items-center justify-center gap-1')
+    && !row.includes('inline-flex flex-col items-center justify-center gap-0.5')
+    && row.includes('<span className="text-9 leading-none text-ink-500">{index + 1}</span>'))
+  ok('批量模式开启即显示操作栏（可全选 / 退出）且勾选后才出现批量动作',
+    bar.includes('if (selectedCount <= 0 && !batchMode) return null')
+    && bar.includes('alwaysShow={batchMode}') && bar.includes('hasSelection && editableColumns.length > 0'))
+}
+
 console.log(`\naiOrigin402: ${pass} passed, ${fail} failed`)
 if (fail > 0) process.exit(1)

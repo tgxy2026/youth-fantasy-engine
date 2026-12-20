@@ -55,6 +55,7 @@ import PageInfoNotes from '@/components/common/PageInfoNotes'
 import { useTableWorkspaceScroll } from './useTableWorkspaceScroll'
 import { columnWindowOf, columnIsLive, type ColumnWindow } from '@/lib/sheets/columnWindow'
 import { useTableBatchSelection } from './useTableBatchSelection'
+import { BatchToggleButton } from '@/components/common/BatchActionBar'
 import TableBatchBar from './TableBatchBar'
 
 interface Props {
@@ -82,8 +83,14 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
   const [showFieldMgr, setShowFieldMgr] = useState(false)
   /** 3.2.0：模板管理弹窗（七个页签；采用后结构由模板快照决定） */
   const [showTemplate, setShowTemplate] = useState(false)
+  /**
+   * 批量处理模式（4.0.2 主人反馈）：复选框默认不出现，避免占用列宽/把序号与复选框上下堆叠撑高行；
+   * 只有点表头「批量处理」开关后才显示行首勾选框（复选框在左、序号在右同一行），
+   * 退出批量模式时清空已选，操作栏与勾选框一并收起。
+   */
+  const [batchMode, setBatchMode] = useState(false)
   useEffect(() => {
-    setShowCalRule(false); setMention(null); setShowFieldMgr(false); setShowTemplate(false)
+    setShowCalRule(false); setMention(null); setShowFieldMgr(false); setShowTemplate(false); setBatchMode(false)
   }, [model.recordOwnerKey])
   /** 字段显示名（2.7.3）：只改界面上的字，存储键一个字节都不碰 */
   const aliasTargets = useMemo(
@@ -356,6 +363,15 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
     tab, ownerKey: model.recordOwnerKey, isMaster, rows, visibleRows: visibleRowsForBatch, drafts,
     codeCol: model.codeCol, effectiveColumns, colLabelOf, cellVal, setCellDraft, setRows, setDrafts,
   })
+  const clearBatchSelection = batch.clearSelection
+  const toggleBatchMode = useCallback(() => {
+    if (batchMode) clearBatchSelection()
+    setBatchMode(prev => !prev)
+  }, [batchMode, clearBatchSelection])
+  const exitBatchMode = useCallback(() => {
+    clearBatchSelection()
+    setBatchMode(false)
+  }, [clearBatchSelection])
 
   /** 设定表方向键（见 useTableGridNav） */
   const onGridKeyDown = useTableGridNav()
@@ -496,9 +512,6 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
             <Plus size={14} /> {tab.id === 'relations' ? '新增一条关系' : '新增一行'}
           </Button>
           )}
-          {model.aiOriginRowCount > 0 && (
-            <AiOriginSummaryPill count={model.aiOriginRowCount} label={`AI 原生 ${model.aiOriginRowCount} 行`} />
-          )}
           {aiCap !== 'none' && !isMaster && (
             <Button variant="secondary" onClick={() => (aiCap === 'organize' ? setShowOrganize(true) : setShowFill(true))} disabled={!writingReady} className="flex items-center gap-1.5 transition-colors shrink-0 disabled:hover:bg-ink-800" title={ !writingReady ? blockedHint : aiCap === 'organize' ? '让 AI 从章节正文 / 已有设定中整理出尚未登记的条目（不会重复生成）' : 'AI 新增一行：提供粗略设定，由 AI 补全整行字段后落盘（不影响已有行 / 其他表）' }>
               <Sparkles size={14} /> {aiCap === 'organize' ? 'AI 整理' : 'AI 新增'}
@@ -519,6 +532,10 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
           {/* 设定变更：影响面分析（4.0 Phase D）—— 只读扫描正文与关联设定，只提示不改稿 */}
           {tab.id === 'changelog' && (
             <ChangelogImpactEntry rows={rows} drafts={model.drafts} onNavigate={onNavigate} />
+          )}
+          {/* AI 来源汇总胶囊：统一固定在工具栏最右侧（截图反馈：原在 AI 新增前，倒数第二） */}
+          {model.aiOriginRowCount > 0 && (
+            <AiOriginSummaryPill count={model.aiOriginRowCount} label={`AI 原生 ${model.aiOriginRowCount} 行`} />
           )}
         </div>
       </header>
@@ -546,6 +563,8 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
           visibleCount={batch.visibleCount}
           allVisibleSelected={batch.allVisibleSelected}
           deleting={batch.deleting}
+          batchMode={batchMode}
+          onExitBatch={exitBatchMode}
           editableColumns={editableBatchColumns}
           colLabelOf={colLabelOf}
           filterOptionsOf={filterOptionsOf}
@@ -642,16 +661,15 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
             {/* 🔴 sticky 表头：tr 上 sticky + 每个 th 补不透明背景（否则滚动时下面几行会透出来） */}
             <thead>
               <tr className="sticky top-0 z-10 bg-ink-800 border-b border-ink-700">
-                <th className={`bg-ink-800 border-r border-ink-700/35 ${isMaster ? 'w-10' : 'w-12'} px-1.5 py-2 align-middle text-ink-500 text-10 font-medium`}>
+                <th className="bg-ink-800 border-r border-ink-700/35 w-10 px-1 py-2 align-middle text-ink-500 text-10 font-medium">
                   {!isMaster && visibleRowsForBatch.length > 0 ? (
-                    <input
-                      type="checkbox"
-                      checked={batch.allVisibleSelected}
-                      ref={el => { if (el) el.indeterminate = batch.someVisibleSelected }}
-                      onChange={batch.toggleAllVisible}
-                      aria-label="全选当前筛选结果"
-                      title="全选 / 取消全选当前筛选结果"
-                      className="h-3.5 w-3.5 rounded border-ink-600 bg-ink-900 accent-amber cursor-pointer"
+                    <BatchToggleButton
+                      active={batchMode}
+                      compact
+                      onClick={toggleBatchMode}
+                      title={batchMode
+                        ? '退出批量处理（收起勾选框并清空已选）'
+                        : '批量处理：开启后可勾选多行，批量改字段 / 导出 / 复制 / 删除'}
                     />
                   ) : '#'}
                 </th>
@@ -727,8 +745,8 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
                   isHighlighted={model.hlRowId === entry.row.id}
                   isCollapsed={model.collapsed.has(entry.row.id)}
                   isCodeInvalid={model.isInvalidCode(entry.row)}
-                  isSelected={batch.selectedIds.has(entry.row.id)}
-                  onToggleSelect={batch.toggleRow}
+                  isSelected={batchMode && batch.selectedIds.has(entry.row.id)}
+                  onToggleSelect={isMaster || !batchMode ? undefined : batch.toggleRow}
                   liveColumns={columnWindow}
                   ctx={ctx}
                 />

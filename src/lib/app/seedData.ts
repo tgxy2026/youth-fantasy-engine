@@ -87,6 +87,44 @@ function spanParagraph(content: string, snippet: string, mode: AiModeTag): AiTex
   return end > start ? { start, end, mode } : null
 }
 
+/**
+ * 4.0.2 示范：更多页签的 AI 来源示例（只覆盖一部分行 / 卡片 / 制度条目，便于直观看到标识效果）。
+ * 键为「字段显示名」，由 withDemoAiOrigin 按同名或 `模块名::字段名` 后缀匹配实际数据键。
+ */
+const DEMO_CARD_AI_MARKS: Record<string, Record<string, AiModeTag>> = {
+  'volume-outline::第一卷 风起云州': { 本卷一句话定位: 'api', 主角境界区间: 'acp', 卷中转折: 'mcp' },
+  'chapter-outline::第1章 废脉': { 本章一句话事件: 'api', 本章功能: 'acp' },
+  'chapter-outline::第22章 暗城无灯': { 本章一句话事件: 'api', 本章功能: 'wcp', 场景1: 'acp' },
+  'char-main::陈渊': { 外貌特征: 'api', 身份定位: 'acp', 人物状态: 'mcp' },
+  'char-secondary::洛清欢': { 外貌特征: 'api', 身份定位: 'wcp' },
+  'char-npc::老瞎子': { 身份定位: 'mcp' },
+}
+
+const DEMO_TABLE_AI_MARKS: Record<string, Array<Record<string, AiModeTag>>> = {
+  foreshadow: [
+    { 伏笔内容: 'api', 埋设位置: 'api', 回收前置条件: 'mcp' },
+    { 伏笔内容: 'acp', 备注: 'wcp' },
+  ],
+  geography: [{ 地貌与气候: 'api', 势力归属: 'mcp' }],
+  nations: [{ 内部派系与权力斗争: 'acp', 历史沿革: 'wcp' }],
+  items: [{ '能力/效果': 'api', 限制与代价: 'acp' }],
+  history: [{ '事件经过（真相）': 'mcp', '民间流传版本（vs真相）': 'acp' }],
+  terms: [{ '定义（一句话）': 'wcp', 命名备注: 'api' }],
+  timeline: [{ 本章关键事件: 'api', 备注: 'acp' }],
+  hookpoints: [{ 爽点内容: 'wcp', 章末钩子: 'mcp' }],
+  ideas: [{ 内容: 'api' }],
+  secrets: [{ 秘密内容: 'acp', 备注: 'wcp' }],
+  subplots: [{ 支线目标: 'api', 当前进度: 'mcp' }],
+  changelog: [{ 变更内容: 'mcp' }],
+}
+
+const DEMO_INSTITUTION_AI_MARKS: Record<string, Record<string, AiModeTag>> = {
+  politics: { 政体形式: 'api', 权力结构: 'acp', 决策机制: 'mcp' },
+  economy: { 货币体系: 'api', 赋税制度: 'wcp', 经济政策: 'mcp' },
+  belief: { 信仰对象: 'api', 核心教义: 'acp', 经典与仪轨: 'wcp' },
+  justice: { 法律体系: 'api', 刑罚种类: 'mcp', 量刑原则: 'acp' },
+}
+
 function card(tabId: string, name: string, order: number, overrides: Record<string, string> = {}): CardRecord {
   const base = formByExamples(tabId, overrides)
   const vol3 = tabId.startsWith('char-') ? vol3CharOverrides[name] : undefined
@@ -194,11 +232,13 @@ async function doCreateDemoProject(): Promise<string> {
       const merged = tabId === 'chapter-outline' && name === '第21章 剑应碑醒'
         ? { ...data, ...VOL3_CH21_OUTLINE_PATCH }
         : data
-      await db.saveCardRecord({ id: uid(), projectId: '', tabId, name, order, data: merged })
+      const marks = DEMO_CARD_AI_MARKS[`${tabId}::${name}`]
+      await db.saveCardRecord({ id: uid(), projectId: '', tabId, name, order, data: marks ? withDemoAiOrigin(merged, marks) : merged })
     }
     for (let i = 0; i < VOL3_CHAPTER_OUTLINES.length; i++) {
       const co = VOL3_CHAPTER_OUTLINES[i]
-      await db.saveCardRecord({ id: uid(), projectId: '', tabId: 'chapter-outline', name: co.name, order: 21 + i, data: co.data })
+      const marks = DEMO_CARD_AI_MARKS[`chapter-outline::${co.name}`]
+      await db.saveCardRecord({ id: uid(), projectId: '', tabId: 'chapter-outline', name: co.name, order: 21 + i, data: marks ? withDemoAiOrigin(co.data, marks) : co.data })
     }
 
     // 2) 角色卡
@@ -206,6 +246,8 @@ async function doCreateDemoProject(): Promise<string> {
     const charByName: Record<string, CardRecord> = {}
     for (const [tabId, name, order, overrides, recordBio] of CHAR_CARDS) {
       const rec = card(tabId, name, order, overrides)
+      const marks = DEMO_CARD_AI_MARKS[`${tabId}::${name}`]
+      if (marks) rec.data = withDemoAiOrigin(rec.data, marks)
       charByName[rec.name] = rec
       if (recordBio) bioCardIds[rec.name] = rec.id
       await db.saveCardRecord(rec)
@@ -274,8 +316,12 @@ async function doCreateDemoProject(): Promise<string> {
 
     // 5) 各表格型页签示例行
     let order = 0
-    for (const [tabId, data] of [...BASE_TABLE_ROWS, ...VOL3_TABLE_ROWS]) {
-      await db.saveTableRow(row(tabId, order++, data))
+    const tableRowIdx: Record<string, number> = {}
+    for (const [tabId, rawData] of [...BASE_TABLE_ROWS, ...VOL3_TABLE_ROWS]) {
+      const idx = tableRowIdx[tabId] ?? 0
+      tableRowIdx[tabId] = idx + 1
+      const marks = DEMO_TABLE_AI_MARKS[tabId]?.[idx]
+      await db.saveTableRow(row(tabId, order++, marks ? withDemoAiOrigin(rawData, marks) : rawData))
     }
 
     // 5b) 制度四页签（并列结构：saveSubSet + setSubActive）
@@ -283,7 +329,8 @@ async function doCreateDemoProject(): Promise<string> {
     for (const [tabId, name, data, active] of INSTITUTION_SEED) {
       const o = instOrder[tabId] ?? 0
       instOrder[tabId] = o + 1
-      const rec: CardRecord = { id: uid(), projectId: '', tabId: '', name, data, order: o }
+      const marks = o === 0 ? DEMO_INSTITUTION_AI_MARKS[tabId] : undefined
+      const rec: CardRecord = { id: uid(), projectId: '', tabId: '', name, data: marks ? withDemoAiOrigin(data, marks) : data, order: o }
       await db.saveSubSet(tabId, rec)
       if (active) await db.setSubActive(tabId, rec.id, true)
     }
@@ -325,30 +372,46 @@ async function doCreateDemoProject(): Promise<string> {
     })
 
     for (const [i, [nm, ct]] of VOL3_MISC_SEED.entries()) {
-      await db.saveCardRecord(card('misc-settings', nm, i, { '内容': ct }))
+      const rec = card('misc-settings', nm, i, { '内容': ct })
+      if (i === 0) rec.data = withDemoAiOrigin(rec.data, { 内容: 'api' })
+      await db.saveCardRecord(rec)
     }
 
     // 6) 写作进度与码字热力图 + 读者反馈
     let order2 = 0
     for (const [back, words, ch, state] of VOL3_PROGRESS_PLAN) {
+      const rowOrder = order2++
       const d = new Date()
       d.setDate(d.getDate() - back)
       const date = todayKey(d)
-      await db.saveTableRow(row('progress', order2++, {
+      const baseData = {
         '日期': date, '章节': ch, '实际字数': String(words), '计划字数': '4000',
         '完成状态': state, '存稿缓冲（章）': '5', '备注': '',
-      }))
+      }
+      const data = rowOrder === 0
+        ? withDemoAiOrigin(baseData, { 实际字数: 'api', 完成状态: 'mcp' })
+        : rowOrder === 1
+          ? withDemoAiOrigin(baseData, { 实际字数: 'acp', 计划字数: 'acp' })
+          : baseData
+      await db.saveTableRow(row('progress', rowOrder, data))
       await db.putDailyStat(date, words)
     }
     order = 0
     for (const [back, period, chase, sub, keep, gripes, dropCh, why, action, follow] of VOL3_FEEDBACK_PLAN) {
+      const rowOrder = order++
       const d = new Date()
       d.setDate(d.getDate() - back)
-      await db.saveTableRow(row('feedback', order++, {
+      const baseData = {
         '日期': todayKey(d), '数据周期': period, '追读': chase, '均订': sub, '留存': keep,
         '高频吐槽': gripes, '流失点章节': dropCh, '流失原因分析': why,
         '应对动作': action, '效果跟踪': follow, '备注': '',
-      }))
+      }
+      const data = rowOrder === 0
+        ? withDemoAiOrigin(baseData, { 高频吐槽: 'api', 流失原因分析: 'acp', 应对动作: 'wcp' })
+        : rowOrder === 1
+          ? withDemoAiOrigin(baseData, { 应对动作: 'mcp' })
+          : baseData
+      await db.saveTableRow(row('feedback', rowOrder, data))
     }
 
     // 7) 历法配置

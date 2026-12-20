@@ -54,7 +54,7 @@ export const AGENT_AUDIT = {
     page: '缺页面头的状态请求被拒',
     bridge: '只读工具经宿主执行',
     noPath: '桥不回传宿主文件系统路径',
-    envelope: '68 个工具成功信封全部为 {ok:true,value}',
+    envelope: '75 个工具成功信封全部为 {ok:true,value}',
     modeInfo: '切回 API 后 enabled 保留但 host_info 明示 MODE_BLOCKED',
     modeConsistency: '切回 API 后业务调用 MODE_BLOCKED，与 host_info 结论一致',
     modeRestore: '切回 Agent 后 host_info 与业务调用一起恢复',

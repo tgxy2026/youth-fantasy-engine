@@ -22,6 +22,10 @@ interface Props {
   visibleCount: number
   allVisibleSelected: boolean
   deleting: boolean
+  /** 表头「批量处理」开关是否开启：开启后即使尚未勾选也展示操作栏（可全选 / 退出） */
+  batchMode?: boolean
+  /** 退出批量模式（清空勾选 + 收起勾选框） */
+  onExitBatch?: () => void
   editableColumns: AtlasColumn[]
   colLabelOf: (col: AtlasColumn) => string
   filterOptionsOf: (col: AtlasColumn) => string[]
@@ -37,13 +41,15 @@ interface Props {
 
 export default function TableBatchBar({
   tab, selectedCount, visibleCount, allVisibleSelected, deleting,
+  batchMode = false, onExitBatch,
   editableColumns, colLabelOf, filterOptionsOf, refOptions, calendars,
   onSelectAllVisible, onClearSelection, onBatchDelete, onBatchUpdateField,
   onBatchExportCsv, onBatchCopyList,
 }: Props) {
   const [editOpen, setEditOpen] = useState(false)
 
-  if (selectedCount <= 0) return null
+  if (selectedCount <= 0 && !batchMode) return null
+  const hasSelection = selectedCount > 0
 
   return (
     <>
@@ -52,28 +58,35 @@ export default function TableBatchBar({
         visibleCount={visibleCount}
         allVisibleSelected={allVisibleSelected}
         onSelectAll={onSelectAllVisible}
-        onClear={onClearSelection}
+        onClear={batchMode && onExitBatch ? onExitBatch : onClearSelection}
+        alwaysShow={batchMode}
         className="mb-3"
       >
-        {editableColumns.length > 0 && (
+        {hasSelection && editableColumns.length > 0 && (
           <Button variant="secondary" size="sm" onClick={() => setEditOpen(true)} className="flex items-center gap-1">
             <Edit3 size={12} /> 批量改字段
           </Button>
         )}
-        <Button variant="secondary" size="sm" onClick={onBatchExportCsv} className="flex items-center gap-1">
-          <FileUp size={12} /> 导出所选
-        </Button>
-        <Button variant="secondary" size="sm" onClick={onBatchCopyList} className="flex items-center gap-1">
-          <Copy size={12} /> 复制清单
-        </Button>
-        <BatchDangerButton
-          label={`批量删除 (${selectedCount})`}
-          busy={deleting}
-          onClick={onBatchDelete}
-        />
+        {hasSelection && (
+          <Button variant="secondary" size="sm" onClick={onBatchExportCsv} className="flex items-center gap-1">
+            <FileUp size={12} /> 导出所选
+          </Button>
+        )}
+        {hasSelection && (
+          <Button variant="secondary" size="sm" onClick={onBatchCopyList} className="flex items-center gap-1">
+            <Copy size={12} /> 复制清单
+          </Button>
+        )}
+        {hasSelection && (
+          <BatchDangerButton
+            label={`批量删除 (${selectedCount})`}
+            busy={deleting}
+            onClick={onBatchDelete}
+          />
+        )}
       </BatchActionBar>
 
-      {editOpen && (
+      {hasSelection && editOpen && (
         <BatchEditFieldModal
           tab={tab}
           selectedCount={selectedCount}

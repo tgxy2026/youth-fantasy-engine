@@ -152,6 +152,7 @@ export function BatchToggleButton({
       disabled={disabled}
       onClick={onClick}
       title={title}
+      aria-label={label ?? title}
       aria-pressed={active}
       className={`inline-flex items-center gap-1 rounded-lg border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
         compact ? 'h-6 px-1.5 text-10' : 'h-7 px-2 text-11'

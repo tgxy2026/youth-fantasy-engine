@@ -13,6 +13,7 @@
  */
 import type { ResolvedAtlasField } from '@/lib/atlas/types'
 import { formatMultiSelectValues, parseMultiSelectValues } from '@/lib/atlas/values'
+import AutoTextarea from '@/components/common/AutoTextarea'
 import NumberField from '@/components/common/NumberField'
 import { CellTextarea } from '@/components/sheets/tableSheetShared'
 import SelectedValues from '@/components/common/SelectedValues'
@@ -22,6 +23,11 @@ interface Props {
   /** 存储串（drafts 优先，已由 `cellVal` 合并） */
   value: string
   onChange: (v: string) => void
+  /**
+   * 表单型页签（非表格单元格）传 true：多行文本随内容高度自适应，不套表格的三行上限。
+   * 表格单元格保持 false，继续用 CellTextarea（三行封顶 + 悬停看全文）。
+   */
+  autoGrow?: boolean
 }
 
 /** 多选文本 → JSON 数组串：中文顿号 / 中英文逗号 / 分号都当分隔符，去空保序 */
@@ -33,7 +39,7 @@ function splitMulti(raw: string): string {
   return formatMultiSelectValues(parts)
 }
 
-export default function AtlasCellInput({ field, value, onChange }: Props) {
+export default function AtlasCellInput({ field, value, onChange, autoGrow = false }: Props) {
   const type = field.customType ?? 'text'
 
   if (type === 'multiSelect') {
@@ -42,6 +48,20 @@ export default function AtlasCellInput({ field, value, onChange }: Props) {
 
     // 没配候选值时退化成文本（否则作者完全没法填）；配了就优先用勾选
     if (opts.length === 0) {
+      if (autoGrow) {
+        return (
+          <AutoTextarea
+            ariaLabel={field.label}
+            value={selected.join('、')}
+            onChange={v => onChange(splitMulti(v))}
+            placeholder="点击填写…"
+            textClass="text-13"
+            minHeight={36}
+            maxHeight={0}
+            title={`${field.label}（多个值用「、」或逗号分隔）`}
+          />
+        )
+      }
       return (
         <CellTextarea
           value={selected.join('、')}
@@ -109,6 +129,20 @@ export default function AtlasCellInput({ field, value, onChange }: Props) {
   }
 
   // text / longText（以及未来未知类型）一律按文本处理 —— 不执行任何表达式或 HTML
+  if (autoGrow) {
+    return (
+      <AutoTextarea
+        ariaLabel={field.label}
+        value={value}
+        onChange={onChange}
+        placeholder="点击填写…"
+        textClass="text-13"
+        minHeight={36}
+        maxHeight={0}
+        title={field.description || field.label}
+      />
+    )
+  }
   return (
     <CellTextarea
       value={value}

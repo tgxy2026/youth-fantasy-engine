@@ -88,7 +88,6 @@ export default function OutlineHeader({
         </div>
         <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 pt-0.5">
           <span className="text-11 text-ink-500">{recordCount} 个{noun}</span>
-          {aiOriginCount > 0 && <AiOriginSummaryPill count={aiOriginCount} />}
           {/* Narrow toolbars already show the save button state; don't reserve another invisible status slot. */}
           <span className={`hidden @min-[64rem]/workspace:inline text-11 transition-opacity ${saved ? 'opacity-100 text-success' : 'opacity-0'}`}>
             <Check size={11} className="inline -mt-0.5 mr-0.5" />已提交
@@ -140,6 +139,8 @@ export default function OutlineHeader({
               </Button>
             </>
           )}
+          {/* AI 来源汇总胶囊：统一固定在工具栏最右侧 */}
+          {aiOriginCount > 0 && <AiOriginSummaryPill count={aiOriginCount} />}
         </div>
       </div>
       {draft && (

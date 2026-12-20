@@ -430,7 +430,6 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
             <AIDataSourceNote feature={tab.id} />
           </HelpPopover>
           <div className="ml-auto flex items-center gap-2">
-            {countAiFields(draft) > 0 && <AiOriginSummaryPill count={countAiFields(draft)} />}
             <FieldAliasButton
               tabId={tab.id}
               tabName={tab.name}
@@ -459,6 +458,8 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
             >
               <Sparkles size={12} /> AI 补全
             </Button>
+            {/* AI 来源汇总胶囊：统一固定在工具栏最右侧 */}
+            {countAiFields(draft) > 0 && <AiOriginSummaryPill count={countAiFields(draft)} />}
           </div>
         </div>
         <p className={PAGE_DESCRIPTION_CLASS} title={tab.description}>{pageSummary(tab.description, `「${tab.name}」：一条一条建，只有活跃条目会发给 AI。`)}</p>

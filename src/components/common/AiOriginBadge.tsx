@@ -73,6 +73,12 @@ interface AiOriginSummaryPillProps {
   className?: string
   /** 覆盖默认提示语（如编辑器里说明「手动改到片段即自动移除」） */
   title?: string
+  /**
+   * 尺寸档（4.0.2 主人反馈）：与所在工具栏的普通按钮等高。
+   * - `md`（默认）：h-9 / text-13，对齐表单、表格、大纲、角色页头的标准按钮；
+   * - `sm`：h-8 / px-3 / text-12，对齐正文编辑器 32px 工具条按钮。
+   */
+  size?: 'sm' | 'md'
 }
 
 /** 页头或工具栏展示的 AI 原生条目/字段统计胶囊 */
@@ -82,15 +88,17 @@ export function AiOriginSummaryPill({
   onClearAll,
   className = '',
   title,
+  size = 'md',
 }: AiOriginSummaryPillProps) {
   if (count <= 0) return null
   const text = label ?? `AI 原生 ${count} 项`
+  const sizeCls = size === 'sm' ? 'h-8 px-3 text-12' : 'h-9 px-3.5 text-13'
   return (
     <span
-      className={`ai-origin-badge inline-flex items-center gap-1.5 rounded-full border border-info/35 bg-info/10 px-2.5 py-1 text-11 font-medium text-info shrink-0 ${className}`}
+      className={`ai-origin-badge inline-flex items-center gap-1.5 rounded-full border border-info/35 bg-info/10 font-medium leading-none text-info shrink-0 ${sizeCls} ${className}`}
       title={title ?? '这些内容由内置 AI 模式生成且尚未经过人工修改；手动编辑时可选择移除标识'}
     >
-      <Sparkles size={11} className="shrink-0" />
+      <Sparkles size={size === 'sm' ? 12 : 13} className="shrink-0" />
       <span className="ws-num">{text}</span>
       {onClearAll && (
         <button

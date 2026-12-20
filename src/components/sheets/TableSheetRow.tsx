@@ -188,11 +188,12 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
         ref={el => { rowRefs.current[row.id] = el }}
         className={`group hover:bg-ink-800/50 transition-colors ${isSelected ? 'bg-amber/10' : (bg ?? (index % 2 === 1 ? 'bg-ink-900/20' : ''))} ${rowDirty ? 'bg-amber/5' : ''} ${hlRowId === row.id ? 'ring-2 ring-success/80 bg-success/10' : ''}`}
       >
-        <td className="px-1.5 py-1.5 text-center text-ink-500 text-10 ws-num border-r border-ink-700/25 relative">
+        <td className="px-1 py-1.5 text-center text-ink-500 text-10 ws-num border-r border-ink-700/25 relative">
           {!isMaster && onToggleSelect ? (
+            /* 4.0.2：仅批量处理模式显示；复选框在左、序号在右同一行（原上下堆叠会撑高行且占位大） */
             <label
               data-nodrag
-              className="inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer select-none"
+              className="inline-flex flex-row items-center justify-center gap-1 cursor-pointer select-none"
               title="勾选用于批量操作（按住 Shift 点击可连选）"
               onClick={e => {
                 e.stopPropagation()
@@ -206,7 +207,7 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
                 checked={!!isSelected}
                 onChange={() => { /* handled in onClick to capture shiftKey */ }}
                 aria-label={`选择第 ${index + 1} 行`}
-                className="h-3.5 w-3.5 rounded border-ink-600 bg-ink-900 accent-amber cursor-pointer"
+                className="h-3.5 w-3.5 rounded border-ink-600 bg-ink-900 accent-amber cursor-pointer shrink-0"
               />
               <span className="text-9 leading-none text-ink-500">{index + 1}</span>
             </label>

@@ -130,6 +130,16 @@ async function main() {
     await field.click()
     await field.pressSequentially(TYPED, { delay: 12 })
     await page.waitForTimeout(900)
+    /**
+     * 4.0.2：示范项目部分章节细纲字段带 AI 生成来源标识。按产品设计，手动修改带标识字段会在
+     * 650ms 防抖后弹出「是否移除 AI 生成标识？」确认框（模态使背景 inert）——这是正常交互，
+     * 不是测试目标；按真实用户流选「保留标识」关闭它，再继续验证保存失败守卫，不放宽任何断言。
+     */
+    const keepAiMark = page.getByRole('button', { name: '保留标识', exact: true }).first()
+    if (await keepAiMark.isVisible().catch(() => false)) {
+      await keepAiMark.click({ timeout: 5000 })
+      await page.waitForTimeout(200)
+    }
     // 切卡前确认「这张卡仍是脏的」——自动保存必须真的失败，否则这里就干净了
     dirtyBeforeSwitch = await page.evaluate((selector) => {
       const nodes = [...document.querySelectorAll(selector)].filter((n) => n.querySelector('span.truncate'))

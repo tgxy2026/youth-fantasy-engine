@@ -387,7 +387,6 @@ export default function FormSheet({ tab }: Props) {
               </Button>
             </>
           )}
-          {countAiFields(data) > 0 && <AiOriginSummaryPill count={countAiFields(data)} />}
           {/* 市场雷达（2.8.0 · 台账 #018）：选题参考工具 —— 只查公开网络 + 模型归纳，只读不写项目数据。
               不放进 aiCap 分支：它不看「本页签是否接 AI 填写」，只看模型是否已配置（弹窗内自行判断）。 */}
           {isPositioning && (
@@ -395,6 +394,8 @@ export default function FormSheet({ tab }: Props) {
               <Radar size={12} /> 市场雷达
             </Button>
           )}
+          {/* AI 来源汇总胶囊：统一固定在工具栏最右侧（不随各页签按钮数量左右漂移） */}
+          {countAiFields(data) > 0 && <AiOriginSummaryPill count={countAiFields(data)} />}
           </div>
         </div>
         {/* 进度条 */}

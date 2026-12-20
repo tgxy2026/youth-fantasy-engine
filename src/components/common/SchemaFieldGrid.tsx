@@ -79,6 +79,7 @@ export default function SchemaFieldGrid({ modules, data, onFieldChange, twoColum
             field={cf}
             value={val}
             onChange={v => onFieldChange(cf.key, v)}
+            autoGrow
           />
         </div>
       </div>
@@ -127,7 +128,7 @@ export default function SchemaFieldGrid({ modules, data, onFieldChange, twoColum
                       placeholder="点击填写…"
                       textClass="text-13"
                       minHeight={36}
-                      maxRows={3}
+                      maxHeight={0}
                     />
                     {!val && field.example && (
                       <div className="field-example flex items-start gap-1 mt-1">
