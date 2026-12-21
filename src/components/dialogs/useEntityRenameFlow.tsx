@@ -31,18 +31,19 @@ export function useEntityRenameFlow() {
   const [plan, setPlan] = useState<EntityRenamePlan | null>(null)
   const [busy, setBusy] = useState(false)
   const reqRef = useRef<RenameFlowRequest | null>(null)
+  const queueRef = useRef<RenameFlowRequest[]>([])
 
-  const start = useCallback(async (req: RenameFlowRequest) => {
+  const openSingle = useCallback(async (req: RenameFlowRequest): Promise<boolean> => {
     const oldName = req.oldName.trim()
     const newName = req.newName.trim()
     if (!oldName || !newName || oldName === newName) {
       await req.onCommitName()
-      return
+      return false
     }
     const projectId = getCurrentProjectId()
     if (!projectId) {
       await req.onCommitName()
-      return
+      return false
     }
     try {
       const snapshot = await loadProjectRenameSnapshot(projectId, undefined, req.dirtyTargetIds)
@@ -55,28 +56,60 @@ export function useEntityRenameFlow() {
       })
       if (nextPlan.totalHits === 0 && nextPlan.skipped.length === 0) {
         await req.onCommitName()
-        return
+        return false
       }
       reqRef.current = req
       setPlan(nextPlan)
+      return true
     } catch {
       // 扫描失败不阻断源实体改名，但要出声提醒用户手动核对
       await req.onCommitName()
       showToast('已修改名称，但引用影响面扫描失败，请手动检查相关引用列', 'error')
+      return false
     }
   }, [])
+
+  const advanceQueue = useCallback(async () => {
+    while (queueRef.current.length > 0) {
+      const next = queueRef.current.shift()!
+      const opened = await openSingle(next)
+      if (opened) return
+    }
+  }, [openSingle])
+
+  const start = useCallback(async (req: RenameFlowRequest) => {
+    if (reqRef.current) {
+      queueRef.current.push(req)
+      return
+    }
+    await openSingle(req)
+  }, [openSingle])
+
+  /** 批量排队处理多个改名请求（前一个预览完成/取消后自动弹出下一个） */
+  const startMany = useCallback(async (reqs: RenameFlowRequest[]) => {
+    if (reqs.length === 0) return
+    if (reqRef.current) {
+      queueRef.current.push(...reqs)
+      return
+    }
+    queueRef.current.push(...reqs)
+    await advanceQueue()
+  }, [advanceQueue])
 
   const close = useCallback(() => {
     reqRef.current = null
     setPlan(null)
-  }, [])
+    if (queueRef.current.length > 0) {
+      void advanceQueue()
+    }
+  }, [advanceQueue])
 
   const handleRenameOnly = useCallback(async () => {
     const req = reqRef.current
-    close()
     if (!req) return
     await req.onCommitName()
     showToast(`已将「${req.oldName}」改为「${req.newName}」（未同步下游引用）`, 'info')
+    close()
   }, [close])
 
   const handleConfirmSync = useCallback(async (selectedHits: RenameHit[], writeChangelog: boolean) => {
@@ -107,8 +140,8 @@ export function useEntityRenameFlow() {
       const skipNote = activePlan.skipped.length > 0 ? `，跳过 ${activePlan.skipped.length} 项（草稿保护）` : ''
       const logNote = res.changelogCode ? `，已记入设定变更 ${res.changelogCode}` : ''
       showToast(`已同步替换 ${res.appliedHits} 处（${res.appliedRecords} 条记录${skipNote}${logNote}）`, 'success', 5500)
-      close()
       if (req.onAfterSync) await req.onAfterSync(res.touchedTabIds)
+      close()
     } finally {
       setBusy(false)
     }
@@ -125,5 +158,5 @@ export function useEntityRenameFlow() {
     />
   )
 
-  return { start, modal, isOpen: !!plan }
+  return { start, startMany, modal, isOpen: !!plan }
 }

@@ -132,9 +132,14 @@ export function GeoMapSidebar({
   const batchDeletePlaces = async () => {
     if (busy || placeSel.selectedCount === 0) return
     const targets = markers.filter(m => placeSel.selectedIds.has(m.id))
+    const targetNames = new Set(targets.map(t => t.name))
+    const linkedMaps = maps.filter(m => targetNames.has((m.data['对应地点'] || '').trim()))
+    const linkedNote = linkedMaps.length > 0
+      ? `\n\n注意：以下详图的「对应地点」将一并清空以避免悬空引用：${linkedMaps.map(m => m.data['名称']).join('、')}。`
+      : ''
     const ok = await confirmDialog({
       title: '批量删除地点',
-      message: `确定从《地理风物》中永久删除已选中的 ${targets.length} 个地点？此操作不可撤销。`,
+      message: `确定从《地理风物》中永久删除已选中的 ${targets.length} 个地点？此操作不可撤销。${linkedNote}`,
       confirmText: `删除 (${targets.length})`,
       danger: true,
     })
@@ -143,7 +148,7 @@ export function GeoMapSidebar({
     try {
       const allGeo = await db.getTableRows('geography')
       const targetIds = new Set(targets.map(t => t.id))
-      const targetNames = new Set(targets.map(t => t.name))
+      const deletedNames = new Set<string>()
       let deleted = 0
       let blocked = 0
       for (const mk of targets) {
@@ -152,13 +157,22 @@ export function GeoMapSidebar({
         try {
           await db.deleteTableRow(mk.id)
           deleted++
+          if (mk.name) deletedNames.add(mk.name)
         } catch { blocked++ }
       }
-      const linkedMaps = maps.filter(m => targetNames.has((m.data['对应地点'] || '').trim()))
+      const clearedMapNames: string[] = []
+      for (const m of linkedMaps) {
+        const linked = (m.data['对应地点'] || '').trim()
+        if (!deletedNames.has(linked)) continue
+        try {
+          await db.saveTableRow({ ...m, data: { ...m.data, '对应地点': '' } })
+          clearedMapNames.push(m.data['名称'] || '未命名地图')
+        } catch { /* 清理失败不覆盖已删结果提示 */ }
+      }
       onChanged()
-      if (blocked > 0) showToast(`已删除 ${deleted} 个地点，${blocked} 个因仍有子级或写入失败而保留`, 'error')
-      else if (linkedMaps.length > 0) showToast(`已删除 ${deleted} 个地点；提示：${linkedMaps.map(m => m.data['名称']).join('、')} 的「对应地点」仍需重绑`, 'info')
-      else showToast(`已批量删除 ${deleted} 个地点`, 'success')
+      const clearedNote = clearedMapNames.length > 0 ? `，已同步清空 ${clearedMapNames.join('、')} 的「对应地点」` : ''
+      if (blocked > 0) showToast(`已删除 ${deleted} 个地点${clearedNote}，${blocked} 个因仍有未选中子级或写入失败而保留`, 'error')
+      else showToast(`已批量删除 ${deleted} 个地点${clearedNote}`, 'success')
       exitPlaceBatch()
     } catch (e) {
       showToast('批量删除失败：' + (e instanceof Error ? e.message : String(e)), 'error')

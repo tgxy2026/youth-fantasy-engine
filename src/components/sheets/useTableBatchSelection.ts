@@ -33,13 +33,14 @@ interface Args {
   colLabelOf: (col: AtlasColumn) => string
   cellVal: (row: TableRow, col: string) => string
   setCellDraft: (rowId: string, col: string, value: string, opts?: { skipAiGuard?: boolean }) => void
+  onSaveNow?: () => Promise<boolean>
   setRows: (action: TableRow[] | ((prev: TableRow[]) => TableRow[])) => void
   setDrafts: (action: Record<string, Record<string, string>> | ((prev: Record<string, Record<string, string>>) => Record<string, Record<string, string>>)) => void
 }
 
 export function useTableBatchSelection({
   tab, ownerKey, isMaster, rows, visibleRows, drafts, codeCol,
-  effectiveColumns, colLabelOf, cellVal, setCellDraft, setRows, setDrafts,
+  effectiveColumns, colLabelOf, cellVal, setCellDraft, onSaveNow, setRows, setDrafts,
 }: Args) {
   const [deleting, setDeleting] = useState(false)
   const allIds = useMemo(() => rows.map(r => r.id), [rows])
@@ -123,14 +124,14 @@ export function useTableBatchSelection({
     }
   }, [isMaster, deleting, selectedIds, rows, codeCol, drafts, tab.id, tab.name, setRows, setDrafts, removeIds])
 
-  const batchUpdateField = useCallback((colName: string, mode: 'set' | 'clear', value: string) => {
+  const batchUpdateField = useCallback((colName: string, mode: 'set' | 'clear', value: string, saveNow = false) => {
     if (isMaster || selectedRows.length === 0) return
     const nextVal = mode === 'clear' ? '' : value
     const aiRows = selectedRows.filter(row => {
       const merged = { ...row.data, ...(drafts[row.id] ?? {}) }
       return hasAiField(merged, colName) !== null && String(merged[colName] ?? '') !== nextVal
     })
-    const apply = (clearOrigin: boolean) => {
+    const apply = async (clearOrigin: boolean) => {
       for (const row of selectedRows) {
         setCellDraft(row.id, colName, nextVal, { skipAiGuard: true })
         if (clearOrigin) {
@@ -143,6 +144,18 @@ export function useTableBatchSelection({
       }
       const col = effectiveColumns.find(c => c.name === colName)
       const label = col ? colLabelOf(col) : colName
+      if (saveNow && onSaveNow) {
+        const saved = await onSaveNow()
+        if (saved) {
+          showToast(
+            mode === 'clear'
+              ? `已清空并保存 ${selectedRows.length} 行的「${label}」`
+              : `已修改并保存 ${selectedRows.length} 行的「${label}」`,
+            'success',
+          )
+        }
+        return
+      }
       showToast(
         mode === 'clear'
           ? `已清空 ${selectedRows.length} 行的「${label}」（请点「保存」或 Ctrl+S 生效）`
@@ -152,7 +165,7 @@ export function useTableBatchSelection({
       )
     }
     if (aiRows.length === 0) {
-      apply(false)
+      void apply(false)
       return
     }
     const col = effectiveColumns.find(c => c.name === colName)
@@ -162,8 +175,8 @@ export function useTableBatchSelection({
       message: `所选 ${selectedRows.length} 行中有 ${aiRows.length} 行的「${label}」带有 AI 生成标识。\n\n批量修改后是否一并移除这些行的「${label}」AI 标识？`,
       confirmText: '移除 AI 标识',
       cancelText: '保留标识',
-    }).then(remove => apply(remove))
-  }, [isMaster, selectedRows, drafts, setCellDraft, effectiveColumns, colLabelOf])
+    }).then(remove => void apply(remove))
+  }, [isMaster, selectedRows, drafts, setCellDraft, onSaveNow, effectiveColumns, colLabelOf])
 
   const batchExportCsv = useCallback(() => {
     if (!selectedRows.length) return

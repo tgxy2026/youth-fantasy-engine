@@ -794,13 +794,30 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   const flat = flattenAll(volumes, chapters)
   const activeIdx = flat.findIndex(c => c.id === activeId)
 
+  const clearAiSpans = useCallback(async () => {
+    const ch = activeId ? chaptersRef.current.find(c => c.id === activeId) : null
+    if (!ch) return
+    aiOriginRef.current.clearSpans()
+    setChapters(prev => prev.map(c => {
+      if (c.id !== ch.id) return c
+      const nextRow: Chapter = { ...c }
+      delete nextRow.aiSpans
+      return nextRow
+    }))
+    try {
+      await db.patchChapter(ch.id, { aiSpans: [] }, storageOwner)
+    } catch (e) {
+      showToast(saveFailureMessage('清除 AI 标识失败：', e), 'error')
+    }
+  }, [activeId, storageOwner])
+
   return {
     // 结构数据（卷 / 章 / 当前章 / 序号）
     isLite, loaded, volumes, chapters, activeId, active, flat, activeIdx, nextChapterNo, chapterSeqs,
     // 章节树交互（改名 / 增删 / 拖拽重排）；setExpanded 已是持久化包装（签名兼容 Dispatch）
     expanded, setExpanded: setExpandedPersist, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态，见 savedFlash 附近的说明）
-    draftContent, aiSpans: aiOrigin.aiSpans, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load,
+    draftContent, aiSpans: aiOrigin.aiSpans, clearAiSpans, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load,
     // 挂载捕获的存储归属：全文替换等编辑器内手动落库共用，迟到回执不得写进切换后的账号/存储
     storageOwner,
     // 引用名高亮（Worker 扫描输出区间直接喂给 CM6 DecorationSet）

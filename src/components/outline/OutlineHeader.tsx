@@ -29,6 +29,7 @@ export default function OutlineHeader({
   filledCount,
   totalFields,
   aiOriginCount = 0,
+  onClearAiOrigin,
   aliasTargets,
   canCustomFields,
   customState,
@@ -52,6 +53,7 @@ export default function OutlineHeader({
   filledCount: number
   totalFields: number
   aiOriginCount?: number
+  onClearAiOrigin?: () => void
   aliasTargets: ReturnType<typeof moduleAliasTargets>
   canCustomFields: boolean
   customState: ReturnType<typeof useModuleCustomFields>
@@ -140,7 +142,7 @@ export default function OutlineHeader({
             </>
           )}
           {/* AI 来源汇总胶囊：统一固定在工具栏最右侧 */}
-          {aiOriginCount > 0 && <AiOriginSummaryPill count={aiOriginCount} />}
+          {aiOriginCount > 0 && <AiOriginSummaryPill count={aiOriginCount} onClearAll={onClearAiOrigin} />}
         </div>
       </div>
       {draft && (

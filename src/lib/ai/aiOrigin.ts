@@ -108,6 +108,14 @@ export function clearAiField(data: Record<string, string>, key: string): Record<
   return writeAiOrigin(data, map)
 }
 
+/** 清除整条记录 / 整页表单的全部 AI 来源标识（返回新副本；本来无标识时原样返回） */
+export function clearAllAiOrigin(data: Record<string, string>): Record<string, string> {
+  if (!(AI_ORIGIN_KEY in data)) return data
+  const next = { ...data }
+  delete next[AI_ORIGIN_KEY]
+  return next
+}
+
 /** 判断某字段是否带有 AI 标识（返回来源模式或 null） */
 export function hasAiField(data: Record<string, string> | null | undefined, key: string): AiModeTag | null {
   if (!data || !key || key.startsWith('__')) return null

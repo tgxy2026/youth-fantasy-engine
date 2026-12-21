@@ -21,6 +21,8 @@ import {
 import { useTaskRunner, taskChapter, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 import { acpStructuredText } from '@/lib/agentHost/acpStructured'
+import { resolveActiveAiMode } from '@/lib/ai/aiOrigin'
+import type { AiModeTag } from '@/lib/types'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 
 type Args = {
@@ -52,6 +54,8 @@ export function useJieWenJiLedgerPost({
   /** 勾选准备补登的条目 key（默认只勾「待补登」） */
   const [ledgerPicked, setLedgerPicked] = useState<Set<string>>(new Set())
   const [ledgerSaving, setLedgerSaving] = useState(false)
+  const ledgerOriginRef = useRef<AiModeTag>('api')
+  const postOriginRef = useRef<AiModeTag>('api')
 
   /** 任务状态 → `ledger`（只在任务引用变化时写；items 之后可被作者就地改写归属） */
   const lastLedgerTask = useRef<{ task: unknown; ch: string }>({ task: null, ch: '' })
@@ -83,6 +87,7 @@ export function useJieWenJiLedgerPost({
     if (!content.trim()) { showToast('本章正文还是空的，没有可抽取的内容', 'info'); return }
     const title = chapterTitle ?? ''
     const generation = acpGeneration
+    ledgerOriginRef.current = resolveActiveAiMode(!!generation)
     ledgerT.run(async job => {
       job.progress({ ch })
       const owner = captureOwnedOperation(db.getCurrentProjectId())
@@ -110,8 +115,8 @@ export function useJieWenJiLedgerPost({
     if (picked.length === 0 || ledgerSaving) return
     setLedgerSaving(true)
     try {
-      // 3.2.0 · WT2：补登落点按有效模板解析（作者改名/同义自建字段后仍写对字段）
-      const r = await commitEntities(picked, chapterTitle ?? '', { pid: db.getCurrentProjectId() })
+      // 3.2.0 · WT2：补登落点按有效模板解析（作者改名/同义自建字段后仍写对字段）；4.0.2：带上抽取模式来源
+      const r = await commitEntities(picked, chapterTitle ?? '', { pid: db.getCurrentProjectId(), aiOrigin: ledgerOriginRef.current })
       if (r.created > 0) {
         showToast(`已补登 ${r.created} 条设定，去对应表里补完细节即可${r.failed.length ? `（${r.failed.length} 条失败）` : ''}`, 'success')
         onLedgerCommitted?.(r.created)
@@ -187,6 +192,7 @@ export function useJieWenJiLedgerPost({
     if (!ch) { showToast('没有定位到当前章节，请重新打开这一章', 'info'); return }
     const title = chapterTitle ?? ''
     const generation = acpGeneration
+    postOriginRef.current = resolveActiveAiMode(!!generation)
     postT.run(async job => {
       job.progress({ ch })
       const owner = captureOwnedOperation(db.getCurrentProjectId())
@@ -225,7 +231,7 @@ export function useJieWenJiLedgerPost({
     setPostSaving(true)
     try {
       const r = await applyPostProcess(
-        { chapterId: ch, content, chapterTitle: chapterTitle ?? '' }, picked,
+        { chapterId: ch, content, chapterTitle: chapterTitle ?? '' }, picked, 0, postOriginRef.current,
       )
       if (r.created > 0) {
         showToast(`已整理 ${r.created} 条${r.failed.length ? `（${r.failed.length} 条失败）` : ''}`, 'success')

@@ -139,7 +139,7 @@ console.log('—— aiOrigin 402：AI 来源标识 ——')
   ok('FormSheet：AI 值带来源写入，手动改带标识字段弹确认并清标识',
     form.includes('markAiFields(next, keys, mode)') && form.includes('originGuard.schedulePrompt')
     && form.includes('clearAiField(dataRef.current, path)') && form.includes('useAiOriginGuard()')
-    && form.includes('countAiFields(data) > 0 && <AiOriginSummaryPill'))
+    && form.includes('countAiFields(data) > 0') && form.includes('<AiOriginSummaryPill'))
   const world = read('src/components/sheets/WorldSetSheet.tsx')
   ok('WorldSetSheet：同上（AI 来源 + 守卫 + 页头汇总胶囊）',
     world.includes('applyAiValues(values, mode)') && world.includes('originGuard.schedulePrompt')
@@ -189,7 +189,7 @@ console.log('—— aiOrigin 402：AI 来源标识 ——')
     && model.includes('markDraftFields') && model.includes('aiOriginRowCount'))
   const sheet = read('src/components/sheets/TableSheet.tsx')
   ok('TableSheet：页头展示 AI 原生行数胶囊、补全本行透传调用模式',
-    sheet.includes('<AiOriginSummaryPill count={model.aiOriginRowCount}') && sheet.includes('handleFillRow(fillRow, values, mode)'))
+    sheet.includes('<AiOriginSummaryPill') && sheet.includes('count={model.aiOriginRowCount}') && sheet.includes('handleFillRow(fillRow, values, mode)'))
   const row = read('src/components/sheets/TableSheetRow.tsx')
   ok('TableSheetRow：行首展示 AI 徽章（草稿合并后的来源）', row.includes('hasAiRecord({ ...row.data, ...(rowDraft ?? {}) })')
     && row.includes('<AiOriginBadge mode={originMode} compact'))
@@ -326,8 +326,9 @@ console.log('—— aiOrigin 402：AI 来源标识 ——')
     && ledger.includes('aiOrigin?: AiModeTag') && ledger.includes('markAiRecord('))
   const tableModel = read('src/components/sheets/useTableSheetModel.ts')
   ok('历法改名在用户确认后才落盘（取消不产生脏写入）',
-    tableModel.includes('onCommitName: async () => {\n        await saveCalendarsRaw(next, [])')
-    || tableModel.includes('onCommitName: async () => {\r\n        await saveCalendarsRaw(next, [])'))
+    tableModel.includes('const commitOnce = async () =>')
+    && tableModel.includes('await saveCalendarsRaw(next, [])')
+    && tableModel.includes('onCommitName: commitOnce'))
 }
 
 console.log(`\naiOrigin402: ${pass} passed, ${fail} failed`)

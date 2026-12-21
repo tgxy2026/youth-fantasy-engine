@@ -299,26 +299,26 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
       await saveCalendarsRaw(next, [])
       return
     }
-    // 统一走实体改名影响面预览弹窗；仅在用户确认「仅改名」或「同步替换」后才落盘历法改名，
+    // 统一走实体改名影响面预览队列；仅在用户确认「仅改名」或「同步替换」后才落盘历法改名，
     // 取消时保持原历法名称不变，绝不产生脏写入。
-    const first = renames[0]
-    if (renames.length > 1) {
-      showToast(`本次包含 ${renames.length} 条历法改名，已优先预览「${first.from} → ${first.to}」的影响面；其余历法请复核引用。`, 'info', 6000)
+    let committed = false
+    const commitOnce = async () => {
+      if (committed) return
+      committed = true
+      await saveCalendarsRaw(next, [])
     }
-    await renameFlow.start({
-      entityKind: 'calendar',
-      oldName: first.from,
-      newName: first.to,
-      onCommitName: async () => {
-        await saveCalendarsRaw(next, [])
-      },
+    await renameFlow.startMany(renames.map(rn => ({
+      entityKind: 'calendar' as const,
+      oldName: rn.from,
+      newName: rn.to,
+      onCommitName: commitOnce,
       onAfterSync: async touched => {
         if (touched.includes(tab.id)) {
           const fresh = await getTableRows(tab.id)
           if (isRecordCurrent()) setRows(fresh)
         }
       },
-    })
+    })))
   }, [saveCalendarsRaw, renameFlow, tab.id, isRecordCurrent, setRows])
 
   // 历法规则（一年几个月 / 每月几天）—— 项目级，月/日下拉与"持续时长"都按它算
@@ -404,15 +404,11 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
       clearTimeout(savedTimer.current)
       savedTimer.current = setTimeout(() => setSaved(false), 1500)
       if (complete && entityKind && pendingRenames.length > 0) {
-        const first = pendingRenames[0]
-        if (pendingRenames.length > 1) {
-          showToast(`本次同时修改了 ${pendingRenames.length} 行名称，已优先打开「${first.oldName} → ${first.newName}」的级联替换预览；其余行请通过数据体检复核引用。`, 'info', 6000)
-        }
-        void renameFlow.start({
+        void renameFlow.startMany(pendingRenames.map(rn => ({
           entityKind,
-          oldName: first.oldName,
-          newName: first.newName,
-          sourceId: first.rowId,
+          oldName: rn.oldName,
+          newName: rn.newName,
+          sourceId: rn.rowId,
           sourceTabId: tab.id,
           onCommitName: () => {},
           onAfterSync: async touched => {
@@ -421,7 +417,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
               if (isRecordCurrent()) setRows(fresh)
             }
           },
-        })
+        })))
       }
       return complete
     } catch (error) {

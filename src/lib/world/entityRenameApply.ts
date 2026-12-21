@@ -11,6 +11,7 @@ import { TABS } from '@/lib/schema'
 import { uid } from '@/lib/app/id'
 import { nextAutoCode } from '@/lib/ai/autoCode'
 import { countWords } from '@/lib/editor/textStats'
+import { normalizeAiSpans, updateAiSpansOnEdit } from '@/lib/ai/aiOrigin'
 import type { CardRecord, Chapter, FormData, TableRow } from '@/lib/types'
 import {
   ENTITY_KIND_LABELS, type EntityKind, type EntityRenameSnapshot, type RenameHit,
@@ -118,10 +119,21 @@ export async function applyEntityRenameHits(opts: {
   }
 
   const rollback: RollbackEntry[] = []
-  const touchedTabIds = new Set<string>()
+  const touchedNotices = new Map<string, 'table' | 'setting' | 'form' | 'chapter'>()
   const affectedScopes = new Set<string>()
   let chaptersUpdated = 0
   let appliedRecords = 0
+
+  // 无 store（UI 路径）时按需各预加载一次到 Map，避免命中数十条记录时反复全表扫描
+  const tableCache = !store && byTableRow.size > 0
+    ? new Map((await db.getAllProjectTableRows()).map(r => [r.id, r]))
+    : null
+  const cardCache = !store && byCard.size > 0
+    ? new Map((await db.getAllProjectCards()).map(c => [c.id, c]))
+    : null
+  const chapterCache = !store && byChapter.size > 0
+    ? new Map((await db.getAllChapters()).map(c => [c.id, c]))
+    : null
 
   const putRecord = async (storeName: 'tableRows' | 'cardRecords' | 'formData' | 'chapters', next: unknown) => {
     if (store) {
@@ -137,21 +149,26 @@ export async function applyEntityRenameHits(opts: {
       await db.saveFormData(tabId, f.data)
     } else {
       const ch = next as Chapter
-      await db.patchChapter(ch.id, { content: ch.content, wordCount: ch.wordCount, updatedAt: ch.updatedAt })
+      await db.patchChapter(ch.id, {
+        content: ch.content,
+        wordCount: ch.wordCount,
+        updatedAt: ch.updatedAt,
+        aiSpans: ch.aiSpans ?? [],
+      })
     }
   }
 
   const readRecord = async <T,>(storeName: 'tableRows' | 'cardRecords' | 'formData' | 'chapters', id: string): Promise<T | undefined> => {
     if (store) return store.get<T>(storeName, id)
-    if (storeName === 'tableRows') return (await db.getAllProjectTableRows()).find(r => r.id === id) as T | undefined
-    if (storeName === 'cardRecords') return (await db.getAllProjectCards()).find(c => c.id === id) as T | undefined
+    if (storeName === 'tableRows') return tableCache?.get(id) as T | undefined
+    if (storeName === 'cardRecords') return cardCache?.get(id) as T | undefined
     if (storeName === 'formData') {
       const idx = id.indexOf('::')
       const tabId = idx >= 0 ? id.slice(idx + 2) : id
       const data = await db.getFormDataFor(projectId, tabId)
       return { tabId: id, data } as T
     }
-    return (await db.getAllChapters()).find(c => c.id === id) as T | undefined
+    return chapterCache?.get(id) as T | undefined
   }
 
   try {
@@ -164,7 +181,7 @@ export async function applyEntityRenameHits(opts: {
       for (const h of rowHits) nextData = applyHitToData(nextData, h)
       const updatedAt = Math.max(now(), (cur.updatedAt ?? 0) + 1)
       await putRecord('tableRows', { ...cur, data: nextData, updatedAt })
-      touchedTabIds.add(cur.tabId)
+      touchedNotices.set(cur.tabId, 'table')
       affectedScopes.add(rowHits[0].tabLabel)
       appliedRecords++
     }
@@ -177,7 +194,7 @@ export async function applyEntityRenameHits(opts: {
       let nextData = { ...cur.data }
       for (const h of cardHits) nextData = applyHitToData(nextData, h)
       await putRecord('cardRecords', { ...cur, data: nextData })
-      touchedTabIds.add(cur.tabId)
+      touchedNotices.set(cur.tabId, 'setting')
       affectedScopes.add(cardHits[0].tabLabel)
       appliedRecords++
     }
@@ -190,20 +207,29 @@ export async function applyEntityRenameHits(opts: {
       let nextData = { ...cur.data }
       for (const h of formHits) nextData = applyHitToData(nextData, h)
       await putRecord('formData', { ...cur, data: nextData })
-      touchedTabIds.add(formHits[0].tabId)
+      touchedNotices.set(formHits[0].tabId, 'form')
       affectedScopes.add(formHits[0].tabLabel)
       appliedRecords++
     }
 
-    // ④ 章节正文
+    // ④ 章节正文（4.0.2：同步平移/移除该章 aiSpans，避免改名后高亮错位）
     for (const [chapterId, chHits] of byChapter) {
       const cur = await readRecord<Chapter>('chapters', chapterId)
       if (!cur || cur.projectId !== projectId) continue
       rollback.push({ store: 'chapters', record: cur })
+      const oldContent = cur.content ?? ''
       const nextContent = chHits[0].afterValue
+      const nextSpans = updateAiSpansOnEdit(
+        normalizeAiSpans(cur.aiSpans ?? [], oldContent.length),
+        oldContent,
+        nextContent,
+      )
       const updatedAt = Math.max(now(), (cur.updatedAt ?? 0) + 1)
-      await putRecord('chapters', { ...cur, content: nextContent, wordCount: countWords(nextContent), updatedAt })
-      touchedTabIds.add('editor')
+      const nextChapter: Chapter = { ...cur, content: nextContent, wordCount: countWords(nextContent), updatedAt }
+      if (nextSpans.length > 0) nextChapter.aiSpans = nextSpans
+      else delete nextChapter.aiSpans
+      await putRecord('chapters', nextChapter)
+      touchedNotices.set('editor', 'chapter')
       affectedScopes.add('正文写作')
       chaptersUpdated++
       appliedRecords++
@@ -241,21 +267,21 @@ export async function applyEntityRenameHits(opts: {
         },
       }
       await putRecord('tableRows', logRow)
-      touchedTabIds.add('changelog')
+      touchedNotices.set('changelog', 'table')
       changelogCode = code
     }
 
     if (store) void db.touchProject(projectId, store as Parameters<typeof db.touchProject>[1])
     if (typeof window !== 'undefined') {
-      for (const tabId of touchedTabIds) {
-        window.dispatchEvent(new CustomEvent('yfe:agent-write', { detail: { projectId, kind: tabId === 'editor' ? 'chapter' : 'table', tabId } }))
+      for (const [tabId, kind] of touchedNotices) {
+        window.dispatchEvent(new CustomEvent('yfe:agent-write', { detail: { projectId, kind, tabId } }))
       }
     }
 
     return {
       appliedHits: hits.length,
       appliedRecords,
-      touchedTabIds: [...touchedTabIds],
+      touchedTabIds: [...touchedNotices.keys()],
       chaptersUpdated,
       changelogCode,
     }

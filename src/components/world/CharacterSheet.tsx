@@ -34,7 +34,7 @@ import { MasterDetail, MasterList, useMasterFilter, useMasterQuery } from '@/com
 import { useMasterRecordNavigation } from '@/components/common/useMasterRecordNavigation'
 import { aiCapabilityOf } from '@/lib/ai/aiScope'
 import { AiOriginSummaryPill, useAiOriginGuard } from '@/components/common/AiOriginBadge'
-import { clearAiField, countAiFields, hasAiField, markAiFields, markAiRecord } from '@/lib/ai/aiOrigin'
+import { clearAiField, clearAllAiOrigin, countAiFields, hasAiField, markAiFields, markAiRecord } from '@/lib/ai/aiOrigin'
 import type { AiModeTag } from '@/lib/types'
 import { Button } from '@/components/common/Button'
 import { SaveFab } from '@/components/common/SaveFab'
@@ -728,7 +728,23 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
             </Button>
           )}
           {/* AI 来源汇总胶囊：统一固定在工具栏最右侧 */}
-          {draft && countAiFields(draft.data) > 0 && <AiOriginSummaryPill count={countAiFields(draft.data)} />}
+          {draft && countAiFields(draft.data) > 0 && (
+            <AiOriginSummaryPill
+              count={countAiFields(draft.data)}
+              onClearAll={() => {
+                const count = countAiFields(draft.data)
+                void confirmDialog({
+                  title: '清除当前卡片全部 AI 标识',
+                  message: `确定移除「${draft.name}」的 ${count} 个字段 AI 来源标识？（内容本身不会改变）`,
+                  confirmText: '清除标识',
+                }).then(ok => {
+                  if (!ok) return
+                  setDraft(d => (d ? { ...d, data: clearAllAiOrigin(d.data) } : d))
+                  showToast('已清除当前卡片 AI 标识（请保存生效）', 'success')
+                })
+              }}
+            />
+          )}
         </div>
       </header>
       <DraftSaveFeedback state={manualSave} dirty={dirty} onRetry={() => void save()} />

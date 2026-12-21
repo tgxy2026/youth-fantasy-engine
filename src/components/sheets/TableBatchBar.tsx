@@ -34,7 +34,7 @@ interface Props {
   onSelectAllVisible: () => void
   onClearSelection: () => void
   onBatchDelete: () => void
-  onBatchUpdateField: (colName: string, mode: 'set' | 'clear', value: string) => void
+  onBatchUpdateField: (colName: string, mode: 'set' | 'clear', value: string, saveNow?: boolean) => void
   onBatchExportCsv: () => void
   onBatchCopyList: () => void
 }
@@ -63,8 +63,14 @@ export default function TableBatchBar({
         className="mb-3"
       >
         {hasSelection && editableColumns.length > 0 && (
-          <Button variant="secondary" size="sm" onClick={() => setEditOpen(true)} className="flex items-center gap-1">
-            <Edit3 size={12} /> 批量改字段
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setEditOpen(true)}
+            title="批量修改选中行的字段（默认写入草稿，弹窗内也可直接「应用并保存」）"
+            className="flex items-center gap-1"
+          >
+            <Edit3 size={12} /> 批量改字段（草稿）
           </Button>
         )}
         {hasSelection && (
@@ -96,8 +102,8 @@ export default function TableBatchBar({
           refOptions={refOptions}
           calendars={calendars}
           onClose={() => setEditOpen(false)}
-          onSubmit={(colName, mode, value) => {
-            onBatchUpdateField(colName, mode, value)
+          onSubmit={(colName, mode, value, saveNow) => {
+            onBatchUpdateField(colName, mode, value, saveNow)
             setEditOpen(false)
           }}
         />
@@ -117,7 +123,7 @@ function BatchEditFieldModal({
   refOptions: Record<string, string[]>
   calendars: string[]
   onClose: () => void
-  onSubmit: (colName: string, mode: 'set' | 'clear', value: string) => void
+  onSubmit: (colName: string, mode: 'set' | 'clear', value: string, saveNow?: boolean) => void
 }) {
   const defaultCol = columns.find(c => c.type === 'select' || c.type === 'tableRef')?.name ?? columns[0]?.name ?? ''
   const [colName, setColName] = useState(defaultCol)
@@ -192,12 +198,20 @@ function BatchEditFieldModal({
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="secondary" size="md" onClick={onClose}>取消</Button>
           <Button
+            variant="secondary"
+            size="md"
+            disabled={!colName || (mode === 'set' && !value)}
+            onClick={() => onSubmit(colName, mode, value, false)}
+          >
+            仅写入草稿
+          </Button>
+          <Button
             variant="primary"
             size="md"
             disabled={!colName || (mode === 'set' && !value)}
-            onClick={() => onSubmit(colName, mode, value)}
+            onClick={() => onSubmit(colName, mode, value, true)}
           >
-            应用到 {selectedCount} 行
+            应用并保存 ({selectedCount} 行)
           </Button>
         </div>
       </div>

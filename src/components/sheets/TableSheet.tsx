@@ -17,6 +17,7 @@ import RelationGraph from '@/components/world/RelationGraph'
 import FactionGraph from '@/components/world/FactionGraph'
 import HelpPopover from '@/components/common/HelpPopover'
 import { AiOriginSummaryPill } from '@/components/common/AiOriginBadge'
+import { AI_ORIGIN_KEY, hasAiRecord } from '@/lib/ai/aiOrigin'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import AITemplateFill from '@/components/ai/AITemplateFill'
@@ -28,7 +29,7 @@ import { registerSelfGuide } from '@/lib/help/selfGuideRegistry'
 import { SELF_MANAGED_GUIDE_TABS } from '@/lib/help/guides'
 import FieldAliasButton, { tableAliasTargets } from '@/components/sheets/FieldAliasButton'
 import { useFieldRenames } from '@/lib/templates/useFieldRenames'
-import { showToast } from '@/components/dialogs/dialogs'
+import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { Button } from '@/components/common/Button'
 import { SaveFab } from '@/components/common/SaveFab'
 import { LoadingState } from '@/components/common/LoadingState'
@@ -361,7 +362,7 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
   const editableBatchColumns = useMemo(() => effectiveColumns.filter(col => !col.hidden && col.name !== model.codeCol), [effectiveColumns, model.codeCol])
   const batch = useTableBatchSelection({
     tab, ownerKey: model.recordOwnerKey, isMaster, rows, visibleRows: visibleRowsForBatch, drafts,
-    codeCol: model.codeCol, effectiveColumns, colLabelOf, cellVal, setCellDraft, setRows, setDrafts,
+    codeCol: model.codeCol, effectiveColumns, colLabelOf, cellVal, setCellDraft, onSaveNow: saveAll, setRows, setDrafts,
   })
   const clearBatchSelection = batch.clearSelection
   const toggleBatchMode = useCallback(() => {
@@ -535,7 +536,46 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
           )}
           {/* AI 来源汇总胶囊：统一固定在工具栏最右侧（截图反馈：原在 AI 新增前，倒数第二） */}
           {model.aiOriginRowCount > 0 && (
-            <AiOriginSummaryPill count={model.aiOriginRowCount} label={`AI 原生 ${model.aiOriginRowCount} 行`} />
+            <AiOriginSummaryPill
+              count={model.aiOriginRowCount}
+              label={`AI 原生 ${model.aiOriginRowCount} 行`}
+              onClearAll={() => {
+                const targets = rows.filter(r => hasAiRecord({ ...r.data, ...(drafts[r.id] ?? {}) }) !== null)
+                if (!targets.length) return
+                void confirmDialog({
+                  title: `清除「${tab.name}」全部 AI 标识`,
+                  message: `确定移除本表 ${targets.length} 行的 AI 来源标识？（内容本身不会改变）`,
+                  confirmText: `清除 ${targets.length} 行标识`,
+                }).then(async ok => {
+                  if (!ok) return
+                  let done = 0
+                  for (const r of targets) {
+                    const merged = { ...r.data, ...(drafts[r.id] ?? {}) }
+                    delete merged[AI_ORIGIN_KEY]
+                    await saveTableRow({ ...r, data: merged })
+                    done++
+                  }
+                  setRows(prev => prev.map(r => {
+                    if (!targets.some(t => t.id === r.id)) return r
+                    const nextData = { ...r.data }
+                    delete nextData[AI_ORIGIN_KEY]
+                    return { ...r, data: nextData }
+                  }))
+                  setDrafts(prev => {
+                    const next = { ...prev }
+                    for (const t of targets) {
+                      if (!next[t.id]) continue
+                      const patch = { ...next[t.id] }
+                      delete patch[AI_ORIGIN_KEY]
+                      if (Object.keys(patch).length === 0) delete next[t.id]
+                      else next[t.id] = patch
+                    }
+                    return next
+                  })
+                  showToast(`已清除 ${done} 行的 AI 来源标识`, 'success')
+                })
+              }}
+            />
           )}
         </div>
       </header>

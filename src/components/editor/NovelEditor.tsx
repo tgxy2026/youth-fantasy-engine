@@ -85,7 +85,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     // 章节树交互（改名 / 增删 / 拖拽重排）
     expanded, setExpanded, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态）
-    draftContent, aiSpans: draftAiSpans, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
+    draftContent, aiSpans: draftAiSpans, clearAiSpans, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
     // 引用名高亮区间（Worker 扫描后直传 CM6）
     refRanges, referenced, refNames,
     // 编辑区 refs 与光标同步
@@ -500,6 +500,17 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                   count={draftAiSpans.length}
                   label={`AI 片段 ${totalAiSpanChars(draftAiSpans).toLocaleString()} 字`}
                   title="浅蓝底 + 虚线的正文片段由 AI 生成且尚未手动修改；直接改到那一段，标识会自动移除（不需确认）"
+                  onClearAll={() => {
+                    void confirmDialog({
+                      title: '清除本章全部 AI 片段标识',
+                      message: `确定清除本章 ${draftAiSpans.length} 处（共 ${totalAiSpanChars(draftAiSpans).toLocaleString()} 字）的 AI 来源高亮？（正文内容不会改变）`,
+                      confirmText: '清除标识',
+                    }).then(ok => {
+                      if (!ok) return
+                      void clearAiSpans()
+                      showToast('已清除本章 AI 片段标识', 'success')
+                    })
+                  }}
                   className="shrink-0 ml-auto"
                 />
               )}

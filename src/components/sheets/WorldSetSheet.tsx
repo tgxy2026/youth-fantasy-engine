@@ -44,7 +44,7 @@ import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pag
 import PromptModal from '@/components/dialogs/PromptModal'
 import SchemaFieldGrid from '@/components/common/SchemaFieldGrid'
 import { AiOriginSummaryPill, useAiOriginGuard } from '@/components/common/AiOriginBadge'
-import { clearAiField, countAiFields, hasAiField, markAiFields } from '@/lib/ai/aiOrigin'
+import { clearAiField, clearAllAiOrigin, countAiFields, hasAiField, markAiFields } from '@/lib/ai/aiOrigin'
 import type { AiModeTag } from '@/lib/types'
 import FieldAliasButton, { moduleAliasTargets } from '@/components/sheets/FieldAliasButton'
 import ModuleFieldManagerButton from '@/components/sheets/ModuleFieldManager'
@@ -419,7 +419,26 @@ export default function WorldSetSheet({ tab }: Props) {
               <Sparkles size={12} /> AI 补全
             </Button>
             {/* AI 来源汇总胶囊：统一固定在工具栏最右侧 */}
-            {countAiFields(draft) > 0 && <AiOriginSummaryPill count={countAiFields(draft)} />}
+            {countAiFields(draft) > 0 && (
+              <AiOriginSummaryPill
+                count={countAiFields(draft)}
+                onClearAll={() => {
+                  void confirmDialog({
+                    title: '清除当前层全部 AI 标识',
+                    message: `确定移除当前层 ${countAiFields(draft)} 个字段的 AI 来源标识？（内容本身不会改变）`,
+                    confirmText: '清除标识',
+                  }).then(ok => {
+                    if (!ok) return
+                    const cleaned = clearAllAiOrigin(draftRef.current)
+                    draftRef.current = cleaned
+                    dirtyRef.current = true
+                    setDraft(cleaned)
+                    setDirty(true)
+                    showToast('已清除当前层 AI 标识（请保存生效）', 'success')
+                  })
+                }}
+              />
+            )}
           </div>
         </div>
         <p className={PAGE_DESCRIPTION_CLASS} title={tab.description}>{pageSummary(tab.description, `「${tab.name}」：全书统一与子世界两层，只有活跃子世界会发给 AI。`)}</p>
