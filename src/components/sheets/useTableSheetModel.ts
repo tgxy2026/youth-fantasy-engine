@@ -1,32 +1,13 @@
 /**
- * 表格页签的**状态与生命周期**（从 `TableSheet.tsx` 拆出来的，2026-09-19）。
+ * 表格页签的状态与生命周期（视图层见 TableSheet.tsx）。
+ * 子职责已拆至 useTableAtlasConfig / useTableAiWriteback / useTableCalendars / useTableTree。
  *
- * 【为什么这么拆】
- *   `TableSheet.tsx` 原先 1381 行：逻辑 576 行 + JSX 646 行，JSX 直接用到 61 个
- *   组件作用域名字（全组件声明 91 个）。状态、effect 与视图互相缠绕在一个函数体里 ——
- *   想改一处保存逻辑，得在 1381 行里先认出哪些 effect 与它有关。
- *
- *   这里做的是**只搬不改**：把 state / effect / 派生值 / 动作整体收进本 hook，
- *   视图侧用同名解构接回来（JSX 一个字不改）。改完两边各自单一职责：
- *   改行为看这个文件，改长相看视图。
- *
- * 【2026-11-28 · 3.8.0 二次拆分（Phase 4 补完）】3.8.0 收官后本文件仍有 1162 行，处在 structureGates
- *   800–1200 软上限区间。按「读配置 / AI 写回 / 历法 / 层级树」四块继续下沉：
- *   · 图鉴字段配置与图片配额 → `useTableAtlasConfig.ts`
- *   · AI 建行补全 / 补全本行 / 批量整理 → `useTableAiWriteback.ts`
- *   · 历法配置与改名级联 → `useTableCalendars.ts`
- *   · 自引用层级树与子条目补号 → `useTableTree.ts`
- *   本文件只保留「行与草稿的生命周期、列宽、筛选、导入落盘」与对外接口装配。
- *
- * 🔴 关心的红线（搬动时逐条保住）：
- *   · **卸载冲刷草稿**：`App.tsx` 给表格页签加了 `key={tab.id}`，切页签时组件整体重挂 →
- *     「prevId !== tab.id」那条守卫恒假；唯一与 key 无关的落点是卸载清理（见下）。
- *   · **Ctrl/Cmd+S** 只在本页签有草稿时生效，绝不拦全局快捷键。
- *   · **列宽记忆**走 uiPrefs（`yfe-ui:` 命名空间）的纯 UI 偏好：写失败（隐私模式/配额满）静默忽略；
- *     老键 `yfe-colw::<表 id>` 首次读取时一次性迁移过来（不迁移＝老用户调过的列宽静默回默认）。
- *   · **编号 = 补最小空号**（见 lib/autoCode.ts）：删除的编号允许被新增条目复用，
- *     删除前经 lib/codeRefs.ts 做引用检查并在确认弹窗里如实提示（只提示、不拦截）。
- *   · 列宽拖拽的位移必须按界面缩放折算（clientX 是视口像素，列宽是 CSS 像素）。
+ * 关键不变量：
+ *   · 卸载冲刷草稿（App 对表格加了 key={tab.id}，切页签会重挂）；
+ *   · Ctrl/Cmd+S 仅在本页签有草稿时生效；
+ *   · 列宽记忆走 uiPrefs（写失败静默忽略，旧键 yfe-colw:: 首次读取时迁移）；
+ *   · 编号按补最小空号复用，删除前经 codeRefs 提示引用（不拦截）；
+ *   · 列宽拖拽位移按界面 zoom 折算。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { TableRow, TabDef } from '@/lib/types'
@@ -73,15 +54,7 @@ import { useEntityRenameFlow } from '@/components/dialogs/useEntityRenameFlow'
 import { TAB_TO_ENTITY_KIND } from '@/lib/world/entityRename'
 import { getTableRows } from '@/lib/db'
 
-/**
- * 行首操作列宽（px）—— 🔴 **单一真源，三处必须同源**，不许各写各的：
- *   ① 本文件 `totalWidth` 累加它；
- *   ② `TableSheet.tsx` 表头 th 用它设宽；
- *   ③ `TableSheetRow.tsx` 行首 td 用它设宽。
- * 为什么是 64：OPT-008（主人 2026-10-17）行首钮从「28px 窄列竖排」改 **2×2** ——
- *   两枚 24px 图标钮（Button xs iconOnly，`h-6 w-6`）＋ 2px 间距 ＋ 8px 内边距 ≈ 58px ⇒ 取 64。
- *   原 28px 单列竖排 4 钮会把**每一行**撑高约 100px（主人：「页面变得很长、很难看」）。
- */
+/** 行首操作列宽（px），三处同源：本文件 totalWidth、TableSheet 表头 th、TableSheetRow 行首 td（2×2 按钮布局） */
 export const ROW_ACTION_COL_W = 64
 
 type Args = {
@@ -237,12 +210,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     e.stopPropagation()
     dragRef.current = { col: colName, startX: e.clientX, startW: widthOf(colName) }
     const onMove = (ev: MouseEvent) => {
-      // 🔴 整份拖拽上下文**同步捕获**到局部量 d —— setColWidths 的 updater 是**延迟执行**的
-      //    （React 在渲染阶段才调用它），而那时 mouseup 早已把 dragRef.current 置空；
-      //    此前写 `[dragRef.current!.col]` 会抛「Cannot read properties of null (reading 'col')」
-      //    （2026-09-20 老大实测：打开表格页签拖列宽即崩）。
-      //    ⚠️ `!` 只是 TS 断言，**编译后没有任何运行时保护**，「上一步 if 判过非空」救不了下一步。
-      //    范式对齐 useSvgPanZoom / PlotCanvas：回调开头取一次，updater 只碰局部量。
+      // 同步捕获 d：setColWidths 的 updater 延迟执行时 mouseup 可能已清空 dragRef.current
       const d = dragRef.current
       if (!d) return
       // 🔴 位移要按界面缩放折算：clientX 是**视口像素**，而 startW 是 CSS 像素（列宽）。
@@ -331,12 +299,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     setDrafts(prev => {
       const prevData = prev[rowId] ?? rowsRef.current.find(r => r.id === rowId)?.data ?? {}
       const base = { ...prevData, [colName]: value }
-      // 🔴 2.4.4 时间口径（主人哥哥定版）：**时间点事件也要发生=结束**。
-      //    填「发生时间」时「结束时间」跟随，直到作者手动改过它。判定"没手动改过"：
-      //    ① 结束时间为空（还没填）；② 结束时间 === 改动前的发生时间（是上一轮自动跟随的结果）。
-      //    ②是关键 —— 发生时间是"年→月→日"渐进写回的，若只判空，第一次联动就会把
-      //    结束时间锁死在「3024年」这种中间态（实机抓到过）。
-      //    作者把结束时间改成别的值后，联动立刻停止，绝不覆盖他的意图。
+      // 发生时间变更时联动结束时间（仅当结束时间为空或仍等于上次发生时间，避免覆盖手动值）
       if (colName === '发生时间' && value) {
         const oldStart = String(prevData['发生时间'] ?? '')
         const curEnd = String(base['结束时间'] ?? '')
@@ -603,10 +566,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     owner.assertCurrent()
     if (conflict) throw new Error(`${conflict.message}${conflict.hint}`)
     const created = buildImportRows(picked, tab, rows, owner.projectId, uid, drafts)
-    // 🔴 2026-10-02 六维审计 P1：逐行落库时若中途失败（IPC / IDB 写失败），旧实现会让**已写进库的行**
-    //    停在内存之外 —— setRows 不执行 ⇒ 界面看不到它们；作者点重试，这些行会被**再写一遍**（重复条目）。
-    //    改为：把已成功的行也并入内存后再抛（弹窗的 catch 会显示原因、且不关窗；已导入的行随即变成
-    //    「与已有重复」而被自动取消勾选），重试只会补写剩下的部分。
+    // 中途失败也须把已写进库的行并入内存再抛错，防止界面漏显及重试产生重复条目
     const saved: TableRow[] = []
     try {
       for (const row of created) {

@@ -1,25 +1,7 @@
-// ============ 语义检索 · 索引构建 ============
-//
-// 🔴🔴 本文件最重要的一条：**S / D 剔除必须发生在切块之前**。
-//    `isPrunedForAI`（D 级＝终结/弃用，**任何视角**都不进 AI）与 `isSecretRow`（S 级＝绝密，
-//    角色视角不进）在**取数阶段**就把不合格的行挡掉 —— D 级**根本不会被嵌入**
-//    （"先嵌入再过滤"等于已经把内容送给嵌入模型了，那不叫过滤，叫泄漏）。
-//
-//    ⚠️ S 级的处理比 D 级细一层，理由如下：
-//      · D 级：不进索引，**任何情况都不召回**（与 `aiContext` 的口径逐字一致）。
-//      · S 级：**进索引**，但行上打 `secret: true`；召回时若 `hideSecretRows`
-//        （＝角色视角）则整条剔除。
-//      为什么 S 级不干脆也不进索引：S 级是「**角色**不能知道」，而作者视角本来就要用
-//      （`buildProjectContext` 作者视角照带 S 级行，这是既有口径）。若把 S 级整类踢出索引，
-//      作者会失去最有价值的召回源（底牌章节 / 结局伏笔），而那本该是他自己的工具。
-//      嵌入模型是**作者自己的模型**（本地 Ollama 或他自己配的云 API），发给它 ≠ 让角色知道。
-//      ⚠️ 这条与方案文档里「S 级在角色视角下整行不切」的**字面**说法有出入，
-//        是刻意选择，已在交付说明里点出 —— 若作者要求严格照字面来，改这一处即可。
-//
-// 另一条纪律：**增量以「来源」为粒度**（一个章节 / 一条设定 = 一个来源）。
-//    不做块级复用是有意的：块级复用要把旧行的 vec 全读进来（十几 MB）再写回去，
-//    省下的只是"章节末尾加了几句话时少嵌一段"；而按来源重写既省内存、又不会留下
-//    因块序号错位而产生的残留块。小说的修订单位本来就是"一章"，这个粒度正合适。
+// 语义检索 · 索引构建（S / D 剔除必须在切块之前）
+//   · D 级（isPrunedForAI）在取数阶段即剔除，绝不送入嵌入模型；
+//   · S 级（isSecretRow）带 secret:true 入索引，召回时按视角（hideSecretRows）剔除；
+//   · 增量按「来源」（单章/单条设定）重写，不做块级复用，避免块序号错位残留。
 
 import * as db from '@/lib/db'
 import { isPrunedForAI, isSecretRow, SYSTEM_META_FIELDS } from '@/lib/ai/aiContext'
@@ -104,22 +86,8 @@ interface RenderRowResult {
 }
 
 /**
- * 行 → 可嵌入文本 + 字段依据。
- *
- * 🔴 自定义字段的存储键是 `cf_<uid>`，**必须换成作者起的字段名**：
- *    索引文本会经〖语义召回〗原样注回提示词（`inject.renderRecallHits`），
- *    留着 `cf_mvdjsuz400001sletxf：…` 等于给模型看一串无意义字符，还稀释向量。
- *
- * 🔴🔴 规则一旦给出就是**权威**（3.2.0 Q2）：
- *      · 模板里**没有**这个字段 ⇒ 已归档 / 已删除 / 不该给 AI 看 ⇒ 值一律不进索引。
- *        **不能只删显示标签留下值** —— 那等于把禁读内容换个马甲塞进向量。
- *      · `appliesTo` 不含本行类别 ⇒ 不进索引（跨类别的历史残留不算数）。
- *      · `rules.kind === 'unavailable'`（配置读失败）⇒ 所有 `cf_*` 一律跳过：
- *        无法证明授权就不发。内置字段是公开结构，继续用。
- *      · `kind === 'none'`（非模板治理）⇒ `cf_*` 同样跳过，绝不退回「自定义字段」兜底。
- *
- * 每个进文本的字段都记一条 `{ id, key, digest }`；`digest` 是该值当时的内容摘要，
- * 召回时与当前值比对 —— 值变了而索引还没重建，旧块也**不许**注入。
+ * 行 → 可嵌入文本 + 字段依据（含值 digest 与当时显示名 label）。
+ * rules 给出即权威：缺失/不适用/unavailable/none 的自定义字段一律跳过，防止禁读内容或 cf_* 内部键进入向量。
  */
 function renderRow(
   data: Record<string, string> | undefined,
@@ -167,16 +135,7 @@ function renderRow(
   return { text: lines.join('\n').trim(), fields }
 }
 
-/**
- * 章节 → 可索引文本（**唯一口径**）。
- *
- * 三处依赖同一口径，所以必须只在这里定义一次：
- *   · `collectIndexDocs`（整库重建时切块）、
- *   · `autoIndexChapter`（保存后增量更新）、
- *   · 编辑器保存路径的「内容变没变」指纹（`useNovelEditorModel`）。
- * 🔴 若哪一处自己另拼一串（比如漏掉 `summary`），指纹就会与真实索引内容错开：
- *    要么每次保存都误判成"变了"（白烧嵌入额度），要么真变了却判成"没变"（索引停在旧版）。
- */
+/** 章节 → 可索引文本（唯一口径，供全量收集、增量更新与保存指纹共用）。 */
 export function chapterIndexText(c: { title?: string; summary?: string; content?: string }): string {
   return [c.title?.trim() ?? '', c.summary?.trim() ?? '', c.content ?? '']
     .filter(x => x.trim())
@@ -261,15 +220,7 @@ export function collectIndexDocs(input: CollectInput): IndexDoc[] {
   return out
 }
 
-/**
- * 从库里取数并收敛成索引条目。
- * 🔴 任一步读失败都**不吞**该来源之外的东西 —— 单个页签读失败跳过它，整体照常进行
- *    （索引是全量重建的活，不该因为一张表的异常就整件事失败）。
- *
- * 🔴🔴 但「读失败」必须与「确实没有数据」区分开 —— `incomplete` 就是那个信号。
- *    把读失败直接当成空数组喂给孤儿清理，等于把**读不到**判成**已删除**、
- *    静默删掉一整个来源的向量（详见 `rebuildIndex` 里孤儿清理那段）。
- */
+// 读失败时不吞其余来源；incomplete=true 时调用方绝不能做孤儿清理
 export interface LoadDocsResult {
   docs: IndexDoc[]
   /** 只要有一个来源读失败就为 true —— 此时调用方**绝不能做孤儿清理** */
@@ -380,16 +331,7 @@ export async function loadIndexDocsDetailed(): Promise<LoadDocsResult> {
   return { docs: collectIndexDocs({ chapters, tables, cards }), incomplete, warnings }
 }
 
-/**
- * 字段的 AI 可见性变了 ⇒ **作废旧索引**（3.1.3 · R04）。
- *
- * 🔴 为什么必须整库清：向量是早就算好的文本快照，作者把某字段改成"不给 AI 参考"之后，
- *    旧向量里那段内容**还在**，语义检索照样能把它捞出来注回提示词 ——
- *    "我明明关了开关，AI 还是知道"是最伤信任的一类问题，宁可让作者重建一次。
- *    （只改名字 / 顺序不该走到这里，判定的活交给 `atlasAiVisibilityChanged`。）
- *
- * 清完之后 `indexStatus` 会回到「尚未建立索引」，界面自然会提示重建。
- */
+/** 字段 AI 可见性变更时清空旧索引，防止已关闭字段的内容仍从旧向量被召回。 */
 export async function invalidateIndex(projectId: string): Promise<void> {
   if (!projectId) return
   try {
@@ -669,18 +611,8 @@ const autoRunning = new Set<string>()
 const autoDirty = new Set<string>()
 
 /**
- * 「章节保存后自动更新本章索引」（方案 §1.4 第 4 点，**默认关**）。
- *
- * 🔴 四重守卫，缺一不可 —— 每一条都是在防「作者被意外烧掉嵌入额度」：
- *   ① 设置里 `autoIndexOnSave` 为真（出厂默认 false，作者主动开才有）；
- *   ② 已配好嵌入模型；
- *   ③ **索引已经建立过** —— 这一条最关键：作者从没点过「建立索引」，说明他还没决定用这个功能，
- *      此时即使开关被误开也绝不自动动手。没这道闸，一个误开的开关会让每次保存都发一次嵌入请求；
- *   ④ **本章文本没变就早退** —— 作者改的是状态 / 标签 / 排序时正文照旧，
- *      没有这一条，一次拖拽排序（几十章一起落库）就会白跑几十轮。
- *
- * 另：**永不抛、不阻塞保存** —— 它跑在保存路径的尾巴上（fire-and-forget），
- *    失败只留一行 `console.warn`，绝不让索引问题影响作者存稿。
+ * 章节保存后自动更新本章索引（默认关，永不抛、不阻塞保存）。
+ * 四重守卫防误烧额度：开关启用、模型已配置、索引已存在、本章内容确有变化。
  */
 export async function autoIndexChapter(chapterId: string, deps?: AutoIndexDeps): Promise<void> {
   if (!chapterId) return

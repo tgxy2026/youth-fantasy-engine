@@ -1,25 +1,6 @@
-// ============ 外置 store（sidecar）：把大块数据挪出整库 JSON ============
-//
-// 【要解决的问题】
-//   整库单 JSON 的好处是「一个文件带走全部」，代价是**任何一次改动都要重写整个文件**。
-//   当数据文件里躺着 60 份备份载荷（每份 = 一个项目的整包正文，**写完就再也不变**）时，
-//   作者每敲一个字都要重传上百 MB 完全没动过的历史 —— 便携版会撞上服务 512 MiB 的 PUT 上限，
-//   桌面版则表现为每次防抖写盘都明显卡顿。
-//
-// 【做法：把「几乎不随编辑变化的大块 store」挪到独立文件，主 JSON 只留元数据】
-//   两种物理布局：
-//     · `per-id` —— 一条记录一个文件（备份载荷：读写单份互不牵连，写一份不必重写全部历史）
-//     · `whole`  —— 整个 store 一个文件（向量 / 知识库：本来就是整表一次性加载）
-//
-// 🔴 为什么 `whole` 不能退化成 `per-id`：向量行按项目可达数千条，
-//    若一条一个文件，一次 `getAllByIndex(projectId)` 就是数千次 HTTP / IPC —— 必然卡死。
-//    反过来 `per-id` 也不能退化成 `whole`：那会让「写一份 3 MB 备份」变成「重写 180 MB 文件」。
-//
-// 【对外契约不变】
-//   外置只改**磁盘物理布局**；导入 / 导出仍然是单文件（导出时内联回单文件，导入后拆开落盘）。
-//   桌面版与便携版互导不受影响。老数据由迁移逻辑自动迁出（见各后端的 migrate 步骤）。
-//
-// 建立：2026-10-11（3.0 · 便携版审计后的根治项）
+// 外置 store（sidecar）：将大块且低频变更的 store 挪出整库 JSON（仅改磁盘物理布局，导入/导出仍为单文件）。
+//   · per-id：一条记录一文件（备份载荷，避免写单份时重写全部历史）；
+//   · whole ：整表一文件（向量/知识库，避免逐条读引发大量 HTTP/IPC）。
 import { upsertByKey, type StoreOps } from '@/lib/storage/storeOps'
 
 /** 外置 store 的物理布局 */
@@ -31,15 +12,7 @@ export type SidecarLayout = 'per-id' | 'whole'
  */
 export const SIDECAR_WHOLE_KEY = '__all__'
 
-/**
- * 整表条件写的最大合并次数与每次冲突后的短暂退避。
- *
- * 每次冲突都会重新读取整表并重新施加本次修改；正常并发一般 1~2 次即成功。
- * 🔴 为什么不能只给 3~5 次：真实双页同时各写多行时，另一页的写会连续抢先落盘，
- *    5 次仍可能全部撞上（实测 10 个并发写时有一笔连续冲突 5 次后失败）。
- *    这里给足够的重试余量，并在每次冲突后小睡 20~40ms，让对方队列先排空；
- *    上限仍然存在 —— 遇到持续冲突时必须**失败关闭**，不能无限重试把页面卡死。
- */
+/** 整表条件写的最大重试与随机退避（并发抢写时错峰，达上限则失败关闭） */
 const WHOLE_MERGE_ATTEMPTS = 12
 const WHOLE_MERGE_RETRY_MS = 20
 const wholeRetryDelay = () => new Promise<void>((resolve) => {
@@ -183,15 +156,7 @@ export interface SidecarVerifyResult {
 /** withSidecar 额外提供仅供迁移使用的严格批量写入，避免迁移失败时删掉主库源数据。 */
 export type SidecarStoreOps = StoreOps & {
   bulkPutForMigration(store: string, values: unknown[]): Promise<void>
-  /**
-   * 严格写：**真实落盘成功**才返回，失败抛错。
-   *
-   * 🔴 3.2.2 · 审计 C1（P1）：常规 `put/write` 失败只走告警出口、随后正常返回 ——
-   *    这是**刻意的**（普通写入不该让整条业务链崩掉），但它导致备份链路出现最坏的一种失败：
-   *    `createAutoBackup()` 的 `await` 顺利返回 ⇒ 继续登记元数据 ⇒ 列表里多出一份
-   *    **既没有载荷、看起来又能恢复**的备份，等作者真去恢复才说"载荷缺失"。
-   *    ⇒ 备份载荷这类"不落盘就等于撒谎"的写，必须走这里拿可判断的结果。
-   */
+  /** 严格写：真实落盘成功才返回，失败抛错（供备份载荷等不能静默谎报成功的场景使用）。 */
   putStrict(store: string, value: unknown): Promise<void>
   delStrict(store: string, key: string): Promise<void>
   putIfAbsentStrict(store: string, value: unknown): Promise<void>
@@ -268,15 +233,7 @@ export function withSidecar(
     return out
   }
 
-  /**
-   * 同页面内按 store 串行化整表「读 → 改 → 写」。
-   *
-   * 🔴 为什么还需要这一层（服务端已有按文件队列）：同一页面里两处业务代码
-   *    （例如向量索引与知识库保存）可能同时发起写；它们各自先读快照再写整表，
-   *    即使服务端有 CAS，也会互相冲突并消耗重试次数。这里先在本进程排序，
-   *    让绝大多数同页并发直接读到上一笔的结果。
-   * 🔴 上一笔失败不能卡死后续写：队列尾部吞掉异常，但调用方仍能拿到自己的异常。
-   */
+  /** 同页内按 store 串行化整表读改写，减少并发冲突；前序失败不卡死后续任务。 */
   const wholeQueues = new Map<string, Promise<unknown>>()
   function runSerialWhole<T>(store: string, task: () => Promise<T>): Promise<T> {
     const prev = wholeQueues.get(store) ?? Promise.resolve()
@@ -610,20 +567,8 @@ export interface SidecarExportResult {
 }
 
 /**
- * 把外置数据**读回来**，用于导出。
- *
- * 🔴 为什么必须有这一步：外置 store 不在 `data.stores` 里，若直接 `JSON.stringify(data)`，
- *    导出的文件会**静默丢掉全部备份载荷** —— 列表（元数据）还在、看起来一切正常，
- *    等真要恢复时才说"载荷缺失"。这种"看起来成功的失败"比报错更危险。
- *
- *    ⇒ 对外契约保持「单文件带走全部」：导出时内联回来，导入后再拆开（走 migrateSidecar）。
- *
- * 🔴 3.2.2 · 审计 C1（P1）—— **一条坏掉不能带走全部**：
- *    原实现是 `await ops.getAll(name)`，只要一条记录抛错就中断整批读取，
- *    catch 里只 `console.warn` 然后省略整个 store，上层照样返回成功。
- *    审计实测：2 份历史备份里坏 1 份 ⇒ 导出包里**两份都没了**，界面还写"这就是完整副本"。
- *    现在 per-id 布局改为**逐条读**，坏的记进 `issues`，好的照常带走；
- *    上层必须把 `complete:false` 如实呈现给作者（不能只写控制台）。
+ * 导出前内联读回外置数据（per-id 逐条读，单条损坏记入 issues 而不拖垮其余记录）。
+ * complete=false 时调用方必须提示「部分导出」，不得冒充完整副本。
  */
 export async function collectSidecarForExport(
   ops: StoreOps,

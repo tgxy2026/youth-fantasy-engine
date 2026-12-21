@@ -1,18 +1,7 @@
-// 桌面（Electron 安装版）存储引擎
-// 数据以单个 JSON 文件保存在本机用户数据目录
-// （Windows: C:\Users\<用户>\AppData\Roaming\youth-fantasy-engine\youth-fantasy-engine-data.json），
-// 通过 preload 注入的 window.electronStore IPC 读写。
-//
-// 数据格式（`PortableData`，kind='portable-data'）沿用自便携版，**名字不要改**：
-// 它是写进用户数据文件的字面量，改名会让老数据文件无法被识别。
-// 桌面版「导出数据文件 / 导入数据文件」即基于该格式，可在设备间手工搬运。
-//
-// 【2026-11-28 · 3.8.0 拆分收尾】本文件原本正好 1200 行（贴 structureGates 硬上限），
-// 按职责下沉为：桥类型 `desktopBridges`、图标 `desktopAppIcon`、全屏 `desktopWindow`、
-// 网络 `desktopNet`、更新下载 `desktopUpdate`、读文件判定 `desktopDataFile`、
-// 写盘报错翻译 `desktopWriteError`、外置数据通道 `desktopSidecar`、IPC 取口 `desktopIpc`。
-// 本文件只留「内存数据 + 防抖写盘 + 导入导出 + StoreOps」。
-// 既有 import 路径（`@/lib/app/desktop`）通过下面的 re-export 保持不变。
+// 桌面（Electron 安装版）存储引擎：单个 JSON 保存在 userData（经 window.electronStore IPC 读写）。
+// PortableData / kind='portable-data' 是写入用户数据文件的字面量，勿改名（会破坏老文件识别）。
+// 其余职责已拆至 desktopBridges / desktopAppIcon / desktopWindow / desktopNet / desktopUpdate /
+// desktopDataFile / desktopWriteError / desktopSidecar / desktopIndex；此处 re-export 维持既有导入路径。
 import type { StoreOps, PortableData } from '@/lib/storage/storeOps'
 import { invalidateStorageContext } from '@/lib/storage/contextEpoch'
 import { describeDataFileReject, describeFileVersionProblem, normalizePortableData, PORTABLE_FILE_VERSION } from '@/lib/storage/storeOps'
@@ -60,10 +49,7 @@ function api() {
   return desktopIpcApi()
 }
 
-// ---- 主键映射（store 名 -> 记录主键字段名）----
-// 3.8.0 · S1-1：唯一真源是 `shared/storeSchema.json`（这里取**桌面端视图**：不含 vecRows/kbDocs/kbBodies）。
-// 🔬 仍单独导出 KEY_PATHS：db/core.ts 的「云端 cache → 本地库」镜像要用它判断本地是否已有这条。
-// 测试桩 tests/mock-memory.ts 已改为消费同一注册表，历史上「两份副本手工对齐」的欠账就此结清。
+// 主键映射真源在 shared/storeSchema.json（桌面端视图不含 vecRows/kbDocs/kbBodies）；导出供 db/core.ts 云镜像使用。
 export const KEY_PATHS: Record<string, string> = DESKTOP_KEY_PATHS
 
 export interface DesktopState {
@@ -89,24 +75,14 @@ let inited = false
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let saving = false
 let dirty = false
-/**
- * 🔴 写入序号（2026-10-17 全量审计 P2）：
- *   `flushDesktop` 里 `await api().save(...)` 期间作者继续输入时，`scheduleSave` 会把 dirty 置真、
- *   但写成功后无条件 `dirty = false` 会把它**吞掉**（该次定时器触发时 `saving` 为真、直接返回且不重排）
- *   ⇒ 内存比磁盘新且无人知道。用序号判定：落盘只认「写入开始那一刻的版本」，
- *   成功后若序号又变了就保持 dirty 并续排下一次。
- */
+/** 写入序号：await 期间若用户继续修改（writeSeq 递增），写完后不清空 dirty 而续排下一次。 */
 let writeSeq = 0
 let savedSeq = 0
 let lastSavedAt = 0
 let lastError = ''
 let dataFilePath = ''
 let isCustomPath = false
-/**
- * 🔴 写盘锁定。数据文件"读不出来"时置位 —— 锁上之后一个字节都不许写。
- * 为什么必须有这一层：内存里此刻是一份**空库**（或残缺数据），而磁盘上可能躺着
- * 用户全部心血；只要有任何一次落盘，真实文件就被覆盖了，且不可逆。
- */
+/** 写盘锁定：数据文件读取失败/损坏时置位，锁期间拒绝一切落盘以防空库覆盖真实文件。 */
 let writeLocked = false
 /** 锁定的原因（界面常驻提示用） */
 let writeLockReason = ''
@@ -164,32 +140,13 @@ export function unlockDesktopWrite(): void {
   emit()
 }
 
-/**
- * 「本地数据文件已加载完成」的等待口。
- *
- * 🔴 为什么需要它（2026-10-01 六维审计 P1）：`db/core.ts` 的云盘自动恢复块是在**模块求值期**
- *    就启动的，而数据文件是稍后由 `initDesktopStore()`（App 的 effect）读进来的。在它完成之前，
- *    本模块的 `data` 还是那份**空库** —— 于是两条红线同时被绕过：
- *      ① 云同步首次合并据此算出 `localHasContent=false` ⇒ **墓碑闸被短路**，
- *         「本机删掉的记录」被云端快照原样带回来（幽灵项目的启动路径）；
- *      ② `writeLocked` 恒为 false ⇒ 那道「读不出来就别切云同步」的守卫成了**死代码**。
- *    ⇒ 任何「依赖本地数据文件已就绪」的启动逻辑，都必须先 await 这个口子。
- *    ⚠️ 带超时兜底：万一哪天有入口没有调 `initDesktopStore`，也不能把启动流程永久挂住。
- */
+/** 等待本地数据文件就绪（避免云恢复在 initDesktopStore 完成前以空快照短路墓碑闸）。 */
 const readyGate = (() => {
   let resolve!: () => void
   const p = new Promise<void>(r => { resolve = r })
   return { p, resolve }
 })()
-/**
- * 等本地数据文件加载完成（非桌面环境、或已加载完成时立即返回）。
- *
- * 🔴 2026-10-02 六维审计 P2：返回 **boolean** —— `false` ＝ 超时（**数据文件还没就绪**）。
- *    旧版超时后照样 resolve ⇒ 调用方以为「就绪了」，而那一刻 `writeLocked` 仍是 false、
- *    本地快照还是空库 ⇒ 首次合并算出 `localHasContent = false` ⇒ 墓碑闸被短路 ⇒
- *    「本机删掉的记录」被云端快照带回来（幽灵项目又一条启动路径）。
- *    ⚠️ 超时**不等于**就绪，调用方必须自己决定要不要放弃这次动作。
- */
+/** 等待本地数据文件加载完成；返回 false 表示超时（不等于就绪，调用方应自行放弃危险动作）。 */
 export function desktopStoreReady(timeoutMs = 10000): Promise<boolean> {
   if (!DESKTOP || inited) return Promise.resolve(true)
   return Promise.race([
@@ -198,13 +155,7 @@ export function desktopStoreReady(timeoutMs = 10000): Promise<boolean> {
   ])
 }
 
-/**
- * 应用启动时调用：从本地用户数据目录读取数据文件（首次使用时文件不存在，视作空库）。
- *
- * 🔴 读不出来时**必须锁写盘**。旧实现只在 lastError 里写了句"原文件不会被覆盖"，
- *   但没有任何代码实现这个承诺 —— 内存空库照样会在几百毫秒后覆盖真实文件。
- *   现在"锁"是真的锁：flushDesktop / flushDesktopSync 都会直接返回。
- */
+/** 启动时读取本地数据文件（首次使用不存在视作空库）；读取失败或损坏时必须锁定写盘。 */
 export async function initDesktopStore(): Promise<void> {
   if (!DESKTOP || inited) return
   const lock = (why: string, msg: string) => {
@@ -246,9 +197,7 @@ export async function initDesktopStore(): Promise<void> {
     readyGate.resolve() // 放行所有「等数据文件就绪」的启动逻辑（见 desktopStoreReady）
     emit()
   }
-  // 🔴 老库迁移必须放在 `inited = true` **之后**（2026-10-11 实机抓到，与便携版同病）：
-  //    `flushDesktop` 开头有 `if (!inited || saving) return false` 的守卫，
-  //    写在 try 块内时 inited 仍是 false ⇒ 载荷迁出去了、主 JSON 却原地不动。
+  // 老库迁移须在 inited = true 之后，否则 flushDesktop 会因 !inited 直接跳过
   if (loaded && !writeLocked) await migrateDesktopSidecar()
 }
 
@@ -348,20 +297,7 @@ export async function flushDesktop(): Promise<boolean> {
   }
 }
 
-/**
- * 解读一次「同步写盘」的返回值。
- *
- * 🔴 这是**三态**语义，不是两态：
- *    · `{ ok:true }`  → 写成功；
- *    · `{ ok:false }` → 主进程明确报失败（**返回而不抛异常**）；
- *    · `undefined`    → **IPC 根本没返回值**（主进程监听缺失 / `sendSync` 取不到 returnValue），
- *                       同样是没写成功。
- *    旧写法 `if (r && r.ok === false)` 会让 undefined 落进成功分支、顺手清掉 `dirty`
- *    ⇒ 关窗前的最后一次编辑被静默丢弃（2026-09-23 六维审计 P2）。
- *
- * 抽成独立函数只是为了**能单独测**：真正容易写错的是这条三态语义，
- * 而它原先埋在 `flushDesktopSync` 里，测一次要模拟整个 Electron 环境。
- */
+/** 解读同步写盘的三态返回值（ok / ok:false / undefined）；undefined 视作失败以防静默丢 dirty。 */
 export function interpretSaveSyncResult(
   r: { ok: boolean; error: string | null } | undefined,
 ): { ok: boolean; error?: string } {
@@ -455,18 +391,10 @@ export async function exportDesktopData(): Promise<{
     emit()
     return { ok: false, error: msg }
   }
-  // 🔴 外置数据必须**内联回来**：否则导出的文件会静默丢掉全部备份载荷
-  //    （列表还在、看起来正常，等要恢复时才说"载荷缺失"—— 最危险的失败形态）。
-  // 🔴 同时**不改动**内存里的 `data.savedAt`（与便携版同口径，2026-10-11）：
-  //    导出是纯读操作，改了它，导出的文件会声称"保存于此刻"，而磁盘上并没有这一刻的写入
-  //    ⇒ 作者据此以为「已经存好了」，实际那份数据只在导出位置。
+  // 内联外置数据且不改内存中的 data.savedAt（导出是纯读操作）
   const collected = await collectSidecarForExport(desktopStore, DESKTOP_SIDECAR)
   const inline = collected.data
-  // 🔴🔴 2026-10-13（社区反馈）：导出前**剥掉敏感 meta**（AI 密钥 / 检索密钥）。
-  //    这份副本被文案引导为「留档 / 搬机」，作者会把它丢进云盘、发给别人 ——
-  //    而它原本是整库原样倒出，`meta.aiProviders` 里的 apiKey 明文一起走。
-  //    换机代价：AI 模型配置需要重填一次（与云同步同一取舍：密钥不离开本机）。
-  //    ⚠️ stripSensitiveMeta **返回新对象**，不会动内存里的 data —— 见该函数注释。
+  // 导出前剥除敏感 meta（AI/检索密钥，返回新对象不动内存 data）
   const { stores, removed } = stripSensitiveMeta({ ...data.stores, ...inline })
   const snapshot = { ...data, savedAt: Date.now(), stores: stripLocalTaskStores(stores) }
   try {
@@ -474,12 +402,7 @@ export async function exportDesktopData(): Promise<{
     // 🔴 2026-10-07 六维审计 P2：取消与失败**必须分开返回** —— 混成一个 null 会让
     //    「用户点了取消」和「真的出错了」在界面上长得一模一样（口径与 exportPdfDocument 对齐）。
     if (!p) return { ok: false, cancelled: true }
-    /**
-     * 🔴 3.2.2（审计 C1 · P1）：**完整性必须回传**。
-     *    以前只要写文件成功就报"已导出全部数据 / 这就是本机数据的完整副本"，
-     *    哪怕某份历史备份读不出来（审计实测：2 份里坏 1 份 ⇒ 两份都没带走，界面照样说完整）。
-     *    `missingSidecar` 非空时，界面必须改说"部分导出、缺了什么"，不能再用完整措辞。
-     */
+    // 回传完整性（missingSidecar 非空时 UI 须提示「部分导出」）
     return {
       ok: true, path: p, strippedSecrets: removed,
       ...(collected.complete ? {} : { missingSidecar: collected.issues }),
@@ -698,13 +621,7 @@ const baseDesktopStore: StoreOps = {
     if (had && st) delete st[key]
     // 删除也要进 WAL：否则 WAL 回放会把这条记录又「带回来」
     v3.noteDel(store, key, prev)
-    // 🔴 记墓碑**不能以「本地此刻有这条记录」为前提**（2026-10-04 六维审计）：
-    //    · 关闭同步期间（走本地库）的删除必须记住，否则重开同步后云端那份旧记录会在合并时
-    //      被判成「另一端新增」而复活（幽灵项目，2026-09-19）；
-    //    · 云端闩锁期（云端不可用，`db/core` 的 cloudOrLocal 把 del 回退到本地）删一条
-    //      **只存在于云端、本地缓存里没有**的记录时，`key in st` 为假 —— 老写法整段跳过，
-    //      这次删除被静默吞掉，下次合并又把云端那份带回来。
-    //    meta 不记墓碑（它是配置载体、不是同步记录），但仍按是否真有改动决定落盘。
+    // 无论本地此刻是否有该记录，非 meta 一律记墓碑，防关闭同步或闩锁期删除在合并时复活
     if (store !== 'meta') { markDeleted(store, [key]); scheduleSave() }
     else if (had) scheduleSave()
   },

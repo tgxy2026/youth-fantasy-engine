@@ -1,27 +1,10 @@
 /**
- * 全书优化工单 + 逐章自动修订（2.8.0 · 台账 #016）。
- *
- * 【要解决的问题】完稿之后，「哪一章有问题」散在五个本地引擎 + 八支 AI 审读里，
- * 作者得一个面板一个面板地翻，看到第 30 章的问题时已经忘了第 3 章写了什么。
- * 本模块把**散落的问题汇总成一张可勾选的工单**，并复用既有的整章改写链把它逐章改掉，
- * 改完给出**修改前后对照**。定位＝「完稿后的闭环」，与既有「诊断 + 手动改」互补，不替代。
- *
- * 🔴 四条执行纪律（本模块的核心价值，别为了"自动"破它们）：
- *   ① **逐章串行**：改完一章落库再动下一章；**同章多条合并成一次改写**（见 `runTicketChapter`）——
- *      否则 N 条建议会把同一章反复覆写 N 次，快照上限 12/章当场打满。
- *   ② **同一套历史/最新分治**：`isLatest` 判据与 `creativeSession.startChapterRewrite` **逐字同源**
- *      （候选列表按真实叙事序排，最后一个即最新章）。历史章只允许 `polish` / `condense`
- *      这两档「不改设定」的动作，其余来源一律降级成 `manual`（见 `resolveAction`）。
- *   ③ **改完最新章补跑设定同步**：`extractAndCommitSettings(..., 'add-only')` —— 无交互场景下
- *      `confirm` 策略没有勾选界面，降级为只新增最稳（与 `applyRewrite` 同口径）。
- *   ④ **可审可跳可中止**：中止后条目**保持 pending**（不是 failed）—— 作者只是按了暂停，
- *      回头还要接着执行；标成 failed 会让人以为"这条修不了"。
- *
- * 🔴 不新写落库逻辑：正文覆盖一律走 `applyChapterRewrite`（它已含「先留快照、只动
- *    content/wordCount/updatedAt、同步章节台账」）。本模块只负责「挑章、拼要求、串起来」。
- *
- * ⚠️ 本轮**只做本地诊断源**（五个引擎，零 AI 成本）。AI 深度检查（编辑意见 / OOC / 爽点毒点）
- *    作为独立一批加进来 —— 那部分要发明细估算与勾选范围，不在这里静默半个。
+ * 全书优化工单 + 逐章自动修订。
+ * 执行纪律：
+ *   · 逐章串行，同章多条合并为一次改写（防重复覆写打满快照上限）；
+ *   · 历史章仅允许 polish / condense，其余降级为 manual；
+ *   · 最新章改完补跑设定同步（add-only）；
+ *   · 中止或预算耗尽时条目保持 pending，正文覆写统一走 applyChapterRewrite。
  */
 import type { IssueSeverity } from '@/lib/audit/audit'
 import { SEVERITY_ORDER } from '@/lib/audit/audit'
@@ -389,14 +372,7 @@ interface TicketIssueGroup {
   count: number
 }
 
-/**
- * 按**问题类型**聚合（2.9.2）—— 回答「哪类问题在全书里最普遍」。
- *
- * 🔴 与 `groupByChapter` 的分工：后者服务「按章合并改写」这个**执行流**，**不该动**；
- *    本函数服务「看全局」。两者是同一批条目的两种视图，不是替代关系。
- * 🔴 排序口径（**刻意不引入加权公式**）：**严重度分档 → 出现章数降序 → 标题**。
- *    「严重度 × 频次」那种加权会让作者无法预判顺序；分档 + 频次一眼就懂。
- */
+/** 按问题类型聚合（严重度分档 → 出现章数降序 → 标题），用于全局视角。 */
 export function groupByIssue(items: TicketItem[]): TicketIssueGroup[] {
   const map = new Map<string, TicketIssueGroup>()
   for (const it of items) {
@@ -641,11 +617,7 @@ export async function runTicketChapter(items: TicketItem[], opts: RunTicketOpts 
       await settleRewriteLedger(ledger, 'aborted')
       return { chapterId, items, error: msg, budget: budget.snapshot() }
     }
-    // 3.2.0 · WQ1 贯通：流式**停滞**——错误自带停滞前已收片段（partialText）。
-    // 🔴 半截正文**不能整章落库**（applyChapterRewrite 是整章覆盖，落一半比不落更糟）；
-    //    这里做的两件事：① 条目如实标 failed 并注明「已收到 N 字未采用」（作者知道模型
-    //    不是没干活，是断在半路）；② 片段字数如实报告，由 onLog 告知 —— 片段本体已随
-    //    onToken 流到调用方界面（若作者想捞，编辑器里还有），不在结果里伪造"改写完成"。
+    // 流式停滞时半截正文绝不落库（applyChapterRewrite 为整章覆盖），只如实报告已收字数
     if (isStreamStalled(e)) {
       const partial = (e as import('@/lib/aiCore/transport').AIStreamStalledError).partialText ?? ''
       const chars = partial.trim() ? countWords(partial) : 0
@@ -746,8 +718,7 @@ export async function runTicketChapter(items: TicketItem[], opts: RunTicketOpts 
         stillOpen: delta.stillOpen, resolved: delta.resolved, saved: recheck.saved,
       })
     } catch (e) {
-      // 🔴 复检是**旁路**：跑了更好，跑不成也不该把已落库的正文报成失败 ——
-      //    只是这一章没有「改完到底改好没」的记录，界面会如实说"复检没跑成"。
+    // 复检为旁路：失败不影响已落库正文，但写失败备忘以区分「跑失败」与「未跑过」
       console.warn('[optimizeTicket] 改完复检没跑成（正文已落库）：', e)
       // 3.2.1 · T-11：失败也留痕，否则刷新后与「从没跑过」无法区分。
       await saveRecheckMemo({
