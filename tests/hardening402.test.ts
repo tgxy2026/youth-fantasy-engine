@@ -12,6 +12,8 @@ import * as db from '@/lib/db'
 import { TABS } from '@/lib/schema'
 import { AGENT_ACTIONS, AGENT_TOOL_NAMES, type AgentToolResult } from '@/lib/agentHost/contract'
 import { createAgentExecutor, defaultExecutorDeps } from '@/lib/agentHost/executor'
+import { checkWritableProject, flushAndVerifyWrite } from '@/lib/agentHost/writeGuard'
+import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 import {
   AI_ORIGIN_KEY, AI_WHOLE_RECORD_KEY, hasAiField, insertAiSpanNoShift, markAiRecord, readAiOrigin, updateAiSpansOnEdit,
 } from '@/lib/ai/aiOrigin'
@@ -255,6 +257,95 @@ async function main() {
     ok('applyPostProcess 新建角色卡带有 acp 来源',
       !!suhe && readAiOrigin(suhe.data)[AI_WHOLE_RECORD_KEY] === 'acp',
       JSON.stringify(suhe?.data))
+  }
+
+  // ⑦ writeGuard 公共写守卫与落盘核验全分支单测
+  {
+    const baseDeps = defaultExecutorDeps()
+    const makeScope = (actions: readonly string[]) => ({
+      projects: [{ projectId, actions: [...actions] }],
+    }) as Parameters<typeof checkWritableProject>[0]
+
+    const mockProject = { id: projectId, name: 'p', genre: '', intro: '', createdAt: 1, updatedAt: 1 }
+
+    const denied = await checkWritableProject(
+      makeScope([]),
+      { ...baseDeps, storageBlockReason: () => '', getProjects: async () => [mockProject], currentProjectId: () => projectId },
+      projectId,
+      'table:create',
+      '无权限',
+    )
+    ok('writeGuard: 未授权返回 SCOPE_DENIED', denied?.ok === false && denied.code === 'SCOPE_DENIED')
+
+    const blocked = await checkWritableProject(
+      makeScope(['table:create']),
+      { ...baseDeps, storageBlockReason: () => '只读', getProjects: async () => [mockProject], currentProjectId: () => projectId },
+      projectId,
+      'table:create',
+      '无权限',
+    )
+    ok('writeGuard: 存储不可写返回 STORAGE_BLOCKED', blocked?.ok === false && blocked.code === 'STORAGE_BLOCKED')
+
+    const missing = await checkWritableProject(
+      makeScope(['table:create']),
+      { ...baseDeps, storageBlockReason: () => '', getProjects: async () => [], currentProjectId: () => projectId },
+      projectId,
+      'table:create',
+      '无权限',
+    )
+    ok('writeGuard: 项目不存在返回 PROJECT_NOT_FOUND', missing?.ok === false && missing.code === 'PROJECT_NOT_FOUND')
+
+    const notOpen = await checkWritableProject(
+      makeScope(['table:create']),
+      { ...baseDeps, storageBlockReason: () => '', getProjects: async () => [mockProject], currentProjectId: () => 'other' },
+      projectId,
+      'table:create',
+      '无权限',
+    )
+    ok('writeGuard: 项目未打开返回 PROJECT_NOT_OPEN', notOpen?.ok === false && notOpen.code === 'PROJECT_NOT_OPEN')
+
+    const allowed = await checkWritableProject(
+      makeScope(['table:create']),
+      { ...baseDeps, storageBlockReason: () => '', getProjects: async () => [mockProject], currentProjectId: () => projectId },
+      projectId,
+      'table:create',
+      '无权限',
+    )
+    ok('writeGuard: 条件全满足返回 null', allowed === null)
+
+    const owner: OwnedOperation = { projectId, store: memoryOps, assertCurrent: () => {} }
+    const msgs = { changed: 'ctx changed', saveFailed: 'save failed', unverified: 'unverified' }
+    const flushErr = await flushAndVerifyWrite(
+      owner,
+      { ...baseDeps, flush: async () => { throw new Error('disk err') } },
+      async () => true,
+      msgs,
+    )
+    ok('writeGuard: flush 抛错返回 OUTCOME_UNKNOWN', flushErr?.ok === false && flushErr.code === 'OUTCOME_UNKNOWN')
+
+    const flushFalse = await flushAndVerifyWrite(
+      owner,
+      { ...baseDeps, flush: async () => false },
+      async () => true,
+      msgs,
+    )
+    ok('writeGuard: flush 返回 false 返回 SAVE_FAILED', flushFalse?.ok === false && flushFalse.code === 'SAVE_FAILED')
+
+    const verifyFalse = await flushAndVerifyWrite(
+      owner,
+      { ...baseDeps, flush: async () => true },
+      async () => false,
+      msgs,
+    )
+    ok('writeGuard: 回读核验失败返回 OUTCOME_UNKNOWN', verifyFalse?.ok === false && verifyFalse.code === 'OUTCOME_UNKNOWN')
+
+    const verifiedOk = await flushAndVerifyWrite(
+      owner,
+      { ...baseDeps, flush: async () => true },
+      async () => true,
+      msgs,
+    )
+    ok('writeGuard: flush + 回读核验全通过返回 null', verifiedOk === null)
   }
 
   console.log(`\nhardening402: ${pass} passed, ${fail} failed`)

@@ -334,8 +334,8 @@ async function run() {
     // 16 处注入点全部改成 pickTavernChat，且 task 分类正确
     // 3.8.4 · C5/F5：engine.ts 拆为剧情/自由两个子模块，注入点总数不变（1 + 2）
     const EXPECT: Record<string, number> = {
-      enginePlot: 1, engineFree: 2, summarize: 4, report: 1, daily: 1, draft: 1, script: 1,
-      story: 1, interview: 1, import: 1, revise: 1, world: 1,
+      enginePlot: 1, engineFree: 2, summarize: 4, report: 1, daily: 1, draft: 1, script: 0,
+      story: 0, interview: 1, import: 1, revise: 1, world: 1,
     }
     let total = 0
     let badTask = ''
@@ -348,7 +348,9 @@ async function run() {
         if (!/^tavern-(reply|vars|summary|aux)$/.test(m[1])) badTask = `${f}: ${m[1]}`
       }
     }
-    ok('🔴 16 处注入点全部接入', total === 16, String(total))
+    ok('🔴 14 处注入点全部接入（script/story 共用 draft.runTavernDraft）',
+      total === 14 && read('src/lib/tavern/script.ts').includes('runTavernDraft(') && read('src/lib/tavern/story.ts').includes('runTavernDraft('),
+      String(total))
     ok('任务标识都在酒馆四类内（不会记到颉文姬账上）', badTask === '', badTask)
 
     // 注入点仍保留 withIndependentAttribution（归属不会被绕过）

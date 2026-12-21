@@ -151,9 +151,18 @@ async function main() {
   // ---------- 六、闸：生产路径必须真的传空闲超时 ----------
   {
     const { readFileSync } = await import('node:fs')
-    const protocols = ['ollama', 'openaiChat', 'openaiResponses', 'anthropic', 'gemini']
-    const missing = protocols.filter(name => !readFileSync(`src/lib/aiCore/protocols/${name}.ts`, 'utf8')
-      .includes('idleTimeoutMs: o.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS'))
+    const wireHelper = readFileSync('src/lib/aiCore/protocols/wireHelpers.ts', 'utf8')
+    const directProtocols = ['ollama', 'openaiChat']
+    const sharedProtocols = ['openaiResponses', 'anthropic', 'gemini']
+    const missing = [
+      ...directProtocols.filter(name => !readFileSync(`src/lib/aiCore/protocols/${name}.ts`, 'utf8')
+        .includes('idleTimeoutMs: o.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS')),
+      ...sharedProtocols.filter(name => {
+        const s = readFileSync(`src/lib/aiCore/protocols/${name}.ts`, 'utf8')
+        return !(s.includes('readWireSSE(') && s.includes('idleTimeoutMs: o.idleTimeoutMs'))
+      }),
+      ...(!wireHelper.includes('idleTimeoutMs: opts.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS') ? ['wireHelpers'] : []),
+    ]
     ok('⑥ 五个协议都传了空闲超时', missing.length === 0, missing.join(', '))
     // 🔴 断了「两处各写一个数字」的漂移：传输层只是给真源起个名字，真源在 `ai/streaming`
     const tp = readFileSync('src/lib/aiCore/transport.ts', 'utf8')
