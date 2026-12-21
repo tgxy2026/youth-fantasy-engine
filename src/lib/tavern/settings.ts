@@ -1,24 +1,6 @@
 /**
- * 酒馆模式 · 控制面板设置（全局 meta）
- *
- * 【为什么要有这一层】
- * 之前这些「接进 AI 的参数与提示词」全散在代码里：温度写在 `types.ts` 的 TAVERN_DEFAULTS、
- * 聊天向风格写在 `prompt.ts` 的 TONE_HINT、记忆阈值写在 `memory.ts`、超时写在 `ai.ts`……
- * 想调一个数就得改代码 + 重新构建。这里把它们**收到一处**，并落成**全局设置**，
- * 由控制面板这个页签直接改。
- *
- * 【三条原则】
- *  ① **默认值就是原来的硬编码值**（逐个照抄，不趁机"顺手优化"）—— 所以打开面板前与打开后
- *     的行为完全一致，不存在"升个版本悄悄变了风格"。
- *  ② 存储走**全局 meta**（`tavern.settings`），与自由模式其余数据同域：不绑项目、删项目不跟着没。
- *  ③ 读取一律走 `getTavernSettings()`（与默认值深合并），**不要直接读 meta** ——
- *     否则将来新增字段时，老数据里没有该键会读出 undefined 并一路传下去。
- *
- * 【参数的优先级链没变】
- * 会话参数 → 角色参数 → **控制面板（本文件）** → `TAVERN_DEFAULTS` 内置兜底。
- * 本文件提供的那一层由 `commonParamsLayer` / `modeParamsLayer` 拼出来，交给 `resolveParams` 逐层覆盖。
- *
- * 本文件是纯逻辑，不含 React。
+ * 酒馆模式控制面板设置（全局 meta `tavern.settings`，不随项目删除）。
+ * 读取一律走 `getTavernSettings()` 做深合并；优先级：会话 → 角色 → 控制面板 → TAVERN_DEFAULTS。
  */
 import * as db from '@/lib/db'
 import {
@@ -33,12 +15,7 @@ export {
   DEFAULT_TAVERN_PROFILE, DEFAULT_TAVERN_VARS, DEFAULT_COMMON_EXTRA,
   DEFAULT_PROTOCOL, DEFAULT_TAVERN_SETTINGS,
 } from '@/lib/tavern/settingsPresets'
-/**
- * 「额度跟着模型走」需要知道当前接的是谁 —— 所以这里要读 provider。
- * 🔴 不会成环的依据：`modelCapacity` 是**零运行时依赖**的纯逻辑模块（只 `import type`），
- *    而 `ai.ts` 不反向 import tavern（已核）。改完 import 关系务必跑
- *    `node tests/build-test.mjs importCycles` —— 循环依赖 tsc 与单测都看不见。
- */
+/** 依赖说明：modelCapacity 为纯逻辑模块，ai.ts 不反向引 tavern，无环 */
 import {
   adviseCapacity, modelFingerprintOf, shouldApplyTuning, type TuningAdvice,
 } from '@/lib/ai/modelCapacity'
@@ -53,11 +30,7 @@ export type TavernCommonSettings = {
   defaultProviderId: string
   /** 上下文预算（字）：一轮请求里「设定 + 记忆 + 历史」的总字数上限 */
   contextBudget: number
-  /**
-   * 额外安全余量（字）。**语义已变（2026-09-14，老大选 C 档）**：以前它是「协议 + 记忆」的预留，
-   * 但 system 里本来就含这两样（buildSystemPrompt 会把记忆一起拼进去）→ 等于扣两遍。
-   * 现在只当纯余量：覆盖各层标题与少量未计入 system 的内容，默认 400。
-   */
+  /** 额外安全余量（字，默认 400，覆盖标题等未计入 system 的开销） */
   fixedOverheadChars: number
   /** 请求超时（秒）—— 本地模型慢时可调大 */
   timeoutSec: number
@@ -65,34 +38,13 @@ export type TavernCommonSettings = {
   numCtx: number
   /** 关闭思考链：角色扮演要「像人说话」，不要分析腔，所以默认关 */
   disableThink: boolean
-  /**
-   * 是否把「模型配置 → 自定义系统提示词」也接进酒馆（**默认关**，2026-10-06 主人拍板）。
-   *
-   * 为什么默认关：酒馆的 system 是「扮演协议 + 世界书 + 记忆 + 档案」这一整套，
-   * 而作者那段自定义提示词是**给正文与设定类功能写的总体指令**（人称 / 文风 / 禁忌）。
-   * 无脑灌进来有可能和「AI 分饰全员、一次只让一个人说话」的协议打架 ——
-   * 所以默认不接，需要的人自己打开。
-   *
-   * 实现位置：`resolveTavernProvider` 读它 → 关闭时直接把 `provider.systemPrompt` 剥掉，
-   * 于是酒馆**全目录的每一次调用**都自动跟随本开关，不必逐处改 opts。
-   */
+  /** 是否把全局自定义系统提示词接进酒馆（默认关，避免与扮演协议冲突；在 resolveTavernProvider 中生效） */
   injectSystemPrompt: boolean
-  /** 通用补充要求：拼进两种模式的 system（放在协议之前）。默认含「标点适用范围」那条 */
+  /** 通用补充要求：拼进两种模式的 system（放在协议之前） */
   extraPrompt: string
-  /**
-   * 额度是否**跟着模型自动调整**（2026-09-18 新增，默认开）。
-   * 开启时：**换模型后**自动把「上下文预算 + 记忆档四项」套用成新模型的推荐值
-   * （见 `modelCapacity.adviseCapacity`）；同模型下**绝不动**用户手调的值。
-   * 关掉即完全回到手工模式（面板上仍可点「采用推荐值」）。
-   */
+  /** 换模型时自动套用推荐预算与记忆档（默认开；同模型下不覆盖手调值） */
   autoTuneByModel?: boolean
-  /**
-   * 上次自动套用额度时对应的**模型指纹**（`providerId|model|contextWindow`）。
-   *
-   * 🔴 它是「自动跟随」与「手工覆盖」能共存的**唯一依据**：自动套用只在**指纹变化（= 真换了模型）**
-   *    时发生。若改成"发现偏离就纠正"，用户手调完一开对话就被改回去，"仍可手工覆盖"就成了空话。
-   * 空/缺失 = 尚未登记：老用户升上来后首次同步**只登记指纹、不改任何值**，避免升级瞬间动他的配置。
-   */
+  /** 上次自动套用额度的模型指纹（仅指纹变化时重算；空值首次同步只登记不改值） */
   tunedFor?: string
 }
 
@@ -133,29 +85,11 @@ export type TavernFreeSettings = {
   presencePenalty: number
   /** 总结模型：整理记忆用，越快越省越好。留空 = 跟随上面的默认模型 */
   summaryProviderId: string
-  /**
-   * （2.1.0 这里曾是「默认『我演』的角色」，**已废弃**。）
-   *
-   * 它把「用户本人是谁」与「这次演谁」混成一个字段，现在拆成两处：
-   *   · 用户本人是谁 → 全局的 `profile`（我的档案，跨项目）
-   *   · 这次演谁     → 新建对话时每个位置的「由谁演」下拉
-   * 老库里残留的 `defaultUserCharId` 由 `upgradeLegacyDefaults` 主动删除 ——
-   * mergeDeep 对「默认值里已经没有的键」是**照抄进去**的，不删它会一直躺在库里被反复写回。
-   */
   /** 聊天向风格提示（默认沿用原 TONE_HINT.chat） */
   styleHint: string
-  /**
-   * 客观描写档位（沉浸感）：只靠对白与动作，画面是空的 ——
-   * 这一项决定要不要、以及多密地写「她穿什么、屋里什么光、外面什么天气」。
-   * 默认 standard；关掉即回到「只写对白与动作」的旧行为。
-   */
+  /** 客观描写档位（默认 standard；关闭则仅输出对白与动作） */
   sceneDescription: SceneDescLevel
-  /**
-   * 自由对话的**语义召回**（T2，2026-10-05）：从本场早先的消息里按语义捞回被预算裁掉的片段。
-   *
-   * 默认**关** —— 它要发嵌入请求（云端嵌入模型是要花钱的），与全书语义检索同一口径。
-   * 开了之后两件事都做：给本场建索引（`autoIndexFreeSession`）+ 每轮注入〖相关对话召回〗。
-   */
+  /** 自由对话语义召回开关（默认关，避免未授权触发云端嵌入费用） */
   semanticRecall: boolean
   /** 自由对话专属补充要求 */
   extraPrompt: string

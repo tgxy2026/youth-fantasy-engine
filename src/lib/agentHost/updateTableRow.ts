@@ -1,7 +1,8 @@
 /** 设定表字段级修改：只修改基础文本列，阻止覆盖页面草稿。 */
 import type { AgentExecutorDeps } from '@/lib/agentHost/executor'
 import { acquireAgentForm, tableLeaseKey } from '@/lib/agentHost/formLease'
-import { agentActionAllowed, fail, MAX_CARD_TOTAL_CHARS, MAX_FIELD_CHARS, type AgentScope, type AgentToolResult } from '@/lib/agentHost/contract'
+import { fail, MAX_CARD_TOTAL_CHARS, MAX_FIELD_CHARS, type AgentScope, type AgentToolResult } from '@/lib/agentHost/contract'
+import { checkWritableProject, flushAndVerifyWrite } from '@/lib/agentHost/writeGuard'
 import { TABS } from '@/lib/schema'
 import { guardTabWrite, isTabMigrationActive } from '@/lib/templates/migrationGuard'
 import { validateImport } from '@/lib/storage/tableIO'
@@ -23,12 +24,8 @@ export async function updateTableRow(
   const tabId = typeof args.tabId === 'string' ? args.tabId : ''
   const rowId = typeof args.rowId === 'string' ? args.rowId : ''
   if (!projectId || !tabId || !rowId || [projectId, tabId, rowId].some(value => value.length > 200)) return fail('BAD_REQUEST', 'projectId、tabId 和 rowId 必须是非空字符串。')
-  if (!agentActionAllowed(scope, projectId, 'table:write')) return fail('SCOPE_DENIED', '该项目未授权修改设定表条目。')
-  const reason = deps.storageBlockReason()
-  if (reason) return fail('STORAGE_BLOCKED', `引擎存储当前不可写入：${reason}`)
-  const project = (await deps.getProjects()).find(item => item.id === projectId)
-  if (!project) return fail('PROJECT_NOT_FOUND', `项目不存在：${projectId}`)
-  if (deps.currentProjectId() !== projectId) return fail('PROJECT_NOT_OPEN', '请先在引擎中打开该项目。')
+  const guardErr = await checkWritableProject(scope, deps, projectId, 'table:write', '该项目未授权修改设定表条目。')
+  if (guardErr) return guardErr
   const tab = TABS.find(item => item.id === tabId && item.type === 'table' && AGENT_MUTABLE_TABLES.has(item.id))
   if (!tab) return fail('BAD_REQUEST', `该表格暂不支持修改：${tabId}`)
   const fields = args.fields, expected = args.expectedFields
@@ -82,13 +79,20 @@ export async function updateTableRow(
     }
     await owner.store.put('tableRows', next)
     void touchProject(projectId, owner.store)
-    let flushed = false
-    try { flushed = await deps.flush(); owner.assertCurrent() }
-    catch { return fail('OUTCOME_UNKNOWN', '写入期间项目或存储状态改变，请先核对。') }
-    if (!flushed) return fail('SAVE_FAILED', '修改可能已进入内存但未确认落盘，请先核对。')
-    const saved = await owner.store.get<TableRow>('tableRows', rowId)
-    if (!saved || saved.projectId !== projectId || saved.tabId !== tabId || entries.some(([key, value]) => saved.data[key] !== value)
-      || saved.data['结束时间'] !== next.data['结束时间']) return fail('OUTCOME_UNKNOWN', '修改后未能确认内容，请先核对。')
+    let savedUpdatedAt = next.updatedAt
+    const flushErr = await flushAndVerifyWrite(owner, deps, async () => {
+      const saved = await owner.store.get<TableRow>('tableRows', rowId)
+      if (!saved || saved.projectId !== projectId || saved.tabId !== tabId
+        || entries.some(([key, value]) => saved.data[key] !== value)
+        || saved.data['结束时间'] !== next.data['结束时间']) return false
+      savedUpdatedAt = saved.updatedAt
+      return true
+    }, {
+      changed: '写入期间项目或存储状态改变，请先核对。',
+      saveFailed: '修改可能已进入内存但未确认落盘，请先核对。',
+      unverified: '修改后未能确认内容，请先核对。',
+    })
+    if (flushErr) return flushErr
     if (requestId) {
       rememberAgentUndo(requestId, {
         kind: 'table-row', projectId, tabId, rowId,
@@ -96,7 +100,7 @@ export async function updateTableRow(
       })
     }
     deps.notify({ projectId, kind: 'table', tabId })
-    return { ok: true, value: { projectId, tabId, rowId, updatedAt: saved.updatedAt,
+    return { ok: true, value: { projectId, tabId, rowId, updatedAt: savedUpdatedAt,
       fields: entries.map(([key]) => key), ...(next.data['结束时间'] !== old.data['结束时间'] ? { endTime: next.data['结束时间'] } : {}), saved: true,
       ...(requestId ? { undoKey: requestId } : {}) } }
   } finally { release() }

@@ -1,30 +1,8 @@
 /**
- * 模型能力档案：按「当前接的是谁」推算上下文上限与推荐预算。
- *
- * 【为什么需要这个模块】
- * 酒馆的 `numCtx: 32768` 与 `contextBudget: 24000` 是**为本地 5090 + 27B q6_K 算出来的**
- * （22GB 权重 + 8GB KV cache ≈ 32GB 显存上限，见 `tavern/types.ts` 的注释）。
- * 但 `num_ctx` 是 **Ollama 专有字段** —— 云端 OpenAI 兼容端点（硅基流动 / DeepSeek / 通义…）
- * 根本不认它（会被 `openaiSampling()` 的白名单丢弃）。
- *
- * 于是接上云端大窗口模型（如 Qwen3.5-35B 标称 256K）时，面板里仍是 32768 / 24000，
- * 明明有 8 倍空间却用不上，而且**界面上没有任何提示**告诉用户"这两个数在云端是无效/过小的"。
- * 本模块就是补这个缺口：识别当前 provider 属于哪一类，给出该类的合理上限。
- *
- * 【两条原则】
- *  ① **本地绝不放宽**：numCtx 是显存安全阀 —— 不能因为"模型标称很大"就跟着放大，放大就跑不动。
- *  ② **云端按「标称窗口 × 有效系数」**：标称窗口不是可靠推理长度（RULER/NIAH-2 实测有效值
- *     通常只有标称的 30~65%，多针检索还要再低 15~40 分）；酒馆又是典型"多针"场景
- *     （设定 + 记忆 + 对话历史要同时命中），故取 **0.6**（2026-10-04 老大定案：原 0.4
- *     偏保守 —— 128K 模型只给 4.4 万字预算，作者反馈「取值和赋值过于保守」）。
- *
- * 【2026-09-17 扩展：从"只管预算"到"管一整批跟着模型走的数"】
- * 老大的原话是「取值范围和推荐都是基于我的设备定的，能不能跟着模型变」。
- * 于是本模块算的不只是预算与窗口，还有**记忆档**（软上限 / 硬上限 / 长期摘要 / 日记保留），
- * 并给出 `scaleGuide()` 用来**动态放宽输入框上限** —— 那些上限同样是按本地设备定的：
- * `contextBudget` 静态上限 100000，1M 窗口的云端模型本可用到 41 万，却被输入框卡住。
- *
- * 本模块是纯逻辑，便于单测；只额外引入同样零依赖的线协议判据叶子 `aiCore/protocol.ts`。
+ * 模型能力档案：按部署类型与上下文窗口推算预算上限与记忆档。
+ * - 本地（Ollama / local）不放宽 numCtx（显存安全阀）；
+ * - 云端按「标称窗口 × 0.6」折算多针场景有效预算；
+ * - 纯逻辑模块，仅依赖 `aiCore/protocol.ts`。
  */
 import { protocolOf } from '@/lib/aiCore/protocol'
 import type { AIProvider } from '@/lib/ai'
@@ -36,19 +14,7 @@ export function isLocalProvider(p: Pick<AIProvider, 'type' | 'protocol' | 'local
   return protocolOf(p) === 'ollama' || p.local === true
 }
 
-/**
- * 已知模型的上下文窗口（tokens）。
- *
- * 🔴 2026-10-04（2.8.0）**已降级为老数据兜底**：模型配置里的「上下文窗口」改成**必填**之后，
- *    识别表不再是推荐路径 —— 它只为**老库里还没填窗口的模型**兜住底线
- *    （免得升级瞬间把它们的预算与记忆档从"识别值"塌成 32K）。
- *
- * 🔴 所以**不要再往里补数值**（老大明确：不必常年跟着各家发布节奏维护这张表）。
- *    某个模型的窗口要修正，让作者在「模型配置」里手填 —— 那是唯一真源。
- *
- * ⚠️ 仍然只收录**能确认**的；查不到就走保守兜底（见 FALLBACK_WINDOW），并把 windowSource 标成 fallback。
- * 顺序敏感：先匹配先生效（更具体的写在前面）。
- */
+/** 已知模型窗口兜底表（仅旧库未填窗口时使用；顺序敏感，勿继续手工扩表） */
 const KNOWN_WINDOWS: { re: RegExp; window: number; label: string }[] = [
   // 通义千问 Qwen3.5 / 3.6 系列：硅基流动标注 256K（同款 Qwen3.5-Flash 官方默认到 1M）
   { re: /qwen3?\.?[56]/i, window: 262144, label: 'Qwen3.5/3.6 系列（256K）' },
@@ -68,28 +34,10 @@ const KNOWN_WINDOWS: { re: RegExp; window: number; label: string }[] = [
 /** 认不出来时的保守默认（宁可少给，也不要让用户一上来就付长上下文的账） */
 export const FALLBACK_WINDOW = 32768
 
-/**
- * 「上下文窗口」输入框的**可信下限**（词元）。
- *
- * 🔴 2026-10-04（2.8.0）老大定案：填小于它的值，几乎只有一种来路 ——
- *    作者把「128K」写成了 `128`（把 K 当成了词元数）。真实模型里窗口最小的也在 32K 量级
- *    （Qwen3-0.6B 与 gemma3:1b 都是 32K），2K 以下的窗口已属罕见。
- *
- * 这类值**一律不采纳**（不当作手填，继续走「按模型名识别 → 保守兜底」）：
- *    否则 128 会被当成「只有 128 个词元的窗口」，把预算与记忆档全塌成下限值，
- *    而作者还以为自己配对了个大窗口模型 —— 这种错**在界面上看不出来**，最危险。
- *
- * 🔴 界面侧（`AIConfigPanel`）必须复用**这一个**常量去给换算提示（「128K 应填 131072」），
- *    别在组件里另写一个阈值 —— 两处各写一份必然漂移。
- */
+/** 上下文窗口可信下限（低于此值多为误把 K 当词元数，与 AIConfigPanel 共用） */
 export const MIN_SANE_WINDOW = 2000
 
-/**
- * 上下文窗口输入框的**上限**（tokens）= 2M。
- *
- * 与 `TUNING_LIMITS.numCtx.max` **同一真源**（单测比对，漂了就红）——
- * 免得出现"模型配置允许填的数"与"酒馆面板允许填的数"两套标准。
- */
+/** 上下文窗口上限（tokens = 2M，与 `TUNING_LIMITS.numCtx.max` 同源） */
 export const MAX_WINDOW = 2097152
 
 export interface WindowCheck {
@@ -100,20 +48,7 @@ export interface WindowCheck {
   suggest?: number
 }
 
-/**
- * 校验「模型配置 → 上下文窗口」的输入。
- *
- * 🔴 2026-10-04（2.8.0）老大定案：这一项由**选填**改为**必填**。
- *    原先留空时靠上面的识别表按模型名猜窗口，而那张表得跟着各家发布节奏常年维护
- *    （同一个模型不同版本窗口能差一倍），本地 / 自建 / 冷门模型更是永远认不出。
- *    改成必填 + 强制换算提示后，作者按自己的部署填一次（**1K = 1024 tokens**），
- *    全项目读同一个数，"猜错"这条路就不存在了。
- *
- * 🔴 界面（`AIConfigPanel`）的实时提示与保存拦截**必须共用这一个函数** ——
- *    两边各写一套阈值必然漂移（这是本项目反复踩过的老坑）。
- *
- * @param v 输入框里的原始值（可能未填 / 非数）
- */
+/** 校验「模型配置 → 上下文窗口」（必填，1K = 1024 tokens；实时提示与保存拦截共用） */
 export function checkContextWindow(v: number | null | undefined): WindowCheck {
   if (typeof v !== 'number' || !Number.isFinite(v)) {
     return { ok: false, error: '请填写上下文窗口（tokens）—— 这一栏是必填：填模型标称的 token 数，1K = 1024。' }
@@ -133,13 +68,7 @@ export function checkContextWindow(v: number | null | undefined): WindowCheck {
   return { ok: true }
 }
 
-/**
- * 查「这个模型名能认出多大窗口」——认不出返回 null。
- *
- * ⚠️ 2026-10-04 起**不再用于界面提示**（窗口已改必填）：模型配置页那句
- *    「留空会识别成什么」的实时提示已随之移除。现在只有 `adviseCapacity`
- *    在「老库里的模型没填窗口」时调它兜底 —— 界面不再向作者承诺任何自动识别。
- */
+/** 查旧库未填窗口模型的兜底识别值（不再用于界面提示） */
 export function lookupWindow(model: string | undefined | null): { window: number; label: string } | null {
   const hit = KNOWN_WINDOWS.find(k => k.re.test(String(model ?? '')))
   return hit ? { window: hit.window, label: hit.label } : null

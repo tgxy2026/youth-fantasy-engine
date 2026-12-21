@@ -16,12 +16,13 @@ const entryFile = [`${entry}.test.ts`, `${entry}.ts`].find(f => fs.existsSync(pa
   ?? `${entry}.test.ts`
 const outName = entryFile.replace(/\.ts$/, '')
 
+const outFile = path.join(here, `.${outName}.mjs`)
 await build({
   entryPoints: [path.join(here, entryFile)],
   bundle: true,
   platform: 'node',
   format: 'esm',
-  outfile: path.join(here, `.${outName}.mjs`),
+  outfile: outFile,
   // 单独跑时保留 info（看得见产物体积/耗时）；被 run-all.mjs 批量调用时置 quiet，避免横幅刷屏
   logLevel: process.env.YFE_TEST_QUIET ? 'warning' : 'info',
   define: { __APP_VERSION__: '"test"' },
@@ -30,21 +31,18 @@ await build({
   plugins: [{
     name: 'stub-stores',
     setup(b) {
-      // ⚠️ filter 必须同时认 './desktop' 与 '../desktop'：2026-09-19 起 src/lib/db.ts 只是门面，
-      // 真正的存储代码在 src/lib/db/ 下（相对路径更深一层）。只写成 /^\.\/desktop$/ 会漏桩，
-      // 于是测试会去加载真实 Electron 模块 —— 那时是**炸得响**的，不是静默通过。
-      // 🔴 2026-10-10（G1 别名化）：specifier 已从相对路径改成 `@/lib/desktop`
-      // （`src/lib/db/core.ts` 里那行 `../desktop`），filter 不同步就会**又漏桩** ——
-      // 实测后果：69 个用例一起挂 `indexedDB is not defined`。
-      // 🔴🔴 2026-10-10（G3 目录整理）：desktop.ts 从 `lib/` 挪进 `lib/app/`。
-      // ⚠️ 此处**必须锚定**（`^…$`），不能改成「后缀匹配 /(^|\/)desktop$/」——
-      //    测试自己要测**真实** desktop 函数时，用的是深相对路径 `../src/lib/app/desktop`；
-      //    后缀匹配会把它们一并桩掉 ⇒ `No matching export … toggleFullscreen` 构建失败。
-      //    口径：**别名 `@/lib/app/desktop`＝走桩**（源码内部引用）；**深相对路径＝要真身**（测试用）。
+      // 别名 @/lib/app/desktop 与旧相对路径走桩；测试显式使用深相对路径读取真实实现
       b.onResolve({ filter: /^(?:(?:\.\.?\/)+desktop|@\/lib\/app\/desktop)$/ }, () => ({ path: path.join(here, 'mock-desktop.ts') }))
       b.onResolve({ filter: /^\.\/mock-memory$/ }, () => ({ path: path.join(here, 'mock-memory.ts') }))
     },
   }],
 })
 
-await import(pathToFileURL(path.join(here, `.${outName}.mjs`)).href)
+try {
+  await import(pathToFileURL(outFile).href)
+} finally {
+  // 跑完即清理临时打包产物，避免 tests/ 长期堆积数百 MB 的 .*.mjs；调试时可设 YFE_KEEP_TEST_BUNDLE=1 保留
+  if (!process.env.YFE_KEEP_TEST_BUNDLE) {
+    try { fs.rmSync(outFile, { force: true }) } catch { /* 清理失败不影响测试结果 */ }
+  }
+}

@@ -9,7 +9,8 @@
  */
 import type { AgentExecutorDeps } from '@/lib/agentHost/executor'
 import { acquireAgentForm, tableLeaseKey } from '@/lib/agentHost/formLease'
-import { agentActionAllowed, fail, type AgentScope, type AgentToolResult } from '@/lib/agentHost/contract'
+import { fail, type AgentScope, type AgentToolResult } from '@/lib/agentHost/contract'
+import { checkWritableProject, flushAndVerifyWrite } from '@/lib/agentHost/writeGuard'
 import { AGENT_MUTABLE_TABLES } from '@/lib/agentHost/updateTableRow'
 import { TABS } from '@/lib/schema'
 import { guardTabWrite, isTabMigrationActive } from '@/lib/templates/migrationGuard'
@@ -32,12 +33,8 @@ export async function deleteTableRowTool(
   }
   if (expectedUpdatedAt < 0) return fail('BAD_REQUEST', 'expectedUpdatedAt 必须是非负整数。')
   if (args.confirm !== true) return fail('BAD_REQUEST', '删除设定表条目必须传 confirm: true。')
-  if (!agentActionAllowed(scope, projectId, 'table:delete')) return fail('SCOPE_DENIED', '该项目未授权删除设定表条目。')
-  const reason = deps.storageBlockReason()
-  if (reason) return fail('STORAGE_BLOCKED', `引擎存储当前不可写入：${reason}`)
-  const project = (await deps.getProjects()).find(item => item.id === projectId)
-  if (!project) return fail('PROJECT_NOT_FOUND', `项目不存在：${projectId}`)
-  if (deps.currentProjectId() !== projectId) return fail('PROJECT_NOT_OPEN', '请先在引擎中打开该项目。')
+  const guardErr = await checkWritableProject(scope, deps, projectId, 'table:delete', '该项目未授权删除设定表条目。')
+  if (guardErr) return guardErr
   const tab = TABS.find(item => item.id === tabId && item.type === 'table' && AGENT_MUTABLE_TABLES.has(item.id))
   if (!tab) return fail('BAD_REQUEST', `该表格暂不支持删除条目：${tabId}`)
   if (deps.unsavedDraft()) return fail('DRAFT_DIRTY', '引擎中有未保存的编辑草稿，请先保存。')
@@ -75,13 +72,12 @@ export async function deleteTableRowTool(
     }
     await owner.store.del('tableRows', rowId)
     void touchProject(projectId, owner.store)
-    let flushed = false
-    try { flushed = await deps.flush(); owner.assertCurrent() }
-    catch { return fail('OUTCOME_UNKNOWN', '删除期间项目或存储状态改变，请先核对。') }
-    if (!flushed) return fail('SAVE_FAILED', '删除可能已在内存生效但未确认落盘，请先核对。')
-    if (await owner.store.get<TableRow>('tableRows', rowId)) {
-      return fail('OUTCOME_UNKNOWN', '删除后未能确认结果，请先在引擎中核对。')
-    }
+    const flushErr = await flushAndVerifyWrite(owner, deps, async () => !(await owner.store.get<TableRow>('tableRows', rowId)), {
+      changed: '删除期间项目或存储状态改变，请先核对。',
+      saveFailed: '删除可能已在内存生效但未确认落盘，请先核对。',
+      unverified: '删除后未能确认结果，请先在引擎中核对。',
+    })
+    if (flushErr) return flushErr
     deps.notify({ projectId, kind: 'table', tabId })
     return {
       ok: true,

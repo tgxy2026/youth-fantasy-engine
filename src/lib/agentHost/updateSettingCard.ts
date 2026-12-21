@@ -1,6 +1,7 @@
 import type { AgentExecutorDeps } from '@/lib/agentHost/executor'
 import { acquireAgentForm, cardLeaseKey } from '@/lib/agentHost/formLease'
-import { agentActionAllowed, fail, MAX_CARD_TOTAL_CHARS, MAX_FIELD_CHARS, type AgentScope, type AgentToolResult } from '@/lib/agentHost/contract'
+import { fail, MAX_CARD_TOTAL_CHARS, MAX_FIELD_CHARS, type AgentScope, type AgentToolResult } from '@/lib/agentHost/contract'
+import { checkWritableProject, flushAndVerifyWrite } from '@/lib/agentHost/writeGuard'
 import { CARD_TABLE_REF_FIELDS } from '@/lib/schema'
 import { CARD_SELECT_FIELDS } from '@/lib/world/cardFields'
 import { guardTabWrite, isTabMigrationActive } from '@/lib/templates/migrationGuard'
@@ -22,11 +23,8 @@ export async function updateSettingCard(
   const tabId = typeof args.tabId === 'string' ? args.tabId : ''
   const cardId = typeof args.cardId === 'string' ? args.cardId : ''
   if (!projectId || !tabId || !cardId || [projectId, tabId, cardId].some(value => value.length > 200)) return fail('BAD_REQUEST', 'projectId、tabId 和 cardId 必须是非空字符串。')
-  if (!agentActionAllowed(scope, projectId, 'setting:write')) return fail('SCOPE_DENIED', '该项目未授权修改设定卡字段。')
-  const reason = deps.storageBlockReason()
-  if (reason) return fail('STORAGE_BLOCKED', `引擎存储当前不可写入：${reason}`)
-  if (!(await deps.getProjects()).some(project => project.id === projectId)) return fail('PROJECT_NOT_FOUND', `项目不存在：${projectId}`)
-  if (deps.currentProjectId() !== projectId) return fail('PROJECT_NOT_OPEN', '请先在引擎中打开该项目。')
+  const guardErr = await checkWritableProject(scope, deps, projectId, 'setting:write', '该项目未授权修改设定卡字段。')
+  if (guardErr) return guardErr
   const worldSet = isMultiSetTab(tabId)
   const tab = deps.getTab(tabId)
   if (!worldSet && (!tab || tab.type !== 'card')) return fail('BAD_REQUEST', `不是可修改的设定卡栏目：${tabId}`)
@@ -83,12 +81,16 @@ export async function updateSettingCard(
     const next: CardRecord = { ...old, data: nextData }
     await owner.store.put('cardRecords', next)
     void touchProject(projectId, owner.store)
-    let flushed = false
-    try { flushed = await deps.flush(); owner.assertCurrent() }
-    catch { return fail('OUTCOME_UNKNOWN', '写入期间项目或存储状态改变，请先核对。') }
-    if (!flushed) return fail('SAVE_FAILED', '修改可能已进入内存但未确认落盘，请先核对。')
-    const saved = await owner.store.get<CardRecord>('cardRecords', cardId)
-    if (!saved || saved.projectId !== projectId || saved.tabId !== storageTabId || entries.some(([path, value]) => saved.data[path] !== value)) return fail('OUTCOME_UNKNOWN', '修改后未能确认内容，请先核对。')
+    const flushErr = await flushAndVerifyWrite(owner, deps, async () => {
+      const saved = await owner.store.get<CardRecord>('cardRecords', cardId)
+      return !!saved && saved.projectId === projectId && saved.tabId === storageTabId
+        && entries.every(([path, value]) => saved.data[path] === value)
+    }, {
+      changed: '写入期间项目或存储状态改变，请先核对。',
+      saveFailed: '修改可能已进入内存但未确认落盘，请先核对。',
+      unverified: '修改后未能确认内容，请先核对。',
+    })
+    if (flushErr) return flushErr
     if (requestId) {
       rememberAgentUndo(requestId, {
         kind: 'setting-card', projectId, tabId: storageTabId, cardId,

@@ -22,7 +22,7 @@ import { createRecordDraftFlusher } from '@/lib/editor/recordDraftFlush'
 import type { TemplateField, FillContext } from '@/lib/ai'
 import { chapterNoFromName, nextChapterNo } from '@/lib/outline/chapterNo'
 import OutlineHeader from '@/components/outline/OutlineHeader'
-import { useAiOriginGuard } from '@/components/common/AiOriginBadge'
+import { confirmClearAiOrigin, useAiOriginGuard } from '@/components/common/AiOriginBadge'
 import { clearAiField, clearAllAiOrigin, countAiFields, hasAiField, markAiFields, markAiRecord } from '@/lib/ai/aiOrigin'
 import type { AiModeTag } from '@/lib/types'
 import OutlineWorkspace from '@/components/outline/OutlineWorkspace'
@@ -555,19 +555,16 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
         filledCount={filledCount}
         totalFields={totalFields}
         aiOriginCount={draft ? countAiFields(draft.data) : 0}
-        onClearAiOrigin={draft ? () => {
-          const count = countAiFields(draft.data)
-          void confirmDialog({
-            title: '清除当前卡片全部 AI 标识',
-            message: `确定移除「${draft.name}」的 ${count} 个字段 AI 来源标识？（内容本身不会改变）`,
-            confirmText: '清除标识',
-          }).then(ok => {
-            if (!ok) return
+        onClearAiOrigin={draft ? () => confirmClearAiOrigin({
+          title: '清除当前卡片全部 AI 标识',
+          targetLabel: `「${draft.name}」的`,
+          count: countAiFields(draft.data),
+          toastText: '已清除当前卡片 AI 标识（请保存生效）',
+          onConfirmed: () => {
             setDraft(d => (d ? { ...d, data: clearAllAiOrigin(d.data) } : d))
             setSaved(false)
-            showToast('已清除当前卡片 AI 标识（请保存生效）', 'success')
-          })
-        } : undefined}
+          },
+        }) : undefined}
         aliasTargets={aliasTargets}
         canCustomFields={canCustomFields}
         customState={customState}

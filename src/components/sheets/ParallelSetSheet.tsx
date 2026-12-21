@@ -38,7 +38,7 @@ import { Z } from '@/lib/app/zLayer'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
 import PromptModal from '@/components/dialogs/PromptModal'
 import SchemaFieldGrid from '@/components/common/SchemaFieldGrid'
-import { AiOriginSummaryPill, useAiOriginGuard } from '@/components/common/AiOriginBadge'
+import { AiOriginSummaryPill, confirmClearAiOrigin, useAiOriginGuard } from '@/components/common/AiOriginBadge'
 import { clearAiField, clearAllAiOrigin, countAiFields, hasAiField, markAiFields } from '@/lib/ai/aiOrigin'
 import type { AiModeTag } from '@/lib/types'
 import FieldAliasButton, { moduleAliasTargets } from '@/components/sheets/FieldAliasButton'
@@ -465,20 +465,18 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
             {countAiFields(draft) > 0 && (
               <AiOriginSummaryPill
                 count={countAiFields(draft)}
-                onClearAll={() => {
-                  void confirmDialog({
-                    title: '清除当前条目全部 AI 标识',
-                    message: `确定移除当前条目 ${countAiFields(draft)} 个字段的 AI 来源标识？（内容本身不会改变）`,
-                    confirmText: '清除标识',
-                  }).then(ok => {
-                    if (!ok) return
+                onClearAll={() => confirmClearAiOrigin({
+                  title: '清除当前条目全部 AI 标识',
+                  targetLabel: '当前条目',
+                  count: countAiFields(draft),
+                  toastText: '已清除当前条目 AI 标识（请保存生效）',
+                  onConfirmed: () => {
                     const cleaned = clearAllAiOrigin(draftRef.current)
                     draftRef.current = cleaned
                     setDraft(cleaned)
                     setDirty(true)
-                    showToast('已清除当前条目 AI 标识（请保存生效）', 'success')
-                  })
-                }}
+                  },
+                })}
               />
             )}
           </div>

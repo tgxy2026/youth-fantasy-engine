@@ -1,10 +1,4 @@
-/**
- * AI 接入层 · 共享内核（2.8.0 从 `lib/ai.ts` 拆出，见 `lib/ai.ts` 顶部说明）。
- *
- * 这里放的是被 aiCore 各模块**共同引用**的叶子内容：Provider 数据模型、超时与温度常量、
- * 平台预设、系统提示词拼接、调用前的配置校验。
- * 🔴 本文件**不 import 任何兄弟模块** —— 它是依赖图的叶子，循环依赖的风险在这里归零。
- */
+/** AI 接入层共享内核（叶子模块，不 import 兄弟模块）。 */
 
 import type { SamplingValues } from '@/lib/ai/modelSampling'
 import { protocolOf, type WireProtocol } from '@/lib/aiCore/protocol'
@@ -20,13 +14,7 @@ export interface AIProvider {
   /** 用户自定义显示名 */
   name: string
   type: AIProviderType
-  /**
-   * 线协议（3.4.2 · 与「本地 / 联网」正交）。
-   *
-   * 🔴 存储键 `type` 保持不变（旧库反序列化不能失效）；新增协议只写这里。
-   *    缺省时由 {@link protocolOf} 按 `type` 映射：`'ollama'` ⇒ `'ollama'`，其余 ⇒ `'openai-chat'`。
-   *    这样 3.4.1 保存的 provider 不写该字段也逐字保持原行为。
-   */
+  /** 线协议：缺省时由 {@link protocolOf} 按 `type` 映射（不改旧存储键 `type`） */
   protocol?: WireProtocol
   /** Ollama 默认 http://localhost:11434；OpenAI 兼容填到 …/v1 之类前缀 */
   baseUrl: string
@@ -44,75 +32,19 @@ export interface AIProvider {
   local?: boolean
   /** 用户自定义系统提示词：追加到各功能自带系统提示词之后，不覆盖、不影响原指令与格式约束 */
   systemPrompt?: string
-  /**
-   * 该模型的上下文窗口（tokens）。🔴 **模型配置里为必填**（2026-10-04）：酒馆上下文预算与记忆档、
-   * 正文写作额度都按它推算，留空保存不了（校验统一走 `modelCapacity.checkContextWindow()`）。
-   * 不按模型名猜的理由：各家版本窗口能差一倍，本地/自建/冷门模型永远认不出 —— 让作者填一次最准。
-   * ⚠️ 类型仍可选（老库里的配置没这个字段）：`adviseCapacity` 兜底，界面标「未填窗口」引导补填。
-   */
+  /** 上下文窗口（tokens，配置页必填；旧库缺失时由 `adviseCapacity` 兜底） */
   contextWindow?: number
-  /**
-   * 该模型的**生成温度**（选填）。
-   *
-   * 为什么按 provider 存（2.4.0 · A1 遗留补全）：本地小模型与云端大模型合适的温度差别很大
-   * （小模型偏高温才不呆板、大模型偏低温才不跑偏），做成一个全局常量必然"两头都不合适"。
-   * 留空时回落到 {@link DEFAULT_TEMPERATURE}。
-   *
-   * ⚠️ **结构化 JSON 任务不受它影响** —— 那类固定走 {@link JSON_TASK_TEMPERATURE}（0.3），
-   *    那是「解析稳定性」的红线，不能让显示偏好把它顶掉。
-   */
+  /** 生成温度（留空回落 DEFAULT_TEMPERATURE；结构化 JSON 任务固定走 JSON_TASK_TEMPERATURE） */
   temperature?: number
-  /**
-   * **不发送采样参数**（3.6.2 热修，2026-11-23）。
-   *
-   * 【为什么需要它】Kimi `kimi-k2.*`/`kimi-k3`、OpenAI `o1/o3`、`gpt-5`、DeepSeek `deepseek-r1`
-   * 这类推理模型把 temperature / top_p / 惩罚项**钉死**，传了就是 400
-   * （`invalid temperature: only 1 is allowed for this model`）。按模型名识别能挡一部分，
-   * 但中转站改名、私有部署、手填旧模型名都认不出 —— 所以给作者一个**确定性开关**：
-   * 勾上之后请求里彻底不带这些字段（不是改成 1：各家对"必须显式 1"与"必须不传"口径不同，
-   * 只有"不发"两边都成立）。
-   *
-   * 不填 = 不勾选（存量配置逐字节不变）；作者在「模型设置 → 采样参数」里自己勾。
-   * 撞到这类 400 时界面会提示他勾选，见 `lib/aiCore/samplingGuard.ts`。
-   */
+  /** 推理模型兼容开关：勾选后彻底省略 temperature/top_p/惩罚项，避免 400（见 samplingGuard.ts） */
   disableSampling?: boolean
-  /**
-   * 该端点**已确认**支持结构格式下发（3.2.0 · WQ5）。
-   *
-   * · `json-object` ⇒ OpenAI 兼容通道下发 `response_format: { type: 'json_object' }`，
-   *   Ollama 通道下发 `format: 'json'`；
-   * · `json-schema` ⇒ 额外携带任务给的 schema（未提供时协议层会降级为 JSON 对象并说明）。
-   *
-   * 🔴 **默认不填 ＝ 未确认**：只靠提示词约束，请求体与 3.1.x 逐字节一致。
-   *    不按模型名猜的理由与上下文窗口相同 —— 同一个兼容接口下，有的中转认这个字段、
-   *    有的直接 400；模型名认不出端点的实现。
-   */
+  /** 端点已确认支持的结构化输出模式（默认不填＝仅提示词约束） */
   structuredOutput?: 'json-object' | 'json-schema'
-  /**
-   * 是否**确认**该端点能同时「思考 + 下发结构格式」（默认 false）。
-   * 🔴 只有确认后，任务声明 `reasoning: 'required'` 与 JSON 输出才允许共存；
-   *    未确认时协议层会降级为不推理并留下限制说明，绝不赌「既推理又吐完整 JSON」。
-   */
+  /** 确认端点可同时「思考 + 下发结构格式」（默认 false） */
   reasoningWithStructure?: boolean
-  /**
-   * 文本生成微调（2.9.2 · 六个采样参数，见 `lib/modelSampling.ts`）。
-   *
-   * 🔴 **留空或全都不填 ⇒ 不下发**（`samplingOptionsOf()` 返回 undefined），
-   *    请求体与「没有这个功能」时逐字节一致 —— 保证升级不改变任何存量模型的行为。
-   * 🔴 键名是**语义名**（`topP` / `repeatPenalty` …），下发时按 local/cloud 转成原生键；
-   *    其中 `topK` / `repeatPenalty` / `repeatLastN` 是 Ollama 专有，云端会被白名单丢弃。
-   */
+  /** 采样参数（留空则不下发；Ollama 专有键在云端会被白名单剔除） */
   sampling?: SamplingValues
-  /**
-   * **自定义请求头**（3.1.1 第 4 项 · 选填）。
-   *
-   * 给「要求额外请求头才认」的订阅 / 网关用 —— 典型是 OpenCode Go 的
-   * `x-opencode-session`（缺了直接 400）。发请求时由 `headers.mergeHeaders()` 合并进请求头，
-   * 合法名放行、浏览器禁止设置的头（`User-Agent` / `Cookie` …）**明确拒绝并提示**。
-   *
-   * 🔴 留空或不填 ⇒ 请求头与改动前**逐字节一致**（升级不改变任何既有模型的行为）。
-   * 🔴 仅对 OpenAI 兼容端点有意义（Ollama 原生路径不接受自定义头）。
-   */
+  /** OpenAI 兼容端点自定义请求头（留空不改请求头；禁设浏览器受保护头） */
   headers?: Record<string, string>
 }
 
@@ -123,17 +55,7 @@ export interface ChatMessage {
 
 export const OLLAMA_DEFAULT_URL = 'http://localhost:11434'
 
-/**
- * 正文生成默认超时（毫秒）—— 既是**出厂值**，也是**兜底默认**。
- *
- * 🔴 2.9.0：由 `const` 改为 `let` —— 用户在「模型设置 → 模型配置」里可调
- *    （存储键 `aiRequestTimeoutSec`，单位秒；默认 {@link AI_TIMEOUT_DEFAULT_SEC}），
- *    设置变更时由 `aiCore/session.ts` 的 `ensureTimeoutApplied()` / `saveAiTimeoutSec()`
- *    调 {@link setChatTimeoutMs} 写进来。
- *    ⚠️ **ES module 的 import 是活绑定** ⇒ `aiTasks/**` 约 50 处
- *    `timeoutMs: CHAT_TIMEOUT_MS` 与 `timeoutMs: opts.timeoutMs ?? CHAT_TIMEOUT_MS`
- *    **一行都不用改**即自动跟随（同本文件提示词默认值的「模块级 let + setter」范式）。
- */
+/** 正文生成默认超时（毫秒，ESM 活绑定；设置变更时由 `setChatTimeoutMs` 更新） */
 export let CHAT_TIMEOUT_MS = 180_000
 
 /** 「请求超时」（秒）的取值范围：下限防「设太小误杀慢模型」，上限防填出天文数字 */

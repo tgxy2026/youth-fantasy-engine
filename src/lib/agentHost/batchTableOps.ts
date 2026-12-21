@@ -7,9 +7,10 @@
 import type { AgentExecutorDeps } from '@/lib/agentHost/executor'
 import { acquireAgentForm, tableLeaseKey } from '@/lib/agentHost/formLease'
 import {
-  agentActionAllowed, fail, MAX_CARD_TOTAL_CHARS, MAX_FIELD_CHARS,
+  fail, MAX_CARD_TOTAL_CHARS, MAX_FIELD_CHARS,
   type AgentScope, type AgentToolResult,
 } from '@/lib/agentHost/contract'
+import { checkWritableProject, flushAndVerifyWrite } from '@/lib/agentHost/writeGuard'
 import { AGENT_MUTABLE_TABLES } from '@/lib/agentHost/updateTableRow'
 import { validateTableFields } from '@/lib/agentHost/validateTableFields'
 import { TABS } from '@/lib/schema'
@@ -36,12 +37,8 @@ export async function batchCreateTableRows(
   if (!Array.isArray(rawRows) || rawRows.length < 1 || rawRows.length > MAX_BATCH_ROWS) {
     return fail('BAD_REQUEST', `参数 rows 必须是包含 1 到 ${MAX_BATCH_ROWS} 项的数组。`)
   }
-  if (!agentActionAllowed(scope, projectId, 'table:create')) return fail('SCOPE_DENIED', '该项目未授权创建设定表条目。')
-  const reason = deps.storageBlockReason()
-  if (reason) return fail('STORAGE_BLOCKED', `引擎存储当前不可写入：${reason}`)
-  const project = (await deps.getProjects()).find(item => item.id === projectId)
-  if (!project) return fail('PROJECT_NOT_FOUND', `项目不存在：${projectId}`)
-  if (deps.currentProjectId() !== projectId) return fail('PROJECT_NOT_OPEN', '请先在引擎中打开该项目。')
+  const guardErr = await checkWritableProject(scope, deps, projectId, 'table:create', '该项目未授权创建设定表条目。')
+  if (guardErr) return guardErr
   const tab = TABS.find(item => item.id === tabId && item.type === 'table' && AGENT_MUTABLE_TABLES.has(item.id))
   if (!tab) return fail('BAD_REQUEST', `该表格暂不支持批量创建条目：${tabId}`)
 
@@ -111,15 +108,16 @@ export async function batchCreateTableRows(
     if (isTabMigrationActive(projectId, tabId)) return fail('STORAGE_BLOCKED', '该表格正在迁移模板，请稍后重新读取。')
     for (const row of created) await owner.store.put('tableRows', row)
     void touchProject(projectId, owner.store)
-    let flushed = false
-    try { flushed = await deps.flush(); owner.assertCurrent() }
-    catch { return fail('OUTCOME_UNKNOWN', '批量创建期间项目或存储状态改变，请先核对。') }
-    if (!flushed) return fail('SAVE_FAILED', '批量创建可能已进入内存但未确认落盘，请先核对。')
     const last = created[created.length - 1]
-    const saved = await owner.store.get<TableRow>('tableRows', last.id)
-    if (!saved || saved.projectId !== projectId || saved.tabId !== tabId) {
-      return fail('OUTCOME_UNKNOWN', '批量创建后未能确认内容，请先核对。')
-    }
+    const flushErr = await flushAndVerifyWrite(owner, deps, async () => {
+      const saved = await owner.store.get<TableRow>('tableRows', last.id)
+      return !!saved && saved.projectId === projectId && saved.tabId === tabId
+    }, {
+      changed: '批量创建期间项目或存储状态改变，请先核对。',
+      saveFailed: '批量创建可能已进入内存但未确认落盘，请先核对。',
+      unverified: '批量创建后未能确认内容，请先核对。',
+    })
+    if (flushErr) return flushErr
     deps.notify({ projectId, kind: 'table', tabId })
     return {
       ok: true,

@@ -1,10 +1,5 @@
-// ============ 存储层 · 底座（连接 / 适配层 / 当前项目 / 云盘开关）============
-// 2026-09-19 结构优化 D2：自 db.ts 拆出。
-// 分层约定：本文件是最底层 —— **不 import 任何兄弟业务域**（projects / volumes / chapters / …），
-// 各业务域都从这里取 `ops` 与 `currentProjectId`。唯一例外是 ./idbMigrations（比它更底层）。
-//
-// ⚠️ `ops` 与 `currentProjectId` 是**可重新赋值**的模块级单例（桌面版启动后由 setStoreOps 换掉；切项目时由 setCurrentProject 写入）：
-//    **故它们必须 export** —— 兄弟业务域只读、不写（对 import 进来的绑定赋值是编译错误）；ESM 活绑定保证换值后各处都读到新值。
+// 存储层底座：连接、适配层（desktop/portable/IDB）、当前项目单例。
+// 约束：最底层，不 import 兄弟业务域（仅依赖 idbMigrations）；ops/currentProjectId 为 ESM 活绑定，兄弟域只读不写。
 import { openDB, type IDBPDatabase } from 'idb'
 import { accountLocalDatabaseName } from '@/lib/app/platform'
 import { invalidateStorageContext } from '@/lib/storage/contextEpoch'
@@ -78,16 +73,7 @@ function getDB() {
   return dbPromise
 }
 
-// ============ 存储适配层 ============
-// 桌面模式（Electron 安装版）：desktopStore —— 内存数据 + 防抖写回本机用户数据目录的 JSON 文件
-// 便携模式（U 盘自包含目录）：portableStore —— 内存数据 + 防抖经本地服务写回应用目录的 ./data
-//   （2026-10-10 · 3.0 便携版 WP-1：与 desktopStore 同构的文件型后端，只是落盘通道换成 HTTP）
-// 浏览器兜底（dev 预览 / 无 Electron 环境）：IndexedDB（idb 封装）—— 不参与发布
-// 三种实现共用同一组原语，上层所有函数签名与行为保持一致，组件层零改动。
-//
-// 🔴 `DESKTOP` 与 `PORTABLE` 互斥、不会同时为 true（桌面版不注入 __YFE_PORTABLE__、
-//    便携服务不注入 electronStore）；两者都为 false 时才是纯浏览器 dev（走 IDB）。
-//    实测口径见 tests/portableBackend.test.ts。
+// 存储适配层：DESKTOP（desktopStore）/ PORTABLE（portableStore）/ 纯浏览器（idbOps），DESKTOP 与 PORTABLE 互斥。
 
 const idbOps: StoreOps = {
   getAll: async store => (await getDB()).getAll(store),
@@ -115,45 +101,12 @@ const idbOps: StoreOps = {
 
 export let ops: StoreOps = DESKTOP ? desktopStore : PORTABLE ? portableStore : idbOps
 
-// #005 冲突备份：云盘与本机都改过同一条记录时，本地优先采用，
-// 但云端那版不再无声丢弃 —— 另存本地副本供用户比对恢复。副本只落**当前平台的本地存储**，
-// key 以 syncConflict: 开头，由 isExcludedMetaKey 保证不上传云端。
-//
-// 🔴 2026-09-15 修复：此前这里订阅的是**网页版** serverStore 的冲突回调，而桌面版云盘同步
-//    用的是 desktopCloudSync 的**独立实例** —— 那个实例的 conflictHandler 从未被注册，
-//    syncCore 里的 `conflictHandler?.()` 全走空，于是三路合并冲突时**云端那版被静默丢弃**，
-//    saveConflictCopy 全程不会执行（改副本落点时才发现这个真因）。现改订桌面实例。
+// 订阅桌面云盘同步冲突回调：冲突副本以 `syncConflict:` 前缀仅落本地（不上传云端）
 onDesktopSyncConflict((info: SyncConflictInfo) => {
   void saveConflictCopy(info)
 })
 
-// 🔴 P0 兜底：云盘**推不出去**的时刻，把内存 cache 镜像进本地存储。
-//
-// 为什么需要它：云模式下 `ops` 是云端实例，写入先进 syncCore 的内存 cache，再由防抖 schedulePush
-// 推到同步目录。若推送被挡（断网 / 网盘客户端占用文件 / 目录不可写 / 凭据失效），这批改动就**只在内存里** ——
-// 而关窗兜底的 flushDesktopSync() 写的是 desktopStore（云模式下根本不经过它）→ 两边都没有，**关窗丢稿**。
-//
-// ⚠️ 为什么不干脆每次都双写：那会破坏「云模式下普通 store 不写本地」的常态约定
-// （本地作为「最后一次成功同步的快照」，混入未上传的改动会让它与云端分歧）。
-// 所以只在异常路径兜底 —— 宁可本地暂时多一份，也不能让稿子凭空消失。
-//
-// 注：回调里的 desktopLocalStore 是模块级 const，注册时尚未初始化，但回调只在关窗/异常时才执行，届时已就绪。
-/**
- * 把云端内存 cache 镜像进**当前平台的本地存储**（异常兜底与「关闭同步」共用）。
- *
- * 返回 Promise —— 「关闭同步」必须**等它写完**再切 ops 并 reload，否则写了一半就被打断。
- * 异常兜底那条路（pagehide/关窗）仍是 fire-and-forget，与原先一致。
- *
- * 🔴 2026-10-12 全量审计：此处原有一整段 `@param overwrite ... true（默认…）` 已删 ——
- *    它与下方函数声明处「刻意不给默认值」的注释**互相矛盾**（2026-09-23 已按红线去掉默认值），
- *    留着只会让后来者以为「不传 = 整体覆盖」。参数语义以声明处为准。
- */
-/**
- * 兜底镜像这条路上的写失败**不能抛**（会打断关窗/切后端流程），
- * 但也不能像原来那样 `.catch(() => {})` 一声不响 ——
- * 🔴 2026-09-22 六维审计 P2：静默吞掉写失败时，用户以为已经保存、实际没落盘，
- *    排查时又完全没有线索。这里统一留一行痕（口径与 `useTavernCardModel` 的失败明细一致）。
- */
+// 异常/关窗兜底：将云端内存 cache 镜像进本地存储；写失败不抛错但留 warn 日志
 const warnMirrorFail = (what: string) => (e: unknown) => {
   console.warn(`[db] ${what}失败（兜底路径，已忽略，不阻断流程）：`, e)
 }

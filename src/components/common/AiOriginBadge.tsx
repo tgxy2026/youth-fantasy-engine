@@ -11,7 +11,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { Sparkles, X } from 'lucide-react'
 import { aiOriginModeLabel } from '@/lib/ai/aiOrigin'
 import type { AiModeTag } from '@/lib/types'
-import { confirmDialog } from '@/components/dialogs/dialogs'
+import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 
 interface AiOriginBadgeProps {
   mode: AiModeTag
@@ -190,4 +190,23 @@ export function useAiOriginGuard() {
   }, [])
 
   return { schedulePrompt, resetSessionKey }
+}
+
+/** 统一的一键清除 AI 来源标识确认框（表单 / 世界设定 / 平行设定 / 角色卡 / 大纲卡复用） */
+export function confirmClearAiOrigin(opts: {
+  title: string
+  targetLabel: string
+  count: number
+  toastText: string
+  onConfirmed: () => void
+}) {
+  void confirmDialog({
+    title: opts.title,
+    message: `确定移除${opts.targetLabel} ${opts.count} 个字段的 AI 来源标识？（内容本身不会改变）`,
+    confirmText: '清除标识',
+  }).then(ok => {
+    if (!ok) return
+    opts.onConfirmed()
+    showToast(opts.toastText, 'success')
+  })
 }

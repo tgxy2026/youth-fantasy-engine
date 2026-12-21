@@ -11,7 +11,7 @@ import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
 import { isNumericPowerField } from '@/lib/schema'
 import SchemaFieldGrid from '@/components/common/SchemaFieldGrid'
-import { AiOriginSummaryPill, useAiOriginGuard } from '@/components/common/AiOriginBadge'
+import { AiOriginSummaryPill, confirmClearAiOrigin, useAiOriginGuard } from '@/components/common/AiOriginBadge'
 import { clearAiField, clearAllAiOrigin, countAiFields, hasAiField, markAiFields } from '@/lib/ai/aiOrigin'
 import type { AiModeTag } from '@/lib/types'
 import AITemplateFill from '@/components/ai/AITemplateFill'
@@ -395,25 +395,23 @@ export default function FormSheet({ tab }: Props) {
               <Radar size={12} /> 市场雷达
             </Button>
           )}
-          {/* AI 来源汇总胶囊：统一固定在工具栏最右侧（不随各页签按钮数量左右漂移） */}
+          {/* AI 来源汇总胶囊：统一固定在工具栏最右侧 */}
           {countAiFields(data) > 0 && (
             <AiOriginSummaryPill
               count={countAiFields(data)}
-              onClearAll={() => {
-                void confirmDialog({
-                  title: '清除本页全部 AI 标识',
-                  message: `确定移除「${tab.name}」当前 ${countAiFields(data)} 个字段的 AI 来源标识？（内容本身不会改变）`,
-                  confirmText: '清除标识',
-                }).then(ok => {
-                  if (!ok) return
+              onClearAll={() => confirmClearAiOrigin({
+                title: '清除本页全部 AI 标识',
+                targetLabel: `「${tab.name}」当前`,
+                count: countAiFields(data),
+                toastText: '已清除本页 AI 标识（请保存生效）',
+                onConfirmed: () => {
                   const cleaned = clearAllAiOrigin(dataRef.current)
                   dataRef.current = cleaned
                   dirtyRef.current = true
                   setData(cleaned)
                   setDirty(true)
-                  showToast('已清除本页 AI 标识（请保存生效）', 'success')
-                })
-              }}
+                },
+              })}
             />
           )}
           </div>
