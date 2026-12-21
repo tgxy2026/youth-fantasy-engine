@@ -1,23 +1,7 @@
 /**
- * 正文编辑器 · **AI 伴写 ghost 逐句续写**（从 `useNovelEditorModel.ts` 拆出来的，2026-09-19 D4-2）。
- *
- * 【交互】停笔 800ms → 光标后透出一句浅灰建议 → Ctrl+Enter（或光标在末尾时按 →）采纳，打字或 Esc 丢弃。
- *   ⚠️ 2026-09-21 · A5：采纳键由 `Tab` 改为 `Ctrl+Enter` —— Tab 已无条件让给编辑器缩进。
- *
- * 【三条工程约束（原文照录）】
- *   · 采纳之前**正文一个字都没被改过**（ghost 只是画在叠层上的字），所以拒绝永远零破坏；
- *   · ghost 叠层与高亮叠层同层（均 z-0 + 透明基），盒模型逐项照抄高亮层，否则两图层必然错位；
- *   · **光标后已有正文时不显示** —— ghost 没有"宽度"，压到后面的字上会糊成一片。
- *
- * 🔴 最难踩的两条：
- *   ① **切章必须清 ghost**（`[activeId]` 那个 effect）—— 跨章残留会让 Ctrl+Enter 把上一章的建议插进新章的
- *      同一偏移处，属数据事故；
- *   ② **`ghostDismissed`**（Esc 抑制）—— 自动保存一提交 `chapters` 就换新对象、effect 白跑一轮，
- *      没有它刚被 Esc 拒掉的建议会立刻弹回来（作者会觉得"Esc 根本没用"）。
- *
- * 【与调用方的接缝】`caret` / `selRef` / `ghostRef` / `ghostDismissed` / `draftRef` 由
- *   `useNovelEditorModel` 持有并传进来 —— 它们同时被正文链路（光标同步、切章冲刷、Esc 抑制解除）
- *   使用，只能有一个所有者。
+ * 正文编辑器 · AI 伴写 ghost 逐句续写。
+ * 约束：采纳前不改正文；叠层盒模型对齐高亮层；光标后有正文时不显示；
+ * 切章必须清 ghost（防跨章错位插入）；Esc 后经 ghostDismissed 抑制重弹。
  */
 import { useCallback, useEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type RefObject, type SetStateAction } from 'react'
 import type { EditorSurface } from '@/lib/editor/editorSurface'
@@ -129,14 +113,6 @@ export function useNovelEditorGhost({
   // styleSpecOn 一并入缓存键：开关一翻，旧缓存里那份 styleSpec 就不能再用了
   const ghostCtxCache = useRef<{ chapterId: string; projectContext: string; styleSpec: string; styleSpecOn: boolean } | null>(null)
 
-  // ============ 2.2.0 AI 伴写（ghost 逐句续写）============
-  //
-  // 交互对齐 WPS AI 伴写：停笔 → 光标后透出一句浅灰建议 → Ctrl+Enter 采纳 / 打字即丢弃。
-  // 三条工程约束：
-  //   · 采纳之前**正文一个字都没被改过**（ghost 只是画在叠层上的字），所以拒绝永远零破坏；
-  //   · ghost 叠层与高亮叠层同层（均 z-0 + 透明基），盒模型逐项照抄高亮层，否则两图层必然错位；
-  //   · **光标后已有正文时不显示** —— ghost 没有"宽度"，压到后面的字上会糊成一片。
-
   /** 取光标前 GHOST_CONTEXT_CHARS 字作前文（从 draftRef 读最新内容，避免闭包拿到旧值）。
    *  当前章前文不足时用上一章末尾补齐（2026-09-28）：章首几行字也能带稳上一章的语气、人称与情节惯性，
    *  新章刚开（前文 <12 字）原本不发请求，补齐后也能正常出建议 —— 拼接逻辑在 stitchGhostBefore（可单测）。 */
@@ -178,13 +154,7 @@ export function useNovelEditorGhost({
     } catch { /* 读不到规范不算错，伴写照常可用 */ }
     let projectContext = ''
     try {
-      // 2.2.0：换成伴写专用切片 —— 关掉「章节清单（目录）」与"相关章节召回"，
-      // 只带 作品信息/世界设定/主要角色/名词术语。
-      // 原先用 buildProjectContext({budget:2000}) 时，章节目录会吃掉大半预算，
-      // 而伴写已经有光标前正文了、根本不需要目录，真正该给的设定反而挤不进来。
-      // 3.0.3：预算 900 → 1300，并把**当前章 id** 交给它 —— 好让〖参考资料〗（作者挂载的素材）
-      //   用"这一章的正文"做召回 query，而不是退到"书名 + 简介"那一档。
-      //   随焦点章而来的两段召回（相关章节 / 语义）已在 buildInlineBriefing 内关掉，不会吃预算。
+      // 伴写专用切片（只带核心设定，不含目录/相关章节召回）
       projectContext = await buildInlineBriefing({ focusChapterId: chapterId })
     } catch { /* 没有设定摘要时退化为纯前文续写 */ }
     const next = { chapterId, projectContext, styleSpec, styleSpecOn: companionStyleSpec }

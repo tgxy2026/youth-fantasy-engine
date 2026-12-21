@@ -27,14 +27,14 @@ import {
   getWorldSetting, buildPlotWorldBook, worldHaystack, keywordHaystackMessages,
 } from '@/lib/tavern/world'
 import { quotaProfileOf } from '@/lib/tavern/quotas'
-import { applyPostRules, type PostApplied } from '@/lib/tavern/postRules'
+import type { PostApplied } from '@/lib/tavern/postRules'
 import {
   talkativityRowsOf, hasCastSetting,
   type TavernSession, type TavernMessage, type TavernCast,
 } from '@/lib/tavern/types'
 import { withIndependentAttribution } from '@/lib/tavern/attribution'
 import {
-  dropTrailingAssistant, injectDirectorNote, tickDirectorNote, totalBudget, type TurnCallbacks,
+  applyReplyPostRules, injectDirectorNote, prepareTurnMessages, tickDirectorNote, totalBudget, type TurnCallbacks,
 } from '@/lib/tavern/engineShared'
 
 /** 剧情模式的档位固定为叙事向（方案 §5.3：剧情默认叙事向、自由默认聊天向） */
@@ -270,16 +270,7 @@ export async function runPlotTurn(
 
   cb.onPhase?.('组装上下文')
 
-  // 用户这条先并进历史，保证模型看到的是「含本轮输入」的完整对话。
-  // userText === null 是**重说**：不追加用户消息，并先丢掉末尾那条 assistant（它正是要被替换的那条）。
-  const baseMsgs = userText === null ? dropTrailingAssistant(session.messages) : session.messages
-  // 契约要明确：null 表示「重说」，那就必须有一条可重说的回复 —— 悄悄凭空造一轮会让人以为丢了消息
-  if (userText === null && baseMsgs.length === session.messages.length) {
-    throw new Error('没有可重说的回复（历史末尾不是 AI 的话）')
-  }
-  const withUser: TavernMessage[] = userText === null
-    ? baseMsgs
-    : [...baseMsgs, { id: uid(), role: 'user', content: userText, at: Date.now() }]
+  const { withUser } = prepareTurnMessages(session.messages, userText)
 
   // 🔴 组装 system 放在这里（2026-09-23 六维审计）：它内部按「最近 6 条消息」抽背景设定的**注入关键词**，
   //    原先在本轮输入并进历史**之前**调用 ⇒ 关键词漏掉本轮 user 输入，一个新关键词要等下一轮才生效。
@@ -330,17 +321,11 @@ export async function runPlotTurn(
   // 取消 / 空回复时**不追加**占位消息（原先写成 `|| cancelled` 会留下一个空气泡，让「取消」看起来像真聊了一轮）。
   // 重说失败时更要小心：那时 withUser 已经把原回复丢掉了 —— 必须**保留原来的 messages**，
   // 否则一次失败就把那条回复删没了。
-  // B3 输出后处理：按规则修一遍再落库。空回复不跑（没有内容可修，跑了还会把 applied 记成噪音）。
-  let postApplied: PostApplied[] = []
-  let postErrors: string[] = []
-  if (reply.trim() && st.postRulesEnabled) {
-    const post = applyPostRules(reply, st.postRules ?? [])
-    reply = post.text
-    // 提示可在面板上关掉（关掉 = 规则照跑、只是不告诉作者改了什么）；
-    // 但**正则写错必须一直回传** —— 那是配置出了问题，不是通知，静默失效最难查。
-    postApplied = st.postRuleNotice ? post.applied : []
-    postErrors = post.errors
-  }
+  // B3 输出后处理（与自由模式共用同一套规则与错误回传逻辑）
+  const postRes = applyReplyPostRules(reply, st)
+  reply = postRes.text
+  const postApplied: PostApplied[] = postRes.postApplied
+  const postErrors: string[] = postRes.postErrors
 
   const kept: TavernMessage[] = reply.trim()
     ? [...withUser, {

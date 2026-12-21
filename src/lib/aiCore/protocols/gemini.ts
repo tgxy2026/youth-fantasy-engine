@@ -12,20 +12,19 @@
 
 import type { AIProvider, ChatMessage } from '@/lib/aiCore/core'
 import {
-  fetchWithTimeout, readSSE, secs, stripSlash, stripThink, isAbortError, isCancelled,
-  AICancelled, isStreamStalled, STREAM_IDLE_TIMEOUT_MS, AIStreamStalledError,
-  describeApiError, AIHttpError, AIRefusalError, type SseLineOutcome, type StreamReport,
+  AIHttpError, AIRefusalError, describeApiError, fetchWithTimeout, isAbortError,
+  stripSlash, stripThink, type SseLineOutcome,
 } from '@/lib/aiCore/transport'
 import { mergeHeaders } from '@/lib/aiCore/headers'
 import { vaultRequest } from '@/lib/aiCore/proxyFetch'
-import { isSamplingRejected, markSamplingRejected } from '@/lib/aiCore/samplingGuard'
+import { isSamplingRejected } from '@/lib/aiCore/samplingGuard'
 import { mergeUsage, usageFromGemini, type RealUsage } from '@/lib/aiCore/usageParse'
 import { defineDriver, type ChatDriver, type DriverCallOpts, type DriverResult } from '@/lib/aiCore/protocols/contract'
 import { withApiModeLease } from '@/lib/agentHost/modeBridge'
 import {
-  budgetExhaustedMessage, fetchWithWireDegrade, initialWireFlags,
-  MAX_REQUESTS_PER_CALL, type WireFlags,
+  budgetExhaustedMessage, initialWireFlags, MAX_REQUESTS_PER_CALL, type WireFlags,
 } from '@/lib/aiCore/protocols/shared'
+import { executeWireFetch, readWireSSE } from '@/lib/aiCore/protocols/wireHelpers'
 
 /** baseUrl 归一：允许填 `…/v1beta` 或不带版本段 */
 function geminiBaseOf(raw: string): string {
@@ -159,8 +158,6 @@ async function geminiChat(config: AIProvider, messages: ChatMessage[], o: Driver
   let clearTimer: (() => void) | null = null
   /** 本次逻辑调用实际发了几次请求 */
   let attempts = 0
-  /** 已读过的 400 响应体（流已消费，重读只会得到空串） */
-  let lastErrorText = ''
   const doFetch = (f: WireFlags, stream: boolean) => fetchWithTimeout(
     urlOf(stream),
     { method: 'POST', headers, body: JSON.stringify(buildBody(f)), vault: vaultRequest(config.secretRef, 'x-goog-api-key') },
@@ -180,57 +177,42 @@ async function geminiChat(config: AIProvider, messages: ChatMessage[], o: Driver
     if (!content.trim()) throw new Error('Gemini 未返回内容：请确认模型名称正确、该模型已开通，且请求未被安全策略拦截。')
     return { content: stripThink(content), loadMs: 0, usage: usageFromGemini(d) }
   }
-  try {
-    const out = await fetchWithWireDegrade(doFetch, flags, {
-      streaming,
-      singleAttempt: !!o.disableCompatibilityRetry,
-    })
-    res = out.res
-    flags = out.flags
-    attempts = out.attempts
-    lastErrorText = out.lastErrorText
-    // 因"温度被拒"而撤掉采样 ⇒ 记住，本会话后续调用不再白发一次
-    if (samplingAllowed && out.flags.sampling === false) markSamplingRejected(config.id, config.model)
-  } catch (e) {
-    if (isCancelled(e)) throw e
-    if (isAbortError(e)) throw new Error(`Gemini 响应超时（超过 ${secs(timeoutMs)} 秒）：请检查网络与接口地址。`)
-    throw new Error('无法连接 Gemini API：请检查网络与接口地址；网页版还可能受到浏览器跨域（CORS）限制。')
-  }
-
-  if (!res.ok) {
-    const txt = lastErrorText || await res.text().catch(() => '')
-    if (res.status === 401 || res.status === 403) {
-      throw new AIHttpError(res.status, `Gemini 鉴权失败（HTTP ${res.status}）：请检查 x-goog-api-key 是否有效、该模型是否已开通。`)
-    }
-    throw new AIHttpError(res.status, describeApiError(res.status, txt))
-  }
+  const wire = await executeWireFetch(doFetch, flags, {
+    streaming,
+    singleAttempt: !!o.disableCompatibilityRetry,
+    timeoutMs,
+    label: 'Gemini',
+    connectError: '无法连接 Gemini API：请检查网络与接口地址；网页版还可能受到浏览器跨域（CORS）限制。',
+    authError: (s) => `Gemini 鉴权失败（HTTP ${s}）：请检查 x-goog-api-key 是否有效、该模型是否已开通。`,
+    samplingAllowed,
+    providerId: config.id,
+    model: config.model,
+  })
+  res = wire.res
+  flags = wire.flags
+  attempts = wire.attempts
 
   if (o.onToken) {
     let content = ''
     let finishReason = ''
     let usage: RealUsage = {}
-    let report: StreamReport = { sawDone: false, chunks: 0 }
-    try {
-      report = await readSSE(res, (obj) => {
-        const chunk = obj as { candidates?: GeminiCandidate[] }
-        const cand = chunk.candidates?.[0]
-        const text = candidateText(cand)
-        if (text) { content += text; o.onToken!(text) }
-        const fr = cand?.finishReason
-        if (typeof fr === 'string' && fr) finishReason = fr
-        usage = mergeUsage(usage, usageFromGemini(chunk))
-      }, () => clearTimer?.(), {
-        idleTimeoutMs: o.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS,
-        signal: o.signal,
-        parseLine: geminiStreamParser,
-      })
-    } catch (e) {
-      if (o.signal?.aborted) throw new AICancelled()
-      if (isStreamStalled(e)) { (e as AIStreamStalledError).partialText = content; throw e }
-      if (isAbortError(e)) throw new Error(`Gemini 响应超时（超过 ${secs(timeoutMs)} 秒）：请检查网络与接口地址。`)
-      throw e
-    }
-    if (report.errorMessage) throw new Error(`Gemini 在生成过程中报错：${report.errorMessage}`)
+    await readWireSSE(res, (obj) => {
+      const chunk = obj as { candidates?: GeminiCandidate[] }
+      const cand = chunk.candidates?.[0]
+      const text = candidateText(cand)
+      if (text) { content += text; o.onToken!(text) }
+      const fr = cand?.finishReason
+      if (typeof fr === 'string' && fr) finishReason = fr
+      usage = mergeUsage(usage, usageFromGemini(chunk))
+    }, {
+      label: 'Gemini',
+      timeoutMs,
+      idleTimeoutMs: o.idleTimeoutMs,
+      signal: o.signal,
+      parseLine: geminiStreamParser,
+      onFirstByte: () => clearTimer?.(),
+      getPartialText: () => content,
+    })
     if (GEMINI_REFUSAL_REASONS.has(finishReason)) throw new AIRefusalError('content-filter', `finishReason=${finishReason}`)
     if (!content.trim()) {
       // 🔴 3.4.2 · D-1：`alt=sse` 不是所有兼容网关都实现（有的直接吐整段 JSON）⇒ 退一次**非流式**。

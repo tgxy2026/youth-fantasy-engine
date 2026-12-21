@@ -11,21 +11,16 @@
  */
 
 import type { AIProvider, ChatMessage } from '@/lib/aiCore/core'
-import {
-  fetchWithTimeout, readSSE, secs, stripSlash, stripThink, isAbortError, isCancelled,
-  AICancelled, isStreamStalled, STREAM_IDLE_TIMEOUT_MS, AIStreamStalledError,
-  describeApiError, AIHttpError, AIRefusalError, listOpenAIModels,
-  type SseLineOutcome, type StreamReport,
-} from '@/lib/aiCore/transport'
+import { fetchWithTimeout, stripSlash, stripThink, AIRefusalError, listOpenAIModels, type SseLineOutcome } from '@/lib/aiCore/transport'
 import { mergeHeaders } from '@/lib/aiCore/headers'
 import { vaultRequest } from '@/lib/aiCore/proxyFetch'
-import { isSamplingRejected, markSamplingRejected } from '@/lib/aiCore/samplingGuard'
+import { isSamplingRejected } from '@/lib/aiCore/samplingGuard'
 import { mergeUsage, usageFromResponses, type RealUsage } from '@/lib/aiCore/usageParse'
 import { defineDriver, type ChatDriver, type DriverCallOpts, type DriverResult } from '@/lib/aiCore/protocols/contract'
 import {
-  budgetExhaustedMessage, fetchWithWireDegrade, initialWireFlags,
-  MAX_REQUESTS_PER_CALL, type WireFlags,
+  budgetExhaustedMessage, initialWireFlags, MAX_REQUESTS_PER_CALL, type WireFlags,
 } from '@/lib/aiCore/protocols/shared'
+import { executeWireFetch, readWireSSE } from '@/lib/aiCore/protocols/wireHelpers'
 
 /** baseUrl 归一：允许填 `…/v1` 或不带版本段 */
 function responsesBaseOf(raw: string): string {
@@ -114,8 +109,6 @@ async function responsesChat(config: AIProvider, messages: ChatMessage[], o: Dri
   let clearTimer: (() => void) | null = null
   /** 本次逻辑调用实际发了几次请求 */
   let attempts = 0
-  /** 已读过的 400 响应体（流已消费，重读只会得到空串） */
-  let lastErrorText = ''
   const doFetch = (f: WireFlags, stream: boolean) => fetchWithTimeout(
     `${base}/responses`,
     { method: 'POST', headers, body: JSON.stringify(buildBody(f, stream)), vault: vaultRequest(config.secretRef) },
@@ -132,59 +125,44 @@ async function responsesChat(config: AIProvider, messages: ChatMessage[], o: Dri
     if (!content.trim()) throw new Error('Responses 未返回内容：请确认模型名称正确、账户有额度，且该模型支持 Responses API。')
     return { content: stripThink(content), loadMs: 0, usage }
   }
-  try {
-    const out = await fetchWithWireDegrade(doFetch, flags, {
-      streaming,
-      singleAttempt: !!o.disableCompatibilityRetry,
-    })
-    res = out.res
-    flags = out.flags
-    attempts = out.attempts
-    lastErrorText = out.lastErrorText
-    // 因"温度被拒"而撤掉采样 ⇒ 记住，本会话后续调用不再白发一次
-    if (samplingAllowed && out.flags.sampling === false) markSamplingRejected(config.id, config.model)
-  } catch (e) {
-    if (isCancelled(e)) throw e
-    if (isAbortError(e)) throw new Error(`Responses 响应超时（超过 ${secs(timeoutMs)} 秒）：请检查网络与接口地址。`)
-    throw new Error('无法连接 Responses API：请检查网络与接口地址；网页版还可能受到浏览器跨域（CORS）限制。')
-  }
-
-  if (!res.ok) {
-    const txt = lastErrorText || await res.text().catch(() => '')
-    if (res.status === 401 || res.status === 403) {
-      throw new AIHttpError(res.status, `Responses 鉴权失败（HTTP ${res.status}）：请检查 API 密钥与模型权限。`)
-    }
-    throw new AIHttpError(res.status, describeApiError(res.status, txt))
-  }
+  const wire = await executeWireFetch(doFetch, flags, {
+    streaming,
+    singleAttempt: !!o.disableCompatibilityRetry,
+    timeoutMs,
+    label: 'Responses',
+    connectError: '无法连接 Responses API：请检查网络与接口地址；网页版还可能受到浏览器跨域（CORS）限制。',
+    authError: (s) => `Responses 鉴权失败（HTTP ${s}）：请检查 API 密钥与模型权限。`,
+    samplingAllowed,
+    providerId: config.id,
+    model: config.model,
+  })
+  res = wire.res
+  flags = wire.flags
+  attempts = wire.attempts
 
   if (o.onToken) {
     let content = ''
     let finishReason = ''
     let usage: RealUsage = {}
-    let report: StreamReport = { sawDone: false, chunks: 0 }
-    try {
-      report = await readSSE(res, (obj) => {
-        const chunk = obj as { type?: string; delta?: unknown; response?: unknown }
-        if (chunk.type === 'response.output_text.delta' && typeof chunk.delta === 'string' && chunk.delta) {
-          content += chunk.delta
-          o.onToken!(chunk.delta)
-        } else if (chunk.type === 'response.completed') {
-          const u = usageFromResponses(chunk.response)
-          usage = mergeUsage(usage, u)
-          if (u.finishReason) finishReason = u.finishReason
-        }
-      }, () => clearTimer?.(), {
-        idleTimeoutMs: o.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS,
-        signal: o.signal,
-        parseLine: responsesStreamParser,
-      })
-    } catch (e) {
-      if (o.signal?.aborted) throw new AICancelled()
-      if (isStreamStalled(e)) { (e as AIStreamStalledError).partialText = content; throw e }
-      if (isAbortError(e)) throw new Error(`Responses 响应超时（超过 ${secs(timeoutMs)} 秒）：请检查网络与接口地址。`)
-      throw e
-    }
-    if (report.errorMessage) throw new Error(`Responses 在生成过程中报错：${report.errorMessage}`)
+    await readWireSSE(res, (obj) => {
+      const chunk = obj as { type?: string; delta?: unknown; response?: unknown }
+      if (chunk.type === 'response.output_text.delta' && typeof chunk.delta === 'string' && chunk.delta) {
+        content += chunk.delta
+        o.onToken!(chunk.delta)
+      } else if (chunk.type === 'response.completed') {
+        const u = usageFromResponses(chunk.response)
+        usage = mergeUsage(usage, u)
+        if (u.finishReason) finishReason = u.finishReason
+      }
+    }, {
+      label: 'Responses',
+      timeoutMs,
+      idleTimeoutMs: o.idleTimeoutMs,
+      signal: o.signal,
+      parseLine: responsesStreamParser,
+      onFirstByte: () => clearTimer?.(),
+      getPartialText: () => content,
+    })
     if (finishReason === 'content_filter') throw new AIRefusalError('content-filter', '')
     if (!content.trim()) {
       // 🔴 3.4.2 · D-1：`response.output_text.delta` 事件族不标准（兼容网关常见）⇒ 退一次**非流式**。

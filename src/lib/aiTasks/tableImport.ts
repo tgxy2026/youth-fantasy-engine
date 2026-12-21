@@ -14,6 +14,7 @@
 //   若在这里也做判重，预览里就再也不会出现「与已有重复」这一状态，作者会以为导入行被吞了。
 import { chat, requireProviderFor, CHAT_TIMEOUT_MS, composeSystemPrompt } from '@/lib/ai'
 import { acpJsonInstruction } from '@/lib/agentHost/acpStructured'
+import { formatTableColumns } from '@/lib/aiTasks/organize'
 import { parseObjectArray, asText } from '@/lib/ai/aiParse'
 import { authorBlock, newAuthorFence } from '@/lib/ai/promptGuard'
 import type { PromptDef } from '@/lib/ai/promptSettings'
@@ -76,17 +77,7 @@ export async function aiSplitTableRows(req: ImportSplitRequest): Promise<ImportS
   const cfg = req.acpText ? null : await requireProviderFor('utility')
   const max = req.maxRows ?? 60
 
-  const colList = req.columns
-    .map(c => {
-      const bits = [`- ${c.name}`]
-      if (c.desc) bits.push(`（${c.desc}）`)
-      if (c.allowed && c.allowed.length > 0) {
-        const show = c.allowed.slice(0, 40).join(' / ')
-        bits.push(`【可选值：${show}${c.allowed.length > 40 ? ' …' : ''}】`)
-      }
-      return bits.join('')
-    })
-    .join('\n')
+  const colList = formatTableColumns(req.columns)
 
   const user = `【目标表格】${req.tableName}
 【解析目标】${req.purpose}

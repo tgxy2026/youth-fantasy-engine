@@ -1,29 +1,7 @@
 /**
- * 酒馆模式 · 世界书（W3，2026-10-05）
- *
- * 【要解决的问题】SillyTavern 的 World Info / Lorebook 最核心的能力不是「有设定」，而是
- *   **条目级的关键词命中 + 递归激活**：一个设定条目被命中后，它正文里提到的词又能激活别的条目。
- *   我们原先只有「整份背景设定命中关键词才注入」（world.ts 的 `shouldInjectWorld`），
- *   粒度太粗 —— 提到「城南」就得把整份设定铺进去。
- *
- * 【设计原则：纯粹的逻辑层，不碰存储、不碰 React】
- *   本文件只做「给定一个条目池 + 一段文本 ⇒ 选出该注入的条目 + 渲染成文本」。
- *   两种模式各自适配自己的**数据源**：
- *     · 剧情模式：`WorldSetting.sections[]`（随项目）—— 见 `world.ts`
- *     · 自由模式：`TavernStory.setting`（全局）—— 见 `story.ts`
- *   🔴 这就是「融合开发」的切入点：**归口在判据，不归口在数据** ——
- *      两边的数据归属完全不同（一个随项目、一个全局），强行统一会破坏已有的同步/备份语义。
- *
- * 【为什么必须有递归上限】
- *   条目 A 的正文提到 B、B 提到 A —— 没有上限就是死循环。
- *   上限 2 轮（ST 默认也是 2）+ `visited` 去重：够用，且成本可预测。
- *
- * 【与旧行为的关系（等价性红线）】
- *   没有 `keys` 的条目 = **总是注入**（同 `shouldInjectWorld` 的空关键词语义）。
- *   所以「老数据（sections 里没这些字段）」走本文件的结果 = 全部条目按 order 顺序拼接，
- *   与 `worldToText` 逐字一致 —— 见 `renderEntries` 的 `maxChars` 与拼接格式说明。
- *
- * 【命名】对外叫「世界书」，条目叫「词条」。ST 那边叫 World Info / entry，概念一一对应。
+ * 酒馆模式 · 世界书（纯逻辑层，不碰存储与 React）：词条级关键词命中 + 递归激活（上限 2 轮）。
+ * 剧情/自由模式各自适配数据源（world.ts / story.ts），仅共用本层判据。
+ * 兼容红线：无 keys 的条目视为总是注入，老数据渲染结果与 worldToText 一致。
  */
 
 /** 一个世界书词条。与 ST 的 World Info entry 概念对应，但字段更少（够用即可）。 */
@@ -75,23 +53,7 @@ export const MAX_RECURSION_ROUNDS = 2
 // ============================================================
 // 四色灯（2026-10-05）
 // ============================================================
-/**
- * 词条的四态 —— 对应 SillyTavern World Info 的蓝圈 / 绿圈 / 🔗 / 停用，
- * 但换成**贴合本项目语境的中文名**（主人 2026-10-05 拍板）：
- *
- * | 态 | ST 对应 | 含义 | 判定 |
- * |---|---|---|---|
- * | `on` 常驻 | 🔵 蓝圈 | 无条件必带 | `constant` 或 `keys` 为空 |
- * | `hit` 触发 | 🟢 绿圈 | 命中关键词才带 | 有 `keys` 且非 constant |
- * | `ref` 引荐 | 🔗 链接 | 被别的词条正文提到才带（**只走递归轮**） | `ref` 与 `keys` 配合：第 1 轮不参与 |
- * | `off` 休眠 | 停用开关 | 本条不参与任何判定 | `off` |
- *
- * 🔴 `state` **不必存**：它是作者意图，由 `constant` / `recursive` / `off` 推导得出；
- *    但也可以**显式给** `state`（界面就是用它）。`entryStateOf` 优先读显式值，
- *    这样界面切灯色时只需要动一个字段，不必同时维护三个布尔。
- *
- * 🔴 **老数据等价性**：`state` 未给时按老字段推导，结果与升级前逐字一致。
- */
+/** 词条四态：on 常驻 / hit 触发 / ref 引荐（仅递归轮）/ off 休眠。缺省由旧字段推导以保持老数据等价。 */
 export type EntryState = 'on' | 'hit' | 'ref' | 'off'
 
 export const ENTRY_STATE_LABEL: Record<EntryState, string> = {
@@ -145,19 +107,7 @@ function isEntryState(v: unknown): v is EntryState {
   return v === 'on' || v === 'hit' || v === 'ref' || v === 'off'
 }
 
-/**
- * 取词条的灯色。**优先显式 `state`**，缺省时按老字段推导 ——
- * 推导规则刻意与升级前的语义**一对一**（老数据走新代码结果不变）：
- *   · `off` 为真            → 休眠
- *   · `constant` 或 keys 空 → 常驻（老 `isAlwaysOn`）
- *   · `recursive: false`    → 引荐（老语义：只被扫、不拉别人 ⇒ 只可能由递归带进来）
- *   · 其余                  → 触发
- *
- * ⚠️ 为什么 `recursive: false` 落到「引荐」而不是「触发」：老代码里这种词条
- * 第 1 轮照样会被关键词命中（`entryHits` 不看 recursive）。两者在**第 1 轮会命中**这点上
- * 其实一致，但灯色要能表达「它不往外拉人」。故界面**新建**时给 `hit`，
- * 只有老数据缺 `state` 时才落到 `ref` —— 见下方 `pickEntries` 的等价性说明。
- */
+/** 取词条灯色：优先显式 state，缺省按 off → 常驻 → !recursive(ref) → hit 推导（与旧语义一对一）。 */
 export function entryStateOf(e: WorldEntry): EntryState {
   if (e.state) return e.state
   if (e.off) return 'off'
@@ -206,24 +156,9 @@ export type PickResult = {
 }
 
 /**
- * 选出该注入的词条（含递归激活）。
- *
- * 算法（与 ST World Info 的语义对齐，但只保留最核心的三条）：
- *   ① 第 1 轮：用**原始 haystack** 扫全部词条 —— 命中的进结果集
- *   ② 递归轮（≤ `maxRounds - 1` 次）：用**上一轮新增条目的正文**当新 haystack 再扫
- *      ——「提到 A，A 的正文里提到的 B 也跟着进来」
- *   ③ `recursive: false` 的词条**只被扫、不参与把别人拉进来**（它的正文不进下一轮 haystack）
- *
- * 🔴 概率闸在**每一轮命中时**判：被挡掉的记进 `skippedByProb`，且它的正文**不进下一轮**
- *    —— 否则「偶尔才出现的设定」会稳定地把一串条目拖进来，概率形同虚设。
- * 🔴 `visited` 全流程去重：同一个词条只进一次结果集，也不会被反复当 haystack。
- *
- * 【四色灯的两条额外规则】（2026-10-05）
- *   · `off` 休眠 —— 全程跳过，连被引荐都不行。
- *   · `ref` / `state:'ref'` 引荐 —— **第 1 轮不参与**（即使关键词就在原始文本里），
- *     只在递归轮被前面命中条目的正文带进来。这正是 ST 的 🔗「Delay until recursion」。
- *     ⚠️ 这一条**只对显式设了 `state:'ref'` 的词条生效**；老数据（缺 `state`、
- *     仅 `recursive:false`）仍按老语义在第 1 轮参与 —— 等价性红线。
+ * 选出该注入的词条（含递归激活，visited 去重）。
+ * 概率闸在每轮命中时判，未通过者记入 skippedByProb 且不进下一轮 haystack。
+ * 显式 state:'ref' 仅在递归轮参与；state:'off' / off 全程跳过。
  */
 export function pickEntries(pool: readonly WorldEntry[], haystack: string, opts: PickOptions = {}): PickResult {
   const rand = opts.rand ?? Math.random

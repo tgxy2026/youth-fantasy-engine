@@ -1,12 +1,6 @@
 /**
- * AI 接入层 · 对话层（2.8.0 从 `lib/ai.ts` 拆出，见 `lib/ai.ts` 顶部说明）。
- *
- * 职责：统一对话入口 `chat()`、输出协议解析、请求预算、用量上报与连通性测试。
- * 3.4.2 起，真正的「怎么发请求、怎么读流」交给 `aiCore/protocols/` 的线协议 driver：
- *   · `ollama` —— Ollama 原生 `/api/chat`
- *   · `openai-chat` —— OpenAI 兼容 `/chat/completions`
- *   · `anthropic` / `gemini` / `openai-responses` —— 见各 driver 文件
- * 新增协议只加 driver + 注册，本文件不再按协议写分支。
+ * AI 对话层：统一入口 chat()、输出协议解析、请求预算、用量上报与连通性测试。
+ * 具体线协议已下沉至 aiCore/protocols/；新增协议只需加 driver 并注册。
  */
 
 import { reportUsage, type ChatUsage } from '@/lib/aiCore/usage'
@@ -46,17 +40,7 @@ export interface ChatOptions {
   disableCompatibilityRetry?: boolean
   /** 超时毫秒，默认 CHAT_TIMEOUT_MS */
   timeoutMs?: number
-  /**
-   * 【推荐用于结构化任务，而非直接调 temperature】标记本次调用是结构化 JSON 任务。
-   *
-   * 置 true 时，未显式指定 temperature 的调用会自动采用 JSON_TASK_TEMPERATURE（0.3 低温）。
-   *
-   * 之所以做成语义开关而不是让调用方直接填温度：温度是"可选参数"，靠每个任务函数自觉
-   * 传值，一旦有人漏传就会静默退回 0.85 创意温度——2026-09-14 审计即发现 aiTasks.ts 内
-   * 20 处 chat 调用只有 1 处传了低温，其余 14 个 JSON 任务全跑在创意温度上，而本文件
-   * 注释早已写明"必须显式传低值"。把判断收进 chat 内部、任务层只声明"我是 JSON 任务"，
-   * 才能从机制上堵住漏传（新增任务也不例外）。
-   */
+  /** 标记结构化 JSON 任务：未显式传 temperature 时自动采用 JSON_TASK_TEMPERATURE（0.3）。 */
   json?: boolean
   /**
    * 输出结构声明（3.2.0 · WQ5）：`text` / `json-object` / `json-schema`。
@@ -82,48 +66,18 @@ export interface ChatOptions {
    * 结构化任务建议只传 json:true，不要各自硬填温度。
    */
   temperature?: number
-  /**
-   * 额外采样参数（键名用**目标接口的原生名字**，值必须是数字）。
-   *
-   * 为什么留这个口子：top_k / repeat_penalty / num_ctx 只有 Ollama 认，
-   * 而 OpenAI 兼容端点认的是 top_p / presence_penalty / frequency_penalty，
-   * 两边字段名不一致，故不做改名、由调用方按目标接口给键 ——
-   * openaiChat 只转发白名单内的键，其余丢弃，免得把 Ollama 专有字段发过去被端点拒掉。
-   */
+  /** 额外采样参数（原生键名、数字值）；openaiChat 仅转发白名单键，其余丢弃。 */
   extraOptions?: Record<string, number>
   /**
-   * 是否关闭思考型模型的思维链输出：
-   * - false：关闭（仅用于连通性测试等需要极速反馈的场景）
-   * - true / undefined：不传该字段，交给模型/平台默认
-   * 关键约定：think:false 只允许在 testProvider 等明确场景使用；正文生成、设定补全
-   * 等需要推理深度的地方必须保持默认（undefined），切勿全局关闭——否则 deepseek-r1 /
-   * gemma4 / qwen3.5 等会失去思考过程，补全质量直线下降。
-   * ⚠️ 例外：酒馆模式（扮演对话）是**有意**全局关闭的（见 TavernSettings.common.disableThink，默认 true）
-   *    —— 那边要的是稳定人物口吻而非推理链，别照本条去「修正」掉它。
-   * ⚠️ 例外二：AI 伴写（aiTasks.aiInlineSuggest）同样**有意**关闭 —— 它只续写一句话、要求「停笔即出」，
-   *    思考链既把延迟从 1~3s 拖到十几秒（ghost 体验直接崩），又可能经 ollama 通道的
-   *    「content 为空则退用 thinking」兜底被当成续写内容透出来。它要的是顺手接一句，不是推理。
-   * ⚠️ 例外三：**云端 OpenAI 兼容通道 + 混合思考模型（Qwen3 系）由 `openaiChat` 自动关思考**
-   *    —— 同上，不是偏好而是可用性：那边思考不进 `content` 且吃光输出预算，
-   *    开着等于让所有 AI 功能静默失败。实测数据见 `HYBRID_THINKING_RE` 上方注释。
-   *    这条**别按上面那句「切勿全局关闭」去改回来** —— 它只作用于云端 Qwen3，不碰本地。
+   * 是否关闭思维链：false 仅用于连通性测试、AI 伴写、酒馆角色扮演与云端 Qwen3 自动关思考；
+   * 正文生成与设定补全保持默认 undefined，避免推理质量下降。
    */
   think?: boolean
   /** 外部取消信号（对话面板的「停止」按钮） */
   signal?: AbortSignal
   /** 流式输出回调：提供时开启 SSE 流式，逐块收到模型输出（已剥离思考块）。不提供则走普通一次性返回。 */
   onToken?: (delta: string) => void
-  /**
-   * 跳过「作者自定义系统提示词」的兜底注入（默认 false = 注入）。
-   *
-   * 🔴 默认就该注入 —— 模型配置界面对作者的承诺是「对所有调用此模型的功能生效」，
-   *    而 `chat()` 是唯一能保证这条承诺的地方（见 `core.injectUserSystemPrompt`）。
-   *
-   * 目前**没有生产调用点** —— 留着是给将来那种「确实不该带作者提示词」的新链路一个显式口子，
-   * 免得有人为了跳过注入而去手工改 provider 对象（那会顺手把别的字段一起改掉）。
-   * ⚠️ 酒馆**不走这个参数**：它的独立开关实现在 `resolveTavernProvider`（直接剥 `provider.systemPrompt`）
-   *    —— 那样才能一处改动覆盖酒馆全部 15 个调用点，且在新增酒馆功能时自动跟随。
-   */
+  /** 跳过作者自定义系统提示词注入（默认 false = 注入；酒馆在 resolveTavernProvider 独立剥离）。 */
   skipUserSystem?: boolean
   /**
    * 任务意图（3.2.0 · WQ4）：只用于预算/诊断归因，不影响发送内容。
@@ -233,16 +187,7 @@ async function chatWithFailover(chain: AIProvider[], messages: ChatMessage[], op
 async function chatOnce(
   config: AIProvider, messages: ChatMessage[], opts: ChatOptions = {}, fallback?: FallbackMeta,
 ): Promise<string> {
-  // 输出结构与推理需求在这里**一次**解析（唯一口径在 `ai/outputProtocol.ts`）。
-  //
-  // 历史备案（3.1.x，仍然有效的一部分）：本地思考型模型思考开 ⇒ 实测 50.5 秒 / 思考链 12687 字 /
-  //   **content 只剩 271 字且被截断** ⇒ 结构输出必残。所以 **旧口径 `json: true` 依旧关推理**，
-  //   与 3.1.x 逐字一致（不能借迁移悄悄改老调用点的行为）。
-  //
-  // 3.2.0 · WQ5 改的是另一半：想保留构思能力的任务（大纲 / 设定 / 创意）现在可以显式声明
-  //   `output: 'json-object'` + `reasoning: 'default' | 'required'`，不必再被「要 JSON」绑架。
-  //   🔴 但 `required` + 结构输出只在端点**确认**支持共存时才生效，否则降级为 off 并记一条限制
-  //   （见 outputProtocol 的能力闸）—— 宁可按老路走，也不赌「既推理又吐完整 JSON」。
+  // 输出结构与推理需求统一由 resolveOutputProtocol 解析；旧 json:true 仍关推理且不下发 wireFormat
   const protocol = resolveOutputProtocol({
     ...(opts.output ? { output: opts.output } : {}),
     ...(opts.reasoning ? { reasoning: opts.reasoning } : {}),

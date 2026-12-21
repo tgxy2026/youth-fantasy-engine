@@ -142,11 +142,9 @@ let ORGANIZE_SYS = `你是「青春幻想引擎」的小说资料整理助手。
  * AI 整理：把正文/设定里已经写明的事实抽成表格行。
  * 双重保险防重复：prompt 里明确告知已有条目 + 返回后本地按关键列再去一遍重。
  */
-export async function aiOrganizeRows(req: OrganizeRequest): Promise<OrganizeResult> {
-  // #014 用途路由：批量补条目属「整理」—— 建议指向便宜 / 快的模型
-  const max = req.maxRows ?? 12
-
-  const colList = req.columns
+/** 把列清单（含说明与可选值）格式化为提示词段落，供 organize 与 tableImport 共用。 */
+export function formatTableColumns(columns: ReadonlyArray<OrganizeColumn>): string {
+  return columns
     .map(c => {
       const bits = [`- ${c.name}`]
       if (c.desc) bits.push(`（${c.desc}）`)
@@ -157,6 +155,13 @@ export async function aiOrganizeRows(req: OrganizeRequest): Promise<OrganizeResu
       return bits.join('')
     })
     .join('\n')
+}
+
+export async function aiOrganizeRows(req: OrganizeRequest): Promise<OrganizeResult> {
+  // #014 用途路由：批量补条目属「整理」—— 建议指向便宜 / 快的模型
+  const max = req.maxRows ?? 12
+
+  const colList = formatTableColumns(req.columns)
 
   const existing = req.existingKeys.length > 0
     ? req.existingKeys.slice(0, 300).map((k, i) => `${i + 1}. ${k}`).join('\n')

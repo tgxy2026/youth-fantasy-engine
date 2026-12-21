@@ -32,7 +32,7 @@ import { worldHaystack, keywordHaystackMessages } from '@/lib/tavern/world'
 import { buildFreeRecallBlock } from '@/lib/tavern/recall'
 import { quotaProfileOf } from '@/lib/tavern/quotas'
 import { scriptToText } from '@/lib/tavern/script'
-import { applyPostRules, type PostApplied } from '@/lib/tavern/postRules'
+import type { PostApplied } from '@/lib/tavern/postRules'
 import { PROTOCOL_CORE } from '@/lib/tavern/protocol'
 import { buildVarStateBlock, varsOf } from '@/lib/tavern/vars'
 import {
@@ -41,7 +41,7 @@ import {
 } from '@/lib/tavern/types'
 import { withIndependentAttribution } from '@/lib/tavern/attribution'
 import {
-  dropTrailingAssistant, injectDirectorNote, tickDirectorNote, totalBudget, varsEnabledKeys,
+  applyReplyPostRules, injectDirectorNote, prepareTurnMessages, tickDirectorNote, totalBudget, varsEnabledKeys,
   type TurnCallbacks,
 } from '@/lib/tavern/engineShared'
 
@@ -398,15 +398,7 @@ export async function runFreeTurn(
     deps.chatFn ?? await pickTavernChat('tavern-reply', '本场对话历史与角色设定', '生成本轮剧情回复'),
   )
   const { provider, modelName, fellBack } = await resolveTavernChatProvider(runChat, session.model, st.common.defaultProviderId)
-  // 与剧情模式同一条约定：null = 重说（不追加用户消息、先丢掉末尾那条 AI 回复）
-  const baseMsgs = userText === null ? dropTrailingAssistant(session.messages) : session.messages
-  // 与剧情模式同一契约：null = 重说，必须有可重说的回复（UI 也会先判一次）
-  if (userText === null && baseMsgs.length === session.messages.length) {
-    throw new Error('没有可重说的回复（历史末尾不是 AI 的话）')
-  }
-  const withUser: TavernMessage[] = userText === null
-    ? baseMsgs
-    : [...baseMsgs, { id: uid(), role: 'user', content: userText, at: Date.now() }]
+  const { baseMsgs, withUser } = prepareTurnMessages(session.messages, userText)
 
   // 🔴 组装 system 要传 withUser（2026-10-10 六维审计）：它内部按「最近 6 条消息」抽世界书 /
   //    背景设定的**注入关键词**。用原始 session 会让本轮刚提到的关键词这一轮不生效、要等下一轮 ——
@@ -447,17 +439,11 @@ export async function runFreeTurn(
   const autoSpeaker = aiIds.length > 0 ? aiIds[said % aiIds.length] : undefined
   const speakerId = aiIds.length > 1 ? (cb.speakerId ?? autoSpeaker) : aiIds[0]
   // 同剧情模式：重说失败要**保留原来的那条**（withUser 已经把末尾的 AI 回复丢掉了）
-  // B3 输出后处理（与剧情模式同一套规则；顺序即 settings.postRules 的顺序）
-  let postApplied: PostApplied[] = []
-  let postErrors: string[] = []
-  if (reply.trim() && st.postRulesEnabled) {
-    const post = applyPostRules(reply, st.postRules ?? [])
-    reply = post.text
-    // 提示可在面板上关掉（关掉 = 规则照跑、只是不告诉作者改了什么）；
-    // 但**正则写错必须一直回传** —— 那是配置出了问题，不是通知，静默失效最难查。
-    postApplied = st.postRuleNotice ? post.applied : []
-    postErrors = post.errors
-  }
+  // B3 输出后处理（与剧情模式共用同一套规则与错误回传逻辑）
+  const postRes = applyReplyPostRules(reply, st)
+  reply = postRes.text
+  const postApplied: PostApplied[] = postRes.postApplied
+  const postErrors: string[] = postRes.postErrors
 
   const kept: TavernMessage[] = reply.trim()
     ? [...withUser, { id: uid(), role: 'assistant' as const, content: reply.trim(), at: Date.now(), speakerId }]
@@ -549,12 +535,6 @@ export async function runFreeAssist(
       think: thinkOptOf(st), // 同 runFreeTurn：陪伴要"像人说话"，不分析腔
     },
   )
-  let text = reply ?? ''
-  // 套用输出后处理规则（已确认：套用；与正常对话同一套，顺序即 settings.postRules 的顺序）。
-  // 「去掉空行 / 括号后换行」两条默认规则也在这里生效，自动回复与润色与正常对话共用同一套格式兜底。
-  if (text.trim() && st.postRulesEnabled) {
-    const post = applyPostRules(text, st.postRules ?? [])
-    text = post.text
-  }
+  const text = applyReplyPostRules(reply ?? '', st).text
   return { text: text.trim(), modelName, fellBack }
 }

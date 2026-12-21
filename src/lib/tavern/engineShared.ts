@@ -4,7 +4,8 @@
  * 从 `engine.ts` 抽出：导演指令插入与倒计时、重说时丢弃末尾回复、预览后处理、
  * 变量键解析、上下文预算兜底。**不依赖**剧情或自由任一方向，避免两模式模块互相 import。
  */
-import { applyPostRules } from '@/lib/tavern/postRules'
+import { uid } from '@/lib/app/id'
+import { applyPostRules, type PostApplied } from '@/lib/tavern/postRules'
 import type { TavernSettings } from '@/lib/tavern/settings'
 import { VAR_KEYS, type TavernDirectorNote, type TavernMessage, type VarKey } from '@/lib/tavern/types'
 
@@ -81,6 +82,40 @@ export function dropTrailingAssistant(msgs: TavernMessage[]): TavernMessage[] {
 export function applyPostRulesForPreview(text: string, st: TavernSettings): string {
   if (!text.trim() || !st.postRulesEnabled) return text.trim()
   return applyPostRules(text, st.postRules ?? []).text.trim()
+}
+
+/**
+ * 准备本轮消息序列：userText === null 表示「重说」（先丢末尾 assistant，若无则抛错）；
+ * 否则追加本轮 user 消息。剧情 / 自由两模式共用，避免契约漂移。
+ */
+export function prepareTurnMessages(
+  messages: TavernMessage[],
+  userText: string | null,
+): { baseMsgs: TavernMessage[]; withUser: TavernMessage[] } {
+  const baseMsgs = userText === null ? dropTrailingAssistant(messages) : messages
+  if (userText === null && baseMsgs.length === messages.length) {
+    throw new Error('没有可重说的回复（历史末尾不是 AI 的话）')
+  }
+  const withUser: TavernMessage[] = userText === null
+    ? baseMsgs
+    : [...baseMsgs, { id: uid(), role: 'user', content: userText, at: Date.now() }]
+  return { baseMsgs, withUser }
+}
+
+/** 套用输出后处理规则：提示可按 postRuleNotice 关闭，但正则编译错误必须始终回传。 */
+export function applyReplyPostRules(
+  reply: string,
+  st: TavernSettings,
+): { text: string; postApplied: PostApplied[]; postErrors: string[] } {
+  if (!reply.trim() || !st.postRulesEnabled) {
+    return { text: reply, postApplied: [], postErrors: [] }
+  }
+  const post = applyPostRules(reply, st.postRules ?? [])
+  return {
+    text: post.text,
+    postApplied: st.postRuleNotice ? post.applied : [],
+    postErrors: post.errors,
+  }
 }
 
 export function totalBudget(v: number | undefined): number {
