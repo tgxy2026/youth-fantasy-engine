@@ -60,7 +60,8 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 //   发版口径同步到 3.9.5。
 // 60（2026-12-19 · 4.0.0）：新增 whats-new-400 接入 version-index，发版口径同步至 4.0.0。
 // 61（2026-12-20 · 4.0.1）：新增 whats-new-401 热修说明接入 version-index，发版口径同步至 4.0.1。
-export const CONTENT_VERSION = 61
+// 62（2026-12-21 · 4.0.2）：新增 whats-new-402 版本说明接入 version-index，发版口径同步至 4.0.2。
+export const CONTENT_VERSION = 62
 
 /** 这套内容核对时对应的软件版本 */
 export const SUPPORTED_APP_VERSION = '4.0.2'
