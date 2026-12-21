@@ -1,12 +1,6 @@
 /**
- * AI 接入层 · 传输层（2.8.0 从 `lib/ai.ts` 拆出，见 `lib/ai.ts` 顶部说明）。
- *
- * 职责：把「发一次 HTTP、读一次 SSE 流、把失败翻译成中文」这三件事做干净，
- * 不掺业务语义（谁在调用、要什么结构，那是 `aiCore/chat.ts` 与上层的事）。
- *
- * 🔴 本文件是全项目**唯一**允许裸 `JSON.parse` 的 AI 链路文件之一（另一处是 `aiParse.ts`）：
- *    两处解析都是**传输信封**（SSE 每行 `data:{…}` / 裸 JSON 增量、服务商 HTTP 错误体），
- *    不是「模型正文 → 结构化数据」—— 后者必须走 `aiParse`。见 tests/structureGates 的 JSON_PARSE_OK。
+ * AI 传输层：HTTP 请求、SSE 流读取、错误中文映射（不含业务语义）。
+ * 允许裸 JSON.parse 仅用于解析传输信封（SSE 行 / HTTP 错误体），见 tests/structureGates 的 JSON_PARSE_OK。
  */
 
 import { OLLAMA_DEFAULT_URL, protocolOf } from '@/lib/aiCore/core'
@@ -58,14 +52,7 @@ export function isCancelled(e: unknown): boolean {
   return e instanceof Error && e.name === 'AICancelled'
 }
 
-/**
- * 带 HTTP 状态码的失败（3.8.0 · M1）。
- *
- * 【为什么要有它】`describeApiError()` 只产出中文文案，故障转移却要按**状态码**决策：
- *   只有 429 / 502 / 503 / 504 才值得冷却并切备用模型；401 / 403 / 400 必须立即阻断，
- *   不能靠文案正则去猜（换一种语言或平台改写措辞就会失效）。
- *   `message` 仍是同一份中文文案，既有界面与测试看到的内容不变。
- */
+/** 带 HTTP 状态码的失败，供故障转移按状态码决策（429/502/503/504 冷却切换；401/403/400 阻断）。 */
 export class AIHttpError extends Error {
   readonly status: number
   constructor(status: number, message: string) {
@@ -96,27 +83,14 @@ function errorTextOf(obj: unknown): string | undefined {
   return '接口返回了错误事件'
 }
 
-/**
- * 流式输出**停滞**（3.2.0 · WQ6）。
- *
- * 🔴 为什么必须有这个错误：首 token 到达后，`chat()` 会把外层总超时清掉
- *    （否则长篇输出会被一刀切）—— 于是「服务端收了请求、发了响应头、然后不再发数据」
- *    过去会**永久挂住**，作者只能看到界面一直转圈。方案 §16.7 的验收项
- *    「首输出后停滞能结束等待」说的就是这件事。
- */
+/** 流式输出停滞错误：首 token 后总超时已清，靠此防止服务端无数据时永久挂起。 */
 export class AIStreamStalledError extends Error {
   constructor(
     /** 判定的空闲时长（毫秒） */
     readonly idleMs: number,
     /** 停滞前已收到的增量行数（0 ＝ 连第一段内容都没来） */
     readonly chunksBeforeStall: number,
-    /**
-     * 停滞前已收到的正文片段（3.2.0 · WQ1 贯通）。
-     * 🔴 为什么放在错误上而不是返回值：停滞发生在 SSE 读循环里，那一刻函数只有「抛错」一条
-     *    出口；片段若不随错误带出就会当场丢失。调用方拿到后可「保留片段标 incomplete」，
-     *    而不是把作者等了几分钟的内容整段扔掉。
-     * 空串 ＝ 一段内容都没收到（此时没有可保留的东西）。
-     */
+    /** 停滞前已收到的正文片段（供上层保留为 incomplete，空串表示无内容） */
     partialText: string = '',
   ) {
     super(
@@ -127,11 +101,7 @@ export class AIStreamStalledError extends Error {
     this.name = 'AIStreamStalledError'
     this.partialText = partialText
   }
-  /**
-   * 停滞前已收到的正文片段（可能为空串）。
-   * 🔴 非构造期只读：SSE 读循环里构造时还不知道正文（正文在 chat 层逐块拼），
-   *    chat 层 catch 时**补写**此字段再上抛 —— 所以这里必须是可写的。
-   */
+  /** 停滞前已收到的正文片段；可写以供 chat 层在 catch 时补写再上抛。 */
   partialText: string
 }
 export function isStreamStalled(e: unknown): boolean {
@@ -267,23 +237,8 @@ export function listOllamaModels(baseUrl: string): Promise<string[]> {
 }
 
 /**
- * 让本地 Ollama **立刻吐掉**这个模型（2026-09-16，老大反馈 #11）。
- *
- * 【解决什么】模型加载进显存后会按 keep_alive 一直挂着。作者「结束本轮对话」清理完记忆与日记后，
- * 那个模型**还带着上一场的上下文**留在显存里 —— 下一次开场它仍隐约记得刚才那些事，
- * 作者的表现就是「我明明清空了记忆，它还记得」。
- *
- * 【为什么用 `/api/generate` + `keep_alive: 0` 而不是 `ollama stop`】
- *   · `keep_alive: 0` 是官方 API 字段，跨版本稳定；`ollama stop` 是 CLI 子命令，
- *     桌面端进程里没有那条命令行可用（且要额外处理 Windows 上的路径/引号）。
- *   · 这条请求**不生成任何内容**（空 prompt + keep_alive 0）—— Ollama 收到后直接卸载并立即返回。
- *
- * 🔴 只对**本地 Ollama** 生效：云端后端（OpenAI 兼容）没有「卸载」这回事，
- *    非本地地址或非 ollama 类型一律静默跳过。调用方也**不该**因为这里失败而中断收尾流程 ——
- *    卸载是锦上添花，收尾（记忆/日记/数值）才是正事。
- *
- * @param timeoutMs 超时。卸载是收尾后的最后一件事，不值得为它多等 —— 默认 8 秒。
- * @returns 真的发出并成功了才返回 true；跳过或失败返回 false（调用方据此提示）
+ * 卸载本机 Ollama 模型（`POST /api/generate` + `keep_alive: 0`）。
+ * 仅对本机 ollama 协议生效；失败静默返回 false，不中断上层收尾流程。
  */
 async function unloadOllamaModelInner(config: AIProvider, timeoutMs = 8_000): Promise<boolean> {
   if (!config || protocolOf(config) !== 'ollama') return false
@@ -490,22 +445,7 @@ export async function readSSE(
   }
 }
 
-/**
- * 把云端 API 的失败响应翻译成「一句话原因 + 该怎么办」（2.4.0 · A1 错误映射）。
- *
- * 为什么要连服务商原话一起给：同样是 401，「密钥过期」与「少粘了一段」的处置完全不同，
- * 而各家返回体格式并不统一（`error.message` / `message` / `msg` / 纯文本都有）。
- * 所以两样都给 —— 按状态码能推出建议时给建议，抠得出原话时一并附上，作者才好定位。
- *
- * ⚠️ 这里解析的是 **HTTP 响应体**（传输层），不是「模型正文 → 结构化数据」，故不走 aiParse。
- */
-// ============ 3.0 · W1-3 模型「拒答」感知（§14）============
-//
-// 🔴 背景（2026-10-10 源码自查）：全仓**零读取** `finish_reason`；平台把「内容政策拒绝」也走
-//    400 / 403，而 `describeApiError` 只按状态码给建议 ⇒ 作者被引向「查模型名 / 密钥」，
-//    其实内容是敏感的。本段提供**判据 + 结构化信号**，上层据此给「被拒」而非「配置错」的提示。
-//
-// 🔴 边界（§14.3）：只做「**如实反馈 + 让作者自己决定**」，不做任何「绕过 / 反检测 / 洗提示词」。
+// ============ 模型「拒答」感知（只做如实反馈，不做绕过/洗提示词）============
 
 /** 常见平台的安全类关键词（出现在**错误响应体**里即判「内容被平台拒绝」） */
 const SAFETY_MESSAGE_PATTERNS: RegExp[] = [
@@ -582,6 +522,7 @@ export function describeRefusal(kind: RefusalKind, platformMessage: string): str
     + '可试试：① 改掉可能触发的内容点后重试；② 换本地模型（本地 Ollama 不受平台内容政策限制）；③ 换一个平台。'
 }
 
+/** 把 HTTP 失败响应翻译为中文原因与建议；此处解析 HTTP 错误体，不走 aiParse。 */
 export function describeApiError(status: number, raw: string): string {
   let detail = ''
   try {

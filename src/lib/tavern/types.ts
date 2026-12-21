@@ -1,13 +1,4 @@
-/**
- * 酒馆模式 · 类型定义
- *
- * 来源：《酒馆模式_完整落地方案.md》第 3.3 节。
- * 本文件**只有类型与常量**，不含任何逻辑（读写见 tavernStore.ts，提示词见 tavernPrompt.ts）。
- *
- * 两条线的数据归属（方案 3.1）：
- *   · 剧情模式 —— 归属当前小说项目（项目级 settingsKV）；推演报告落 `tavernReports` 表
- *   · 自由模式 —— **全局**（全局 meta），不绑任何项目，删项目也不会跟着没
- */
+/** 酒馆模式类型定义（纯类型与常量；剧情归属当前项目 settingsKV，自由模式归属全局 meta）。 */
 
 // 3.8.0 拆分收尾：变量类型 / 故事剧本 / 在场调度分别下沉到 varTypes.ts、storyTypes.ts、cast.ts，
 // 这里原样 re-export，既有 `@/lib/tavern/types` 导入路径全部保持可用。
@@ -29,33 +20,13 @@ export type TavernMessage = {
   at: number
   /** 被编辑过（用于 UI 标记） */
   edited?: boolean
-  /**
-   * 已隐藏：**不进上下文**（组装时跳过），但界面仍显示（灰显）、可随时恢复。
-   * 长对话里「这段先别让 Ta 记得」用它。
-   * ⚠️ 排除的唯一出口在 prompt.ts 的 toChatMessages 与 memory.ts 的水位线，别在别处再判一次。
-   */
+  /** 已隐藏：组装上下文时跳过但界面灰显可恢复（统一在 prompt.ts toChatMessages 与 memory.ts 水位线过滤） */
   hidden?: boolean
-  /**
-   * 多候选（T3 swipe，2026-10-05）。**只在控制面板开关打开时才写**，否则恒为 undefined。
-   *
-   * 语义：这条回复生成过的所有版本，按生成顺序排列；`content` **始终等于**
-   * `variants[variantIdx]` 的那一份（即「当前选中的候选」）。长度 ≤1 时界面不显示翻页。
-   *
-   * 为什么挂在消息上而不是另开一张表：候选的生命周期与它所属的消息**完全一致** ——
-   * 消息被删/被分支截断/被回滚，候选就该跟着走。另存一份必然要做孤儿清理，
-   * 而项目已有「迁移只走 runMigrations」的纪律，能不引入新表就不引入。
-   */
+  /** 多候选回复版本列表（content 始终等于 variants[variantIdx]；仅在开关开启时写入） */
   variants?: string[]
-  /** 当前选中的候选下标（缺省视为 0，兼容只有单一 content 的老数据） */
+  /** 当前选中的候选下标（缺省视为 0） */
   variantIdx?: number
-  /**
-   * 开场白（2026-10-09）：本条是剧本开场白 —— 界面按「场景引入」**独立显示**，不画成某一方的气泡。
-   *
-   * 🔴 **仅供界面**：组装请求时只取 `role` 与 `content`（`engine.ts` 的两处出口都是这样 map 的），
-   *    所以加这个字段**不改变发给模型的任何内容**。开场白仍以 `role: 'user'` 落库
-   *    （理由见 `script.ts` 的 `openingToMessage`：标成 assistant 会让模型应答自己）。
-   *    老数据没有这个字段 —— 由 `isOpeningMessage()` 按「第一条 + user + 内容等于剧本快照开场白」兜底识别。
-   */
+  /** 开场白标记（仅供 UI 独立显示；仍以 role:'user' 落库以免模型应答自己，老数据由 isOpeningMessage 兜底） */
   opening?: boolean
 }
 
@@ -69,16 +40,9 @@ export type TavernParams = {
   topP?: number
   topK?: number
   repeatPenalty?: number
-  /**
-   * 词频惩罚（2026-09-16 新增）：按「同一个词出现过几次」扣分。
-   * 见 `paramGuide.ts` 的 `GUIDE_FREQUENCY_PENALTY` —— 它治的是「跨轮反复用同一个动作词」。
-   */
+  /** 词频惩罚（见 paramGuide.ts `GUIDE_FREQUENCY_PENALTY`） */
   frequencyPenalty?: number
-  /**
-   * 重复/词频/存在三种惩罚**共用的回看窗口**（词元数）。
-   * 出厂 512；Ollama 自带默认只有 64（≈50 个汉字），跨轮复读在射程之外，所以必须显式下发。
-   * 见 `GUIDE_REPEAT_LAST_N`。
-   */
+  /** 重复/词频/存在惩罚共用回看窗口（出厂 512，覆盖 Ollama 默认 64 触及不到的跨轮复读） */
   repeatLastN?: number
   presencePenalty?: number
   numCtx?: number
@@ -86,44 +50,19 @@ export type TavernParams = {
   contextBudget?: number
 }
 
-/**
- * 剧情推演的「设定层来源」（老大 2026-09-14 选 A 档）。
- *
- * 起因：项目资料每轮全量注入（示范项目实测 4662 字、丢 11 段），加上协议 3244 字，
- * 默认预算被吃满 → 留给对话历史的额度算出来是 0（21 条消息只剩开场一条）。
- * 而后端已经有「背景设定」（world.ts）—— 作者提炼过的精简稿（≤2400 字、可开关）。
- * 所以给出这一档开关，让作者自己决定「用原始资料还是用提炼稿」。
- *
- *   · 'both'   —— 项目原始资料 + 本场背景设定（**默认**，= 加开关之前的行为）
- *   · 'digest' —— 设定层只留骨架（作品概览 + 章节清单），世界交给背景设定
- *   · 'raw'    —— 只用项目原始资料，不注入背景设定
- */
+/** 剧情推演设定层来源：'both' 原始+背景（默认）/ 'digest' 仅骨架+背景 / 'raw' 仅原始资料 */
 export type PlotContextSource = 'both' | 'digest' | 'raw'
 
-/** 协议档位：叙事向（剧情默认）/ 聊天向（自由默认）。见方案 5.3 */
+/** 协议档位：叙事向（剧情默认）/ 聊天向（自由默认） */
 export type TavernTone = 'narrative' | 'chat'
 
-/**
- * 「客观描写」档位（自由对话）：沉浸感靠对白之外的东西撑起来 ——
- * Ta出场时的穿着与姿态、环境的光线与声音、情绪落到手上的小动作。
- *
- * 为什么做成档位而不是写死：聊天向默认要短句快节奏，硬塞描写会盖过对白；
- * 而有些场景（约会、初见、久别重逢）作者就是想要那份「看得见」的质感。
- */
+/** 客观描写档位（控制环境与动作描写密度） */
 export type SceneDescLevel = 'off' | 'light' | 'standard' | 'rich'
 
-/** 记忆水位线：已总结到哪一条消息（关机/失败/中途退出都不丢不重） */
+/** 记忆水位线：已总结到哪一条消息 */
 export type TavernWatermark = { messageId: string; at: number }
 
-/**
- * 临时导演指令（B2，老大 2026-09-14 接受）。
- *
- * 与「本场补充要求」的区别：那个是设置层里的一条常驻规则（每轮都进 system，离生成点很远）；
- * 这个是**会按深度插进对话历史**的一次性指令（ST 的 depth prompt / author's note 思路）——
- * 「越靠近生成点影响越大」是实测结论，所以插历史比塞 system 管用。
- *
- * 内容按协议的 R4 元指令通道包装（`「…」`），模型照做后继续演，不当成角色说过的话。
- */
+/** 临时导演指令（按 depth 插入对话历史，经元指令通道包装，每轮递减至 0 自动清除） */
 export type TavernDirectorNote = {
   /** 指令正文（不用自己加「」，注入时会包） */
   text: string
@@ -147,13 +86,7 @@ export type TavernCast = {
   name: string
 }
 
-/**
- * 检查点：场内的一个「路标」，之后无论聊成什么样都能一键回到那一刻。
- *
- * 🔴 **连记忆一起存** —— 回滚要还原的是「那一刻的完整状态」。只把消息截回去、记忆不动的话，
- *    记忆里会留着被截掉那段「未来」，模型就会引用还没发生的事（现象是"它怎么知道这个"，
- *    很难反推回原因）。
- */
+/** 场内检查点（必须同步保存 memory，避免回滚后记忆残留「未来事件」） */
 export type TavernCheckpoint = {
   id: string
   /** 用户起的名字（留空则界面显示「第 N 条」） */

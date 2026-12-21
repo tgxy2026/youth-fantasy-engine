@@ -1,6 +1,4 @@
-// ============ 存储层 · 自动备份 ============
-// 2026-09-19 结构优化 D2：自 db.ts 拆出。
-// 🔴 备份是**本地专属**数据（不参与云盘同步），见 makeCloudStoreWrapper 的短路逻辑。
+// 存储层 · 自动备份（本地专属数据，不参与云盘同步）。
 import type { Project } from '@/lib/types'
 import { uid } from '@/lib/app/id'
 import { ops } from '@/lib/db/core'
@@ -15,15 +13,7 @@ import {
 } from '@/lib/backup/shards'
 import { applyBundleToProject as applyBundleToProjectImpl } from './backupRestore'
 
-/**
- * 写一份备份载荷，**严格**：没真正落盘就抛错。
- *
- * 🔴 3.2.2 · 审计 C1（P1）。背景见 `createAutoBackup` 里的长注释 ——
- *    一句话：载荷写失败还继续登记元数据 = 给作者一份"看起来能恢复"的假备份。
- *
- * 走 `putStrict`（外置层实现）；IDB / 内存后端没有这个能力，但它们的 `put` 本身就会抛，
- * 所以 `?? put` 不会放宽语义。
- */
+/** 严格写入备份载荷（外置层走 putStrict，未真实落盘则抛错） */
 async function putPayloadStrict(payload: BackupPayload, store: StoreOps = ops): Promise<void> {
   if (store.putStrict) { await store.putStrict('backupPayloads', payload); return }
   await store.put('backupPayloads', payload)
@@ -36,13 +26,7 @@ async function putPayloadStrict(payload: BackupPayload, store: StoreOps = ops): 
 // #012：每日备份此前不限量，写一年即 365 份全量快照，便携版（单 JSON 全量写盘）会持续膨胀。
 export type BackupKind = 'auto5min' | 'daily' | 'manual' | 'frozen'
 
-/**
- * 备份**元数据**（backups store 从 C2 起只存它）。
- *
- * 🔴 为什么拆（C2 · 2.4.2）：原先元数据与整包 bundle 同条记录 ⇒ 列个备份清单就要把每份备份
- * 全文读出来（UI 还得对每份 `JSON.stringify` 一次算体积）。拆开后列表零成本，
- * 只有「恢复」与「导出单份备份」才去读 `backupPayloads`。
- */
+/** 备份元数据（backups store；列表读取不加载载荷本体） */
 export interface BackupMeta {
   id: string
   projectId: string
@@ -89,26 +73,11 @@ export interface BackupPayload {
   kind?: 'full' | 'text' | 'media'
   bundle?: ProjectBundle
   media?: MediaShard
-  /**
-   * 3.1.3 · R01：文字片自带的**图片归属表**（`target → ref`）。
-   *
-   * 🔴 为什么非要存在文字片里：媒体片按"图片内容"复用（见 `mediaPayloadIdOf`），
-   *    同一个媒体片会被几十份备份共用 —— 而"哪张图属于哪个人"是**每份快照各不相同**的，
-   *    塞进共用的媒体片里就必然互相覆盖（交换两张立绘后第二次备份恢复出旧归属，已复现）。
-   *    归属表只有几十字节，随文字片各存一份，图片本体继续共用 ⇒ 既正确又省空间。
-   *
-   * 旧备份没有这个字段 ⇒ 读取侧回退到 `media.links`（见 `getBackupPayload`）。
-   */
+  /** 图片归属表（随文字片各存一份，防止共用媒体片互相覆盖归属；旧备份回退 `media.links`） */
   mediaLinks?: MediaLink[]
 }
 
-/**
- * 备份元数据里的分片引用（3.1.3）。
- *
- * 🔴 为什么媒体片要单独记 id：媒体片是**内容寻址、可复用**的 —— 图片没变时，
- *    连续 10 次备份指向同一个媒体片（这正是省空间的关键）。所以 `mediaPayloadId`
- *    不等于 `id`，删备份时也必须先确认「没有其他备份还在引用它」才能真的删。
- */
+/** 备份元数据分片引用（媒体片按内容寻址复用，删前须确认无其他引用） */
 export interface BackupShardRefs {
   /** 文字片载荷 id（通常等于 meta.id） */
   textPayloadId: string
@@ -141,19 +110,7 @@ export {
 } from './backupPlan'
 export type { RetentionItem, PayloadVerdict } from './backupPlan'
 
-/**
- * 创建一次全量自动备份。
- *
- * ⚠️ 2026-10-12 全量审计：原注释写「默认上限由调用方保证」与实现不符 —— 上限其实由**本函数末尾**
- *    的滚动淘汰执行（`backupLimit(kind)`，元数据与载荷一起删）；手动备份 limit=0 ⇒ 不淘汰。
- *
- * 🔴 2026-10-03 老大定案：**示范项目不参与任何备份行为**。
- *    拦截放在**这一层**（而不是各个调用点）是因为所有备份路径 —— 每日 / 5 分钟自动 / 手动 ——
- *    都从这里过，将来新增入口也不会漏。示范项目是「创建示范项目」一键生成的演示数据、随时能重建，
- *    为它每 5 分钟存一份全量纯属浪费磁盘（还会把备份列表塞满）。
- *    ⚠️ 复制示范项目出来的副本名字不同 ⇒ 按普通项目对待，会正常备份（这是对的）。
- * @returns 备份元信息；**示范项目返回 null**（什么也没写）。
- */
+/** 创建一次全量自动备份（示范项目返回 null；函数末尾按 `backupLimit(kind)` 滚动淘汰，手动不淘汰）。 */
 export async function createAutoBackup(projectId: string, kind: BackupKind, label?: string, opts?: { protectKnowledgeBase?: boolean; store?: StoreOps }): Promise<BackupMeta | null> {
   const store = opts?.store ?? ops
   const proj = await store.get<Project>('projects', projectId).catch((e) => {

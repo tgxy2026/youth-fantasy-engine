@@ -79,6 +79,20 @@ export function markAiFields(
   return writeAiOrigin(data, map)
 }
 
+/** 合并一批非空 AI 产出值并记录来源模式（返回新 data 与实际写入键列表） */
+export function mergeAiValuesWithOrigin(
+  current: Record<string, string>,
+  values: Record<string, string>,
+  mode: AiModeTag,
+): { data: Record<string, string>; keys: string[] } {
+  const next = { ...current }
+  const keys: string[] = []
+  for (const [k, v] of Object.entries(values)) {
+    if (v && v.trim()) { next[k] = v; keys.push(k) }
+  }
+  return { data: keys.length ? markAiFields(next, keys, mode) : next, keys }
+}
+
 /** 标记整条记录由 AI 原生创建（同时记录具体非空字段，方便逐字段提示与清理） */
 export function markAiRecord(
   data: Record<string, string>,

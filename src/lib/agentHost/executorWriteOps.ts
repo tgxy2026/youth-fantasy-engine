@@ -34,14 +34,25 @@ export interface ExecutorWriteContext {
 }
 
 export function createExecutorWriteOps({ deps, projectOf, requireAction, storageBlocked, confirmWrite }: ExecutorWriteContext) {
-  async function createSettingCard(args: Record<string, unknown>, scope: AgentScope): Promise<AgentToolResult> {
+  async function beginWrite(
+    args: Record<string, unknown>,
+    scope: AgentScope,
+    action: AgentAction,
+  ): Promise<{ projectId: string } | AgentToolResult> {
     const projectId = str(args, 'projectId', 200)
-    const denied = requireAction(scope, projectId, 'setting:create')
+    const denied = requireAction(scope, projectId, action)
     if (denied) return denied
     const blocked = storageBlocked()
     if (blocked) return blocked
     const project = await projectOf(projectId)
     if ('ok' in project) return project
+    return { projectId }
+  }
+
+  async function createSettingCard(args: Record<string, unknown>, scope: AgentScope): Promise<AgentToolResult> {
+    const gate = await beginWrite(args, scope, 'setting:create')
+    if ('ok' in gate) return gate
+    const { projectId } = gate
     const tabId = str(args, 'tabId', 120)
     const name = str(args, 'name', MAX_CARD_NAME_CHARS).trim()
     const tab = deps.getTab(tabId)
@@ -88,13 +99,9 @@ export function createExecutorWriteOps({ deps, projectOf, requireAction, storage
   }
 
   async function createWorldSet(args: Record<string, unknown>, scope: AgentScope): Promise<AgentToolResult> {
-    const projectId = str(args, 'projectId', 200)
-    const denied = requireAction(scope, projectId, 'setting:create')
-    if (denied) return denied
-    const blocked = storageBlocked()
-    if (blocked) return blocked
-    const project = await projectOf(projectId)
-    if ('ok' in project) return project
+    const gate = await beginWrite(args, scope, 'setting:create')
+    if ('ok' in gate) return gate
+    const { projectId } = gate
     const tabId = str(args, 'tabId', 120)
     if (!isMultiSetTab(tabId)) return fail('BAD_REQUEST', `不是多套世界设定栏目：${tabId}`)
     const name = str(args, 'name', MAX_CARD_NAME_CHARS).trim()
@@ -134,13 +141,9 @@ export function createExecutorWriteOps({ deps, projectOf, requireAction, storage
   }
 
   async function updateForm(args: Record<string, unknown>, scope: AgentScope): Promise<AgentToolResult> {
-    const projectId = str(args, 'projectId', 200)
-    const denied = requireAction(scope, projectId, 'form:write')
-    if (denied) return denied
-    const blocked = storageBlocked()
-    if (blocked) return blocked
-    const project = await projectOf(projectId)
-    if ('ok' in project) return project
+    const gate = await beginWrite(args, scope, 'form:write')
+    if ('ok' in gate) return gate
+    const { projectId } = gate
     const tabId = str(args, 'tabId', 120)
     const tab = TABS.find(item => item.id === tabId && item.type === 'form')
     if (!tab) return fail('BAD_REQUEST', `不是可修改的表单：${tabId}`)
@@ -197,13 +200,9 @@ export function createExecutorWriteOps({ deps, projectOf, requireAction, storage
   }
 
   async function createTableRow(args: Record<string, unknown>, scope: AgentScope): Promise<AgentToolResult> {
-    const projectId = str(args, 'projectId', 200)
-    const denied = requireAction(scope, projectId, 'table:create')
-    if (denied) return denied
-    const blocked = storageBlocked()
-    if (blocked) return blocked
-    const project = await projectOf(projectId)
-    if ('ok' in project) return project
+    const gate = await beginWrite(args, scope, 'table:create')
+    if ('ok' in gate) return gate
+    const { projectId } = gate
     const tabId = str(args, 'tabId', 120)
     const tab = TABS.find(item => item.id === tabId && item.type === 'table' && AGENT_MUTABLE_TABLES.has(item.id))
     if (!tab) return fail('BAD_REQUEST', `该表格暂不支持创建条目：${tabId}`)
@@ -255,13 +254,9 @@ export function createExecutorWriteOps({ deps, projectOf, requireAction, storage
   }
 
   async function createVolume(args: Record<string, unknown>, scope: AgentScope): Promise<AgentToolResult> {
-    const projectId = str(args, 'projectId', 200)
-    const denied = requireAction(scope, projectId, 'volume:create')
-    if (denied) return denied
-    const blocked = storageBlocked()
-    if (blocked) return blocked
-    const project = await projectOf(projectId)
-    if ('ok' in project) return project
+    const gate = await beginWrite(args, scope, 'volume:create')
+    if ('ok' in gate) return gate
+    const { projectId } = gate
     const title = str(args, 'title', MAX_NAME_CHARS).trim()
     const description = str(args, 'description', MAX_FIELD_CHARS, false)
     const owner = deps.captureOwner(projectId)

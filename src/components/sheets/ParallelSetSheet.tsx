@@ -39,7 +39,7 @@ import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pag
 import PromptModal from '@/components/dialogs/PromptModal'
 import SchemaFieldGrid from '@/components/common/SchemaFieldGrid'
 import { AiOriginSummaryPill, confirmClearAiOrigin, useAiOriginGuard } from '@/components/common/AiOriginBadge'
-import { clearAiField, clearAllAiOrigin, countAiFields, hasAiField, markAiFields } from '@/lib/ai/aiOrigin'
+import { clearAiField, clearAllAiOrigin, countAiFields, hasAiField, mergeAiValuesWithOrigin } from '@/lib/ai/aiOrigin'
 import type { AiModeTag } from '@/lib/types'
 import FieldAliasButton, { moduleAliasTargets } from '@/components/sheets/FieldAliasButton'
 import ModuleFieldManagerButton from '@/components/sheets/ModuleFieldManager'
@@ -263,16 +263,14 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
   const originGuard = useAiOriginGuard()
   const fieldLabelOf = (key: string) => templates.find(t => t.key === key)?.label || key.replace(/^.*::/, '')
 
-  /** 把 AI 产出的一批字段值并入当前条目草稿，并记下调用来源模式 */
   const applyAiValues = (values: Record<string, string>, mode: AiModeTag = 'api') => {
-    const next = { ...draftRef.current }
-    const keys: string[] = []
+    const merged = mergeAiValuesWithOrigin(draftRef.current, values, mode)
+    if (!merged.keys.length) return
     const scope = sel || 'sub'
-    for (const [k, v] of Object.entries(values)) {
-      if (v && v.trim()) { next[k] = v; keys.push(k); originGuard.resetSessionKey(`parallelset:${tab.id}:${scope}:${k}`) }
-    }
-    draftRef.current = keys.length ? markAiFields(next, keys, mode) : next
-    if (keys.length) { setDraft(draftRef.current); setDirty(true) }
+    for (const k of merged.keys) originGuard.resetSessionKey(`parallelset:${tab.id}:${scope}:${k}`)
+    draftRef.current = merged.data
+    setDraft(merged.data)
+    setDirty(true)
   }
 
   const setField = (key: string, value: string) => {

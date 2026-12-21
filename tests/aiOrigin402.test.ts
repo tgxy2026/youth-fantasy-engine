@@ -137,7 +137,7 @@ console.log('—— aiOrigin 402：AI 来源标识 ——')
 
   const form = read('src/components/sheets/FormSheet.tsx')
   ok('FormSheet：AI 值带来源写入，手动改带标识字段弹确认并清标识',
-    form.includes('markAiFields(next, keys, mode)') && form.includes('originGuard.schedulePrompt')
+    form.includes('mergeAiValuesWithOrigin(dataRef.current, values, mode)') && form.includes('originGuard.schedulePrompt')
     && form.includes('clearAiField(dataRef.current, path)') && form.includes('useAiOriginGuard()')
     && form.includes('countAiFields(data) > 0') && form.includes('<AiOriginSummaryPill'))
   const world = read('src/components/sheets/WorldSetSheet.tsx')

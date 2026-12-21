@@ -12,7 +12,7 @@ import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pag
 import { isNumericPowerField } from '@/lib/schema'
 import SchemaFieldGrid from '@/components/common/SchemaFieldGrid'
 import { AiOriginSummaryPill, confirmClearAiOrigin, useAiOriginGuard } from '@/components/common/AiOriginBadge'
-import { clearAiField, clearAllAiOrigin, countAiFields, hasAiField, markAiFields } from '@/lib/ai/aiOrigin'
+import { clearAiField, clearAllAiOrigin, countAiFields, hasAiField, markAiFields, mergeAiValuesWithOrigin } from '@/lib/ai/aiOrigin'
 import type { AiModeTag } from '@/lib/types'
 import AITemplateFill from '@/components/ai/AITemplateFill'
 import type { TemplateField, FillContext } from '@/lib/ai'
@@ -180,15 +180,14 @@ export default function FormSheet({ tab }: Props) {
   const originGuard = useAiOriginGuard()
   const fieldLabelOf = (key: string) => formFields.find(f => f.key === key)?.label || key.replace(/^.*::/, '')
 
-  /** 把一批 AI 产出的字段值合并进草稿，并记下来源模式（API / ACP / …） */
   const applyAiValues = (values: Record<string, string>, mode: AiModeTag = 'api') => {
-    const next = { ...dataRef.current }
-    const keys: string[] = []
-    for (const [k, v] of Object.entries(values)) {
-      if (v && v.trim()) { next[k] = v; keys.push(k); originGuard.resetSessionKey(`form:${tab.id}:${k}`) }
-    }
-    dataRef.current = keys.length ? markAiFields(next, keys, mode) : next
-    if (keys.length) { dirtyRef.current = true; setData(dataRef.current); setDirty(true) }
+    const merged = mergeAiValuesWithOrigin(dataRef.current, values, mode)
+    if (!merged.keys.length) return
+    for (const k of merged.keys) originGuard.resetSessionKey(`form:${tab.id}:${k}`)
+    dataRef.current = merged.data
+    dirtyRef.current = true
+    setData(merged.data)
+    setDirty(true)
   }
 
   const setField = (path: string, value: string) => {
