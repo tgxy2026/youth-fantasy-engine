@@ -9,6 +9,7 @@ import { touchProject } from '@/lib/db'
 import type { TableRow } from '@/lib/types'
 import { validateTableFields } from '@/lib/agentHost/validateTableFields'
 import { rememberAgentUndo } from '@/lib/agentHost/agentUndo'
+import { markAiFields } from '@/lib/ai/aiOrigin'
 
 export const AGENT_MUTABLE_TABLES = new Set(['relations', 'nations', 'faction-rels', 'geography', 'races', 'items', 'history', 'terms', 'foreshadow', 'timeline', 'hookpoints', 'subplots', 'secrets', 'ideas', 'feedback'])
 
@@ -72,6 +73,7 @@ export async function updateTableRow(
     if (isTabMigrationActive(projectId, tabId)) return fail('STORAGE_BLOCKED', '表格正在迁移模板，请重新读取。')
     const undoPaths = new Set(entries.map(([key]) => key))
     if (next.data['结束时间'] !== old.data['结束时间']) undoPaths.add('结束时间')
+    next.data = markAiFields(next.data, [...undoPaths], 'mcp')
     const oldFields: Record<string, string> = {}
     const newFields: Record<string, string> = {}
     for (const path of undoPaths) {

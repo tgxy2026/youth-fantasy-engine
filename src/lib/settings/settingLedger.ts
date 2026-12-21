@@ -15,7 +15,8 @@ import { uid } from '@/lib/app/id'
 import { resolveSlot } from '@/lib/flow/fieldMap'
 import { loadDraftMappingContexts, type DraftMappingContext } from '@/lib/flow/draftMapping'
 import { resolveSemanticWrite } from '@/lib/templates/semanticWrite'
-import type { CardRecord, TableRow } from '@/lib/types'
+import type { AiModeTag, CardRecord, TableRow } from '@/lib/types'
+import { markAiFields, markAiRecord } from '@/lib/ai/aiOrigin'
 import type { ExtractedEntity, SettingEntityType } from '@/lib/ai/aiTasks'
 
 export type { SettingEntityType }
@@ -219,6 +220,8 @@ export interface CommitEntitiesOptions {
   pid?: string
   /** 已加载的映射上下文（调用方复用 / 测试注入；不传则按 `pid` 现读） */
   mappings?: ReadonlyMap<string, DraftMappingContext>
+  /** 4.0.2：可选 AI 来源标识（如 'wcp' / 'api' / 'acp'），传入后自动写入 `__aiOrigin__` */
+  aiOrigin?: AiModeTag
 }
 
 /** 待写条目的目标页签：人物 = 角色卡（作者可改），其余 = 设定表 */
@@ -288,13 +291,15 @@ export async function commitEntities(
           if (firstPath && chapterTitle) data[firstPath] = chapterTitle
           if (statusPath) data[statusPath] = '已登场'
         }
+        const producedKeys = Object.keys(data).filter(k => String(data[k] ?? '').trim().length > 0)
+        const cardData = opts.aiOrigin && producedKeys.length ? markAiRecord(data, opts.aiOrigin, producedKeys) : data
         const all = await db.getCardRecords(tabId)
         const rec: CardRecord = {
           id: uid(),
           projectId: db.getCurrentProjectId(),
           tabId,
           name: item.name,
-          data,
+          data: cardData,
           order: all.length,
         }
         await db.saveCardRecord(rec)
@@ -309,30 +314,34 @@ export async function commitEntities(
         if (!existing) {
           for (const col of tab?.columns ?? []) data[col.name] = ''
         }
+        const writtenKeys: string[] = []
         if (ctx) {
           const candidate: Record<string, string> = { name: item.name }
           if (item.desc) candidate.desc = item.desc
           if (item.type === '术语' && chapterTitle) candidate.firstAppear = chapterTitle
           const slots = mappedSlotsOf(ctx, candidate)
           if (!slots) { failed.push(item.name); continue }
-          for (const s of slots.values()) data[s.field] = s.value
+          for (const s of slots.values()) { data[s.field] = s.value; writtenKeys.push(s.field) }
         } else {
-          data['名称'] = item.name
+          data['名称'] = item.name; writtenKeys.push('名称')
           const descCol = DESC_COL[item.type]
-          if (descCol && item.desc) data[descCol] = item.desc
-          if (item.type === '术语' && chapterTitle) data['首次出现章节'] = chapterTitle
+          if (descCol && item.desc) { data[descCol] = item.desc; writtenKeys.push(descCol) }
+          if (item.type === '术语' && chapterTitle) { data['首次出现章节'] = chapterTitle; writtenKeys.push('首次出现章节') }
         }
         // 编号一律由 autoCode 生成（不接受外部值）；已有行不重生成编号
         if (!existing) {
           data['编号'] = nextAutoCode(tabId, rows)
         }
+        const taggedData = opts.aiOrigin && writtenKeys.length
+          ? (existing ? markAiFields(data, writtenKeys, opts.aiOrigin) : markAiRecord(data, opts.aiOrigin, writtenKeys))
+          : data
         // 🔴 `TableRow` 没有 `name` 字段：名字住在 `data` 里的名称列（列名是程序契约）。
         //    原先写 `name: item.name` 既过不了类型检查，也会在落库时被丢掉 —— 看着写了、其实没写。
         const row: TableRow = {
           id: existing?.id ?? uid(),
           projectId: db.getCurrentProjectId(),
           tabId,
-          data,
+          data: taggedData,
           order: existing?.order ?? rows.length,
           createdAt: existing?.createdAt ?? Date.now(),
         }

@@ -185,7 +185,7 @@ export default function FormSheet({ tab }: Props) {
     const next = { ...dataRef.current }
     const keys: string[] = []
     for (const [k, v] of Object.entries(values)) {
-      if (v && v.trim()) { next[k] = v; keys.push(k) }
+      if (v && v.trim()) { next[k] = v; keys.push(k); originGuard.resetSessionKey(`form:${tab.id}:${k}`) }
     }
     dataRef.current = keys.length ? markAiFields(next, keys, mode) : next
     if (keys.length) { dirtyRef.current = true; setData(dataRef.current); setDirty(true) }
@@ -261,6 +261,7 @@ export default function FormSheet({ tab }: Props) {
     const produced = Object.fromEntries(Object.entries(values).filter(([, v]) => v && v.trim()))
     const keys = Object.keys(produced)
     if (keys.length > 0) {
+      for (const k of keys) originGuard.resetSessionKey(`form:${tab.id}:${k}`)
       dataRef.current = markAiFields({ ...dataRef.current, ...produced }, keys, mode)
       dirtyRef.current = true
       setData(dataRef.current)

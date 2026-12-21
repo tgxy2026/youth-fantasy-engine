@@ -117,13 +117,13 @@ export async function buildWcpCandidates(input: WcpCandidateInput): Promise<WcpC
   return { chapterNo, items, notes }
 }
 
-/** 作者勾选后落库（复用既有提交链：只追加、不覆盖、未登记不建） */
+/** 作者勾选后落库（复用既有提交链：只追加、不覆盖、未登记不建；4.0.2 统一标记 wcp 来源） */
 export async function applyWcpCandidates(
   input: PostProcessInput,
   items: PostProcessItem[],
   chapterNo = 0,
 ): Promise<ApplyResult> {
-  return applyPostProcess(input, items, chapterNo)
+  return applyPostProcess(input, items, chapterNo, 'wcp')
 }
 
 /**

@@ -7,12 +7,19 @@
  * 类型声明与 model 里的 `drafts` 同构：行 id → { 存储键: 值 }。
  */
 import { saveTableRow } from '@/lib/db'
+import { AI_ORIGIN_KEY } from '@/lib/ai/aiOrigin'
 import type { TableRow } from '@/lib/types'
 import { guardTabWrite, type TabWriteSource } from '@/lib/templates/migrationGuard'
 import { captureStorageWriteOwner } from '@/lib/storage/writeOwner'
 import { tableLeaseKey, withFormSave } from '@/lib/agentHost/formLease'
 
 export type DraftMap = Record<string, Record<string, string>>
+
+function mergeRowData(base: Record<string, string>, patch: Record<string, string>): Record<string, string> {
+  const next = { ...base, ...patch }
+  if (AI_ORIGIN_KEY in next && !next[AI_ORIGIN_KEY]) delete next[AI_ORIGIN_KEY]
+  return next
+}
 
 /** Commit only the submitted cells; edits made during the write stay in the shared draft. */
 export function commitTableDrafts(rows: readonly TableRow[], current: DraftMap, submitted: DraftMap) {
@@ -21,7 +28,7 @@ export function commitTableDrafts(rows: readonly TableRow[], current: DraftMap, 
     const next = Object.fromEntries(Object.entries(cells).filter(([key, value]) => submitted[id]?.[key] !== value))
     if (Object.keys(next).length) remaining[id] = next
   }
-  return { rows: rows.map(row => submitted[row.id] ? { ...row, data: { ...row.data, ...submitted[row.id] } } : row), drafts: remaining }
+  return { rows: rows.map(row => submitted[row.id] ? { ...row, data: mergeRowData(row.data, submitted[row.id]) } : row), drafts: remaining }
 }
 
 /**
@@ -43,7 +50,7 @@ export async function flushDrafts(
     for (const rowId of Object.keys(drafts)) {
       if (!owner.current()) return false
       const orig = rows.find(r => r.id === rowId)
-      if (orig) await saveTableRow({ ...orig, data: { ...orig.data, ...drafts[rowId] } })
+      if (orig) await saveTableRow({ ...orig, data: mergeRowData(orig.data, drafts[rowId]) })
     }
     return owner.current()
   })

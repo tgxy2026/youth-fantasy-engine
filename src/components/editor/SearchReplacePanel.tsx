@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import * as db from '@/lib/db'
 import { countWords } from '@/lib/editor/textStats'
+import { normalizeAiSpans, updateAiSpansOnEdit } from '@/lib/ai/aiOrigin'
 import type { Chapter } from '@/lib/types'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 import {
@@ -231,15 +232,18 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
     try {
       for (const hit of targets) {
         if (cancelReplaceRef.current) break
+        const oldText = hit.chapter.content || ''
         const next = legacy
-          ? replaceAllInContent(hit.chapter.content || '', needle, replacement)
-          : replaceAllWithQuery(hit.chapter.content || '', query, replacement, compiled)
+          ? replaceAllInContent(oldText, needle, replacement)
+          : replaceAllWithQuery(oldText, query, replacement, compiled)
+        const nextSpans = updateAiSpansOnEdit(normalizeAiSpans(hit.chapter.aiSpans ?? [], oldText.length), oldText, next)
         await db.createSnapshot(hit.chapter, 'auto', owner).catch(() => undefined)
         // 🔴 只写正文相关字段（字段级 patch），不用 `saveChapter({ ...hit.chapter, ... })`：
         //    chapter 是**搜索那一刻**的快照，整章写回会把作者期间改过的标题/状态覆盖掉，
         //    也会把旧快照的正文盖掉自动保存刚落库的新稿（2026-10-17 全量审计 P2）。
         // 🔴 先落库再回写界面：归属切换或落库失败时不改内存态，避免界面显示已替换而库里没写。
-        await db.patchChapter(hit.chapter.id, { content: next, wordCount: countWords(next) }, owner)
+        // 4.0.2：同步落库平移/移除后的 aiSpans，避免刷新后标识错位。
+        await db.patchChapter(hit.chapter.id, { content: next, wordCount: countWords(next), aiSpans: nextSpans }, owner)
         onReplaced(hit.chapter.id, next)
         completed++
         setReplacing({ done: completed, total: chaptersTouched })

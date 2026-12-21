@@ -14,6 +14,7 @@ import { getTab } from '@/lib/schema'
 import { touchProject } from '@/lib/db'
 import { guardTabWrite, isTabMigrationActive } from '@/lib/templates/migrationGuard'
 import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
+import { markAiRecord } from '@/lib/ai/aiOrigin'
 import { validateImport } from '@/lib/storage/tableIO'
 import { validateTableFields } from '@/lib/agentHost/validateTableFields'
 import type { TableRow } from '@/lib/types'
@@ -249,8 +250,10 @@ export async function batchCreateMapPlaces(args: Record<string, unknown>, scope:
       if (check.missing.length || check.dupExisting || check.codeConflict || check.dangling.length) {
         return fail('BAD_REQUEST', `第 ${i + 1} 项（${item.name}）缺少主字段、重复、编号冲突或存在无效引用。`)
       }
+      const producedKeys = Object.keys(data).filter(k => k !== '编号' && String(data[k] ?? '').trim().length > 0)
+      const taggedData = producedKeys.length ? markAiRecord(data, 'mcp', producedKeys) : data
       const now = baseNow + i
-      const row: TableRow = { id: deps.uid(), projectId, tabId: GEOGRAPHY_TAB, data, order: nextOrder++, createdAt: now, updatedAt: now }
+      const row: TableRow = { id: deps.uid(), projectId, tabId: GEOGRAPHY_TAB, data: taggedData, order: nextOrder++, createdAt: now, updatedAt: now }
       created.push(row)
       workingExisting.push(row)
       existingNames.add(item.name)

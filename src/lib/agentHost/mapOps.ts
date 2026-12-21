@@ -21,6 +21,7 @@ import { getTab } from '@/lib/schema'
 import { touchProject } from '@/lib/db'
 import { guardTabWrite, isTabMigrationActive } from '@/lib/templates/migrationGuard'
 import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
+import { markAiRecord } from '@/lib/ai/aiOrigin'
 import { validateImport } from '@/lib/storage/tableIO'
 import { validateTableFields } from '@/lib/agentHost/validateTableFields'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
@@ -519,8 +520,10 @@ export async function createMapPlace(args: Record<string, unknown>, scope: Agent
     if (check.missing.length || check.dupExisting || check.codeConflict || check.dangling.length) {
       return fail('BAD_REQUEST', '地点缺少主字段、重复、编号冲突或存在无效引用。')
     }
+    const producedKeys = Object.keys(data).filter(k => k !== '编号' && k !== CELL_FIELD && String(data[k] ?? '').trim().length > 0)
+    const taggedData = producedKeys.length ? markAiRecord(data, 'mcp', producedKeys) : data
     const now = deps.now()
-    const row: TableRow = { id: deps.uid(), projectId, tabId: GEOGRAPHY_TAB, data, order: existing.reduce((max, item) => Math.max(max, item.order || 0), -1) + 1, createdAt: now, updatedAt: now }
+    const row: TableRow = { id: deps.uid(), projectId, tabId: GEOGRAPHY_TAB, data: taggedData, order: existing.reduce((max, item) => Math.max(max, item.order || 0), -1) + 1, createdAt: now, updatedAt: now }
     await owner.store.put('tableRows', row)
     void touchProject(projectId, owner.store)
     const failure = await flushAndVerify(owner, deps, async () => {

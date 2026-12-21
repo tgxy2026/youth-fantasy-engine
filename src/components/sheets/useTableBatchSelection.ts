@@ -19,6 +19,7 @@ import { atlasDisplayValue } from '@/lib/atlas/schema'
 import type { AtlasColumn } from '@/lib/atlas/columns'
 import { confirmDialog, copyText, showToast } from '@/components/dialogs/dialogs'
 import { useBatchSelection } from '@/components/common/useBatchSelection'
+import { AI_ORIGIN_KEY, clearAiField, hasAiField } from '@/lib/ai/aiOrigin'
 
 interface Args {
   tab: TabDef
@@ -31,7 +32,7 @@ interface Args {
   effectiveColumns: AtlasColumn[]
   colLabelOf: (col: AtlasColumn) => string
   cellVal: (row: TableRow, col: string) => string
-  setCellDraft: (rowId: string, col: string, value: string) => void
+  setCellDraft: (rowId: string, col: string, value: string, opts?: { skipAiGuard?: boolean }) => void
   setRows: (action: TableRow[] | ((prev: TableRow[]) => TableRow[])) => void
   setDrafts: (action: Record<string, Record<string, string>> | ((prev: Record<string, Record<string, string>>) => Record<string, Record<string, string>>)) => void
 }
@@ -125,19 +126,44 @@ export function useTableBatchSelection({
   const batchUpdateField = useCallback((colName: string, mode: 'set' | 'clear', value: string) => {
     if (isMaster || selectedRows.length === 0) return
     const nextVal = mode === 'clear' ? '' : value
-    for (const row of selectedRows) {
-      setCellDraft(row.id, colName, nextVal)
+    const aiRows = selectedRows.filter(row => {
+      const merged = { ...row.data, ...(drafts[row.id] ?? {}) }
+      return hasAiField(merged, colName) !== null && String(merged[colName] ?? '') !== nextVal
+    })
+    const apply = (clearOrigin: boolean) => {
+      for (const row of selectedRows) {
+        setCellDraft(row.id, colName, nextVal, { skipAiGuard: true })
+        if (clearOrigin) {
+          const merged = { ...row.data, ...(drafts[row.id] ?? {}) }
+          if (hasAiField(merged, colName)) {
+            const cleaned = clearAiField(merged, colName)
+            setCellDraft(row.id, AI_ORIGIN_KEY, cleaned[AI_ORIGIN_KEY] ?? '', { skipAiGuard: true })
+          }
+        }
+      }
+      const col = effectiveColumns.find(c => c.name === colName)
+      const label = col ? colLabelOf(col) : colName
+      showToast(
+        mode === 'clear'
+          ? `已清空 ${selectedRows.length} 行的「${label}」（请点「保存」或 Ctrl+S 生效）`
+          : `已修改 ${selectedRows.length} 行的「${label}」（请点「保存」或 Ctrl+S 生效）`,
+        'info',
+        4500,
+      )
+    }
+    if (aiRows.length === 0) {
+      apply(false)
+      return
     }
     const col = effectiveColumns.find(c => c.name === colName)
     const label = col ? colLabelOf(col) : colName
-    showToast(
-      mode === 'clear'
-        ? `已清空 ${selectedRows.length} 行的「${label}」（请点「保存」或 Ctrl+S 生效）`
-        : `已修改 ${selectedRows.length} 行的「${label}」（请点「保存」或 Ctrl+S 生效）`,
-      'info',
-      4500,
-    )
-  }, [isMaster, selectedRows, setCellDraft, effectiveColumns, colLabelOf])
+    void confirmDialog({
+      title: '是否移除批量修改字段的 AI 标识？',
+      message: `所选 ${selectedRows.length} 行中有 ${aiRows.length} 行的「${label}」带有 AI 生成标识。\n\n批量修改后是否一并移除这些行的「${label}」AI 标识？`,
+      confirmText: '移除 AI 标识',
+      cancelText: '保留标识',
+    }).then(remove => apply(remove))
+  }, [isMaster, selectedRows, drafts, setCellDraft, effectiveColumns, colLabelOf])
 
   const batchExportCsv = useCallback(() => {
     if (!selectedRows.length) return

@@ -267,8 +267,9 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
   const applyAiValues = (values: Record<string, string>, mode: AiModeTag = 'api') => {
     const next = { ...draftRef.current }
     const keys: string[] = []
+    const scope = sel || 'sub'
     for (const [k, v] of Object.entries(values)) {
-      if (v && v.trim()) { next[k] = v; keys.push(k) }
+      if (v && v.trim()) { next[k] = v; keys.push(k); originGuard.resetSessionKey(`parallelset:${tab.id}:${scope}:${k}`) }
     }
     draftRef.current = keys.length ? markAiFields(next, keys, mode) : next
     if (keys.length) { setDraft(draftRef.current); setDirty(true) }
@@ -284,7 +285,9 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
         fieldLabel: fieldLabelOf(key),
         mode: origin,
         onConfirmRemove: () => {
-          setDraft(curr => clearAiField(curr, key))
+          const cleaned = clearAiField(draftRef.current, key)
+          draftRef.current = cleaned
+          setDraft(cleaned)
           setDirty(true)
         },
       })

@@ -299,14 +299,19 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
       await saveCalendarsRaw(next, [])
       return
     }
-    await saveCalendarsRaw(next, [])
-    // 统一走实体改名影响面预览弹窗；用户可按需勾选同步 history/timeline「历法」与自由文本
+    // 统一走实体改名影响面预览弹窗；仅在用户确认「仅改名」或「同步替换」后才落盘历法改名，
+    // 取消时保持原历法名称不变，绝不产生脏写入。
     const first = renames[0]
+    if (renames.length > 1) {
+      showToast(`本次包含 ${renames.length} 条历法改名，已优先预览「${first.from} → ${first.to}」的影响面；其余历法请复核引用。`, 'info', 6000)
+    }
     await renameFlow.start({
       entityKind: 'calendar',
       oldName: first.from,
       newName: first.to,
-      onCommitName: () => {},
+      onCommitName: async () => {
+        await saveCalendarsRaw(next, [])
+      },
       onAfterSync: async touched => {
         if (touched.includes(tab.id)) {
           const fresh = await getTableRows(tab.id)
@@ -400,6 +405,9 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
       savedTimer.current = setTimeout(() => setSaved(false), 1500)
       if (complete && entityKind && pendingRenames.length > 0) {
         const first = pendingRenames[0]
+        if (pendingRenames.length > 1) {
+          showToast(`本次同时修改了 ${pendingRenames.length} 行名称，已优先打开「${first.oldName} → ${first.newName}」的级联替换预览；其余行请通过数据体检复核引用。`, 'info', 6000)
+        }
         void renameFlow.start({
           entityKind,
           oldName: first.oldName,

@@ -9,6 +9,7 @@ import type { CardRecord, TableRow } from '@/lib/types'
 import { isMultiSetTab, subTabIdOf } from '@/lib/world/worldSets'
 import { getActivePack, modulesFor } from '@/lib/schemaTemplates/index'
 import { rememberAgentUndo } from '@/lib/agentHost/agentUndo'
+import { markAiFields } from '@/lib/ai/aiOrigin'
 
 /** 字段级修改；不提供重命名或删除，保留卡片图片及未修改字段。 */
 export async function updateSettingCard(
@@ -78,7 +79,8 @@ export async function updateSettingCard(
     }
     const patchData: Record<string, string> = {}
     for (const [path, value] of entries) patchData[path] = value as string
-    const next: CardRecord = { ...old, data: { ...old.data, ...patchData } }
+    const nextData = markAiFields({ ...old.data, ...patchData }, entries.map(([path]) => path), 'mcp')
+    const next: CardRecord = { ...old, data: nextData }
     await owner.store.put('cardRecords', next)
     void touchProject(projectId, owner.store)
     let flushed = false

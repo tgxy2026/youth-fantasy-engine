@@ -214,6 +214,33 @@ export function addAiSpan(
 }
 
 /**
+ * 在「既有区间已经随正文变动完成平移」之后，把新插入的 AI 文本区间合并进来（绝不二次平移！）。
+ * 专供 `updateAiSpansOnEdit` 之后补记 AI 区间，避免 `insertAdvice` / 伴写采纳造成双重偏移。
+ */
+export function insertAiSpanNoShift(
+  alreadyShiftedSpans: readonly AiTextSpan[],
+  start: number,
+  end: number,
+  mode: AiModeTag,
+): AiTextSpan[] {
+  const s = Math.max(0, Math.floor(start))
+  const e = Math.max(0, Math.floor(end))
+  if (e <= s) return [...alreadyShiftedSpans]
+  const next: AiTextSpan[] = []
+  for (const sp of alreadyShiftedSpans) {
+    if (sp.end <= s || sp.start >= e) {
+      next.push(sp)
+    } else {
+      // 新 AI 区间覆盖到的重叠部分改归新来源模式，两侧残留部分保留旧模式
+      if (sp.start < s) next.push({ start: sp.start, end: s, mode: sp.mode })
+      if (sp.end > e) next.push({ start: e, end: sp.end, mode: sp.mode })
+    }
+  }
+  next.push({ start: s, end: e, mode })
+  return normalizeAiSpans(next)
+}
+
+/**
  * 根据一次最小 prefix/suffix 差异自动更新 AI 片段区间：
  * - 被编辑（替换、删除、或在严格内部插入字符）的 AI 片段 **立即自动移除**（无确认弹窗）；
  * - 编辑点之前的片段保持不变；

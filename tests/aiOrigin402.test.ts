@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   AI_ORIGIN_KEY, addAiSpan, aiOriginModeLabel, clearAiField, countAiFields, hasAiField, hasAiRecord,
-  markAiFields, markAiRecord, normalizeAiSpans, readAiOrigin, resolveActiveAiMode, totalAiSpanChars,
+  insertAiSpanNoShift, markAiFields, markAiRecord, normalizeAiSpans, readAiOrigin, resolveActiveAiMode, totalAiSpanChars,
   updateAiSpansOnEdit, writeAiOrigin,
 } from '../src/lib/ai/aiOrigin'
 
@@ -147,7 +147,7 @@ console.log('—— aiOrigin 402：AI 来源标识 ——')
   const parallel = read('src/components/sheets/ParallelSetSheet.tsx')
   ok('ParallelSetSheet：同上（AI 来源 + 守卫 + 页头汇总胶囊）',
     parallel.includes('applyAiValues(values, mode)') && parallel.includes('originGuard.schedulePrompt')
-    && parallel.includes('clearAiField(curr, key)') && parallel.includes('AiOriginSummaryPill'))
+    && parallel.includes('clearAiField(draftRef.current, key)') && parallel.includes('AiOriginSummaryPill'))
 
   const grid = read('src/components/common/SchemaFieldGrid.tsx')
   ok('SchemaFieldGrid：带 AI 标识的字段名旁展示微徽章（内置 + 自定义字段）',
@@ -262,6 +262,72 @@ console.log('—— aiOrigin 402：AI 来源标识 ——')
   ok('批量模式开启即显示操作栏（可全选 / 退出）且勾选后才出现批量动作',
     bar.includes('if (selectedCount <= 0 && !batchMode) return null')
     && bar.includes('alwaysShow={batchMode}') && bar.includes('hasSelection && editableColumns.length > 0'))
+}
+
+// ---------- ⑦ 4.0.2 复核验收修复回归（双重平移 / MCP 打标 / 替换持久化 / 跨档迁移 / 批量确认） ----------
+{
+  // 双重平移回归：旧文本 "ABCDEF" 末尾 [4,6]("EF")，在位置 2 插入 "XY" 得 "ABXYCDEF"
+  const shifted = updateAiSpansOnEdit([{ start: 4, end: 6, mode: 'api' }], 'ABCDEF', 'ABXYCDEF')
+  const merged = insertAiSpanNoShift(shifted, 2, 4, 'acp')
+  ok('insertAiSpanNoShift：已平移后并入新区间不发生双重偏移',
+    merged.length === 2
+    && merged[0].start === 2 && merged[0].end === 4 && merged[0].mode === 'acp'
+    && merged[1].start === 6 && merged[1].end === 8 && merged[1].mode === 'api',
+    JSON.stringify(merged))
+  const hookSrc = read('src/components/editor/useEditorAiOrigin.ts')
+  ok('useEditorAiOrigin 改用 insertAiSpanNoShift（markAiRange / applyAiInsert 均无二次平移）',
+    hookSrc.includes('insertAiSpanNoShift(spansRef.current') && hookSrc.includes('insertAiSpanNoShift(shifted'))
+
+  // 全局替换持久化 aiSpans
+  const sr = read('src/components/editor/SearchReplacePanel.tsx')
+  ok('SearchReplacePanel 替换落库同步写入平移后的 aiSpans',
+    sr.includes('updateAiSpansOnEdit') && sr.includes('aiSpans: nextSpans'))
+
+  // MCP 写操作打标（全部 6 个入口）
+  const mcpFiles = [
+    'src/lib/agentHost/executorWriteOps.ts',
+    'src/lib/agentHost/updateTableRow.ts',
+    'src/lib/agentHost/batchTableOps.ts',
+    'src/lib/agentHost/updateSettingCard.ts',
+    'src/lib/agentHost/mapOps.ts',
+    'src/lib/agentHost/mapExtraOps.ts',
+  ]
+  const mcpMissing = mcpFiles.filter(f => {
+    const s = read(f)
+    return !(s.includes("'mcp'") && (s.includes('markAiFields(') || s.includes('markAiRecord(')))
+  })
+  ok('MCP 六处写入口均自动标记 mcp 来源', mcpMissing.length === 0, mcpMissing.join(', '))
+
+  // 表格空 __aiOrigin__ 清理 & 批量修改单次确认
+  const draftOps = read('src/components/sheets/tableSheetDraftOps.ts')
+  ok('tableSheetDraftOps 合并落库时清理空 __aiOrigin__ 键',
+    draftOps.includes('delete next[AI_ORIGIN_KEY]'))
+  const tableBatch = read('src/components/sheets/useTableBatchSelection.ts')
+  ok('useTableBatchSelection 批量改字段使用 skipAiGuard + 单次确认',
+    tableBatch.includes('skipAiGuard: true') && tableBatch.includes('是否移除批量修改字段的 AI 标识？'))
+
+  // 角色卡跨档移动保留 __aiOrigin__
+  const cardMove = read('src/lib/world/cardMove.ts')
+  ok('planCardMove 跨档位迁移角色卡时重映射并保留 AI 来源标识',
+    cardMove.includes('carriedOrigins') && cardMove.includes('writeAiOrigin(data, carriedOrigins)'))
+
+  // 章节树批量状态 / 移卷同步章节总表
+  const chBatch = read('src/components/editor/useChapterTreeBatch.ts')
+  ok('useChapterTreeBatch 批量改状态/移卷同步章节总表',
+    chBatch.includes('syncChapterMaster(') && chBatch.includes('resyncChapterMasterNumbers('))
+
+  // WCP 结构化候选写入打 wcp 来源 & 历法改名取消不提前落盘
+  const wcpApply = read('src/lib/wcp/wcpApply.ts')
+  const postProc = read('src/lib/outline/chapterPostProcess.ts')
+  const ledger = read('src/lib/settings/settingLedger.ts')
+  ok('WCP 结构化候选落库传递 wcp 来源标识',
+    wcpApply.includes("applyPostProcess(input, items, chapterNo, 'wcp')")
+    && postProc.includes('aiOrigin?: AiModeTag') && postProc.includes('markAiFields(')
+    && ledger.includes('aiOrigin?: AiModeTag') && ledger.includes('markAiRecord('))
+  const tableModel = read('src/components/sheets/useTableSheetModel.ts')
+  ok('历法改名在用户确认后才落盘（取消不产生脏写入）',
+    tableModel.includes('onCommitName: async () => {\n        await saveCalendarsRaw(next, [])')
+    || tableModel.includes('onCommitName: async () => {\r\n        await saveCalendarsRaw(next, [])'))
 }
 
 console.log(`\naiOrigin402: ${pass} passed, ${fail} failed`)

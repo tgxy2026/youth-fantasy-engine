@@ -6,6 +6,7 @@ import { getActivePack, modulesFor } from '@/lib/schemaTemplates/index'
 import { acquireAgentForm, tableLeaseKey } from '@/lib/agentHost/formLease'
 import { guardTabWrite, isTabMigrationActive } from '@/lib/templates/migrationGuard'
 import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
+import { markAiFields, markAiRecord } from '@/lib/ai/aiOrigin'
 import { validateImport } from '@/lib/storage/tableIO'
 import { AGENT_MUTABLE_TABLES } from '@/lib/agentHost/updateTableRow'
 import { validateTableFields } from '@/lib/agentHost/validateTableFields'
@@ -178,7 +179,11 @@ export function createExecutorWriteOps({ deps, projectOf, requireAction, storage
       for (const [path] of entries) {
         if ((data[path] ?? '') !== expectedValues[path]) return fail('CONFLICT', `字段已变化：${path}。请重新读取表单。`)
       }
-      const next = { ...data, ...Object.fromEntries(entries) } as Record<string, string>
+      const next = markAiFields(
+        { ...data, ...Object.fromEntries(entries) } as Record<string, string>,
+        entries.map(([path]) => path),
+        'mcp',
+      )
       if (deps.unsavedDraft()) return fail('DRAFT_DIRTY', '读取期间出现未保存的编辑草稿，请先保存。')
       if (isTabMigrationActive(projectId, tabId)) return fail('STORAGE_BLOCKED', '该表单正在迁移模板，请稍后重新读取。')
       await owner.store.put('formData', { tabId: key, data: next } as FormData)
@@ -231,8 +236,10 @@ export function createExecutorWriteOps({ deps, projectOf, requireAction, storage
       if (check.missing.length || check.dupExisting || check.codeConflict || check.dangling.length) {
         return fail('BAD_REQUEST', '条目缺少主字段、重复、编号冲突或存在无效引用。')
       }
+      const producedKeys = Object.keys(data).filter(k => k !== '编号' && String(data[k] ?? '').trim().length > 0)
+      const taggedData = producedKeys.length ? markAiRecord(data, 'mcp', producedKeys) : data
       const now = deps.now()
-      const row: TableRow = { id: deps.uid(), projectId, tabId, data, order: existing.reduce((max, item) => Math.max(max, item.order || 0), -1) + 1, createdAt: now, updatedAt: now }
+      const row: TableRow = { id: deps.uid(), projectId, tabId, data: taggedData, order: existing.reduce((max, item) => Math.max(max, item.order || 0), -1) + 1, createdAt: now, updatedAt: now }
       if (await owner.store.get<TableRow>('tableRows', row.id)) return fail('INTERNAL', '表格条目 ID 已存在，未创建。')
       if (deps.unsavedDraft()) return fail('DRAFT_DIRTY', '读取期间出现未保存的编辑草稿，请先保存。')
       if (isTabMigrationActive(projectId, tabId)) return fail('STORAGE_BLOCKED', '该表格正在迁移模板，请稍后重新读取。')

@@ -32,7 +32,8 @@ import { hashOf } from '@/lib/semantic/chunk'
 import type { CallRequestContext } from '@/lib/ai/callTracking'
 import { chapterFingerprint } from '@/lib/ai/aiRunLedger'
 import { countWords } from '@/lib/editor/textStats'
-import type { CardRecord, TableRow } from '@/lib/types'
+import type { AiModeTag, CardRecord, TableRow } from '@/lib/types'
+import { markAiFields } from '@/lib/ai/aiOrigin'
 
 /**
  * 编排输入 —— **刻意用轻量形状**（不是整个 `Chapter`）：
@@ -446,7 +447,7 @@ export interface ApplyResult { created: number; failed: string[]; /** 3.7.0 · W
  *   · status    → 角色卡「人物状态」字段
  */
 export async function applyPostProcess(
-  input: PostProcessInput, items: PostProcessItem[], chapterNo = 0,
+  input: PostProcessInput, items: PostProcessItem[], chapterNo = 0, aiOrigin?: AiModeTag,
 ): Promise<ApplyResult> {
   const failed: string[] = []
   let created = 0
@@ -457,7 +458,7 @@ export async function applyPostProcess(
   // 实体批量走既有提交器
   const entityRaws = items.filter(i => i.kind === 'entity' && i.raw).map(i => i.raw as LedgerItem)
   if (entityRaws.length) {
-    const r = await commitEntities(entityRaws, input.chapterTitle ?? '', { pid: db.getCurrentProjectId() }).catch(() => ({ created: 0, failed: entityRaws.map(e => e.name) }))
+    const r = await commitEntities(entityRaws, input.chapterTitle ?? '', { pid: db.getCurrentProjectId(), aiOrigin }).catch(() => ({ created: 0, failed: entityRaws.map(e => e.name) }))
     created += r.created
     failed.push(...r.failed)
   }
@@ -474,7 +475,8 @@ export async function applyPostProcess(
         const row = rows.find(r => r.id === rid)
         if (!row) { failed.push(item.label); continue }
         const col = raw.action === '回收' ? COL_RECYCLE : COL_PLANT
-        await db.saveTableRow({ ...row, data: { ...row.data, [col]: appendCode(row.data[col], raw.code) } })
+        const baseData = { ...row.data, [col]: appendCode(row.data[col], raw.code) }
+        await db.saveTableRow({ ...row, data: aiOrigin ? markAiFields(baseData, [col], aiOrigin) : baseData })
       } else if (item.kind === 'relation') {
         const raw = item.raw as { rel: ExtractedRelation; rowId?: string } | undefined
         if (!raw?.rowId) { failed.push(item.label); continue }
@@ -485,13 +487,19 @@ export async function applyPostProcess(
           raw.rel.change,
           no > 0 ? `（第${no}章）` : (input.chapterTitle ? `（${input.chapterTitle}）` : ''),
         ].filter(Boolean).join('')
+        const updatedCols: string[] = []
+        const baseData = { ...row.data }
+        if (row.data['演变轨迹（按卷）'] !== undefined) {
+          baseData['演变轨迹（按卷）'] = appendNote(row.data['演变轨迹（按卷）'], note)
+          updatedCols.push('演变轨迹（按卷）')
+        }
+        if (row.data['演变触发事件'] !== undefined) {
+          baseData['演变触发事件'] = appendNote(row.data['演变触发事件'], note)
+          updatedCols.push('演变触发事件')
+        }
         await db.saveTableRow({
           ...row,
-          data: {
-            ...row.data,
-            ...(row.data['演变轨迹（按卷）'] !== undefined ? { '演变轨迹（按卷）': appendNote(row.data['演变轨迹（按卷）'], note) } : {}),
-            ...(row.data['演变触发事件'] !== undefined ? { '演变触发事件': appendNote(row.data['演变触发事件'], note) } : {}),
-          },
+          data: aiOrigin && updatedCols.length ? markAiFields(baseData, updatedCols, aiOrigin) : baseData,
         })
         // 3.7.0 · W4：关系演变同时落一条结构化记录（按章可回溯）
         const st = await appendStateRecords([buildStateRecord({
@@ -519,7 +527,8 @@ export async function applyPostProcess(
         if (!rec) { failed.push(item.label); continue }
         // 3.7.0 · W4：覆盖写之前先把「旧值 → 新值」写成可回溯记录（当前值行为不变）
         const previous = String(rec.data[raw.fieldKey] ?? '')
-        await db.saveCardRecord({ ...rec, data: { ...rec.data, [raw.fieldKey]: raw.st.state } })
+        const baseData = { ...rec.data, [raw.fieldKey]: raw.st.state }
+        await db.saveCardRecord({ ...rec, data: aiOrigin ? markAiFields(baseData, [raw.fieldKey], aiOrigin) : baseData })
         const st = await appendStateRecords([buildStateRecord({
           ref: { kind: 'card', tabId: raw.tabId, id: raw.cardId, projectId: db.getCurrentProjectId() },
           chapterId: input.chapterId, chapterNo: no, state: raw.st.state,

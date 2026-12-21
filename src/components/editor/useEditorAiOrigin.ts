@@ -9,7 +9,7 @@
  */
 import { useCallback, useRef, useState } from 'react'
 import type { AiModeTag, AiTextSpan, Chapter } from '@/lib/types'
-import { addAiSpan, normalizeAiSpans, totalAiSpanChars, updateAiSpansOnEdit } from '@/lib/ai/aiOrigin'
+import { insertAiSpanNoShift, normalizeAiSpans, totalAiSpanChars, updateAiSpansOnEdit } from '@/lib/ai/aiOrigin'
 
 export interface AiInsertRange {
   start: number
@@ -48,16 +48,16 @@ export function useEditorAiOrigin() {
     apply(next)
   }, [apply])
 
-  /** 文本已是插入后的内容时，补记新插入的 AI 区间（如伴写采纳） */
+  /** 文本已是插入后的内容且旧片段已完成平移时，补记新插入的 AI 区间（如伴写采纳），不再二次平移 */
   const markAiRange = useCallback((start: number, end: number, mode: AiModeTag) => {
     if (!(end > start)) return
-    apply(addAiSpan(spansRef.current, start, end, mode))
+    apply(insertAiSpanNoShift(spansRef.current, start, end, mode))
   }, [apply])
 
-  /** AI 插入同时改变了正文（如建议段 / WCP 应用）：先按 diff 平移旧片段，再标记新 AI 区间 */
+  /** AI 插入同时改变了正文（如建议段 / WCP 应用）：先按 diff 平移旧片段，再并入新 AI 区间（避免双重平移） */
   const applyAiInsert = useCallback((oldText: string, newText: string, insert: AiInsertRange) => {
     const shifted = updateAiSpansOnEdit(spansRef.current, oldText, newText)
-    const next = insert.end > insert.start ? addAiSpan(shifted, insert.start, insert.end, insert.mode) : shifted
+    const next = insert.end > insert.start ? insertAiSpanNoShift(shifted, insert.start, insert.end, insert.mode) : shifted
     apply(next)
   }, [apply])
 

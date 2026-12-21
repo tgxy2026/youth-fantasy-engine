@@ -11,6 +11,9 @@ import * as db from '@/lib/db'
 import type { Chapter, ChapterStatus, Volume } from '@/lib/types'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { useBatchSelection } from '@/components/common/useBatchSelection'
+import { syncChapterMaster } from '@/lib/outline/chapterMaster'
+import { resyncChapterMasterNumbers } from '@/components/editor/novelEditorHelpers'
+import { chapterSeqMap } from '@/lib/outline/chapterSeq'
 
 export const CHAPTER_STATUS_OPTIONS: readonly ChapterStatus[] = ['构思', '细纲', '草稿', '修改', '完稿', '已发布']
 
@@ -59,9 +62,12 @@ export function useChapterTreeBatch({ projectId, volumes, chapters, visibleChapt
     let okCount = 0
     let failCount = 0
     try {
+      const seqs = chapterSeqMap(volumes, chapters)
       for (const ch of targets) {
         try {
-          await db.patchChapter(ch.id, { status, updatedAt: Date.now() })
+          const updatedAt = Date.now()
+          await db.patchChapter(ch.id, { status, updatedAt })
+          await syncChapterMaster({ ...ch, status, updatedAt }, seqs.get(ch.id) ?? 0)
           okCount++
         } catch { failCount++ }
       }
@@ -71,7 +77,7 @@ export function useChapterTreeBatch({ projectId, volumes, chapters, visibleChapt
     } finally {
       setBusy(false)
     }
-  }, [busy, sel, chapters, notifyChanged])
+  }, [busy, sel, volumes, chapters, notifyChanged])
 
   const batchMoveToVolume = useCallback(async (targetVolumeId: string) => {
     const vol = volumes.find(v => v.id === targetVolumeId)
@@ -86,11 +92,22 @@ export function useChapterTreeBatch({ projectId, volumes, chapters, visibleChapt
     let failCount = 0
     let nextOrder = chapters.filter(c => c.volumeId === targetVolumeId).reduce((m, c) => Math.max(m, c.order), -1) + 1
     try {
+      const movedPatches = new Map<string, { volumeId: string; order: number; updatedAt: number }>()
       for (const ch of targets) {
         try {
-          await db.patchChapter(ch.id, { volumeId: targetVolumeId, order: nextOrder++, updatedAt: Date.now() })
+          const order = nextOrder++
+          const updatedAt = Date.now()
+          await db.patchChapter(ch.id, { volumeId: targetVolumeId, order, updatedAt })
+          movedPatches.set(ch.id, { volumeId: targetVolumeId, order, updatedAt })
           okCount++
         } catch { failCount++ }
+      }
+      if (movedPatches.size > 0) {
+        const nextChapters = chapters.map(ch => {
+          const p = movedPatches.get(ch.id)
+          return p ? { ...ch, ...p } : ch
+        })
+        await resyncChapterMasterNumbers(volumes, nextChapters)
       }
       await notifyChanged()
       if (failCount > 0) showToast(`已移动 ${okCount} 章至「${vol.title}」，${failCount} 章失败`, 'error')

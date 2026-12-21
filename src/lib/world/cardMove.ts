@@ -20,6 +20,7 @@
  * 所以映射结果必须用**目标页签自己的模块名**重建路径，不能搬源路径。
  */
 import { TABS } from '@/lib/schema'
+import { AI_WHOLE_RECORD_KEY, hasAiField, readAiOrigin, writeAiOrigin, type AiOriginMap } from '@/lib/ai/aiOrigin'
 import type { CardRecord, TabDef } from '@/lib/types'
 
 /** 可互相移动的页签（唯一真源）。顺序即弹窗里的推荐顺序：先升后降。 */
@@ -139,16 +140,19 @@ export function planCardMove(from: TabDef, to: TabDef, rec: CardRecord): CardMov
 
   /** 目标 path → 值片段（合并栏可能吃到两个源字段） */
   const buckets = new Map<string, string[]>()
+  const carriedOrigins: AiOriginMap = {}
   const carried: CardMoveCarry[] = []
   const steps = new Set<string>()
   const lost: CardMoveLost[] = []
   const notes: string[] = []
   let filledCount = 0
 
-  const push = (dst: FlatCardField, value: string, fromName: string) => {
+  const push = (dst: FlatCardField, value: string, fromName: string, fromPath: string) => {
     const arr = buckets.get(dst.path)
     if (arr) arr.push(value)
     else buckets.set(dst.path, [value])
+    const origin = hasAiField(rec.data, fromPath)
+    if (origin && !(dst.path in carriedOrigins)) carriedOrigins[dst.path] = origin
     const sig = `${fromName}->${dst.path}`
     if (!steps.has(sig)) {
       steps.add(sig)
@@ -166,7 +170,7 @@ export function planCardMove(from: TabDef, to: TabDef, rec: CardRecord): CardMov
       if (!value) continue
       const ageField = bySemantic.get(SEM_AGE_GENDER)
       if (ageField) {
-        push(ageField, value, sf.name)
+        push(ageField, value, sf.name, sf.path)
         notes.push(
           `「${sf.name}」在「${to.name}」被拆成「年龄/性别」与「外貌特征」两栏 —— ` +
           `拆词会猜错，原文整段写进「年龄/性别」，「外貌特征」留空。`,
@@ -179,7 +183,7 @@ export function planCardMove(from: TabDef, to: TabDef, rec: CardRecord): CardMov
 
     // ② 目标只有合并栏 → 「年龄/性别」与「外貌特征」拼回一格
     if (mergedTarget && (sem === SEM_AGE_GENDER || sem === SEM_APPEARANCE)) {
-      if (value) push(mergedTarget, value, sf.name)
+      if (value) push(mergedTarget, value, sf.name, sf.path)
       continue
     }
 
@@ -189,11 +193,19 @@ export function planCardMove(from: TabDef, to: TabDef, rec: CardRecord): CardMov
       if (value) lost.push({ field: sf.name, value })
       continue
     }
-    if (value) push(target, value, sf.name)
+    if (value) push(target, value, sf.name, sf.path)
   }
 
-  const data: Record<string, string> = {}
+  let data: Record<string, string> = {}
   for (const [path, arr] of buckets) data[path] = arr.join(MERGE_SEP)
+  // 4.0.2：跨档位移动角色卡时按新路径保留 AI 来源标识
+  const wholeOrigin = readAiOrigin(rec.data)[AI_WHOLE_RECORD_KEY]
+  if (wholeOrigin && lost.length === 0 && Object.keys(data).length > 0) {
+    carriedOrigins[AI_WHOLE_RECORD_KEY] = wholeOrigin
+  }
+  if (Object.keys(carriedOrigins).length > 0) {
+    data = writeAiOrigin(data, carriedOrigins)
+  }
 
   const blank = dstFields.filter(f => !buckets.has(f.path)).map(f => f.name)
 

@@ -241,8 +241,9 @@ export default function WorldSetSheet({ tab }: Props) {
   const applyAiValues = (values: Record<string, string>, mode: AiModeTag = 'api') => {
     const next = { ...draftRef.current }
     const keys: string[] = []
+    const scope = isMain ? 'main' : (sel || 'sub')
     for (const [k, v] of Object.entries(values)) {
-      if (v && v.trim()) { next[k] = v; keys.push(k) }
+      if (v && v.trim()) { next[k] = v; keys.push(k); originGuard.resetSessionKey(`worldset:${tab.id}:${scope}:${k}`) }
     }
     draftRef.current = keys.length ? markAiFields(next, keys, mode) : next
     if (keys.length) { dirtyRef.current = true; setDraft(draftRef.current); setDirty(true) }
