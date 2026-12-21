@@ -24,6 +24,8 @@ import { DESKTOP, getDesktopState } from '@/lib/app/desktop'
 import { isDesktopCloudUnavailable } from '@/lib/sync/desktopCloudSync'
 import { EMPTY_CAST_SETTING, writeCardField, cardStoryId, JOURNAL_KEEP, MAX_AI_CAST } from '@/lib/tavern/types'
 import { structSpecOf, normalizeStructMarkup } from '@/lib/tavern/cardFields'
+import { emptyMemory as makeEmptyMemory } from '@/lib/tavern/memory'
+import { emptyDaily as makeEmptyDaily } from '@/lib/tavern/daily'
 import type {
   TavernSession, TavernSessionIndexItem, TavernCast, CastSetting,
   TavernReport, TavernReportIndexItem,
@@ -426,11 +428,7 @@ export async function deleteFreeSession(id: string): Promise<void> {
 // ==================== 自由模式 · 记忆 / 日常 / 留言（均按 charId） ====================
 
 export function emptyMemory(charId: string): FreeMemory {
-  return {
-    charId,
-    longTerm: '', facts: '', relation: '', mines: '', anniversaries: '', diaries: '',
-    updatedAt: now(),
-  }
+  return { ...makeEmptyMemory(charId), updatedAt: now() }
 }
 
 export async function getMemory(charId: string): Promise<FreeMemory> {
@@ -442,7 +440,7 @@ export async function saveMemory(m: FreeMemory): Promise<void> {
 }
 
 export function emptyDaily(charId: string): DailyState {
-  return { charId, lastActiveAt: now(), log: [] }
+  return makeEmptyDaily(charId, now())
 }
 
 export async function getDaily(charId: string): Promise<DailyState> {

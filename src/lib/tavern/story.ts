@@ -19,19 +19,15 @@
  */
 import * as db from '@/lib/db'
 import { uid } from '@/lib/app/id'
-import { type ChatMessage } from '@/lib/ai'
 import { parsePlainObject, asText } from '@/lib/ai/aiParse'
 import { newAuthorFence, authorBlock } from '@/lib/ai/promptGuard'
-// 🔴 从 provider 取、**别从 engine 取**：engine 反向 import 本文件，绕 engine 会形成循环依赖
-import { pickTavernChat } from '@/lib/tavern/acpChat'
-import { resolveTavernChatProvider, type ChatFn } from '@/lib/tavern/provider'
-import { getTavernSettings, timeoutMsOf } from '@/lib/tavern/settings'
-import { prepareDraftMaterial, type DraftSource } from '@/lib/tavern/draft'
+// 🔴 从 provider/draft 取、**别从 engine 取**：engine 反向 import 本文件，绕 engine 会形成循环依赖
+import type { ChatFn } from '@/lib/tavern/provider'
+import { runTavernDraft, type DraftSource } from '@/lib/tavern/draft'
 import { webSearch, type SearchSettings } from '@/lib/ai/webSearch'
 import type { TavernStory, TavernStoryIndexItem, StorySettingSnapshot } from '@/lib/tavern/types'
 import { sessionStoryId } from '@/lib/tavern/types'
 import { buildWorldBookText, normalizeEntry, type WorldEntry } from '@/lib/tavern/worldBook'
-import { withIndependentAttribution } from '@/lib/tavern/attribution'
 import { listScripts, deleteScript } from '@/lib/tavern/script'
 
 // 全局 meta 键（无项目前缀）
@@ -291,50 +287,29 @@ export type StoryDraftArgs = {
  * 模型乱答就抛错 —— 让调用方保留作者现有内容，绝不写半截结果进去。
  */
 export async function draftStory(args: StoryDraftArgs): Promise<{ fields: StoryDraftFields; source: DraftSource }> {
-  const seed = String(args.seed ?? '').trim()
-  if (!seed && !args.refs?.trim() && !args.existing?.trim()) {
-    throw new Error('请先写一句粗略的想法（这个世界大概是什么样的）')
-  }
-
-  const material = await prepareDraftMaterial({
-    idea: seed,
+  return runTavernDraft({
+    idea: args.seed,
     refs: args.refs,
     existing: args.existing,
-    settings: args.searchSettings ?? { mode: 'off', engine: 'bocha', endpoint: '', apiKey: '', topK: 5 },
+    emptyError: '请先写一句粗略的想法（这个世界大概是什么样的）',
+    searchSettings: args.searchSettings,
+    providerId: args.providerId,
+    chatFn: args.chatFn,
     signal: args.signal,
     searchFn: args.searchFn,
+    inputLabel: '故事要求与既有设定',
+    outputLabel: '起草故事',
+    system: buildStoryDraftSystem(),
+    buildUser: ({ idea, material }) => [
+      '〖作者的想法〗',
+      authorBlock(newAuthorFence(), idea),
+      '',
+      material,
+      '请按格式输出 JSON。',
+    ].filter(Boolean).join('\n'),
+    parse: parseStoryDraft,
+    parseError: '模型没有返回可用的故事（没按 JSON 格式输出）',
   })
-
-  const runChat = withIndependentAttribution(
-    args.chatFn ?? await pickTavernChat('tavern-aux', '故事要求与既有设定', '起草故事'),
-  )
-  const { provider } = await resolveTavernChatProvider(runChat, args.providerId ? { providerId: args.providerId } : undefined)
-
-  const fence = newAuthorFence()
-  const msgs: ChatMessage[] = [
-    { role: 'system', content: buildStoryDraftSystem() },
-    {
-      role: 'user',
-      content: [
-        '〖作者的想法〗',
-        authorBlock(fence, seed),
-        '',
-        material.blocks,
-        '请按格式输出 JSON。',
-      ].filter(Boolean).join('\n'),
-    },
-  ]
-
-  const reply = await runChat(provider, msgs, {
-    timeoutMs: timeoutMsOf(await getTavernSettings()),
-    signal: args.signal,
-    json: true,
-    think: false,
-  })
-
-  const parsed = parseStoryDraft(reply)
-  if (!parsed) throw new Error('模型没有返回可用的故事（没按 JSON 格式输出）')
-  return { fields: parsed, source: material.source }
 }
 
 /** 把现有内容摊平给「补完」模式用（只给非空的栏） */

@@ -171,32 +171,76 @@ export type CardDraftArgs = {
   searchFn?: typeof webSearch
 }
 
-/** 跑一次角色卡起草（不落库；调用方合并后由作者保存） */
-export async function draftCard(a: CardDraftArgs): Promise<{ fields: CardDraft; source: DraftSource }> {
-  const idea = String(a.idea ?? '').trim()
-  if (!idea && !a.refs?.trim() && !a.existing?.trim()) {
-    throw new Error('先写一句你想要的角色（或粘一段参考素材）')
+/**
+ * 角色卡 / 剧本 / 故事共用的起草执行主干：非空校验 → 准备素材 → 归因与路由 → JSON 问答 → 解析。
+ */
+export async function runTavernDraft<T>(opts: {
+  idea: string
+  refs?: string
+  existing?: string
+  emptyError: string
+  searchSettings?: SearchSettings
+  providerId?: string
+  chatFn?: ChatFn
+  signal?: AbortSignal
+  searchFn?: typeof webSearch
+  inputLabel: string
+  outputLabel: string
+  system: string
+  buildUser: (ctx: { idea: string; material: string }) => string
+  parse: (reply: string) => T | null
+  parseError: string
+}): Promise<{ fields: T; source: DraftSource }> {
+  const idea = String(opts.idea ?? '').trim()
+  if (!idea && !opts.refs?.trim() && !opts.existing?.trim()) {
+    throw new Error(opts.emptyError)
   }
   const material = await prepareDraftMaterial({
-    idea, refs: a.refs, existing: a.existing, settings: a.settings, signal: a.signal, searchFn: a.searchFn,
+    idea,
+    refs: opts.refs,
+    existing: opts.existing,
+    settings: opts.searchSettings ?? { mode: 'off', engine: 'bocha', endpoint: '', apiKey: '', topK: 5 },
+    signal: opts.signal,
+    searchFn: opts.searchFn,
   })
   const runChat = withIndependentAttribution(
-    a.chatFn ?? await pickTavernChat('tavern-aux', '角色设定草稿与要求', '起草角色卡内容'),
+    opts.chatFn ?? await pickTavernChat('tavern-aux', opts.inputLabel, opts.outputLabel),
   )
-  const { provider } = await resolveTavernChatProvider(runChat, a.providerId ? { providerId: a.providerId } : undefined)
+  const { provider } = await resolveTavernChatProvider(runChat, opts.providerId ? { providerId: opts.providerId } : undefined)
   const msgs: ChatMessage[] = [
-    { role: 'system', content: buildCardDraftSystem() },
-    { role: 'user', content: buildCardDraftUser({ idea, material: material.blocks }) },
+    { role: 'system', content: opts.system },
+    { role: 'user', content: opts.buildUser({ idea, material: material.blocks }) },
   ]
   const reply = await runChat(provider, msgs, {
     timeoutMs: timeoutMsOf(await getTavernSettings()),
-    signal: a.signal,
+    signal: opts.signal,
     json: true,
     think: false,
   })
-  const fields = parseCardDraft(reply)
-  if (!fields) throw new Error('模型没有返回可用的角色卡（没按 JSON 格式输出）')
+  const fields = opts.parse(reply)
+  if (!fields) throw new Error(opts.parseError)
   return { fields, source: material.source }
+}
+
+/** 跑一次角色卡起草（不落库；调用方合并后由作者保存） */
+export async function draftCard(a: CardDraftArgs): Promise<{ fields: CardDraft; source: DraftSource }> {
+  return runTavernDraft({
+    idea: a.idea,
+    refs: a.refs,
+    existing: a.existing,
+    emptyError: '先写一句你想要的角色（或粘一段参考素材）',
+    searchSettings: a.settings,
+    providerId: a.providerId,
+    chatFn: a.chatFn,
+    signal: a.signal,
+    searchFn: a.searchFn,
+    inputLabel: '角色设定草稿与要求',
+    outputLabel: '起草角色卡内容',
+    system: buildCardDraftSystem(),
+    buildUser: buildCardDraftUser,
+    parse: parseCardDraft,
+    parseError: '模型没有返回可用的角色卡（没按 JSON 格式输出）',
+  })
 }
 
 // 素材管线住在项目级（`../draftMaterial.ts`）—— 这里再导出一次，让原有 import 路径继续可用

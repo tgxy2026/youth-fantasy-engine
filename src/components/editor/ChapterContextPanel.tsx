@@ -16,8 +16,7 @@ import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { usePersistedEnum } from '@/lib/settings/uiPrefs'
 import { runPlanCompareForChapter, describePlanCompareRun } from '@/lib/app/planCompareRun'
 import type { PlanCompareReview } from '@/lib/aiTasks/planCompareAi'
-import { Z } from '@/lib/app/zLayer'
-import { foldZoomLength } from '@/lib/settings/theme'
+import { EditorSidePane } from '@/components/editor/EditorSidePane'
 import { useChapterContextData } from '@/components/editor/useChapterContextData'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
@@ -190,19 +189,7 @@ export default function ChapterContextPanel({
   }, [onClose])
 
   return (
-    <section
-      aria-label="本章资料"
-      data-docked={docked ? '1' : '0'}
-      className="fixed right-3 top-[5.75rem] bottom-10 w-96 max-w-[calc(100%-1.5rem)] yfe-surface-4-soft border border-ink-700 rounded-xl shadow-2xl flex flex-col"
-      style={{
-        zIndex: Z.pageBase,
-        top: foldZoomLength('5.75rem'),
-        right: foldZoomLength('0.75rem'),
-        bottom: foldZoomLength('2.5rem'),
-        width: foldZoomLength('24rem'),
-      }}
-      ref={panelRef}
-    >
+    <EditorSidePane ref={panelRef} ariaLabel="本章资料" docked={docked}>
       <header className="flex items-center gap-2 px-3 h-10 border-b border-ink-700 shrink-0">
         <BookOpen size={14} className="text-amber" />
         <span className="shrink-0 whitespace-nowrap text-12 font-semibold text-ink-200">本章资料</span>
@@ -548,6 +535,6 @@ export default function ChapterContextPanel({
           </div>
         </div>
       </Modal>
-    </section>
+    </EditorSidePane>
   )
 }

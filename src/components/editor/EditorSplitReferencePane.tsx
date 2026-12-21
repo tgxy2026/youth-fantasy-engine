@@ -5,8 +5,7 @@ import { ArrowRight, BookOpenText, Columns2, Copy, X } from 'lucide-react'
 import type { Chapter, Volume } from '@/lib/types'
 import { Button } from '@/components/common/Button'
 import { copyText } from '@/components/dialogs/dialogs'
-import { Z } from '@/lib/app/zLayer'
-import { foldZoomLength } from '@/lib/settings/theme'
+import { EditorSidePane } from '@/components/editor/EditorSidePane'
 import { useEditorSplitPane, type SplitRefSource } from '@/components/editor/useEditorSplitPane'
 
 interface Props {
@@ -41,18 +40,7 @@ export function EditorSplitReferencePane({
   }
 
   return (
-    <section
-      aria-label="分屏对照"
-      data-docked={docked ? '1' : '0'}
-      className="fixed right-3 top-[5.75rem] bottom-10 w-96 max-w-[calc(100%-1.5rem)] yfe-surface-4-soft border border-ink-700 rounded-xl shadow-2xl flex flex-col"
-      style={{
-        zIndex: Z.pageBase,
-        top: foldZoomLength('5.75rem'),
-        right: foldZoomLength('0.75rem'),
-        bottom: foldZoomLength('2.5rem'),
-        width: foldZoomLength('24rem'),
-      }}
-    >
+    <EditorSidePane ariaLabel="分屏对照" docked={docked}>
       <header className="flex items-center gap-2 px-3 h-10 border-b border-ink-700 shrink-0">
         <Columns2 size={14} className="text-amber shrink-0" />
         <span className="text-12 font-semibold text-ink-200 flex-1 truncate">分屏对照</span>
@@ -197,6 +185,6 @@ export function EditorSplitReferencePane({
       <footer className="px-3 py-2 border-t border-ink-700 text-10 text-ink-500 shrink-0">
         {docked ? '宽屏停靠模式：正文保持可读宽度；可随时对照或跳转编辑。' : '窄窗浮层模式：可随时收起，避免挤压正文字宽。'}
       </footer>
-    </section>
+    </EditorSidePane>
   )
 }
