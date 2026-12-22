@@ -10,6 +10,7 @@
 //    类型只 type-only import syncCore（importCycles 擦除类型边，不成环）；墓碑判据直接取叶子模块
 //    syncTombstone（它不反向依赖 sync 层）。
 import { isDeleted } from '@/lib/sync/syncTombstone'
+import { hashSyncRecord, type BaseHashes } from '@/lib/sync/syncBaseStore'
 import type { SyncRow, SyncStores, SyncConflictInfo } from '@/lib/sync/syncCore'
 
 /**
@@ -23,6 +24,12 @@ export interface MergeContext {
   isLocalOnly: (store: string) => boolean
   /** 冲突回调（#005）：两端都改时把云端那版交上层另存副本。须读**当前** handler，失败绝不影响主流程。 */
   onConflict?: (info: SyncConflictInfo) => void
+  /**
+   * 4.0.3：跨重启持久化的轻量基线哈希（store -> key -> hash）。
+   * 当内存 `baseCache` 为空（重启后首轮合并）时据此准确识别「只有云端改过」，
+   * 消灭 A 机 → B 机 → A 机正常接力写作时的假冲突。
+   */
+  baseHashes?: BaseHashes
 }
 
 /**
@@ -60,6 +67,192 @@ export function eqRecord(a: unknown, b: unknown, depth = 0): boolean {
   }
   return false
 }
+const isPlainObj = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * 两条记录在「业务语义」上是否相同：
+ * 忽略顶层 `updatedAt`（只差保存时间戳、业务字段完全一致时不应产生假冲突或无意义回推）。
+ */
+export function eqSemanticRecord(a: unknown, b: unknown): boolean {
+  if (eqRecord(a, b)) return true
+  if (!isPlainObj(a) || !isPlainObj(b)) return false
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  for (const k of keys) {
+    if (k === 'updatedAt') continue
+    if (!eqRecord(a[k], b[k])) return false
+  }
+  return true
+}
+
+/** 选时间戳较新的一条（用于纯时间戳差异或只增日志） */
+function pickNewerRecord(a: SyncRow, b: SyncRow): SyncRow {
+  const ts = (r: SyncRow) => Number(r.updatedAt ?? r.completedAt ?? r.startedAt ?? r.createdAt ?? 0) || 0
+  return ts(b) > ts(a) ? b : a
+}
+
+/**
+ * 对两个平面对象做键级三路合并（用于 `data` / `settingsKV.value` 等字典）。
+ * 只有**同一个键**两侧都相对基线改成不同值时，才标记 `conflicted = true`（本地优先）。
+ */
+function mergeDictThreeWay(
+  base: Record<string, unknown> | undefined,
+  server: Record<string, unknown>,
+  local: Record<string, unknown>,
+): { merged: Record<string, unknown>; conflicted: boolean } {
+  const merged: Record<string, unknown> = {}
+  let conflicted = false
+  const keys = new Set([
+    ...Object.keys(base || {}),
+    ...Object.keys(server),
+    ...Object.keys(local),
+  ])
+  for (const k of keys) {
+    const hasB = !!base && Object.prototype.hasOwnProperty.call(base, k) && base[k] !== undefined
+    const hasS = Object.prototype.hasOwnProperty.call(server, k) && server[k] !== undefined
+    const hasL = Object.prototype.hasOwnProperty.call(local, k) && local[k] !== undefined
+    const bv = hasB ? base![k] : undefined
+    const sv = hasS ? server[k] : undefined
+    const lo = hasL ? local[k] : undefined
+    if (eqRecord(lo, sv)) {
+      if (hasL) merged[k] = lo
+      continue
+    }
+    if (hasB) {
+      const lChanged = !eqRecord(lo, bv)
+      const sChanged = !eqRecord(sv, bv)
+      if (!lChanged) {
+        if (hasS) merged[k] = sv
+        continue
+      }
+      if (!sChanged) {
+        if (hasL) merged[k] = lo
+        continue
+      }
+      // 同一键两端都改了不同值：本地优先并上报冲突
+      conflicted = true
+      if (hasL) merged[k] = lo
+      continue
+    }
+    // 无基线字典：单侧新增直接保留；同键异值才判冲突
+    if (!hasL) {
+      if (hasS) merged[k] = sv
+      continue
+    }
+    if (!hasS) {
+      merged[k] = lo
+      continue
+    }
+    conflicted = true
+    merged[k] = lo
+  }
+  return { merged, conflicted }
+}
+
+const DAILY_STAT_COUNTERS = new Set(['words', 'net', 'gross', 'added', 'deleted', 'wordCount', 'count', 'minutes', 'duration'])
+
+/**
+ * 语义字段级三路合并（4.0.3）。
+ *   · `dailyStats`：单调计数器按增量相加 / 无基线取 max，永不报冲突；
+ *   · `aiRuns` / `tavernReports`：只增日志/报告，按完成态与时间戳取较新版本，不报假冲突；
+ *   · `formData` / `cardRecords` / `tableRows` / `settingsKV` / 其余对象：按字段三路合并，
+ *     字典字段（`data` / `settingsKV.value`）再深入一层做键级三路合并；
+ *     只有**同一语义字段**两侧改成不同值时才上报 `conflicted: true`。
+ */
+export function mergeRecordFields(
+  store: string,
+  base: SyncRow | undefined,
+  server: SyncRow,
+  local: SyncRow,
+): { merged: SyncRow; conflicted: boolean } {
+  if (store === 'dailyStats') {
+    const merged: SyncRow = { ...server, ...local }
+    for (const k of new Set([...Object.keys(base || {}), ...Object.keys(server), ...Object.keys(local)])) {
+      if (!DAILY_STAT_COUNTERS.has(k)) continue
+      const lv = Number(local[k])
+      const sv = Number(server[k])
+      if (!Number.isFinite(lv) && !Number.isFinite(sv)) continue
+      const lNum = Number.isFinite(lv) ? lv : 0
+      const sNum = Number.isFinite(sv) ? sv : 0
+      if (base && Number.isFinite(Number(base[k]))) {
+        const bNum = Number(base[k])
+        merged[k] = Math.max(0, bNum + (lNum - bNum) + (sNum - bNum))
+      } else {
+        merged[k] = Math.max(lNum, sNum)
+      }
+    }
+    return { merged, conflicted: false }
+  }
+
+  if (store === 'aiRuns' || store === 'tavernReports') {
+    const doneStatus = (r: SyncRow) => (r.status === 'done' || r.status === 'completed' || r.status === 'ok' ? 1 : 0)
+    const ld = doneStatus(local)
+    const sd = doneStatus(server)
+    if (sd > ld) return { merged: server, conflicted: false }
+    if (ld > sd) return { merged: local, conflicted: false }
+    return { merged: pickNewerRecord(local, server), conflicted: false }
+  }
+
+  const merged: SyncRow = {}
+  let conflicted = false
+  const keys = new Set([...Object.keys(base || {}), ...Object.keys(server), ...Object.keys(local)])
+  for (const k of keys) {
+    if (k === 'updatedAt') {
+      const lTs = Number(local[k]) || 0
+      const sTs = Number(server[k]) || 0
+      const maxTs = Math.max(lTs, sTs)
+      if (maxTs > 0) merged[k] = maxTs
+      continue
+    }
+    const hasB = !!base && Object.prototype.hasOwnProperty.call(base, k) && base[k] !== undefined
+    const hasS = Object.prototype.hasOwnProperty.call(server, k) && server[k] !== undefined
+    const hasL = Object.prototype.hasOwnProperty.call(local, k) && local[k] !== undefined
+    const bv = hasB ? base![k] : undefined
+    const sv = hasS ? server[k] : undefined
+    const lo = hasL ? local[k] : undefined
+    if (eqRecord(lo, sv)) {
+      if (hasL) merged[k] = lo
+      continue
+    }
+    // 字典字段深入键级三路合并（cardRecords.data / tableRows.data / formData.data / settingsKV.value）
+    const isNestedDict = (k === 'data' && (store === 'formData' || store === 'cardRecords' || store === 'tableRows'))
+      || (k === 'value' && store === 'settingsKV')
+    if (isNestedDict && isPlainObj(lo) && isPlainObj(sv) && (!hasB || isPlainObj(bv))) {
+      const sub = mergeDictThreeWay(hasB ? (bv as Record<string, unknown>) : undefined, sv, lo)
+      merged[k] = sub.merged
+      if (sub.conflicted) conflicted = true
+      continue
+    }
+    if (hasB) {
+      const lChanged = !eqRecord(lo, bv)
+      const sChanged = !eqRecord(sv, bv)
+      if (!lChanged) {
+        if (hasS) merged[k] = sv
+        continue
+      }
+      if (!sChanged) {
+        if (hasL) merged[k] = lo
+        continue
+      }
+      conflicted = true
+      if (hasL) merged[k] = lo
+      continue
+    }
+    // 无基线对象：单侧独有字段保留，同字段异值才判冲突
+    if (!hasL) {
+      if (hasS) merged[k] = sv
+      continue
+    }
+    if (!hasS) {
+      merged[k] = lo
+      continue
+    }
+    conflicted = true
+    merged[k] = lo
+  }
+  return { merged, conflicted }
+}
+
 /**
  * 两个 store 快照内容是否一致。
  * 用途：三路合并后判断「是否留下了云端没有的本地改动」（是则必须立刻推回，见 backgroundPull）。
@@ -88,6 +281,66 @@ export function sameStores(a: SyncStores, b: SyncStores, keyField: Record<string
 export function snapshotOf(c: SyncStores): SyncStores {
   const out: SyncStores = {}
   for (const k of Object.keys(c || {})) out[k] = (c[k] || []).slice()
+  return out
+}
+
+/**
+ * 瞬断恢复时合成「本地那一份」：
+ *   · 推失败前已写入内存 `liveCache` 的改动（含更新已有记录 —— `mirrorCloudCacheToLocal(cache, false)` 不会覆盖磁盘）；
+ *   · 不可用期间包装层直接写入磁盘 `disk` 的离线改动/新增/删除。
+ * 任一侧相对基线 `base` 改动时采用改动侧；两侧均相对基线改动时以较后的离线 `disk` 侧为准；
+ * 命中墓碑（`isDeleted`）的记录一律尊重删除。
+ */
+export function mergeLiveAndDiskLocal(
+  base: SyncStores,
+  disk: SyncStores,
+  liveCache: SyncStores,
+  ctx: Pick<MergeContext, 'keyField' | 'isLocalOnly'>,
+): SyncStores {
+  const out: SyncStores = {}
+  const stores = new Set([
+    ...Object.keys(base || {}),
+    ...Object.keys(disk || {}),
+    ...Object.keys(liveCache || {}),
+  ])
+  for (const s of stores) {
+    if (ctx.isLocalOnly(s)) {
+      out[s] = (disk && disk[s]) || (liveCache && liveCache[s]) || []
+      continue
+    }
+    const kf = ctx.keyField[s] ?? 'id'
+    const bMap = new Map<unknown, SyncRow>()
+    const dMap = new Map<unknown, SyncRow>()
+    const cMap = new Map<unknown, SyncRow>()
+    for (const r of (base && base[s]) || []) if (r && r[kf] !== undefined) bMap.set(r[kf], r)
+    for (const r of (disk && disk[s]) || []) if (r && r[kf] !== undefined) dMap.set(r[kf], r)
+    for (const r of (liveCache && liveCache[s]) || []) if (r && r[kf] !== undefined) cMap.set(r[kf], r)
+
+    const arr: SyncRow[] = []
+    for (const k of new Set([...dMap.keys(), ...cMap.keys()])) {
+      const b = bMap.get(k)
+      const d = dMap.get(k)
+      const c = cMap.get(k)
+      if (isDeleted(s, k)) continue
+      if (c === undefined) {
+        if (d !== undefined) arr.push(d)
+        continue
+      }
+      if (d === undefined) {
+        arr.push(c)
+        continue
+      }
+      if (eqRecord(c, d)) {
+        arr.push(c)
+        continue
+      }
+      const cacheChanged = b === undefined || !eqRecord(c, b)
+      const diskChanged = b === undefined || !eqRecord(d, b)
+      if (cacheChanged && !diskChanged) arr.push(c)
+      else arr.push(d)
+    }
+    out[s] = arr
+  }
   return out
 }
 
@@ -143,14 +396,16 @@ export function mergeCaches(
         }
       }
 
+      const bHash = b === undefined ? ctx.baseHashes?.[s]?.[String(k)] : undefined
+
       // —— 本地没有这条记录 ——
       if (lo === undefined) {
         if (sv === undefined) continue // 两端皆无
-        if (b === undefined) {
+        // 🔴 必须同时守住 localHasContent：当整库本地快照为空（如清库重开/漏注册本地读回调），
+        //    即使残留持久化 baseHashes 也绝不能把整片云端数据误判为「全部被本地删除」。
+        if (b === undefined && (bHash === undefined || !localHasContent)) {
           /**
            * 基线快照里也没有它 —— 「谁删的」只能靠**墓碑**（本机明确的删除记忆）来判断。
-           * 🔴 这一步就是「幽灵项目」的修复点：旧实现一律判为「另一端新增」而采用云端，
-           *    于是凡是云端还留着、而本机早已删掉的记录都会被搬回来（2026-09-19 实测）。
            * ⚠️ 必须同时满足 `localHasContent`（见其说明）—— 否则会丢掉整库云端数据。
            */
           if (localHasContent && isDeleted(s, k)) {
@@ -159,7 +414,10 @@ export function mergeCaches(
           arr.push(sv) // 没删过 + 云端有 → 另一端新增（或本地尚未拉取），采用云端
           continue
         }
-        if (!eqRecord(sv, b)) {
+        const serverUnchanged = b !== undefined
+          ? eqSemanticRecord(sv, b)
+          : hashSyncRecord(sv) === bHash
+        if (!serverUnchanged) {
           // 🔴 云端改过、而本机删过它（2026-09-23 六维审计）：这一支原先无条件采用云端，
           //    与上面那支（本地删过 + 本地没有 + 云端有）**不对称**，是第三条「删了会复活」路径 ——
           //    尊重删除，但把云端的改动记进冲突，作者在冲突面板里仍能捞回来。
@@ -175,55 +433,53 @@ export function mergeCaches(
 
       // —— 云端没有这条记录 ——
       if (sv === undefined) {
+        const localUnchanged = b !== undefined
+          ? eqSemanticRecord(lo, b)
+          : (bHash !== undefined && hashSyncRecord(lo) === bHash)
         /**
          * 🔴 这一支同样要查墓碑（P0，2026-09-21 六维审计）—— 原先它完全没有墓碑判断，
-         *    与上一支（本地没有、云端有）**不对称**，于是留下第二条「删了会复活」的路径：
-         *
-         * 云模式下**本机数据文件是「开启同步那一刻」的冻结快照**（此后读写都走 memory cache，
-         * 见 db/core.ts 的 mirrorCloudCacheToLocal 说明）。于是
-         * 「开着同步删掉某条 → 不关同步直接关窗重启」时，陈旧本地文件里那条**还在**：
-         * 合并遇到 lo 有、sv 无 ⇒ 旧实现无条件 arr.push(lo) ⇒ 删除被撤销并回推云端（自锁）。
-         *
-         * 判据与上一支对齐：本机明确删过（墓碑）+ 本地确有内容（防空库误判）+ 本地那份没被改过。
+         *    与上一支（本地没有、云端有）**不对称**，于是留下第二条「删了会复活」的路径。
          */
-        if (localHasContent && isDeleted(s, k) && (b === undefined || eqRecord(lo, b))) continue
-        if (b !== undefined && eqRecord(lo, b)) continue
+        if (localHasContent && isDeleted(s, k) && ((b === undefined && bHash === undefined) || localUnchanged)) continue
+        if ((b !== undefined || bHash !== undefined) && localUnchanged) continue
         arr.push(lo)
         continue
       }
 
       if (eqRecord(lo, sv)) {
         /**
-         * 🔴 两端一致也要查墓碑（2026-10-01 六维审计 P0）—— 这是「删了会复活」的**第四条**路径，
-         *    判据必须与上面两支（本地没有 / 云端没有）口径一致：
-         *
-         * 云模式下本机数据文件是「开启同步那一刻」的冻结快照（见本函数上方那段说明）。
-         * 某条记录 Y 在开启同步前就已存在（冻结文件里有它、云端也有它，**逐字相同**），
-         * 开启同步后本机删掉 Y（`store.del` 记墓碑 + cache 移除），但这次 push **没成功**
-         * （断网 / 网盘占住同步目录 / 防抖窗口内关窗）。重启后 baseCache 为空（只活在内存），
-         * 而 `lo`（冻结文件）与 `sv`（云端）都还留着 Y 且相等 ⇒ 原实现无条件 `arr.push(lo)`
-         * ⇒ 删除被撤销、还会被推回云端，此后每次启动稳定复现。
-         *
-         * ⚠️ 为什么只有这一支会漏：另两支的 `lo`/`sv` 有一侧是 undefined，
-         *   写「本地删过」的判断时很自然；而「两端一致」看着最无害，最容易被当成不需要判。
+         * 🔴 两端一致也要查墓碑（2026-10-01 六维审计 P0）—— 这是「删了会复活」的**第四条**路径。
          */
         if (localHasContent && isDeleted(s, k)) continue // 本机删过 → 尊重删除，两端一致也不采用
         arr.push(lo) // 两端一致
         continue
       }
-      const localChanged = !eqRecord(lo, b)
-      const serverChanged = !eqRecord(sv, b)
-      if (!localChanged) {
+      // 4.0.3：业务字段完全相同、仅 updatedAt 不同 ⇒ 静默取时间戳较新者，零假冲突
+      if (eqSemanticRecord(lo, sv)) {
+        if (localHasContent && isDeleted(s, k)) continue
+        arr.push(pickNewerRecord(lo, sv))
+        continue
+      }
+      const hasBase = b !== undefined || bHash !== undefined
+      const localChanged = b !== undefined
+        ? !eqSemanticRecord(lo, b)
+        : (bHash !== undefined ? hashSyncRecord(lo) !== bHash : true)
+      const serverChanged = b !== undefined
+        ? !eqSemanticRecord(sv, b)
+        : (bHash !== undefined ? hashSyncRecord(sv) !== bHash : true)
+      if (hasBase && !localChanged) {
         arr.push(sv) // 只有云端改 → 采用云端
         continue
       }
-      if (!serverChanged) {
+      if (hasBase && !serverChanged) {
         arr.push(lo) // 只有本地改 → 采用本地
         continue
       }
-      // 两端都改且不同 → 本地优先，云端那版另存副本供比对恢复
-      arr.push(lo)
-      note(lo, sv)
+      // 两端都改且语义不同 → 先做字段级三路合并（不同字段/dailyStats/aiRuns 静默合并），
+      // 只有同一个语义字段两侧改成不同值时才记入冲突副本（本地优先）。
+      const mergedRes = mergeRecordFields(s, b, sv, lo)
+      arr.push(mergedRes.merged)
+      if (mergedRes.conflicted) note(lo, sv)
     }
     out[s] = arr
   }

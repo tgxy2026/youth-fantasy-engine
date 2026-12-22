@@ -270,4 +270,38 @@ check('保留期：恰好在保留期内不算超期', !isConflictExpired(sample
 check('保留期：超过保留期才算超期', isConflictExpired(sample({ resolvedAt: now - (CONFLICT_RETENTION_DAYS + 1) * day }), now))
 check('保留期：统计里的 expired 与逐条判定一致', conflictStats([sample({ resolvedAt: now - 200 * day })], now).expired === 1)
 
+// 4.0.3：键序不同但语义相同的对象字段（data / aiAssist / aiSpans）不应被误判为「冲突后已编辑」
+{
+  const chA: Chapter = {
+    ...chapter,
+    id: 'c-order',
+    aiAssist: {
+      chars: { generated: 10, rewritten: 0, continued: 0, polished: 0 },
+      times: { generated: 1, rewritten: 0, continued: 0, polished: 0 },
+      updatedAt: now,
+    },
+    aiSpans: [{ start: 0, end: 4, mode: 'mcp' }],
+  }
+  const chB: Chapter = {
+    ...chapter,
+    id: 'c-order',
+    aiAssist: {
+      updatedAt: now,
+      times: { polished: 0, continued: 0, rewritten: 0, generated: 1 },
+      chars: { polished: 0, continued: 0, rewritten: 0, generated: 10 },
+    },
+    aiSpans: [{ mode: 'mcp', end: 4, start: 0 }],
+  }
+  await memoryOps.put('chapters', chB)
+  const orderKey = `syncConflict:${now + 20}:chapters:c-order`
+  await memoryOps.put('meta', { key: orderKey, value: {
+    store: 'chapters', key: 'c-order', at: now + 20, local: chA,
+    server: { ...chA, content: '云端版本（键序归一）' },
+  } })
+  const rOrder = await db.restoreServerRecordFromConflict(orderKey)
+  check('4.0.3 键序不同但语义相同的冲突记录可正常恢复',
+    rOrder.persisted && (await memoryOps.get<Chapter>('chapters', 'c-order'))?.content === '云端版本（键序归一）')
+  await db.deleteSyncConflict(orderKey)
+}
+
 if (failures) process.exit(1)

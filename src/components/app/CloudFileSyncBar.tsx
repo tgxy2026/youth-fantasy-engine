@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Cloud, FolderOpen, LogOut, History, Server, HardDrive, AlertTriangle, ChevronDown } from 'lucide-react'
+import { Cloud, FolderOpen, LogOut, History, Server, HardDrive, AlertTriangle, ChevronDown, RefreshCw, Layers } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import HelpPopover from '@/components/common/HelpPopover'
 import { showToast, confirmDialog } from '@/components/dialogs/dialogs'
@@ -15,11 +15,16 @@ import {
   isDesktopCloudEnabled,
   getDesktopCloudTargetName,
   getDesktopCloudMode,
+  getDesktopLastSyncedAt,
+  getDesktopDeviceId,
+  syncNowDesktopCloud,
+  scanDesktopConflictCopies,
+  mergeDesktopConflictCopy,
   getWebdavConfig,
   saveWebdavConfig,
   getS3Config,
   saveS3Config,
-  type SyncStatus, type SyncDirHandle, type SyncMode,
+  type SyncStatus, type SyncDirHandle, type SyncMode, type ConflictCopyFile,
 } from '@/lib/sync/desktopCloudSync'
 import { testWebdav } from '@/lib/sync/webdavTransport'
 import { testS3 } from '@/lib/sync/s3Transport'
@@ -79,6 +84,9 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
   const [status, setStatus] = useState<SyncStatus>(getDesktopCloudStatus())
   const [targetName, setTargetName] = useState<string | null>(null)
   const [backupDay, setBackupDay] = useState<string | null>(null)
+  const [lastSyncedAt, setLastSyncedAt] = useState<number>(() => getDesktopLastSyncedAt())
+  const [conflictCopies, setConflictCopies] = useState<ConflictCopyFile[]>([])
+  const [syncingNow, setSyncingNow] = useState(false)
   const handleRef = useRef<SyncDirHandle | null>(null)
   const inSidebar = variant === 'sidebar'
 
@@ -100,16 +108,27 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
       .catch(() => {})
     const tick = () => {
       setBackupDay(getDesktopCloudBackupMeta()?.day ?? null)
+      setLastSyncedAt(getDesktopLastSyncedAt())
       // 启动恢复可能没有事件通知（模块求值期就切完了）⇒ 跟着这个既有节拍轮询实态
       setActive(isDesktopCloudSyncActive())
     }
+    const scanConflicts = () => {
+      if (!isDesktopCloudEnabled() || getDesktopCloudMode() !== 'dir') {
+        setConflictCopies([])
+        return
+      }
+      void scanDesktopConflictCopies().then(setConflictCopies).catch(() => {})
+    }
     tick()
+    scanConflicts()
     const id = setInterval(tick, 3000)
+    const scanId = setInterval(scanConflicts, 30_000)
     // 宽限 4s（比轮询节拍宽一拍）：等启动恢复跑完再判「未生效」，否则每次开机都闪假告警
     const graceTimer = setTimeout(() => setSyncGracePassed(true), 4000)
     return () => {
       window.removeEventListener('yfe:sync-status', onStatus)
       clearInterval(id)
+      clearInterval(scanId)
       clearTimeout(graceTimer)
     }
   }, [])
@@ -124,8 +143,8 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
     setTimeout(() => location.reload(), 800)
   }
 
-  /** 目录中转：选择目录并直接开启（无需任何凭据）。 */
-  const pickDir = async () => {
+  /** 目录中转（单文件兼容 / 按设备分文件零冲突）：选择目录并直接开启。 */
+  const pickDir = async (dirMode: 'dir' | 'dir-device' = 'dir') => {
     if (busy) return
     let reloading = false
     try {
@@ -155,9 +174,14 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
       handleRef.current = res.handle
       setTargetName(res.name)
       setBusy(true)
-      await enableDesktopCloudSync(res.handle, 'dir')
+      await enableDesktopCloudSync(res.handle, dirMode)
       reloading = true
-      finishEnable('云盘文件同步已开启：' + res.name + '\n此后数据会自动保存到该目录，把目录放进网盘同步即可跨设备继续。')
+      finishEnable(
+        (dirMode === 'dir-device' ? '分设备目录同步已开启：' : '云盘文件同步已开启：') + res.name +
+        (dirMode === 'dir-device'
+          ? '\n每台设备只写自己的文件与墓碑，彻底避免网盘冲突副本；两台设备选同一目录即可自动合并。'
+          : '\n此后数据会自动保存到该目录，把目录放进网盘同步即可跨设备继续。'),
+      )
     } catch (e: unknown) {
       const err = e as { name?: string; message?: string } | null
       if (err && err.name === 'AbortError') showToast('已取消选择同步目录', 'info')
@@ -184,6 +208,55 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
       showToast('开启失败：' + (err?.message ?? String(e)), 'error')
       setBusy(false)
     }
+  }
+
+  const onSyncNow = async () => {
+    if (syncingNow || busy) return
+    setSyncingNow(true)
+    try {
+      const ok = await syncNowDesktopCloud()
+      setLastSyncedAt(getDesktopLastSyncedAt())
+      if (ok) showToast('已完成同步，可放心切换设备', 'success', 2500)
+      else showToast('当前未能完成同步，请检查网络或同步目录状态', 'error', 4000)
+    } finally {
+      setSyncingNow(false)
+    }
+  }
+
+  const onMergeConflictCopies = async () => {
+    if (busy || !conflictCopies.length) return
+    setBusy(true)
+    try {
+      let mergedCount = 0
+      const errors: string[] = []
+      for (const f of conflictCopies) {
+        const res = await mergeDesktopConflictCopy(f.path)
+        if (res.ok) {
+          if (res.merged) mergedCount++
+        } else {
+          errors.push(`${f.name}：${res.reason || '合并失败'}`)
+        }
+      }
+      if (errors.length) {
+        showToast(`部分冲突副本未能合并：\n${errors.join('\n')}`, 'error', 6000)
+      } else if (mergedCount > 0) {
+        showToast(`已智能合并 ${mergedCount} 份网盘冲突副本（如有同字段冲突已存入冲突中心）`, 'success', 5000)
+      } else {
+        showToast('冲突副本与当前内容一致，无需合并', 'info', 3000)
+      }
+      setConflictCopies(await scanDesktopConflictCopies())
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const formatSyncTime = (ts: number) => {
+    if (!ts) return '尚未同步'
+    const diff = Date.now() - ts
+    if (diff < 60_000) return '刚刚'
+    const d = new Date(ts)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
   }
 
   const onDisable = async () => {
@@ -285,20 +358,24 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
         /* —— 未开启：先选方式；WebDAV / S3 点按钮开**弹窗**填写（侧栏窄且不可滚，表单放不下） —— */
         <>
           <ModeTabs value={form} onChange={(m) => { setForm(m); setConfigOpen(false) }} />
-          {form === 'dir' && (
+          {(form === 'dir' || form === 'dir-device') && (
             <>
               <Button
                 variant="bare"
-                onClick={pickDir}
+                onClick={() => void pickDir(form)}
                 disabled={busy}
-                title="选择一个网盘同步目录来开启跨设备同步（如 OneDrive / WPS 云盘 / 坚果云的文件夹）"
+                title={form === 'dir-device'
+                  ? '每台设备只写自己的分片文件与墓碑，从物理上消除网盘冲突副本'
+                  : '选择一个网盘同步目录来开启跨设备同步（如 OneDrive / WPS 云盘 / 坚果云的文件夹）'}
                 className={rowBtn + 'border-success/40 bg-success/10 text-success hover:bg-success/20 disabled:opacity-60'}
               >
-                <FolderOpen size={14} />
-                {busy ? '开启中…' : '选择同步目录'}
+                {form === 'dir-device' ? <Layers size={14} /> : <FolderOpen size={14} />}
+                {busy ? '开启中…' : form === 'dir-device' ? '选择同步目录（零冲突）' : '选择同步目录'}
               </Button>
               <p className="text-11 leading-snug text-ink-500">
-                选一个网盘文件夹即可开启；两台设备选同一个目录，就会互相同步
+                {form === 'dir-device'
+                  ? '推荐 · 每台设备独立写入 devices/<设备>.yfe，彻底杜绝网盘冲突副本（兼容旧单文件自动迁入）'
+                  : '单文件兼容模式；两台设备选同一个目录即可互相同步'}
               </p>
             </>
           )}
@@ -347,13 +424,38 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
       ) : (
         /* —— 已开启：状态 + 目标名 + 操作 —— */
         <>
-          <div className="flex items-center gap-1.5 text-11 text-ink-400" title={targetName ? '当前同步目标' : undefined}>
-            {mode === 'dir' ? <FolderOpen size={12} className="shrink-0 text-ink-500" />
+          <div className="flex items-center gap-1.5 text-11 text-ink-400" title={targetName ? `当前同步目标 · 设备 ${getDesktopDeviceId()}` : undefined}>
+            {mode === 'dir-device' ? <Layers size={12} className="shrink-0 text-success/80" />
+              : mode === 'dir' ? <FolderOpen size={12} className="shrink-0 text-ink-500" />
               : mode === 'webdav' ? <Server size={12} className="shrink-0 text-ink-500" />
               : <HardDrive size={12} className="shrink-0 text-ink-500" />}
-            <span className="truncate">{targetName || (mode === 'dir' ? '未选择目录' : '未配置')}</span>
+            <span className="truncate">{targetName || (mode === 'dir' || mode === 'dir-device' ? '未选择目录' : '未配置')}</span>
           </div>
+          <div className="flex items-center justify-between gap-1 text-10 text-ink-500">
+            <span>上次同步：{formatSyncTime(lastSyncedAt)}</span>
+            <span className="truncate">{mode === 'dir-device' ? '分设备 · ' : ''}{getDesktopDeviceId()}</span>
+          </div>
+          {conflictCopies.length > 0 && (
+            <div className="flex items-center gap-1.5 rounded-lg border border-amber/40 bg-amber/10 px-2 py-1 text-11 text-amber">
+              <AlertTriangle size={12} className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate">发现 {conflictCopies.length} 份网盘冲突副本</span>
+              <Button variant="bare" onClick={() => void onMergeConflictCopies()} disabled={busy}
+                className="shrink-0 rounded border border-amber/40 px-1.5 py-0.5 text-10 text-amber hover:bg-amber/20">
+                合并
+              </Button>
+            </div>
+          )}
           <div className="flex items-center gap-1.5">
+            <Button
+              variant="bare"
+              onClick={() => void onSyncNow()}
+              disabled={busy || syncingNow}
+              title="立即拉取远端变更并推送本地未同步改动"
+              className={rowBtn + 'border-info/40 bg-info/10 text-info hover:bg-info/20'}
+            >
+              <RefreshCw size={12} className={syncingNow ? 'animate-spin' : ''} />
+              {syncingNow ? '同步中…' : '立即同步'}
+            </Button>
             <Button
               variant="bare"
               onClick={onDisable}
@@ -384,12 +486,13 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
   )
 }
 
-/** 三档方式选择（未开启时）。 */
+/** 四档方式选择（未开启时）。 */
 function ModeTabs({ value, onChange }: { value: SyncMode; onChange: (m: SyncMode) => void }) {
   const items: { key: SyncMode; label: string }[] = [
-    { key: 'dir', label: '目录中转' },
+    { key: 'dir-device', label: '分设备' },
+    { key: 'dir', label: '单文件' },
     { key: 'webdav', label: 'WebDAV' },
-    { key: 's3', label: 'S3 兼容' },
+    { key: 's3', label: 'S3' },
   ]
   return (
     <div className="flex gap-1 rounded-lg border border-ink-700/70 yfe-surface-3 p-0.5">

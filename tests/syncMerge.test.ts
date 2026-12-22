@@ -26,7 +26,7 @@ const store = new Map<string, string>()
   length: 0,
 }
 
-const { mergeCaches, sameStores, snapshotOf, eqRecord } = await import('../src/lib/sync/syncMerge')
+const { mergeCaches, mergeLiveAndDiskLocal, sameStores, snapshotOf, eqRecord } = await import('../src/lib/sync/syncMerge')
 const { markDeleted, resetTombs } = await import('../src/lib/sync/syncTombstone')
 
 let pass = 0, fail = 0
@@ -181,6 +181,88 @@ function fresh() { resetTombs(); store.clear() }
   snap.s.push({ id: 'b' })
   ok('⑪ snapshotOf 是数组浅拷贝：改快照不污染原快照', src.s.length === 1)
   ok('⑪ eqRecord：同值 / 异值 / null', eqRecord({ a: 1 }, { a: 1 }) && !eqRecord({ a: 1 }, { a: 2 }) && !eqRecord(null, { a: 1 }))
+}
+
+// ---------- ⑫ mergeLiveAndDiskLocal（瞬断恢复合成 · 4.0.3）----------
+{
+  fresh()
+  markDeleted('chapters', ['del1'])
+  const base: SyncStores = {
+    chapters: [{ id: 'c1', content: '基线' }, { id: 'c2', content: '基线2' }],
+  }
+  const disk: SyncStores = {
+    chapters: [
+      { id: 'c1', content: '基线' },           // 磁盘冻结，未包含缓存更新
+      { id: 'c2', content: '离线磁盘新改' },   // 离线期间改在磁盘
+      { id: 'c3', content: '离线新增' },       // 离线期间新增在磁盘
+      { id: 'del1', content: '已删残影' },     // 墓碑拦截
+    ],
+    backups: [{ id: 'b-disk' }],
+  }
+  const liveCache: SyncStores = {
+    chapters: [
+      { id: 'c1', content: '推前缓存新改' },   // 推失败前改在内存缓存
+      { id: 'c2', content: '基线2' },
+      { id: 'c4', content: '推前缓存新增' },
+    ],
+    backups: [{ id: 'b-cache' }],
+  }
+  const out = mergeLiveAndDiskLocal(base, disk, liveCache, {
+    keyField: { chapters: 'id', backups: 'id' },
+    isLocalOnly: s => s === 'backups',
+  })
+  const byId = new Map(out.chapters.map(r => [r.id, r.content]))
+  ok('⑫ 瞬断恢复保留推失败前内存缓存更新', byId.get('c1') === '推前缓存新改', JSON.stringify(out.chapters))
+  ok('⑫ 瞬断恢复保留离线期间磁盘更新与新增', byId.get('c2') === '离线磁盘新改' && byId.get('c3') === '离线新增', JSON.stringify(out.chapters))
+  ok('⑫ 瞬断恢复保留推失败前内存新增', byId.get('c4') === '推前缓存新增', JSON.stringify(out.chapters))
+  ok('⑫ 瞬断恢复尊重墓碑删除', !byId.has('del1'), JSON.stringify(out.chapters))
+  ok('⑫ 瞬断恢复本地专属 store 取磁盘', out.backups?.[0]?.id === 'b-disk', JSON.stringify(out.backups))
+}
+
+// ---------- ⑬ 字段级三路合并 & 语义无冲突规则（4.0.3）----------
+{
+  fresh()
+  const { ctx, conflicts } = mkCtx({ keyField: { chapters: 'id', cardRecords: 'id', dailyStats: 'key', aiRuns: 'id' } })
+  const base: SyncStores = {
+    chapters: [{ id: 'ch1', title: '原标题', content: '原正文', updatedAt: 10 }],
+    cardRecords: [{ id: 'c1', name: '主角', data: { 境界: '练气', 外貌: '黑发' }, updatedAt: 10 }],
+    dailyStats: [{ key: 'p::d1', words: 1000 }],
+    aiRuns: [{ id: 'r1', status: 'running', updatedAt: 10 }],
+  }
+  const server: SyncStores = {
+    chapters: [{ id: 'ch1', title: '云端新标题', content: '原正文', updatedAt: 20 }],
+    cardRecords: [{ id: 'c1', name: '主角', data: { 境界: '筑基', 外貌: '黑发' }, updatedAt: 20 }],
+    dailyStats: [{ key: 'p::d1', words: 1300 }],
+    aiRuns: [{ id: 'r1', status: 'done', updatedAt: 25 }],
+  }
+  const local: SyncStores = {
+    chapters: [{ id: 'ch1', title: '原标题', content: '本地新正文', updatedAt: 21 }],
+    cardRecords: [{ id: 'c1', name: '主角', data: { 境界: '练气', 外貌: '白发' }, updatedAt: 21 }],
+    dailyStats: [{ key: 'p::d1', words: 1500 }],
+    aiRuns: [{ id: 'r1', status: 'running', updatedAt: 21 }],
+  }
+  const out = mergeCaches(base, server, local, ctx)
+  ok('⑬ chapters 不同字段（标题 vs 正文）自动合并零冲突',
+    out.chapters?.[0]?.title === '云端新标题' && out.chapters?.[0]?.content === '本地新正文',
+    JSON.stringify(out.chapters))
+  const cData = (out.cardRecords?.[0]?.data || {}) as Record<string, string>
+  ok('⑬ cardRecords.data 键级合并保留双方不同字段',
+    cData['境界'] === '筑基' && cData['外貌'] === '白发', JSON.stringify(cData))
+  ok('⑬ dailyStats 按增量相加（1000+300+500=1800）零冲突',
+    out.dailyStats?.[0]?.words === 1800, JSON.stringify(out.dailyStats))
+  ok('⑬ aiRuns 优先完成态零冲突', out.aiRuns?.[0]?.status === 'done', JSON.stringify(out.aiRuns))
+  ok('⑬ 上述无重叠字段改动均不产生假冲突', conflicts.length === 0, JSON.stringify(conflicts))
+
+  // 仅 updatedAt 不同 ⇒ 静默取较新时间戳，零假冲突
+  const tConflicts: Conflict[] = []
+  const tOut = mergeCaches(
+    {},
+    { chapters: [{ id: 'ch2', content: '一样', updatedAt: 500 }] },
+    { chapters: [{ id: 'ch2', content: '一样', updatedAt: 100 }] },
+    { keyField: { chapters: 'id' }, isLocalOnly: () => false, onConflict: c => tConflicts.push(c) },
+  )
+  ok('⑬ 仅 updatedAt 不同静默取较新时间戳且零冲突',
+    tOut.chapters?.[0]?.updatedAt === 500 && tConflicts.length === 0)
 }
 
 console.log(`\n———— syncMerge：${pass} 通过 / ${fail} 失败 ————`)

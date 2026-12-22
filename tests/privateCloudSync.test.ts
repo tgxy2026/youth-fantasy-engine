@@ -151,7 +151,7 @@ const remote = nodeRequire(path.join(process.cwd(), 'electron/remoteSync.cjs')) 
   ok('🔴 引擎 · 写后回读校验（rev 或 version 不一致按 409）',
     /a\.rev !== newRev[\s\S]{0,60}?return \{ status: 409/.test(core))
   ok('🔴 引擎 · startWatch 读失败本轮跳过、不更新 lastSeenRev',
-    /if \(!r\.ok\) return \/\/ 读失败：本轮跳过/.test(core))
+    /if \(!st\.ok\) \{\s*scheduleNext\(\)\s*return\s*\}/.test(core) && /if \(r\.ok\) \{/.test(core))
   ok('🔴 引擎 · 空 / 不存在的载荷视为 rev 0', /if \(text == null \|\| !String\(text\)\.trim\(\)\) return \{ rev: 0, enc: null \}/.test(core))
   ok('🔴 引擎 · 解析失败明确 corrupt（**不**退化成 rev 0）', /return \{ corrupt: true \}/.test(core))
 
@@ -205,7 +205,7 @@ const remote = nodeRequire(path.join(process.cwd(), 'electron/remoteSync.cjs')) 
   ok('关闭同步会清凭据（不残留）', /clearRemoteConfig/.test(dcs))
 
   // 模式持久化（向后兼容旧用户：缺省 'dir'）
-  ok('模式缺省 dir（旧用户无缝升级）', /return m === 'webdav' \|\| m === 's3' \? m : 'dir'/.test(dcs))
+  ok('模式缺省 dir（旧用户无缝升级）', /return m === 'webdav' \|\| m === 's3' \|\| m === 'dir-device' \? m : 'dir'/.test(dcs))
 }
 
 // ---------- ③b UI / db 入口接线 ----------
@@ -358,6 +358,38 @@ const remote = nodeRequire(path.join(process.cwd(), 'electron/remoteSync.cjs')) 
   ok('UI · 两个表单都挂了开关（≥2 处使用）', (ui.match(/<TrustSelfSignedToggle/g) ?? []).length >= 2)
   ok('UI · 改开关会重置「已测过」状态（须重测）',
     /setTrustSelfSigned\(v\); setTested\(false\)/.test(ui))
+}
+
+// ---------- ④ 4.0.3：HEAD/ETag 轻量探测、If-Match 条件写与 cache: no-store ----------
+{
+  const rc = read('electron/remoteSync.cjs')
+  ok('remoteSync · 请求禁用 HTTP 缓存（cache: no-store）', /cache:\s*'no-store'/.test(rc))
+  ok('remoteSync · GET/HEAD/PROPFIND 补 Cache-Control: no-cache', /Cache-Control/.test(rc))
+
+  const { createRemoteSyncTransport } = await import('../src/lib/sync/syncRemoteCore')
+  let readCount = 0
+  let writeIfMatch: string | undefined
+  let conflictOnce = true
+  const t = createRemoteSyncTransport({
+    slotKey: 'test-etag',
+    async stat() { return { ok: true, exists: true, etag: '"v1"' } },
+    async read() {
+      readCount++
+      return { ok: true, text: JSON.stringify({ rev: 1, version: 'v1', enc: 'ENC1' }), etag: '"v1"' }
+    },
+    async write(_text, opts) {
+      writeIfMatch = opts?.ifMatch
+      if (conflictOnce) { conflictOnce = false; return { ok: false, conflict: true } }
+      return { ok: true, etag: '"v2"' }
+    },
+    async quarantine() { /* noop */ },
+  })
+  const rConflict = await t.push(1, 'ENC2', 'v1')
+  ok('If-Match · PUT 携带 If-Match 且 412 映射为 409', writeIfMatch === '"v1"' && rConflict.status === 409, JSON.stringify(rConflict))
+  const readsBeforeOk = readCount
+  const rOk = await t.push(1, 'ENC2', 'v1')
+  ok('If-Match · 服务端原子校验成功后免除写后全量回读',
+    rOk.status === 200 && readCount === readsBeforeOk + 1, `reads delta=${readCount - readsBeforeOk}`)
 }
 
 console.log(`\n${fail === 0 ? '✅' : '❌'} privateCloudSync: ${pass} 通过 / ${fail} 失败`)

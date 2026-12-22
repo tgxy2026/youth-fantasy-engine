@@ -24,7 +24,7 @@ import type { CustomFieldType } from '@/lib/atlas/types'
 //    这里只调用、不另写一份解析 —— 否则"导出一套、导入另一套"迟早对不上（R09 的病根）。
 import { parseTypedImportValue } from '@/lib/atlas/values'
 import { organizeKeyColumns, isDirectedPairTab } from '@/lib/ai/aiScope'
-import { nextAutoCode, AUTONUM_GROUPS } from '@/lib/ai/autoCode'
+import { nextAutoCodeForTab, AUTONUM_GROUPS } from '@/lib/ai/autoCode'
 
 // ============ A. 文本 → 表格矩阵 ============
 
@@ -399,7 +399,7 @@ export function buildImportRows(
     const data: Record<string, string> = {}
     cols.forEach(c => { data[c.name] = r.data[c.name] ?? '' })
     if (needAuto && !(data[codeCol] ?? '').trim()) {
-      data[codeCol] = nextAutoCode(tab.id, [...existing, ...created], drafts, codeCol)
+      data[codeCol] = nextAutoCodeForTab(tab, [...existing, ...created], data, drafts, codeCol)
     }
     created.push({
       id: uid(), projectId, tabId: tab.id, data,

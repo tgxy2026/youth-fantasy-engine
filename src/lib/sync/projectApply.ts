@@ -15,6 +15,7 @@ import type { SnapshotManifest } from '@/lib/sync/projectSnapshot'
 export const KNOWN_KINDS = [
   'chapters', 'volumes', 'tableRows', 'cardRecords', 'formData',
   'settings', 'dailyStats', 'aiRuns', 'tavernReports', 'snapshots',
+  'customOptions',
 ] as const
 
 export type ApplyOp =
@@ -134,6 +135,7 @@ export function primaryKeyOf(kind: string, record: Record<string, unknown>): str
   switch (kind) {
     case 'formData': return String(record.tabId ?? '')
     case 'settings': return String(record.key ?? '')
+    case 'customOptions': return String(record.key ?? '')
     case 'dailyStats': return String(record.key ?? record.date ?? '')
     default: return String(record.id ?? '')
   }

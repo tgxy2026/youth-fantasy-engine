@@ -138,6 +138,32 @@ async function main() {
     // 图鉴图缺图时整个 atlasImage 去掉，而不是留空壳
     const missingImg = restoreAssetRefs([{ id: '2', atlasImage: { dataUrl: `sha256:${H('nope')}`, mime: 'x' } }], refs)
     ok('图鉴图缺图时去掉整个 atlasImage', missingImg.records[0].atlasImage === undefined, JSON.stringify(missingImg.records[0]))
+    // 4.0.3：geomaps 底图 data['底图'] 还原与缺图清除
+    const mapOk = restoreAssetRefs([{ id: 'm1', tabId: 'geomaps', data: { 名称: '总图', 底图: `sha256:${H('x')}` } }], refs)
+    ok('geomaps 底图从 sha256 引用还原成 dataURL',
+      (mapOk.records[0].data as Record<string, unknown>)['底图'] === 'data:image/webp;base64,AAA' && mapOk.missing === 0,
+      JSON.stringify(mapOk.records[0]))
+    const mapMiss = restoreAssetRefs([{ id: 'm2', tabId: 'geomaps', data: { 名称: '总图2', 底图: `sha256:${H('nope')}` } }], refs)
+    ok('geomaps 底图缺图时删除字段不留 sha256 字符串',
+      (mapMiss.records[0].data as Record<string, unknown>)['底图'] === undefined && mapMiss.missing === 1,
+      JSON.stringify(mapMiss.records[0]))
+  }
+
+  // ---------- 10. 4.0.3：manifest.project.cover 还原与缺图清除（不改入参）----------
+  {
+    const rawOk = manifest({ project: { name: '书', genre: '玄幻', cover: `sha256:${H('i')}` } })
+    const rOk = await buildPullPlan(deps(defaultTable(), rawOk), { cloudProjectId: 'c1', localDirty: false })
+    ok('manifest.project.cover 从 sha256 还原成 dataURL',
+      typeof rOk.manifest?.project.cover === 'string' && rOk.manifest.project.cover.startsWith('data:image/png;base64,'),
+      String(rOk.manifest?.project.cover))
+    ok('不修改原始 manifest.project.cover', rawOk.project.cover === `sha256:${H('i')}`)
+
+    const rawMiss = manifest({ project: { name: '书', genre: '玄幻', cover: `sha256:${H('z')}` } })
+    const tableMiss = defaultTable()
+    const rMiss = await buildPullPlan(deps(tableMiss, rawMiss), { cloudProjectId: 'c1', localDirty: false })
+    ok('manifest.project.cover 缺图时删除字段并计入 missingAssets',
+      rMiss.manifest?.project.cover === undefined && rMiss.missingAssets === 1,
+      `${String(rMiss.manifest?.project.cover)} / missing=${rMiss.missingAssets}`)
   }
 
   console.log(`\n▶ projectPull: ${pass} passed, ${fail} failed`)

@@ -7,7 +7,7 @@
 // 加密、载荷结构、rev 三路合并、#030 空推防护均已迁至 syncCore.ts（本文件不再承担），
 // 这里只负责「字节怎么落地 / 怎么读回来」，并把「文件不存在」与「读取失败」如实分开上报。
 
-import { SYNC_POLL_MS } from '@/lib/constants'
+import { SYNC_POLL_MS, SYNC_HIDDEN_POLL_MS, CLOUD_DIR_PUSH_DEBOUNCE_MS, CLOUD_DIR_PUSH_MAX_WAIT_MS } from '@/lib/constants'
 import { webcrypto } from '@/lib/storage/webcrypto'
 
 export interface RawSyncResponse {
@@ -20,6 +20,12 @@ export interface RawSyncResponse {
 
 export interface SyncTransport {
   mode: 'none' | 'file'
+  /** 可选槽位标识（用于按同步目标隔离持久化基线哈希）。 */
+  slotKey?: string
+  /** 可选空闲推送防抖间隔（ms）；未设置时沿用 SAVE_DEBOUNCE_MS。 */
+  pushDebounceMs?: number
+  /** 可选持续编辑时的最长等待推送间隔（ms）。 */
+  pushMaxWaitMs?: number
   /** 告知当前密钥（派生文件槽位名；固定文件名模式下不影响槽位）。 */
   setCode(code: string): void
   /**
@@ -170,10 +176,17 @@ export function createFileTransport(handle: SyncDirHandle, fixedName?: string): 
   const fsa = typeof handle === 'string' ? null : handle
   let code = ''
   let slot: string | null = fixedName || null
-  let watchTimer: ReturnType<typeof setInterval> | null = null
+  let watchTimer: ReturnType<typeof setTimeout> | null = null
+  let watchActive = false
+  let visListener: (() => void) | null = null
   let lastSeenVersion: string | undefined = undefined
   let lastSeenVersionRev = -1
   let hasSeenRemote = false
+
+  /** 4.0.3：针对网盘客户端扫文件导致的瞬态占用（EBUSY/EPERM/EAGAIN/NotReadableError）做短退避重试 */
+  const BUSY_RE = /\b(EBUSY|EPERM|EAGAIN|EACCES|NotReadableError|resource busy|being used by another process)\b/i
+  const RETRY_DELAYS = [300, 900]
+  const sleepMs = (ms: number) => new Promise(r => setTimeout(r, ms))
 
   async function slotName(): Promise<string> {
     if (!slot) slot = (await sha256Hex(code || 'x')) + '.yfe'
@@ -316,10 +329,28 @@ export function createFileTransport(handle: SyncDirHandle, fixedName?: string): 
   }
 
   async function readRaw(name: string): Promise<RawRead> {
-    return fsa ? fsaRead(name) : nodeRead(String(handle) + '/' + name)
+    let last: RawRead = { ok: false, reason: '读取失败' }
+    for (let i = 0; i <= RETRY_DELAYS.length; i++) {
+      last = fsa ? await fsaRead(name) : await nodeRead(String(handle) + '/' + name)
+      if (last.ok || i === RETRY_DELAYS.length || !BUSY_RE.test(last.reason)) return last
+      await sleepMs(RETRY_DELAYS[i])
+    }
+    return last
   }
   async function writeRaw(name: string, text: string): Promise<void> {
-    return fsa ? fsaWrite(name, text) : nodeWrite(String(handle) + '/' + name, text)
+    let lastErr: unknown
+    for (let i = 0; i <= RETRY_DELAYS.length; i++) {
+      try {
+        if (fsa) await fsaWrite(name, text)
+        else await nodeWrite(String(handle) + '/' + name, text)
+        return
+      } catch (e) {
+        lastErr = e
+        if (i === RETRY_DELAYS.length || !BUSY_RE.test(errText(e))) throw e
+        await sleepMs(RETRY_DELAYS[i])
+      }
+    }
+    throw lastErr
   }
 
   type ParsedRev = { rev: number; version?: string; enc: string | null } | { corrupt: true }
@@ -329,8 +360,11 @@ export function createFileTransport(handle: SyncDirHandle, fixedName?: string): 
     if (text == null || !text.trim()) return { rev: 0, enc: null }
     try {
       const o = JSON.parse(text)
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return { corrupt: true }
+      const rev = o.rev === undefined ? 0 : Number(o.rev)
+      if (!Number.isSafeInteger(rev) || rev < 0) return { corrupt: true }
       return {
-        rev: Number(o.rev) || 0,
+        rev,
         version: typeof o.version === 'string' ? o.version : undefined,
         enc: o.enc ?? null,
       }
@@ -359,6 +393,9 @@ export function createFileTransport(handle: SyncDirHandle, fixedName?: string): 
 
   return {
     mode: 'file',
+    slotKey: typeof handle === 'string' ? `dir::${handle}::${fixedName || ''}` : `fsa::${fixedName || ''}`,
+    pushDebounceMs: CLOUD_DIR_PUSH_DEBOUNCE_MS,
+    pushMaxWaitMs: CLOUD_DIR_PUSH_MAX_WAIT_MS,
     setCode(c: string) {
       code = c
       slot = fixedName || null // 固定文件名模式下不因换码而改变槽位
@@ -397,10 +434,7 @@ export function createFileTransport(handle: SyncDirHandle, fixedName?: string): 
       const newRev = baseRev + 1
       const newVersion = `${Date.now().toString(36)}-${[...webcrypto().getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('')}`
       await writeRaw(name, JSON.stringify({ rev: newRev, version: newVersion, enc }))
-      lastSeenVersion = newVersion
-      lastSeenVersionRev = newRev
-      hasSeenRemote = true
-      // 写后回读校验：若被他人中途覆盖（竞态），按冲突处理触发合并重试
+      // 写后回读校验：若被他人中途覆盖（竞态），按冲突处理触发合并重试（仅确认 200 后才推进已见版本）
       const afterRaw = await readRaw(name)
       if (!afterRaw.ok) return { status: 0 }
       const after = parseRev(afterRaw.text)
@@ -408,39 +442,69 @@ export function createFileTransport(handle: SyncDirHandle, fixedName?: string): 
       if (after.rev !== newRev || after.version !== newVersion) {
         return { status: 409, rev: after.rev, version: after.version, enc: after.enc }
       }
+      lastSeenVersion = newVersion
+      lastSeenVersionRev = newRev
+      hasSeenRemote = true
       return { status: 200, rev: newRev, version: newVersion }
     },
     startWatch(onRemoteChange: () => void | boolean | Promise<void | boolean>) {
       this.stopWatch()
-      watchTimer = setInterval(async () => {
+      watchActive = true
+      const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+      const pollOnce = async () => {
+        if (!watchActive) return
         const name = await slotName()
         const r = await readRaw(name)
         // 读失败：本轮跳过。绝不能把它当成「远端变成空库」而更新 lastSeenRev
-        if (!r.ok) return
-        const p = parseRev(r.text)
-        if ('corrupt' in p) {
-          await quarantine(name, r.text ?? '')
-          return
-        }
-        const changed = !hasSeenRemote || p.rev !== lastSeenVersionRev || p.version !== lastSeenVersion
-        if (changed) {
-          // 🔴 先处理、后 latch：回调返回 false = 本次没处理成功 ⇒ 不推进 latch，下轮继续重试
-          //    （rev===0 视为空库，不触发）
-          if (p.rev !== 0) {
-            const done = await onRemoteChange()
-            if (done === false) return
+        if (r.ok) {
+          const p = parseRev(r.text)
+          if ('corrupt' in p) {
+            await quarantine(name, r.text ?? '')
+          } else {
+            const changed = !hasSeenRemote || p.rev !== lastSeenVersionRev || p.version !== lastSeenVersion
+            if (changed) {
+              // 🔴 先处理、后 latch：回调返回 false = 本次没处理成功 ⇒ 不推进 latch，下轮继续重试
+              if (p.rev !== 0) {
+                const done = await onRemoteChange()
+                if (done === false) {
+                  scheduleNext()
+                  return
+                }
+              }
+              lastSeenVersionRev = p.rev
+              lastSeenVersion = p.version
+              hasSeenRemote = true
+            }
           }
-          lastSeenVersionRev = p.rev
-          lastSeenVersion = p.version
-          hasSeenRemote = true
         }
-      }, SYNC_POLL_MS)
+        scheduleNext()
+      }
+      const scheduleNext = () => {
+        if (!watchActive) return
+        if (watchTimer) clearTimeout(watchTimer)
+        watchTimer = setTimeout(() => { void pollOnce() }, isHidden() ? SYNC_HIDDEN_POLL_MS : SYNC_POLL_MS)
+      }
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        visListener = () => {
+          if (!isHidden() && watchActive) {
+            if (watchTimer) clearTimeout(watchTimer)
+            void pollOnce()
+          }
+        }
+        document.addEventListener('visibilitychange', visListener)
+      }
+      scheduleNext()
     },
     stopWatch() {
+      watchActive = false
       if (watchTimer) {
-        clearInterval(watchTimer)
+        clearTimeout(watchTimer)
         watchTimer = null
       }
+      if (visListener && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', visListener)
+      }
+      visListener = null
     },
   }
 }

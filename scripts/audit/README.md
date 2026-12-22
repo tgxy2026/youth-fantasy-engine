@@ -1,6 +1,6 @@
 # 审计工具与历史入口
 
-## 当前状态（源码 3.4.3 · 2026-11-10 复核）
+## 当前状态（源码 4.0.3 · 2026-12-22 复核）
 
 **唯一全量入口**：`node scripts/audit/run.mjs`。规则集中在 `scripts/audit/` —— 11 支旧扫描器在 `legacy/`，三端专项在 `platform/`，运行探针在 `probes/`。
 
@@ -15,7 +15,7 @@ node scripts/audit/run.mjs --probes --evidence <上一步打印的 json 路径>
 
 - 11 项必要运行契约在 `contracts.json`（2 项离线头边界 + 4 项通用运行契约 + 5 项 Agent 契约）；缺证据一律 `unverified`，`--probes` 的离线头边界审计只覆盖 `headers.case / headers.syntax`。
 - 退出码：`0` = complete（证据齐、候选已复核、诊断为空、11 支旧扫描器全 executed）；`1` = 已确认失败；`2` = 仍有未验证 / 受阻 / 待复核项。**单独跑出 `incomplete` 是常态，不是脚本故障**。
-- 静态扫描覆盖 `src/` 下的 ts/tsx（2026-11-10 实测 **886 个**，数量随源码变化，以当次报告为准）；`0 candidates` 只表示没有静态候选，不等于功能验收通过。
+- 静态扫描覆盖 `src/` 下的 ts/tsx（2026-12-22 实测 **1386 个**，数量随源码变化，以当次报告为准）；`0 candidates` 只表示没有静态候选，不等于功能验收通过。
 - `report.json` 顶层含 `appVersion`、`toolFingerprint`、`sourceFingerprint`、`selfCheck`；`report.md` 的「本次扫描」段列出版本、工具指纹、扫描文件数、图表 / mono 清单与自检结果。
 - `sourceFingerprint` 仍只覆盖 `src/` + `electron/`（**口径未改**，既有证据链不受影响）；`toolFingerprint` 是新增的「审计工具自身」指纹，规则一改就变，用来区分旧工具跑出的报告。
 
@@ -47,8 +47,16 @@ node scripts/audit/run.mjs --probes --evidence <上一步打印的 json 路径>
 
 | 规则 / 能力 | 文件 | 解决的盲区 |
 | --- | --- | --- |
-| 红线 16–18 硬线化 | `redline-checks.mjs` | 新增禁止 `border-ink-800`（`redline.border-ink-800`）、除 `NovelEditor.tsx` 唯一白名单外禁止 `dangerouslySetInnerHTML`（`redline.dangerously-html`）、`src/data/**` 静态词库禁止运行期非 `import type` 导入（`redline.data-runtime-import`） |
-| 3.9.2 编辑器路径登记 | `platform/policy.json` (`editorAuditPaths`) | 登记 3.9.2 新增统一叠层装饰、文体遥测、批注/废稿/节拍存储、分块 Diff、斜杠命令与对应单测共 15 项核心路径，纳入 `validateRegistry` 防失明自检 |
+| 红线 16–18 硬线化 | `redline-checks.mjs` | 新增禁止 `border-ink-800`（`redline.border-ink-800`）、全仓禁止 `dangerouslySetInnerHTML`（`redline.dangerously-html`）、`src/data/**` 静态词库禁止运行期非 `import type` 导入（`redline.data-runtime-import`） |
+| 3.9.2 编辑器路径登记 | `platform/policy.json` (`editorAuditPaths`) | 登记 3.9.2 新增统一叠层装饰、文体遥测、批注/废稿/节拍存储、分块 Diff、斜杠命令与对应单测共 16 项核心路径，纳入 `validateRegistry` 防失明自检 |
+
+### 结构化硬线第六轮（4.0.3 · 2026-12-22）
+
+| 规则 / 能力 | 文件 | 解决的盲区 |
+| --- | --- | --- |
+| 云同步安全不变量硬线 | `project-checks.mjs` | 锁定 `cold-cas` 外置表 `local-only`、`remoteSync.cjs` 禁用 HTTP 缓存、`syncIpc.cjs` `.bak` 外迁与子目录防穿越、`syncMerge.ts` `bHash` 空库守卫 |
+| 层级自动编号统一硬线 | `project-checks.mjs` | 锁定 UI / AI 写回 / 表格与包导入 / MCP 全部 8 个建行入口统一调用 `nextAutoCodeForTab()`，禁止裸调 `nextAutoCode()` |
+| 4.0.3 同步与编号路径登记 | `platform/policy.json` (`syncAuditPaths` / `autoCodeAuditPaths`) | 纳入 `validateRegistry` 路径在位自检；同时清理 10 支 `legacy/audit-*.mjs` 中废弃的硬编码 `G:/AI...` 默认路径，并修复 `audit-sec.mjs` S5 长 effect 误报 |
 
 ### 审计工具自检（3.4.1 新增）
 

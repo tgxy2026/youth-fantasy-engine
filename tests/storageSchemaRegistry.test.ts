@@ -47,7 +47,7 @@ const EXPECT_SYNC = [
   'meta', 'snapshots', 'dailyStats', 'settingsKV', 'trash', 'backups', 'backupPayloads', 'tavernReports',
   'aiRuns', 'worlds', 'revisionJobs', 'revisionPayloads', 'taskHeads', 'taskUnits',
 ]
-const EXPECT_LOCAL_ONLY = ['backups', 'backupPayloads', 'revisionPayloads', 'taskHeads', 'taskUnits']
+const EXPECT_LOCAL_ONLY = ['snapshots', 'backups', 'backupPayloads', 'revisionPayloads', 'taskHeads', 'taskUnits']
 
 const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 // 主键映射是对象：键顺序无意义，按稳定排序比对
@@ -64,7 +64,7 @@ ok('桌面外置白名单为三类 cold-cas 按条载荷',
 ok('便携外置白名单含三类按条载荷 + 三个整表派生库',
   eq(PORTABLE_SIDECAR_STORES, ['snapshots', 'backupPayloads', 'revisionPayloads', 'vecRows', 'kbDocs', 'kbBodies']))
 ok('未知 store 按 id 兜底（与旧 ?? 行为一致）', keyPathOf('__nope__') === 'id' && !isKnownStore('__nope__'))
-ok('isLocalOnlyStore 与清单同源', isLocalOnlyStore('backups') && !isLocalOnlyStore('chapters'))
+ok('isLocalOnlyStore 与清单同源', isLocalOnlyStore('backups') && isLocalOnlyStore('snapshots') && !isLocalOnlyStore('chapters'))
 ok('分层查询可用（cold-cas 含四类不可变载荷）',
   eq(storesByTier('cold-cas'), ['snapshots', 'backups', 'backupPayloads', 'revisionPayloads']))
 

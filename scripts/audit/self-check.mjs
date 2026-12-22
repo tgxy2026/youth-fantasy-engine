@@ -25,6 +25,7 @@ import { PROVIDERS, scanStaleCache, validateProviders } from './stale-cache.mjs'
 import { scanDuplicateImpls } from './duplicate-impl.mjs'
 import { ENTRY_FILES, reconcileUnwiredLedger, scanUnwiredModules, validateUnwiredLedger } from './unwired-modules.mjs'
 import { scanRedlines } from './redline-checks.mjs'
+import { scanProjectChecks } from './project-checks.mjs'
 import { reconcileHotCoverage, scanHotUncoveredFiles } from './coverage-checks.mjs'
 
 export { validateRegistry, toolFingerprint }
@@ -264,6 +265,23 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
     result.issues.push(`界面与交互红线命中 ${redlines.findings.length} 处：${redlines.findings.map(f => `${f.file}:${f.line}`).join(', ')}`)
   }
 
+  /**
+   * 审计策略化第六轮（4.0.3 · 2026-12-22）：
+   * 云同步安全不变量（cold-cas local-only / no-store / bak 外迁 / 子目录防穿越 / bHash 空库守卫）
+   * 与层级自动编号统一硬线（禁止各建行入口裸调 nextAutoCode）。
+   */
+  const projectChecks = options.projectChecks ?? scanProjectChecks(root)
+  result.checks.push({
+    name: '4.0.3 云同步安全与层级编号统一',
+    status: projectChecks.findings.length ? 'failed' : 'passed',
+    detail: projectChecks.findings.length
+      ? projectChecks.findings.map(f => `${f.file}:${f.line} [${f.rule}]`).join(', ')
+      : `${projectChecks.checks} 项检查全部通过`,
+  })
+  if (projectChecks.findings.length) {
+    result.issues.push(`4.0.3 专项硬线命中 ${projectChecks.findings.length} 处：${projectChecks.findings.map(f => `${f.file}:${f.line} [${f.rule}]`).join(', ')}`)
+  }
+
   const structBudget = validateStructureBudget({
     budget,
     counts: { 'arch.reverse-import': structure.stats.reverseImports, 'arch.facade-undeclared': structure.stats.undeclaredFacades },
@@ -305,6 +323,10 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
     redlines: {
       files: redlines.files,
       items: redlines.findings.map(f => ({ rule: f.rule, file: f.file, line: f.line, message: f.message })),
+    },
+    projectChecks: {
+      checks: projectChecks.checks,
+      items: projectChecks.findings.map(f => ({ rule: f.rule, file: f.file, line: f.line, message: f.message })),
     },
     coverage: {
       entries: (covEntries ?? []).map(e => ({

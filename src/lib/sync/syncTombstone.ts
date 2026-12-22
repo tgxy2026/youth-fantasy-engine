@@ -128,3 +128,41 @@ export function resetTombs(): void {
     /* 忽略 */
   }
 }
+
+/** 4.0.3：导出本机墓碑快照（供按设备分文件模式同步至 `tombstones/<deviceId>.json`） */
+export function exportTombsSnapshot(): Tombs {
+  const out: Tombs = {}
+  for (const store of Object.keys(tombs)) {
+    out[store] = { ...tombs[store] }
+  }
+  return out
+}
+
+/** 4.0.3：合入远端设备墓碑（保留同一记录较新的删除时间戳；超限裁剪） */
+export function importRemoteTombs(remote: Tombs): boolean {
+  if (!remote || typeof remote !== 'object') return false
+  let changed = false
+  for (const store of Object.keys(remote)) {
+    const src = remote[store]
+    if (!src || typeof src !== 'object' || Array.isArray(src)) continue
+    const dst = tombs[store] ?? (tombs[store] = {})
+    for (const k of Object.keys(src)) {
+      const t = src[k]
+      if (typeof t !== 'number' || !Number.isFinite(t)) continue
+      if (!Object.prototype.hasOwnProperty.call(dst, k) || t > dst[k]) {
+        dst[k] = t
+        changed = true
+      }
+    }
+    const all = Object.keys(dst)
+    if (all.length > TOMB_MAX_PER_STORE) {
+      const keep = all.sort((a, b) => dst[b] - dst[a]).slice(0, TOMB_MAX_PER_STORE)
+      const next: Record<string, number> = {}
+      for (const k of keep) next[k] = dst[k]
+      tombs[store] = next
+      changed = true
+    }
+  }
+  if (changed) persist()
+  return changed
+}

@@ -10,8 +10,9 @@ process.env.YFE_AUDIT_FULL ??= '1'
 //    判断哪个**该测**要看它的性质（安全 / 数据 / 算法 > 展示）。
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const ROOT = (process.argv[2] || 'G:/AI软件/youth-fantasy-engine开发源码').replace(/\\/g, '/')
+const ROOT = (process.argv[2] || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')).replace(/\\/g, '/')
 const SRC = path.join(ROOT, 'src')
 const TESTS = path.join(ROOT, 'tests')
 const rel = f => path.relative(ROOT, f).replace(/\\/g, '/')

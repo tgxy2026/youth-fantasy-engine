@@ -15,6 +15,7 @@ import { PROVIDERS, scanStaleCache, scanStaleCacheSource, validateProviders } fr
 import { MIN_BODY_CHARS, extractExportedFunctions, findDuplicateImpls, normalizeBody, scanDuplicateImpls } from '../scripts/audit/duplicate-impl.mjs'
 import { scanRedlines, scanRedlinesSource } from '../scripts/audit/redline-checks.mjs'
 import { reconcileHotCoverage, scanHotUncoveredFiles } from '../scripts/audit/coverage-checks.mjs'
+import { scanProjectChecks } from '../scripts/audit/project-checks.mjs'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, extra = '') {
@@ -168,6 +169,26 @@ function main() {
     ok('自检已接红线 10–18 与高风险零覆盖对账',
       self.includes('scanRedlines(root') && self.includes('reconcileHotCoverage('))
     ok('报告里能看见红线 10–18 结果', runner.includes('report.static.redlines'))
+
+    // 4.0.3 第六轮：云同步安全与层级编号统一硬线
+    const badProject = scanProjectChecks(process.cwd(), {
+      read: (rel) => {
+        if (rel === 'shared/storeSchema.json') return JSON.stringify({ stores: [{ name: 'snapshots', tier: 'cold-cas', external: { desktop: true }, syncPolicy: 'sync' }] })
+        if (rel === 'electron/remoteSync.cjs') return 'fetch(url, {})'
+        if (rel === 'electron/syncIpc.cjs') return 'fsp.rename(safe, safe + ".bak")'
+        if (rel === 'src/lib/sync/syncMerge.ts') return 'if (b === undefined && bHash === undefined) {}'
+        return 'nextAutoCode("geo", rows)'
+      },
+    })
+    ok('🔴 第六轮硬线能拦住 cold-cas 误设 sync', badProject.findings.some(f => f.rule === 'sync.cold-cas-local-only'))
+    ok('🔴 第六轮硬线能拦住 remoteSync 缺 no-store', badProject.findings.some(f => f.rule === 'sync.remote-no-cache'))
+    ok('🔴 第六轮硬线能拦住 .bak 回流同步目录与子目录无守卫',
+      badProject.findings.some(f => f.rule === 'sync.bak-outside-dir')
+      && badProject.findings.some(f => f.rule === 'sync.subfile-traversal'))
+    ok('🔴 第六轮硬线能拦住 bHash 缺空库守卫', badProject.findings.some(f => f.rule === 'sync.base-hash-empty-guard'))
+    ok('🔴 第六轮硬线能拦住裸调 nextAutoCode', badProject.findings.some(f => f.rule === 'autocode.shared-helper'))
+    const realProject = scanProjectChecks(process.cwd())
+    ok('当前仓库 4.0.3 第六轮硬线全部为 0', realProject.findings.length === 0, JSON.stringify(realProject.findings))
   }
 
   console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'} auditRules ${pass}/${pass + fail}`)

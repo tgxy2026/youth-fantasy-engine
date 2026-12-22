@@ -25,7 +25,7 @@ const { registerFileIpc } = require('./fileIpc.cjs')
 const { registerNetIpc } = require('./netIpc.cjs')
 const { registerDataPathIpc } = require('./dataPathIpc.cjs')
 const { registerPayloadIpc } = require('./payloadIpc.cjs')
-const { registerSyncIpc } = require('./syncIpc.cjs')
+const { registerSyncIpc, registerQuitFlush } = require('./syncIpc.cjs')
 const { registerWindowIpc, runIconStartup } = require('./windowIpc.cjs')
 // 3.0.2 · 私有网盘同步内核（WebDAV / S3 兼容）：渲染进程受同源策略限制，跨域请求必须由主进程代发
 // 3.1.2 · 应用图标（桌面快捷方式）切换内核：内置三套预设图标 → 解包到 userData → 改写 .lnk
@@ -441,7 +441,12 @@ app.whenReady().then(async () => {
   ipcMain.handle('migration:revealLegacyDir', () => migration.revealLegacyDir())
 
   // ---- 云盘文件同步与私有网盘转发（3.8.4 · 拆到 syncIpc.cjs）----
-  registerSyncIpc({ ipcMain, dialog, getSecretVault: () => secretVault })
+  registerSyncIpc({
+    ipcMain,
+    dialog,
+    getSecretVault: () => secretVault,
+    backupDir: path.join(app.getPath('userData'), 'sync-bak'),
+  })
 
   // ---- 主进程代发 HTTP 请求（联网检索用）----
   // 为什么必须绕到主进程：搜索接口（自建 SearXNG、Jina、Exa 等）不返回 Access-Control-Allow-Origin，
@@ -615,6 +620,8 @@ app.whenReady().then(async () => {
     })
   }
 })
+
+registerQuitFlush({ app, ipcMain, BrowserWindow })
 
 app.on('window-all-closed', () => {
   app.quit()

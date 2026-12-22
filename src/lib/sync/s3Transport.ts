@@ -50,7 +50,7 @@ function bridge(): ElectronS3Bridge | null {
   }
 }
 
-type BridgeResult = { ok?: boolean; status?: number; text?: string; error?: string }
+type BridgeResult = { ok?: boolean; status?: number; text?: string; error?: string; headers?: Record<string, string> }
 
 /** 对象存储 key 里允许的前缀斜杠需保留（SigV4 路径按段编码）；组装成 path 风格路径 */
 function objectPath(cfg: S3Config): string {
@@ -60,12 +60,12 @@ function objectPath(cfg: S3Config): string {
 }
 
 /** 对指定对象路径发一次请求（SigV4 由主进程签） */
-async function callS3Path(cfg: S3Config, path: string, method: string, body?: string | null): Promise<BridgeResult> {
+async function callS3Path(cfg: S3Config, path: string, method: string, body?: string | null, headers?: Record<string, string>): Promise<BridgeResult> {
   const b = bridge()
   if (!b || typeof b.s3 !== 'function') return { ok: false, error: '主进程 S3 桥不可用' }
   try {
     const raw = (await b.s3({
-      endpoint: cfg.endpoint, path, method,
+      endpoint: cfg.endpoint, path, method, headers,
       body: body == null ? null : body,
       bucket: cfg.bucket, style: cfg.style || 'path',
       accessKey: cfg.accessKey, secretKey: cfg.secretKey, secretRef: cfg.secretRef, region: cfg.region,
@@ -78,8 +78,8 @@ async function callS3Path(cfg: S3Config, path: string, method: string, body?: st
   }
 }
 
-function callS3(cfg: S3Config, method: string, body?: string | null): Promise<BridgeResult> {
-  return callS3Path(cfg, objectPath(cfg), method, body)
+function callS3(cfg: S3Config, method: string, body?: string | null, headers?: Record<string, string>): Promise<BridgeResult> {
+  return callS3Path(cfg, objectPath(cfg), method, body, headers)
 }
 
 /**
@@ -90,6 +90,24 @@ function callS3(cfg: S3Config, method: string, body?: string | null): Promise<Br
  */
 export function createS3Transport(cfg: S3Config): SyncTransport {
   return createRemoteSyncTransport({
+    slotKey: `s3::${cfg.endpoint}::${cfg.bucket}::${cfg.objectKey}`,
+    /** 轻量元数据探测（HEAD）：轮询先比对 ETag / Last-Modified / Size，未变化不下载整文件 */
+    async stat() {
+      const r = await callS3(cfg, 'HEAD')
+      if (!r.ok) return { ok: false }
+      const st = Number(r.status) || 0
+      if (st === 404) return { ok: true, exists: false }
+      if (st >= 400) return { ok: false }
+      const h = r.headers || {}
+      const len = h['content-length'] !== undefined ? Number(h['content-length']) : undefined
+      return {
+        ok: true,
+        exists: true,
+        etag: typeof h.etag === 'string' && h.etag ? h.etag : undefined,
+        lastModified: typeof h['last-modified'] === 'string' && h['last-modified'] ? h['last-modified'] : undefined,
+        size: Number.isFinite(len) ? len : undefined,
+      }
+    },
     /** 读远端：404 → 空库；其余非 2xx → 读失败（认证失败等**绝不当空库**） */
     async read() {
       const r = await callS3(cfg, 'GET')
@@ -97,13 +115,18 @@ export function createS3Transport(cfg: S3Config): SyncTransport {
       const st = Number(r.status) || 0
       if (st === 404) return { ok: true, text: null }
       if (st >= 400) return { ok: false }
-      return { ok: true, text: r.text ?? '' }
+      const etag = typeof r.headers?.etag === 'string' && r.headers.etag ? r.headers.etag : undefined
+      return { ok: true, text: r.text ?? '', etag }
     },
-    /** 写远端：PUT 后判状态码（非 4xx/5xx 视为成功） */
-    async write(text) {
-      const put = await callS3(cfg, 'PUT', text)
-      if (!put.ok) return false
-      return (Number(put.status) || 0) < 400
+    /** 写远端：带 `ifMatch` 时服务端返回 412 表示并发冲突，直接交给上层合并 */
+    async write(text, opts) {
+      const headers = opts?.ifMatch ? { 'If-Match': opts.ifMatch } : undefined
+      const put = await callS3(cfg, 'PUT', text, headers)
+      if (!put.ok) return { ok: false }
+      const st = Number(put.status) || 0
+      if (st === 412) return { ok: false, conflict: true }
+      const etag = typeof put.headers?.etag === 'string' && put.headers.etag ? put.headers.etag : undefined
+      return { ok: st < 400, etag }
     },
     /** 隔离损坏内容：另存到 `<objectKey>.corrupt-<stamp>` */
     async quarantine(text) {

@@ -14,6 +14,7 @@
  *   云端缺失 / 本机缺失 / 跨项目归属 / 副本字段不全 / 本机事后有改动 —— 一律拒绝并说清原因。
  */
 import { conflictStoreLabel } from '@/lib/sync/conflictView'
+import { eqRecord } from '@/lib/sync/syncMerge'
 
 /** 允许「恢复云端那一版」的 store —— 只有这三类能原位覆盖（其余一律只给导出） */
 const RESTORABLE_STORES = ['chapters', 'cardRecords', 'tableRows'] as const
@@ -44,7 +45,7 @@ export function sameConflictRecord(store: string, a: unknown, b: unknown): boole
   if (!a || typeof a !== 'object' || !b || typeof b !== 'object') return false
   const x = a as Record<string, unknown>
   const y = b as Record<string, unknown>
-  return fields.every(key => JSON.stringify(x[key]) === JSON.stringify(y[key]))
+  return fields.every(key => eqRecord(x[key], y[key]))
 }
 
 /**

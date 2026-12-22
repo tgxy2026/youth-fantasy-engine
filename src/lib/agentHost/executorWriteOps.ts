@@ -5,7 +5,7 @@ import { isInternalFieldKey, isMultiSetTab, subTabIdOf } from '@/lib/world/world
 import { getActivePack, modulesFor } from '@/lib/schemaTemplates/index'
 import { acquireAgentForm, tableLeaseKey } from '@/lib/agentHost/formLease'
 import { guardTabWrite, isTabMigrationActive } from '@/lib/templates/migrationGuard'
-import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
+import { AUTONUM_GROUPS, nextAutoCodeForTab } from '@/lib/ai/autoCode'
 import { markAiFields, markAiRecord } from '@/lib/ai/aiOrigin'
 import { validateImport } from '@/lib/storage/tableIO'
 import { AGENT_MUTABLE_TABLES } from '@/lib/agentHost/updateTableRow'
@@ -227,7 +227,7 @@ export function createExecutorWriteOps({ deps, projectOf, requireAction, storage
       const migration = await guardTabWrite(projectId, tabId, 'import')
       if (migration) return fail('STORAGE_BLOCKED', `${migration.message} ${migration.hint}`)
       const existing = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', tabId)).filter(row => row.projectId === projectId)
-      if (columns.some(column => column.name === '编号') && AUTONUM_GROUPS.has(tab.group)) data['编号'] = nextAutoCode(tabId, existing)
+      if (columns.some(column => column.name === '编号') && AUTONUM_GROUPS.has(tab.group)) data['编号'] = nextAutoCodeForTab(tab, existing, data)
       const fieldError = await validateTableFields(owner, tab, args.fields as Record<string, string>)
       if (fieldError) return fail(fieldError.code, fieldError.message)
       if ((tabId === 'timeline' || tabId === 'history') && data['发生时间'] && !data['结束时间']) data['结束时间'] = data['发生时间']

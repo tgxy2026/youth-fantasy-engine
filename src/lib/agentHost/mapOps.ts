@@ -20,7 +20,7 @@ import { acquireAgentForm, tableLeaseKey } from '@/lib/agentHost/formLease'
 import { getTab } from '@/lib/schema'
 import { touchProject } from '@/lib/db'
 import { guardTabWrite, isTabMigrationActive } from '@/lib/templates/migrationGuard'
-import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
+import { AUTONUM_GROUPS, nextAutoCodeForTab } from '@/lib/ai/autoCode'
 import { markAiRecord } from '@/lib/ai/aiOrigin'
 import { validateImport } from '@/lib/storage/tableIO'
 import { validateTableFields } from '@/lib/agentHost/validateTableFields'
@@ -273,7 +273,7 @@ export async function createMap(args: Record<string, unknown>, scope: AgentScope
     data['底图'] = bgImage
     data['对应地点'] = linkedPlace
     data['上级地图'] = parentMap
-    if (columns.some(column => column.name === '编号') && AUTONUM_GROUPS.has(tab.group)) data['编号'] = nextAutoCode(GEOMAP_TAB, existing)
+    if (columns.some(column => column.name === '编号') && AUTONUM_GROUPS.has(tab.group)) data['编号'] = nextAutoCodeForTab(tab, existing, data)
     const fieldError = await validateTableFields(owner, tab, writableFields(tab, data))
     if (fieldError) return fail(fieldError.code, fieldError.message)
     const check = validateImport([data], tab, { existing, refValues: new Map() })[0]
@@ -513,7 +513,7 @@ export async function createMapPlace(args: Record<string, unknown>, scope: Agent
     data['备注'] = description
     data[CELL_FIELD] = ''
     if (parent) data['层级归属'] = parent
-    if (columns.some(column => column.name === '编号') && AUTONUM_GROUPS.has(tab.group)) data['编号'] = nextAutoCode(GEOGRAPHY_TAB, existing)
+    if (columns.some(column => column.name === '编号') && AUTONUM_GROUPS.has(tab.group)) data['编号'] = nextAutoCodeForTab(tab, existing, data)
     const fieldError = await validateTableFields(owner, tab, writableFields(tab, data))
     if (fieldError) return fail(fieldError.code, fieldError.message)
     const check = validateImport([data], tab, { existing, refValues: new Map() })[0]

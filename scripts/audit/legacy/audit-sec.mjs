@@ -7,8 +7,9 @@
 // ⚠️ 与其它扫描器同纪律：输出是**候选清单**不是违规清单，每条要抽 3~5 个回源码验尸。
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const ROOT = (process.argv[2] || 'G:/AI软件/youth-fantasy-engine开发源码').replace(/\\/g, '/')
+const ROOT = (process.argv[2] || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')).replace(/\\/g, '/')
 const SRC = path.join(ROOT, 'src')
 const rel = f => path.relative(ROOT, f).replace(/\\/g, '/')
 
@@ -95,8 +96,8 @@ sec('S2 · 危险 / 逃逸类 API（src/ 内）')
     [/child_process/, 'child_process'],
     [/shell\.openExternal\s*\(/, 'shell.openExternal()'],
     [/require\s*\(\s*['"](?:fs|path|child_process)['"]\s*\)/, '运行时 require 原生模块'],
-    // 🔴 必须排除正则的 `.exec()` —— 项目里满屏 `re.exec(text)`，写成裸 `\bexec\(` 会假报 14 条
-    [/(?<![.\w])exec\s*\(/, 'exec()（非正则 .exec）'],
+    // 🔴 必须排除正则的 `.exec()` 与局部异步回调 `await exec(` —— 仅盯疑似原生/动态调用
+    [/(?<!await\s)(?<![.\w])exec\s*\(/, 'exec()（非正则 .exec / await 回调）'],
   ]
   const found = []
   for (const [re, name] of pats) for (const h of hits(srcFiles, re)) found.push([`[${name}] ` + h[0], h[1]])
@@ -193,7 +194,7 @@ sec('S5 · React effect 内的监听器 / 定时器是否都有清理')
     for (let i = 0; i < lines.length; i++) {
       if (!/useEffect\(|useLayoutEffect\(/.test(lines[i])) continue
       let depth = 0; const body = []
-      for (let j = i; j < Math.min(i + 90, lines.length); j++) {
+      for (let j = i; j < Math.min(i + 400, lines.length); j++) {
         const l = lines[j]
         depth += (l.match(/\(/g) || []).length - (l.match(/\)/g) || []).length
         if (j > i) body.push(l)

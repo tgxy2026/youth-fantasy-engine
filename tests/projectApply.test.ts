@@ -94,11 +94,12 @@ function main() {
   {
     ok('formData 用 tabId 作主键', primaryKeyOf('formData', { tabId: 'races' }) === 'races')
     ok('settings 用 key 作主键', primaryKeyOf('settings', { key: 'goalDaily' }) === 'goalDaily')
+    ok('customOptions 用 key 作主键', primaryKeyOf('customOptions', { key: 'customOption::race' }) === 'customOption::race')
     ok('其余用 id 作主键', primaryKeyOf('chapters', { id: 'c1' }) === 'c1')
   }
 
-  // ⑧ KNOWN_KINDS 必须覆盖快照产出的十类
-  ok('KNOWN_KINDS 十类齐全', KNOWN_KINDS.length === 10 && KNOWN_KINDS.includes('tavernReports'), KNOWN_KINDS.join(','))
+  // ⑧ KNOWN_KINDS 必须覆盖快照产出的十一类（4.0.3 新增 customOptions）
+  ok('KNOWN_KINDS 十一类齐全', KNOWN_KINDS.length === 11 && KNOWN_KINDS.includes('tavernReports') && KNOWN_KINDS.includes('customOptions'), KNOWN_KINDS.join(','))
 
   console.log(`\n▶ projectApply: ${pass} passed, ${fail} failed`)
   if (fail) process.exit(1)

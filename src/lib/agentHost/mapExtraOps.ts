@@ -13,7 +13,7 @@ import { acquireAgentForm, tableLeaseKey } from '@/lib/agentHost/formLease'
 import { getTab } from '@/lib/schema'
 import { touchProject } from '@/lib/db'
 import { guardTabWrite, isTabMigrationActive } from '@/lib/templates/migrationGuard'
-import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
+import { AUTONUM_GROUPS, nextAutoCodeForTab } from '@/lib/ai/autoCode'
 import { markAiRecord } from '@/lib/ai/aiOrigin'
 import { validateImport } from '@/lib/storage/tableIO'
 import { validateTableFields } from '@/lib/agentHost/validateTableFields'
@@ -238,7 +238,7 @@ export async function batchCreateMapPlaces(args: Record<string, unknown>, scope:
       data[CELL_FIELD] = ''
       if (item.parent) data['层级归属'] = item.parent
       if (columns.some(column => column.name === '编号') && AUTONUM_GROUPS.has(tab.group)) {
-        data['编号'] = nextAutoCode(GEOGRAPHY_TAB, workingExisting)
+        data['编号'] = nextAutoCodeForTab(tab, workingExisting, data)
       }
       const fieldsToValidate = writableFields(tab, data)
       if (item.parent && !sameMapExistingNames.has(item.parent) && batchNames.has(item.parent)) {

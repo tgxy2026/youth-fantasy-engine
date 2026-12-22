@@ -52,7 +52,7 @@ function bridge(): ElectronWebdavBridge | null {
   }
 }
 
-type BridgeResult = { ok?: boolean; status?: number; text?: string; error?: string }
+type BridgeResult = { ok?: boolean; status?: number; text?: string; error?: string; headers?: Record<string, string> }
 
 async function call(init: Record<string, unknown>): Promise<BridgeResult> {
   const b = bridge()
@@ -82,9 +82,9 @@ function joinUrl(base: string, rel: string): string {
 }
 
 /** 对指定远端路径发一次请求（带凭据与自签授权） */
-function callPath(cfg: WebdavConfig, path: string, method: string, body?: string | null): Promise<BridgeResult> {
+function callPath(cfg: WebdavConfig, path: string, method: string, body?: string | null, headers?: Record<string, string>): Promise<BridgeResult> {
   return call({
-    baseUrl: cfg.baseUrl, path, method, body,
+    baseUrl: cfg.baseUrl, path, method, body, headers,
     username: cfg.username, password: cfg.password, secretRef: cfg.secretRef, trustSelfSigned: cfg.trustSelfSigned,
   })
 }
@@ -95,6 +95,25 @@ function callPath(cfg: WebdavConfig, path: string, method: string, body?: string
  */
 export function createWebdavTransport(cfg: WebdavConfig): SyncTransport {
   return createRemoteSyncTransport({
+    slotKey: `webdav::${cfg.baseUrl}::${cfg.remotePath}`,
+    /** 轻量元数据探测（HEAD）：轮询先比对 ETag / Last-Modified / Size，未变化不拉整文件 */
+    async stat() {
+      const r = await callPath(cfg, cfg.remotePath, 'HEAD')
+      if (!r.ok) return { ok: false }
+      const st = Number(r.status) || 0
+      if (st === 404) return { ok: true, exists: false }
+      if (st === 405) return { ok: false } // 部分 WebDAV 不支持 HEAD，跳过 stat（由外层退回 GET）
+      if (st >= 400) return { ok: false }
+      const h = r.headers || {}
+      const len = h['content-length'] !== undefined ? Number(h['content-length']) : undefined
+      return {
+        ok: true,
+        exists: true,
+        etag: typeof h.etag === 'string' && h.etag ? h.etag : undefined,
+        lastModified: typeof h['last-modified'] === 'string' && h['last-modified'] ? h['last-modified'] : undefined,
+        size: Number.isFinite(len) ? len : undefined,
+      }
+    },
     /**
      * 读远端。
      * 🔴 WebDAV 特有：**204 No Content 也当「没有内容」**（部分服务商对空文件回 204），
@@ -106,16 +125,21 @@ export function createWebdavTransport(cfg: WebdavConfig): SyncTransport {
       const st = Number(r.status) || 0
       if (st === 404 || st === 204) return { ok: true, text: null }
       if (st >= 400) return { ok: false }
-      return { ok: true, text: r.text ?? '' }
+      const etag = typeof r.headers?.etag === 'string' && r.headers.etag ? r.headers.etag : undefined
+      return { ok: true, text: r.text ?? '', etag }
     },
     /**
      * 写远端。
-     * 🔴 WebDAV PUT 成功码有 200 / 201 / 204 三种（不同服务商不同）⇒ 只判"非 4xx/5xx"。
+     * 🔴 WebDAV PUT 成功码有 200 / 201 / 204 三种；带 `ifMatch` 且服务端返回 412 表示并发冲突。
      */
-    async write(text) {
-      const put = await callPath(cfg, cfg.remotePath, 'PUT', text)
-      if (!put.ok) return false
-      return (Number(put.status) || 0) < 400
+    async write(text, opts) {
+      const headers = opts?.ifMatch ? { 'If-Match': opts.ifMatch } : undefined
+      const put = await callPath(cfg, cfg.remotePath, 'PUT', text, headers)
+      if (!put.ok) return { ok: false }
+      const st = Number(put.status) || 0
+      if (st === 412) return { ok: false, conflict: true }
+      const etag = typeof put.headers?.etag === 'string' && put.headers.etag ? put.headers.etag : undefined
+      return { ok: st < 400, etag }
     },
     /** 隔离损坏内容：另存到 `<remotePath>.corrupt-<stamp>` */
     async quarantine(text) {

@@ -5,8 +5,9 @@ process.env.YFE_AUDIT_FULL ??= '1'
 // 能判的是：组件有没有被挂到页面上、AI 按钮有没有就绪守卫、失败有没有让用户看见。
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const ROOT = (process.argv[2] || 'G:/AI软件/youth-fantasy-engine开发源码').replace(/\\/g, '/')
+const ROOT = (process.argv[2] || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')).replace(/\\/g, '/')
 const SRC = path.join(ROOT, 'src')
 
 function walk(dir, out = []) {

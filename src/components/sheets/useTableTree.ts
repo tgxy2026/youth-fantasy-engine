@@ -14,7 +14,7 @@
 import { useMemo } from 'react'
 import type { TableRow, TabDef } from '@/lib/types'
 import { getCurrentProjectId, saveTableRow } from '@/lib/db'
-import { AUTONUM_GROUPS } from '@/lib/ai/autoCode'
+import { AUTONUM_GROUPS, findSelfParentCol, nextAutoCodeForTab } from '@/lib/ai/autoCode'
 import { uid } from '@/lib/app/id'
 import { usePersistedSet } from '@/lib/settings/uiPrefs'
 
@@ -35,10 +35,7 @@ export function useTableTree({ tab, filteredRows, drafts, rows, codeCol, setRows
    * 自引用父级列（同一表内的上下级隶属）：国家势力·上级 / 地理风物·层级归属。
    * 检测到即把表格渲染成可折叠的树（缩进 + 折叠箭头），并提供「在其下新增子条目」。
    */
-  const parentCol = useMemo(
-    () => (tab.columns?.find(c => c.type === 'tableRef' && c.refTab === tab.id)?.name) ?? null,
-    [tab],
-  )
+  const parentCol = useMemo(() => findSelfParentCol(tab), [tab])
   // 树折叠状态**按页签记忆**（见 lib/uiPrefs）：国家势力的层级、历史事件的上下级
   // 各记各的；切到别的表不会继承上一个表的折叠。存的是「已折叠的行 id」，
   // 空集合 = 全展开 = 首次安装的默认观感。行被删除后留下的 id 无害（新行 id 不复用）。
@@ -94,19 +91,12 @@ export function useTableTree({ tab, filteredRows, drafts, rows, codeCol, setRows
   /** 在指定父级下新增子条目：新建一行并预置父级列，落库即生效 */
   const addChild = (parentName: string) => {
     if (!parentCol) return
-    const dCol = tab.displayCol ?? '名称'
-    const parentOf = (r: TableRow) => ((drafts[r.id]?.[parentCol] ?? r.data[parentCol] ?? '') as string).trim()
-    const nameOf = (r: TableRow) => ((drafts[r.id]?.[dCol] ?? r.data[dCol] ?? '') as string).trim()
     const data: Record<string, string> = {}
     tab.columns!.forEach(col => { data[col.name] = '' })
     data[parentCol] = parentName
     if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
-      // 子条目编号 = 父级编号 + "-NNN"（如 N0001 → N0001-001）；父级顺序自动编号规则不变
-      const parentRow = rows.find(r => nameOf(r) === parentName)
-      const parentCode = parentRow ? ((drafts[parentRow.id]?.[codeCol] ?? parentRow.data[codeCol] ?? '') as string).trim() : ''
-      const base = parentCode || parentName
-      const siblingCount = rows.filter(r => parentOf(r) === parentName).length
-      data[codeCol] = `${base}-${String(siblingCount + 1).padStart(3, '0')}`
+      // 与 AI/MCP 写入入口共用同一规则：父级编号 + "-NNN"（优先补最小未使用正整数）
+      data[codeCol] = nextAutoCodeForTab(tab, rows, data, drafts, codeCol)
     }
     const row: TableRow = { id: uid(), projectId: getCurrentProjectId(), tabId: tab.id, data, order: rows.length, createdAt: Date.now() }
     void saveTableRow(row)

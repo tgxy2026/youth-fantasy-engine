@@ -13,6 +13,7 @@ import {
   CLOUD_FILE_SYNC, desktopCloudStore, applyDesktopCloudFromPersisted,
   pullDesktopSnapshot, isDesktopCloudUnavailable, enableDesktopCloud, disableDesktopCloud,
   seedDesktopFromLocal, onDesktopSyncConflict, persistDesktopCloudEnabled, onDesktopCloudFallback,
+  onDesktopSyncedMirror,
   clearDesktopCloudEnabledFlag, flushDesktopCloud, snapshotDesktopCloudCache, onDesktopLocalSnapshot,
   CONFLICT_KEY_PREFIX, isExcludedMetaKey,
   type SyncConflictInfo, type SyncDirHandle, type SyncMode,
@@ -212,6 +213,22 @@ async function mirrorDeleteExtra(store: string, cloudRows: SyncRow[]): Promise<v
 
 // 异常兜底路径：**只补缺失**（overwrite=false）—— 闩锁期本地库才是最权威的那一份
 onDesktopCloudFallback((cache) => { void mirrorCloudCacheToLocal(cache, false) })
+
+// 4.0.3：成功同步后节流镜像回本机数据文件（防止重启时冻结旧快照制造 A→B→A 假冲突）
+let syncedMirrorTimer: ReturnType<typeof setTimeout> | null = null
+let pendingMirrorCache: SyncStores | null = null
+onDesktopSyncedMirror((cache) => {
+  if (isDesktopCloudUnavailable()) return
+  pendingMirrorCache = cache
+  if (syncedMirrorTimer) return
+  syncedMirrorTimer = setTimeout(() => {
+    syncedMirrorTimer = null
+    const next = pendingMirrorCache
+    pendingMirrorCache = null
+    if (!next || isDesktopCloudUnavailable()) return
+    void mirrorCloudCacheToLocal(next, true)
+  }, 4000)
+})
 
 /**
  * 「从云端备份恢复」成功后：把恢复结果**整体镜像回本机数据文件**，确保 reload 前已落盘。

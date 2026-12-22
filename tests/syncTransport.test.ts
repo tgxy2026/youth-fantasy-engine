@@ -88,6 +88,17 @@ const SLOT = ['青春幻想引擎-同步数据.yfe']
   ok('损坏文件 pull 不谎报空库 rev', r.rev !== 0, `rev=${r.rev}`)
 }
 
+// ---------- 3b. 4.0.3：非对象 JSON（null / 数组 / 数字）与非法 rev 同样判损坏 ----------
+for (const badText of ['null', '[]', '123', '"hello"', '{"rev":-1,"enc":null}', '{"rev":"bad","enc":null}']) {
+  const { handle, files } = makeHandle({ [SLOT[0]]: badText })
+  const t = createFileTransport(handle, SLOT[0])
+  const r = await t.pull()
+  const p = await t.push(0, 'ENC-NEW')
+  ok(`4.0.3 异常载荷 ${badText} pull/push 均按损坏拒写（status 0）`,
+    r.status === 0 && p.status === 0 && files[SLOT[0]] === badText,
+    `pull=${JSON.stringify(r)} push=${JSON.stringify(p)}`)
+}
+
 // ---------- 4. 【核心】内容损坏：push 必须拒绝，且不得覆盖原文件 ----------
 {
   const original = '{ 损坏但可能包含真实数据'
@@ -142,6 +153,33 @@ const SLOT = ['青春幻想引擎-同步数据.yfe']
   await t.pull()
   const backups = Object.keys(files).filter(k => k.includes('.corrupt-'))
   ok('重复 pull 只产生一份 .corrupt 备份', backups.length === 1, `实际=${backups.length} 份`)
+}
+
+// ---------- 9. 4.0.3：瞬态文件占用（NotReadableError/EBUSY）短退避重试后自愈 ----------
+{
+  let calls = 0
+  const retryHandle = {
+    async requestPermission() { return 'granted' },
+    async getFileHandle() {
+      return {
+        async getFile() {
+          return {
+            async text() {
+              calls++
+              if (calls === 1) throw notReadable('EBUSY: resource busy')
+              return JSON.stringify({ rev: 2, version: 'ok', enc: 'ENC-OK' })
+            },
+          }
+        },
+        async createWritable() {
+          return { async write() {}, async close() {} }
+        },
+      }
+    },
+  }
+  const t = createFileTransport(retryHandle, SLOT[0])
+  const r = await t.pull()
+  ok('瞬态 EBUSY 重试一次后成功读取', r.status === 200 && r.rev === 2 && calls === 2, `${JSON.stringify(r)} calls=${calls}`)
 }
 
 console.log(`\nsyncTransport: ${pass} passed, ${fail} failed`)

@@ -16,10 +16,16 @@
 export const LS_SPRITE_ENABLED = 'yfe-sprite-enabled'
 // ---------- 时序常量 ----------
 
-/** 数据变更后的写盘防抖窗口（便携版 FSA / 桌面版 JSON / 云端推送三处共用同一口径） */
+/** 数据变更后的写盘防抖窗口（便携版 FSA / 桌面版 JSON / 默认快速推送共用） */
 export const SAVE_DEBOUNCE_MS = 800
+/** 云盘文件中转模式的空闲推送防抖窗口（给网盘客户端留出搬运时间，减少 EBUSY 与网盘冲突副本） */
+export const CLOUD_DIR_PUSH_DEBOUNCE_MS = 5000
+/** 云盘文件中转模式持续编辑时的最长等待推送间隔 */
+export const CLOUD_DIR_PUSH_MAX_WAIT_MS = 30_000
 /** 云盘文件中转模式的远端变更轮询间隔 */
 export const SYNC_POLL_MS = 8000
+/** 窗口隐藏/失焦时的降频轮询间隔（节省流量并减少第三方网盘限流） */
+export const SYNC_HIDDEN_POLL_MS = 60_000
 
 // ---------- 共享 UI 文案（同一句话只此一处源，改文案改这里；audit-content C2 的正解） ----------
 

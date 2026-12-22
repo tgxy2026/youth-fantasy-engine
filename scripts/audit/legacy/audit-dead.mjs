@@ -7,12 +7,13 @@
 // v2 改为**只排除该符号自身的那一行定义**。
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 // 3.6.0 · 审计补盲（2026-11-17）：文本处理与结构化扫描器共用同一份实现。
 // 两份各写一套的话，迟早出现「旧脚本说 32 个、新扫描器说 25 个」却没人说得清谁对。
 // （本文件仍只负责**人读报告**：A/B/C 分类与 KEEP 理由长文，不进 report.json。）
 import { stripComments, stripReexport } from '../source-text.mjs'
 
-const ROOT = (process.argv[2] || 'G:/AI软件/youth-fantasy-engine开发源码').replace(/\\/g, '/')
+const ROOT = (process.argv[2] || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')).replace(/\\/g, '/')
 const SRC = path.join(ROOT, 'src')
 
 /**

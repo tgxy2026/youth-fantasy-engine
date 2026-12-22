@@ -74,6 +74,7 @@ const BUNDLE_FIELD = {
   aiRuns: 'aiRuns',
   tavernReports: 'tavernReports',
   snapshots: 'snapshots',
+  customOptions: 'customOptions',
 } as const
 
 type BundleField = typeof BUNDLE_FIELD[keyof typeof BUNDLE_FIELD]
@@ -144,6 +145,9 @@ export function planAsCopy(input: AsCopyInput): AsCopyResult {
   const base = input.baseProject ?? null
   const baseName = base?.name || manifest.project?.name || '未命名'
   const name = input.name?.trim() || `${baseName}（云端副本）`
+  const manifestCover = typeof manifest.project?.cover === 'string' && manifest.project.cover.startsWith('data:')
+    ? manifest.project.cover
+    : undefined
   const project: Project = base
     ? { ...base, name, createdAt: now, updatedAt: now }
     : {
@@ -151,16 +155,21 @@ export function planAsCopy(input: AsCopyInput): AsCopyResult {
         name,
         genre: manifest.project?.genre || '',
         intro: '',
+        ...(manifestCover ? { cover: manifestCover } : {}),
         createdAt: now,
         updatedAt: now,
         projectType: manifest.project?.projectType === 'custom' ? 'custom' : 'full',
       }
 
   const omitted: string[] = []
-  if (!base) omitted.push('作品简介、封面与自定义功能（云端清单只带名称、题材与形态）')
-  // 当前快照协议没有 customOptions 分片：自定义下拉选项传不过去。
-  // 不在这里"顺便补一个 kind"——协议变更要单独评估并升版本，先如实说明。
-  omitted.push('自定义下拉选项（当前同步协议未包含）')
+  if (!base) {
+    omitted.push(manifestCover
+      ? '作品简介与自定义功能（云端清单未包含）'
+      : '作品简介、封面与自定义功能（云端清单只带名称、题材与形态）')
+  }
+  if (!byField.has('customOptions')) {
+    omitted.push('自定义下拉选项（当前同步协议未包含）')
+  }
 
   const rows = (field: BundleField): Record<string, unknown>[] => byField.get(field) ?? []
 
@@ -179,6 +188,9 @@ export function planAsCopy(input: AsCopyInput): AsCopyResult {
     tavernReports: rows('tavernReports') as unknown as ProjectBundle['tavernReports'],
     aiRuns: rows('aiRuns') as unknown as ProjectBundle['aiRuns'],
     snapshots: rows('snapshots') as unknown as ProjectBundle['snapshots'],
+    ...(byField.has('customOptions')
+      ? { customOptions: rows('customOptions') as unknown as ProjectBundle['customOptions'] }
+      : {}),
   }
 
   return {

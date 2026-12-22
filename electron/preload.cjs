@@ -31,8 +31,21 @@ contextBridge.exposeInMainWorld('electronStore', {
   chooseSyncDir: () => ipcRenderer.invoke('sync:chooseDir'),
   /** 云盘文件同步：读取同步目录下的文件（经主进程 fs，渲染进程 nodeIntegration=false 不可用 require） */
   syncRead: (p) => ipcRenderer.invoke('sync:readFile', p),
-  /** 云盘文件同步：原子写文件（tmp + .bak 回退），避免写崩导致 .yfe 损坏 */
+  /** 云盘文件同步：原子写文件（tmp + 本机 sync-bak 回退），避免写崩导致 .yfe 损坏 */
   syncWrite: (p, text) => ipcRenderer.invoke('sync:writeFile', p, text),
+  /** 4.0.3：扫描同步目录里由第三方网盘生成的冲突副本文件 */
+  syncListConflictCopies: (dir, baseName) => ipcRenderer.invoke('sync:listConflictCopies', dir, baseName),
+  /** 4.0.3：按设备分文件模式子目录列表与读写（仅限 devices / tombstones） */
+  syncListDir: (dir, subdir) => ipcRenderer.invoke('sync:listDir', dir, subdir),
+  syncReadSubfile: (dir, subdir, fileName) => ipcRenderer.invoke('sync:readSubfile', dir, subdir, fileName),
+  syncWriteSubfile: (dir, subdir, fileName, text) => ipcRenderer.invoke('sync:writeSubfile', dir, subdir, fileName, text),
+  /** 4.0.3：主进程关窗前请求渲染层完成一次优雅 flush */
+  onSyncFlushRequest: (cb) => {
+    const h = () => cb()
+    ipcRenderer.on('sync:flush-request', h)
+    return () => ipcRenderer.removeListener('sync:flush-request', h)
+  },
+  syncFlushDone: () => ipcRenderer.send('sync:flush-done'),
   /** 私有网盘同步（3.0.2）：WebDAV 请求（GET/PUT/PROPFIND/MKCOL/DELETE），凭据随请求传入、主进程不落盘 */
   webdav: (url, init) => ipcRenderer.invoke('cloud:webdav', url, init),
   /** 私有网盘同步（3.0.2）：S3 兼容请求（SigV4 自动签名），凭据随请求传入、主进程不落盘 */

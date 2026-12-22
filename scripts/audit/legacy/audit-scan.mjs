@@ -3,9 +3,10 @@ process.env.YFE_AUDIT_FULL ??= '1'
 // 用法：node .workbuddy/tmp/audit-scan.mjs
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // 工作区可用 argv[2] 覆盖（默认本机路径）
-const ROOT = (process.argv[2] || 'G:/AI软件/youth-fantasy-engine开发源码').replace(/\\/g, '/')
+const ROOT = (process.argv[2] || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')).replace(/\\/g, '/')
 const SRC = path.join(ROOT, 'src')
 
 function walk(dir, out = []) {

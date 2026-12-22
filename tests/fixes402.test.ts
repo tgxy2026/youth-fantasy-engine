@@ -124,7 +124,7 @@ async function main() {
     ok('升级默认图支持改名与非 1/10 比例尺', renameLegacy.ok && (renameLegacy.value as { kilometersPerCell: string }).kilometersPerCell === '20', JSON.stringify(renameLegacy))
 
     // 批量建主图地点（含批内 parent 引用）
-    const mainPlaces = val<{ count: number; places: { placeId: string; name: string; updatedAt: number }[] }>(
+    const mainPlaces = val<{ count: number; places: { placeId: string; name: string; code?: string; updatedAt: number }[] }>(
       await call(AGENT_TOOL_NAMES.batchCreateMapPlaces, {
         projectId,
         mapId: 'legacy-map-1',
@@ -134,7 +134,17 @@ async function main() {
         ],
       }),
     )
-    ok('批量创建地图地点并支持批内父级引用', mainPlaces.count === 2, JSON.stringify(mainPlaces))
+    ok('批量创建地图地点并支持批内父级引用（含层级编号 G0001 → G0001-001）',
+      mainPlaces.count === 2 && mainPlaces.places[0].code === 'G0001' && mainPlaces.places[1].code === 'G0001-001',
+      JSON.stringify(mainPlaces))
+
+    // 单条建子地点 → 续 G0001-002
+    const secondChild = val<{ placeId: string; code?: string }>(
+      await call(AGENT_TOOL_NAMES.createMapPlace, {
+        projectId, mapId: 'legacy-map-1', name: '月影港', category: '城市', parent: '帕洛斯主岛',
+      }),
+    )
+    ok('单条 createMapPlace 建子地点按父级续号 G0001-002', secondChild.code === 'G0001-002', JSON.stringify(secondChild))
 
     const mainIslandId = mainPlaces.places[0].placeId
     const paintedMain = val<{ cells: number; cellsHash: string; updatedAt: number }>(
@@ -146,7 +156,7 @@ async function main() {
     ok('格子 replace 模式写入成功', paintedMain.cells === 3, JSON.stringify(paintedMain))
 
     // 创建子地图（0.05km 比例尺 + 跨图穿透 linkedPlace / parentMap）
-    const subMap = val<{ mapId: string; kilometersPerCell: string; linkedPlace: string; parentMap: string; updatedAt: number }>(
+    const subMap = val<{ mapId: string; code?: string; kilometersPerCell: string; linkedPlace: string; parentMap: string; updatedAt: number }>(
       await call(AGENT_TOOL_NAMES.createMap, {
         projectId, name: '日耀空岛详图', kilometersPerCell: '0.05',
         linkedPlace: '日耀空岛', parentMap: '帕洛斯群岛',
@@ -154,7 +164,9 @@ async function main() {
         backgroundImage: 'data:image/png;base64,iVBORw0KGgo=',
       }),
     )
-    ok('子地图支持 0.05 比例尺/穿透字段/底图', subMap.kilometersPerCell === '0.05' && subMap.linkedPlace === '日耀空岛' && subMap.parentMap === '帕洛斯群岛', JSON.stringify(subMap))
+    ok('子地图支持 0.05 比例尺/穿透字段/底图且保持 MAP0002 平铺编号',
+      subMap.code === 'MAP0002' && subMap.kilometersPerCell === '0.05' && subMap.linkedPlace === '日耀空岛' && subMap.parentMap === '帕洛斯群岛',
+      JSON.stringify(subMap))
 
     // 全局重名报错需明确提示全局唯一与加前后缀
     const dupPlace = await call(AGENT_TOOL_NAMES.createMapPlace, { projectId, mapId: subMap.mapId, name: '日耀空岛' })
@@ -228,6 +240,14 @@ async function main() {
     })
     ok('删除被对应地点引用的地点成功并附 warning', delChild.ok && ((delChild.value as { warnings?: string[] }).warnings?.length ?? 0) === 1, JSON.stringify(delChild))
 
+    // 删掉中间子项 G0001-001 后再建子地点 → 补空号 G0001-001
+    const refilledChild = val<{ placeId: string; code?: string }>(
+      await call(AGENT_TOOL_NAMES.createMapPlace, {
+        projectId, mapId: 'legacy-map-1', name: '晨曦港', category: '城市', parent: '帕洛斯主岛',
+      }),
+    )
+    ok('删除 G0001-001 后再建子地点自动补空号 G0001-001', refilledChild.code === 'G0001-001', JSON.stringify(refilledChild))
+
     // 父地图改名级联子地图「上级地图」
     const mainNow = await memoryOps.get<TableRow>('tableRows', 'legacy-map-1')
     const renamedMain = val<{ childMapsUpdated: number }>(
@@ -256,6 +276,48 @@ async function main() {
     ok('purgeOrphanChapters 仅清理孤儿章且绝不误删现存项目章节',
       purged === 3 && !!(await memoryOps.get('chapters', 'live-1')) && !(await memoryOps.get('chapters', 'orp-1')),
     )
+  }
+
+  // ⑦ 4.0.3 MCP 表格单条 / 批量建子条目（含同批先建父后建子 + 孙级 + 顶层续号）
+  {
+    await seed()
+    const batchGeo = val<{ count: number; rows: { rowId: string; code?: string }[] }>(
+      await call(AGENT_TOOL_NAMES.batchCreateTableRows, {
+        projectId,
+        tabId: 'geography',
+        rows: [
+          { 名称: '苍澜大陆', 类别: '大陆' },
+          { 名称: '中州', 类别: '区域', 层级归属: '苍澜大陆' },
+          { 名称: '北境', 类别: '区域', 层级归属: '苍澜大陆' },
+          { 名称: '望剑城', 类别: '城市', 层级归属: '中州' },
+        ],
+      }),
+    )
+    const gotCodes = batchGeo.rows.map(r => r.code)
+    ok('batchCreateTableRows 同批建父/子/兄弟/孙 → G0001/G0001-001/G0001-002/G0001-001-001',
+      JSON.stringify(gotCodes) === '["G0001","G0001-001","G0001-002","G0001-001-001"]',
+      JSON.stringify(gotCodes))
+
+    const topNext = val<{ code?: string }>(
+      await call(AGENT_TOOL_NAMES.createTableRow, {
+        projectId, tabId: 'geography', fields: { 名称: '海外仙岛', 类别: '大陆' },
+      }),
+    )
+    ok('混合层级编号后再建顶层条目 → G0002', topNext.code === 'G0002', JSON.stringify(topNext))
+
+    const nationParent = val<{ code?: string }>(
+      await call(AGENT_TOOL_NAMES.createTableRow, {
+        projectId, tabId: 'nations', fields: { 名称: '青岚宗', 类别: '宗门' },
+      }),
+    )
+    const nationChild = val<{ code?: string }>(
+      await call(AGENT_TOOL_NAMES.createTableRow, {
+        projectId, tabId: 'nations', fields: { 名称: '青岚外门', 类别: '宗门', 上级: '青岚宗' },
+      }),
+    )
+    ok('createTableRow nations 建父/子 → N0001 / N0001-001',
+      nationParent.code === 'N0001' && nationChild.code === 'N0001-001',
+      JSON.stringify({ nationParent, nationChild }))
   }
 
   console.log(`\nfixes402: ${pass} passed, ${fail} failed`)

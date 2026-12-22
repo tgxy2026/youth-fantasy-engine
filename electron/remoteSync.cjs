@@ -207,6 +207,10 @@ async function request(url, init) {
     if (v == null) continue
     headers[k] = String(v)
   }
+  if ((method === 'GET' || method === 'HEAD' || method === 'PROPFIND')
+    && !Object.keys(headers).some(k => k.toLowerCase() === 'cache-control')) {
+    headers['Cache-Control'] = 'no-cache'
+  }
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), REQ_TIMEOUT_MS)
   let res
@@ -220,6 +224,7 @@ async function request(url, init) {
     res = await doFetch(url.toString(), {
       method,
       headers,
+      cache: 'no-store',
       body: (method === 'GET' || method === 'HEAD') ? undefined : (opts.body == null ? undefined : String(opts.body)),
       redirect: 'follow',
       signal: ctrl.signal,

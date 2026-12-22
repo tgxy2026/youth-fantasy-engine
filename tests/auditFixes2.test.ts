@@ -136,7 +136,7 @@ console.log('\n—— auditFixes2 用例开始 ——')
     /onDesktopLocalSnapshot\(async \(\) => \{[\s\S]{0,1200}?throw new Error\(`读取本机数据失败/.test(core)
     && !/getAll\(s\)\.catch\(\(\) => \[\]\)/.test(core))
   ok('🔴 拉取时读快照失败 ⇒ 在推进 rev **之前**中止（否则下次推送会拿旧 cache 覆盖云端）',
-    /localSnapPre[\s\S]{0,400}?setStatus\('error'\)[\s\S]{0,200}?return[\s\S]{0,600}?rev = Number\(resp\.rev\)/.test(sc))
+    /localSnapPre[\s\S]{0,400}?setStatus\('error'\)[\s\S]{0,200}?return[\s\S]{0,900}?rev = Number\(resp\.rev\)/.test(sc))
   ok('🔴 restoreFromCloudBackup / seedFromLocal 都检查 pushNow 的 conflict',
     (sc.match(/r\?\.conflict/g) ?? []).length >= 2, String((sc.match(/r\?\.conflict/g) ?? []).length))
 }

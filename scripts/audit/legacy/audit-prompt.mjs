@@ -5,8 +5,9 @@ process.env.YFE_AUDIT_FULL ??= '1'
 //   规模 / 重复 / 死提示词 / 输出约束缺失 / 占位未写完 / 作者正文未包裹 / 字段与解析器脱钩。
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const ROOT = (process.argv[2] || 'G:/AI软件/youth-fantasy-engine开发源码').replace(/\\/g, '/')
+const ROOT = (process.argv[2] || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')).replace(/\\/g, '/')
 const SRC = path.join(ROOT, 'src')
 
 function walk(dir, out = []) {

@@ -4,8 +4,9 @@ process.env.YFE_AUDIT_FULL ??= '1'
 // ⚠️ 全部输出都是**候选清单**，不是违规清单。file-level Jaccard 与重复块都会有误报，须人工抽样。
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const ROOT = (process.argv[2] || 'G:/AI软件/youth-fantasy-engine开发源码').replace(/\\/g, '/')
+const ROOT = (process.argv[2] || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')).replace(/\\/g, '/')
 const SRC = path.join(ROOT, 'src')
 
 function walk(dir, out = []) {

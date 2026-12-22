@@ -119,6 +119,46 @@ async function main() {
     && built.manifest.tombstones[0].kind === 'chapters'
     && built.manifest.tombstones[1].kind === 'tableRows', JSON.stringify(built.manifest.tombstones))
 
+  // 4.0.3：geomaps 底图 dataURL 抽取去重（对象内不残留 base64）
+  const mapBuilt = await buildProjectSnapshot(makeBundle({
+    tableRows: [
+      { id: 'm1', projectId: 'p1', tabId: 'geomaps', order: 0, data: { 名称: '总图', 底图模式: '图片', 底图: PNG } },
+    ] as unknown as ProjectBundle['tableRows'],
+  }), { now: 1700000000000 })
+  const mapRows = JSON.parse(mapBuilt.objects.find((o) => o.kind === 'tableRows')!.payload) as { data: Record<string, string> }[]
+  ok('geomaps 底图被抽成 sha256 引用且与立绘去重',
+    String(mapRows[0].data['底图']).startsWith('sha256:')
+    && !mapBuilt.objects.map(o => o.payload).join('\n').includes('data:image')
+    && mapBuilt.assets.length === 1,
+    JSON.stringify(mapRows[0].data))
+
+  // 4.0.3：project.cover 抽取进 manifest.project.cover（sha256 引用）
+  const coverBundle = makeBundle({
+    project: { id: 'p1', name: '样本', genre: '东方玄幻', intro: '', cover: PNG, createdAt: 1, updatedAt: 2 } as ProjectBundle['project'],
+  })
+  const coverBuilt = await buildProjectSnapshot(coverBundle, { now: 1700000000000 })
+  ok('project.cover 被抽成 sha256 引用并与立绘去重',
+    typeof coverBuilt.manifest.project.cover === 'string'
+    && coverBuilt.manifest.project.cover.startsWith('sha256:')
+    && coverBuilt.assets.some((a) => coverBuilt.manifest.project.cover === `sha256:${a.hash}`)
+    && coverBuilt.assets.length === 2,
+    JSON.stringify(coverBuilt.manifest.project))
+
+  // 4.0.3：customOptions 为空时不输出该分片（兼容旧端），非空时输出
+  ok('customOptions 为空时不输出分片（保持 protocol:1 向后兼容）',
+    !built.objects.some((o) => o.kind === 'customOptions')
+    && built.manifest.counts.customOptions === undefined)
+  const coBuilt = await buildProjectSnapshot(makeBundle({
+    customOptions: [
+      { key: 'customOption::race', value: ['精灵', '矮人'] },
+    ],
+  }), { now: 1700000000000 })
+  ok('customOptions 非空时输出对应分片与 count',
+    coBuilt.objects.some((o) => o.kind === 'customOptions')
+    && coBuilt.manifest.counts.customOptions === 1
+    && JSON.parse(coBuilt.objects.find((o) => o.kind === 'customOptions')!.payload)[0].key === 'customOption::race',
+    JSON.stringify(coBuilt.manifest.counts))
+
   // 空类也生成对象
   ok('空类也生成对象（清空这件事要看得到）', built.objects.some((o) => o.kind === 'tavernReports'))
 

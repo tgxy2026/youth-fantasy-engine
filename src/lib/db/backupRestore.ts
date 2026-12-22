@@ -12,6 +12,7 @@ import { flushCreativeCheckpoint } from '@/lib/creative/serialPersist'
 import { isDemoProjectName } from '@/lib/constants'
 import type { Snapshot } from '@/lib/db/chapters'
 import { VOL_LEDGER_PREFIX } from '@/lib/db/volumes'
+import { ARTEFACT_SETTING_KEY, remapArtefactsForImport } from '@/lib/artefacts/remap'
 import type { BackupKind, BackupMeta, RestoreOptions, RestoreOutcome } from '@/lib/db/backups'
 
 interface BackupRestoreDeps {
@@ -186,7 +187,18 @@ export async function applyBundleToProject(
     }
   }
   if (bundle.settings) {
+    const now = Date.now()
     for (const s of bundle.settings) {
+      if (s.key === ARTEFACT_SETTING_KEY) {
+        await store.put('settingsKV', {
+          key: `${targetPid}::${ARTEFACT_SETTING_KEY}`,
+          value: remapArtefactsForImport(s.value, {
+            chapters: chMap, rows: rowIdMap, cards: cardIdMap, volumes: volMap,
+            makeId: uid, projectId: targetPid, now,
+          }),
+        })
+        continue
+      }
       const sourceChapterId = s.key.startsWith('chapterContext32:') ? s.key.slice('chapterContext32:'.length) : ''
       const sourceOwner = bundle.chapters.find(c => c.id === sourceChapterId)?.projectId || bundle.project.id
       const context = remapChapterContextSetting(s.key, s.value, targetPid, sourceOwner, chMap, cardIdMap, rowIdMap, volMap)

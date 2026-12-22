@@ -13,7 +13,7 @@
 //
 // ⚠️ 协议侧只提供 {@link RemotePrimitives} 三个原语；**协议差异全部留在原语里**：
 //    WebDAV 有 204 / 需要拼 URL；S3 有 bucket / style / SigV4 签名。引擎不关心这些。
-import { SYNC_POLL_MS } from '@/lib/constants'
+import { SYNC_POLL_MS, SYNC_HIDDEN_POLL_MS } from '@/lib/constants'
 import { webcrypto } from '@/lib/storage/webcrypto'
 import type { RawSyncResponse, SyncTransport } from '@/lib/sync/syncTransport'
 
@@ -23,14 +23,27 @@ import type { RawSyncResponse, SyncTransport } from '@/lib/sync/syncTransport'
  *   · `{ ok: true, text: null }` = 远端还没有这个对象（安全视为空库）
  *   · `{ ok: false }`            = 读不到（网络 / 认证 / 5xx）→ 上层按不可用处理
  */
-export type RemoteRead = { ok: true; text: string | null } | { ok: false }
+export type RemoteRead = { ok: true; text: string | null; etag?: string } | { ok: false }
+
+/** 轻量 HEAD/元数据探测结果（4.0.3：轮询先探 ETag/Last-Modified/Size，未变更不下载整文件） */
+export type RemoteStat =
+  | { ok: true; exists: false }
+  | { ok: true; exists: true; etag?: string; lastModified?: string; size?: number }
+  | { ok: false }
+
+/** 条件写结果（conflict=true 表示服务端 412 Precondition Failed，直接走 409 合并） */
+export type RemoteWriteResult = boolean | { ok: boolean; conflict?: boolean; etag?: string }
 
 /** 协议侧要实现的原语（每个协议的差异都收在这里） */
 export interface RemotePrimitives {
+  /** 可选槽位标识（用于按远端目标隔离持久化基线哈希） */
+  slotKey?: string
+  /** 可选轻量元数据探测（HEAD） */
+  stat?(): Promise<RemoteStat>
   /** 读远端当前内容（不存在 → `text: null`；读失败 → `ok: false`） */
   read(): Promise<RemoteRead>
-  /** 写远端（PUT）。返回是否成功（非 2xx 一律 false） */
-  write(text: string): Promise<boolean>
+  /** 写远端（PUT）。传入 `ifMatch` 时若服务端返回 412 应上报 `{ ok: false, conflict: true }` */
+  write(text: string, opts?: { ifMatch?: string }): Promise<RemoteWriteResult>
   /**
    * 把**解析不了**的远端内容另存到隔离路径（如 `<path>.corrupt-<stamp>`）。
    * 🔴 实现**不得抛**：隔离失败只该留日志 —— 它的意义是"别让损坏内容被覆盖"，不是让本次同步崩。
@@ -46,10 +59,19 @@ function parseRev(text: string | null | undefined): ParsedRev {
   if (text == null || !String(text).trim()) return { rev: 0, enc: null }
   try {
     const o = JSON.parse(String(text))
-    return { rev: Number(o.rev) || 0, version: typeof o.version === 'string' ? o.version : undefined, enc: o.enc ?? null }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return { corrupt: true }
+    const rev = o.rev === undefined ? 0 : Number(o.rev)
+    if (!Number.isSafeInteger(rev) || rev < 0) return { corrupt: true }
+    return { rev, version: typeof o.version === 'string' ? o.version : undefined, enc: o.enc ?? null }
   } catch {
     return { corrupt: true }
   }
+}
+
+function statFingerprint(st: Extract<RemoteStat, { ok: true; exists: true }>): string | null {
+  if (st.etag) return `e:${st.etag}`
+  if (st.lastModified || st.size !== undefined) return `m:${st.lastModified || ''}|s:${st.size ?? ''}`
+  return null
 }
 
 /**
@@ -58,9 +80,12 @@ function parseRev(text: string | null | undefined): ParsedRev {
  * 与 `syncTransport.ts` 的 `FileTransport`（本地同步目录）语义**完全一致** —— 三者可互换。
  */
 export function createRemoteSyncTransport(p: RemotePrimitives): SyncTransport {
-  let watchTimer: ReturnType<typeof setInterval> | null = null
+  let watchTimer: ReturnType<typeof setTimeout> | null = null
+  let watchActive = false
+  let visListener: (() => void) | null = null
   let lastSeenRev = -1
   let lastSeenVersion: string | undefined
+  let lastSeenStatFp: string | null = null
   let hasSeenRemote = false
   let quarantined = false
   let quarantinedOnce = false
@@ -75,12 +100,14 @@ export function createRemoteSyncTransport(p: RemotePrimitives): SyncTransport {
 
   return {
     mode: 'file',
+    slotKey: p.slotKey,
     setCode() {
       // 远端路径由各协议配置决定槽位；换码不改变远端对象，仅重置隔离状态
       quarantined = false
       quarantinedOnce = false
       lastSeenRev = -1
       lastSeenVersion = undefined
+      lastSeenStatFp = null
       hasSeenRemote = false
     },
     async pull(): Promise<RawSyncResponse> {
@@ -107,12 +134,29 @@ export function createRemoteSyncTransport(p: RemotePrimitives): SyncTransport {
       const newRev = baseRev + 1
       const bytes = webcrypto().getRandomValues(new Uint8Array(12))
       const newVersion = `${Date.now().toString(36)}-${[...bytes].map(b => b.toString(16).padStart(2, '0')).join('')}`
-      const wrote = await p.write(JSON.stringify({ rev: newRev, version: newVersion, enc }))
-      if (!wrote) return { status: 0 }
-      lastSeenRev = newRev
-      lastSeenVersion = newVersion
-      hasSeenRemote = true
-      // 写后回读校验：被他人中途覆盖（竞态）时按冲突处理，触发上层合并重试
+      const usedIfMatch = typeof r.etag === 'string' && r.etag.length > 0
+      const rawWrite = await p.write(JSON.stringify({ rev: newRev, version: newVersion, enc }), usedIfMatch ? { ifMatch: r.etag } : undefined)
+      const writeRes = typeof rawWrite === 'boolean' ? { ok: rawWrite } : rawWrite
+      if (!writeRes.ok) {
+        if (writeRes.conflict) {
+          // 服务端 If-Match 原子拒绝并发写（412）：重拉最新远端交给上层合并
+          const latest = await p.read()
+          if (!latest.ok) return { status: 0 }
+          const lCur = parseRev(latest.text)
+          if ('corrupt' in lCur) return { status: 0 }
+          return { status: 409, rev: lCur.rev, version: lCur.version, enc: lCur.enc }
+        }
+        return { status: 0 }
+      }
+      // 4.0.3：已用 If-Match 完成服务端原子校验时免除全量回读（流量减半、消除最终一致性假 409）
+      if (usedIfMatch) {
+        lastSeenRev = newRev
+        lastSeenVersion = newVersion
+        lastSeenStatFp = writeRes.etag ? `e:${writeRes.etag}` : null
+        hasSeenRemote = true
+        return { status: 200, rev: newRev, version: newVersion }
+      }
+      // 未携带 If-Match（老对象/不回 ETag 的服务）：保留写后回读校验防并发静默覆盖
       const after = await p.read()
       if (!after.ok) return { status: 0 }
       const a = parseRev(after.text)
@@ -120,35 +164,90 @@ export function createRemoteSyncTransport(p: RemotePrimitives): SyncTransport {
       if (a.rev !== newRev || a.version !== newVersion) {
         return { status: 409, rev: a.rev, version: a.version, enc: a.enc }
       }
+      lastSeenRev = newRev
+      lastSeenVersion = newVersion
+      lastSeenStatFp = after.etag ? `e:${after.etag}` : null
+      hasSeenRemote = true
       return { status: 200, rev: newRev, version: newVersion }
     },
     startWatch(onRemoteChange: () => void | boolean | Promise<void | boolean>) {
       this.stopWatch()
-      watchTimer = setInterval(async () => {
-        const r = await p.read()
-        if (!r.ok) return // 读失败：本轮跳过，绝不更新 lastSeenRev
-        const parsed = parseRev(r.text)
-        if ('corrupt' in parsed) {
-          await quarantineOnce(r.text ?? '')
-          return
-        }
-        if (!hasSeenRemote || parsed.rev !== lastSeenRev || parsed.version !== lastSeenVersion) {
-          // 同 syncTransport：先处理、后 latch；回调返回 false ⇒ 不推进，下轮重试
-          if (parsed.rev !== 0) {
-            const done = await onRemoteChange()
-            if (done === false) return
+      watchActive = true
+      const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+      const pollOnce = async () => {
+        if (!watchActive) return
+        let nextFp: string | null = null
+        // 4.0.3：先做轻量 HEAD/ETag 探测；未变化时完全跳过全量 GET，避免坚果云等 WebDAV 爆流量/429
+        if (typeof p.stat === 'function') {
+          const st = await p.stat()
+          if (!st.ok) {
+            scheduleNext()
+            return
           }
-          lastSeenRev = parsed.rev
-          lastSeenVersion = parsed.version
-          hasSeenRemote = true
+          if (!st.exists) {
+            lastSeenRev = 0
+            lastSeenVersion = undefined
+            lastSeenStatFp = null
+            hasSeenRemote = true
+            scheduleNext()
+            return
+          }
+          nextFp = statFingerprint(st)
+          if (hasSeenRemote && nextFp && nextFp === lastSeenStatFp) {
+            scheduleNext()
+            return
+          }
         }
-      }, SYNC_POLL_MS)
+        const r = await p.read()
+        if (r.ok) {
+          const parsed = parseRev(r.text)
+          if ('corrupt' in parsed) {
+            await quarantineOnce(r.text ?? '')
+          } else if (!hasSeenRemote || parsed.rev !== lastSeenRev || parsed.version !== lastSeenVersion) {
+            // 同 syncTransport：先处理、后 latch；回调返回 false ⇒ 不推进，下轮重试
+            if (parsed.rev !== 0) {
+              const done = await onRemoteChange()
+              if (done === false) {
+                scheduleNext()
+                return
+              }
+            }
+            lastSeenRev = parsed.rev
+            lastSeenVersion = parsed.version
+            lastSeenStatFp = nextFp ?? (r.etag ? `e:${r.etag}` : null)
+            hasSeenRemote = true
+          } else if (nextFp) {
+            lastSeenStatFp = nextFp
+          }
+        }
+        scheduleNext()
+      }
+      const scheduleNext = () => {
+        if (!watchActive) return
+        if (watchTimer) clearTimeout(watchTimer)
+        watchTimer = setTimeout(() => { void pollOnce() }, isHidden() ? SYNC_HIDDEN_POLL_MS : SYNC_POLL_MS)
+      }
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        visListener = () => {
+          if (!isHidden() && watchActive) {
+            if (watchTimer) clearTimeout(watchTimer)
+            void pollOnce()
+          }
+        }
+        document.addEventListener('visibilitychange', visListener)
+      }
+      scheduleNext()
     },
     stopWatch() {
+      watchActive = false
       if (watchTimer) {
-        clearInterval(watchTimer)
+        clearTimeout(watchTimer)
         watchTimer = null
       }
+      if (visListener && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', visListener)
+      }
+      visListener = null
     },
   }
 }

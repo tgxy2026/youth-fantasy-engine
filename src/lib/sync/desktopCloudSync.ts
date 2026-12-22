@@ -30,6 +30,7 @@ import {
 } from '@/lib/sync/syncTransport'
 import { createWebdavTransport, type WebdavConfig } from '@/lib/sync/webdavTransport'
 import { createS3Transport, type S3Config } from '@/lib/sync/s3Transport'
+import { createDeviceDirTransport } from '@/lib/sync/deviceDirTransport'
 import { DESKTOP } from '@/lib/app/env'
 
 // #032：常量已下沉到 syncTransport（网页版云盘模式也要用），此处 re-export 保持调用方不变。
@@ -47,11 +48,12 @@ export const CLOUD_FILE_SYNC = DESKTOP
  *  - 'webdav' WebDAV 直连（新增）：直接读写私人网盘 / NAS 上的一个文件
  *  - 's3'     S3 兼容直连（新增）：MinIO / R2 / OSS / COS 等对象存储
  */
-export type SyncMode = 'dir' | 'webdav' | 's3'
+export type SyncMode = 'dir' | 'dir-device' | 'webdav' | 's3'
 
-const DIR_KEY = 'yfe-desktop-cloud-dir' // 桌面：目录路径字符串（mode='dir'）
+const DIR_KEY = 'yfe-desktop-cloud-dir' // 桌面：目录路径字符串（mode='dir' | 'dir-device'）
 const ENABLED_KEY = 'yfe-desktop-cloud-on' // 是否已开启云盘同步（布尔标记）
 const MODE_KEY = 'yfe-desktop-cloud-mode' // 传输模式（缺省视为 'dir'，向后兼容旧用户）
+const DEVICE_ID_KEY = 'yfe-desktop-device-id' // 本机稳定设备 ID（按设备分文件模式用）
 // 🔴 私有网盘配置（含密码 / SecretKey）存 **localStorage**，与 DIR_KEY 同层：
 //    ① 它天然「本机专属」——localStorage 从不进同步载荷（syncCore 只搬 IndexedDB/整库 JSON 的 store），
 //       比「存 meta + 加排除表」更省事且更难漏（漏了排除列表就是把网盘密码传给所有同步端）。
@@ -120,6 +122,89 @@ export async function flushDesktopCloud(): Promise<void> {
 export function snapshotDesktopCloudCache(): SyncStores {
   return cloud.getCacheSnapshot()
 }
+export function getDesktopLastSyncedAt(): number {
+  return cloud.getLastSyncedAt()
+}
+export function onDesktopSyncedMirror(h: (cache: SyncStores) => void) {
+  cloud.onSyncedMirror(h)
+}
+export async function syncNowDesktopCloud(): Promise<boolean> {
+  return cloud.syncNow()
+}
+/** 本机稳定设备 ID（仅存 localStorage，供按设备分文件同步与 UI 展示）。 */
+export function getDesktopDeviceId(): string {
+  try {
+    let id = localStorage.getItem(DEVICE_ID_KEY)
+    if (!id || !/^dev-[a-z0-9]+$/i.test(id)) {
+      id = 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
+      localStorage.setItem(DEVICE_ID_KEY, id)
+    }
+    return id
+  } catch {
+    return 'dev-local'
+  }
+}
+
+export interface ConflictCopyFile {
+  name: string
+  path: string
+  size: number
+  mtimeMs: number
+}
+
+/** 扫描单文件同步目录下由第三方网盘生成的冲突副本文件 */
+export async function scanDesktopConflictCopies(): Promise<ConflictCopyFile[]> {
+  if (!DESKTOP || getDesktopCloudMode() !== 'dir') return []
+  try {
+    const dir = localStorage.getItem(DIR_KEY)
+    if (!dir) return []
+    const bridge = (window as { electronStore?: { syncListConflictCopies?: (d: string, base: string) => Promise<{ ok?: boolean; files?: ConflictCopyFile[] }> } }).electronStore
+    if (!bridge || typeof bridge.syncListConflictCopies !== 'function') return []
+    const res = await bridge.syncListConflictCopies(dir, CLOUD_FILE_NAME)
+    return res?.ok && Array.isArray(res.files) ? res.files : []
+  } catch {
+    return []
+  }
+}
+
+/** 把一份网盘冲突副本解密并与当前云同步 cache 智能合并（不覆盖本机改动，真冲突进冲突中心） */
+export async function mergeDesktopConflictCopy(fullPath: string): Promise<{ ok: boolean; merged: boolean; reason?: string }> {
+  try {
+    const bridge = (window as { electronStore?: { syncRead?: (p: string) => Promise<unknown> } }).electronStore
+    if (!bridge || typeof bridge.syncRead !== 'function') return { ok: false, merged: false, reason: '主进程读桥不可用' }
+    const raw = await bridge.syncRead(fullPath)
+    const text = raw && typeof raw === 'object' && 'ok' in raw
+      ? ((raw as { ok?: boolean; text?: string | null }).ok ? (raw as { text?: string | null }).text : null)
+      : (typeof raw === 'string' ? raw : null)
+    if (!text) return { ok: false, merged: false, reason: '冲突副本为空或不可读' }
+    return await cloud.mergeExternalEnc(text)
+  } catch (e) {
+    return { ok: false, merged: false, reason: e instanceof Error ? e.message : '合并冲突副本失败' }
+  }
+}
+
+// 4.0.3：监听主进程关窗前的优雅 flush 请求（未开启同步时立刻回传完成，零退出延迟）
+let quitFlushArmed = false
+function armQuitFlushBridge() {
+  if (quitFlushArmed || typeof window === 'undefined') return
+  const b = (window as { electronStore?: { onSyncFlushRequest?: (cb: () => void) => () => void; syncFlushDone?: () => void } }).electronStore
+  if (!b || typeof b.onSyncFlushRequest !== 'function' || typeof b.syncFlushDone !== 'function') return
+  quitFlushArmed = true
+  b.onSyncFlushRequest(() => {
+    if (!isDesktopCloudEnabled()) {
+      b.syncFlushDone?.()
+      return
+    }
+    const timer = setTimeout(() => { b.syncFlushDone?.() }, 2000)
+    void cloud.flushNow()
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(timer)
+        b.syncFlushDone?.()
+      })
+  })
+}
+if (DESKTOP) armQuitFlushBridge()
 export function onDesktopSyncConflict(h: (info: SyncConflictInfo) => void) {
   cloud.onSyncConflict(h)
 }
@@ -153,7 +238,7 @@ export function isDesktopCloudEnabled(): boolean {
 export function getDesktopCloudMode(): SyncMode {
   try {
     const m = localStorage.getItem(MODE_KEY)
-    return m === 'webdav' || m === 's3' ? m : 'dir'
+    return m === 'webdav' || m === 's3' || m === 'dir-device' ? m : 'dir'
   } catch {
     return 'dir'
   }
@@ -240,6 +325,9 @@ export async function enableDesktopCloud(handle: SyncDirHandle | null, mode: Syn
     const cfg = await getS3Config()
     if (!cfg) throw new Error('S3 配置缺失，请先填写并测试连接')
     cloud.setTransport(createS3Transport(cfg))
+  } else if (mode === 'dir-device') {
+    if (!handle || typeof handle !== 'string') throw new Error('分设备目录模式仅支持桌面版选择本地同步目录')
+    cloud.setTransport(createDeviceDirTransport(handle, getDesktopDeviceId()))
   } else {
     if (!handle) throw new Error('同步目录未选择')
     cloud.setTransport(createFileTransport(handle, CLOUD_FILE_NAME))
@@ -334,7 +422,11 @@ export async function applyDesktopCloudFromPersisted(): Promise<boolean> {
   //    否则界面显示「已开启（待命）」而 ops 其实是本地库 —— 用户以为在同步、实际一条都没传。
   //    （审计 2026-09-17 P2-10）
   if (!handle) { clearDesktopCloudEnabledFlag(); return false }
-  cloud.setTransport(createFileTransport(handle, CLOUD_FILE_NAME))
+  if (mode === 'dir-device' && typeof handle === 'string') {
+    cloud.setTransport(createDeviceDirTransport(handle, getDesktopDeviceId()))
+  } else {
+    cloud.setTransport(createFileTransport(handle, CLOUD_FILE_NAME))
+  }
   cloud.configure(DEFAULT_CLOUD_KEY)
   return true
 }

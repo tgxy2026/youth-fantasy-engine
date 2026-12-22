@@ -9,7 +9,7 @@
 //      → 状态永远停在 'syncing'（界面一直转圈，实际一条都没上传）。
 //
 // 这三条都靠端到端点不出来（需要一个真出错的云盘目录），所以必须先锁死。
-import { createCloudStore } from '../src/lib/sync/syncCore'
+import { createCloudStore, CLOUD_BACKUP_MAX_JSON_CHARS } from '../src/lib/sync/syncCore'
 import { isDeleted } from '../src/lib/sync/syncTombstone'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -546,6 +546,142 @@ async function main() {
     const rows = cloud2.getCacheSnapshot().projects as { id: string }[]
     ok('🔴 backgroundPull 在首次 init 之前也认「本机库」那一份（被删的 p2 不复活）',
       rows.length === 1 && rows[0].id === 'p1', JSON.stringify(rows))
+  }
+
+  // ---------- ⑯ 4.0.3：backgroundPull 与 409 重试必须使用在线 cache 而非冻结磁盘快照 ----------
+  {
+    __resetMockStores()
+    __resetLocalStorage()
+    const { t: tSeed, pushes: seedPushes } = scriptedTransport({})
+    const seedCloud = createCloudStore(tSeed)
+    seedCloud.configure('live-cache-key')
+    await seedCloud.pullSnapshot()
+    await seedCloud.seedFromLocal(async (s) => (s === 'chapters' ? [{ id: 'c1', content: '旧稿' }] : []))
+    const v1Enc = seedPushes[0].enc
+
+    // 模拟另一端把 c2 加到云端
+    const { t: tOther, pushes: otherPushes } = scriptedTransport({ pull: () => ({ status: 200, rev: 1, enc: v1Enc }) })
+    const otherCloud = createCloudStore(tOther)
+    otherCloud.configure('live-cache-key')
+    await otherCloud.pullSnapshot()
+    await otherCloud.store.put('chapters', { id: 'c2', content: '另一端新章' })
+    await otherCloud.flushNow()
+    const v2Enc = otherPushes[otherPushes.length - 1].enc
+
+    // 本机已初始化（cache 有 c1=旧稿），随后本机编辑 c1=新稿（磁盘快照仍冻结在 c1=旧稿）
+    let remoteRev = 1
+    let remoteEnc: string | null = v1Enc
+    let pushedContents: string[] = []
+    const { t } = scriptedTransport({
+      pull: () => ({ status: 200, rev: remoteRev, enc: remoteEnc }),
+      push: (baseRev, enc) => {
+        if (baseRev === 1 && remoteRev === 2) {
+          return { status: 409, rev: 2, enc: remoteEnc }
+        }
+        remoteRev = baseRev + 1
+        remoteEnc = enc
+        pushedContents.push(enc)
+        return { status: 200, rev: remoteRev }
+      },
+    })
+    const cloud = createCloudStore(t)
+    cloud.configure('live-cache-key')
+    cloud.onLocalSnapshot(async () => ({ chapters: [{ id: 'c1', content: '冻结旧稿' }] }))
+    await cloud.pullSnapshot()
+    await cloud.store.put('chapters', { id: 'c1', content: '内存新稿' })
+    await cloud.store.put('chapters', { id: 'c3', content: '内存新章' })
+
+    // 远端推进到 v2（含 c2）→ backgroundPull 不得用冻结磁盘覆盖内存新稿/新章
+    remoteRev = 2
+    remoteEnc = v2Enc
+    await cloud.backgroundPull()
+    const afterBg = (cloud.getCacheSnapshot().chapters ?? []) as { id: string; content: string }[]
+    const bgMap = new Map(afterBg.map(r => [r.id, r.content]))
+    ok('🔴 ⑯ backgroundPull 保留在线 cache 未镜像编辑与新增，并合入远端 c2',
+      bgMap.get('c1') === '内存新稿' && bgMap.get('c2') === '另一端新章' && bgMap.get('c3') === '内存新章',
+      JSON.stringify(afterBg))
+
+    // 409 冲突重试同样不得用冻结磁盘覆盖在线 cache
+    const { t: t409 } = scriptedTransport({
+      pull: () => ({ status: 200, rev: 1, enc: v1Enc }),
+      push: (baseRev) => {
+        if (baseRev === 1) return { status: 409, rev: 2, enc: v2Enc }
+        return { status: 200, rev: baseRev + 1 }
+      },
+    })
+    const cloud409 = createCloudStore(t409)
+    cloud409.configure('live-cache-key')
+    cloud409.onLocalSnapshot(async () => ({ chapters: [{ id: 'c1', content: '冻结旧稿' }] }))
+    await cloud409.pullSnapshot()
+    await cloud409.store.put('chapters', { id: 'c1', content: '冲突前新稿' })
+    await cloud409.flushNow()
+    const after409 = (cloud409.getCacheSnapshot().chapters ?? []) as { id: string; content: string }[]
+    const m409 = new Map(after409.map(r => [r.id, r.content]))
+    ok('🔴 ⑯ 409 冲突重试保留在线 cache 新稿，不被冻结磁盘冲掉',
+      m409.get('c1') === '冲突前新稿' && m409.get('c2') === '另一端新章',
+      JSON.stringify(after409))
+    void pushedContents
+  }
+
+  // ---------- ⑰ 4.0.3：ensureInit 读本地快照失败时置不可用并允许重试 ----------
+  {
+    __resetMockStores()
+    __resetLocalStorage()
+    const { t: tSeed, pushes } = scriptedTransport({})
+    const seedCloud = createCloudStore(tSeed)
+    seedCloud.configure('init-fail-key')
+    await seedCloud.pullSnapshot()
+    await seedCloud.seedFromLocal(async (s) => (s === 'projects' ? [{ id: 'p1' }] : []))
+    const enc = pushes[0].enc
+
+    let failLocal = true
+    const { t } = scriptedTransport({ pull: () => ({ status: 200, rev: 3, enc }) })
+    const cloud = createCloudStore(t)
+    cloud.configure('init-fail-key')
+    cloud.onLocalSnapshot(async () => {
+      if (failLocal) throw new Error('disk busy')
+      return { projects: [{ id: 'p1' }] }
+    })
+    let threw = false
+    try { await cloud.pullSnapshot() } catch { threw = true }
+    ok('🔴 ⑰ ensureInit 读本地失败时置不可用并抛错（不伪装空库）',
+      threw && cloud.isCloudUnavailable() === true)
+    failLocal = false
+    await cloud.backgroundPull()
+    ok('⑰ 本地恢复后可重新完成 init 并拉回数据',
+      cloud.isCloudUnavailable() === false && (cloud.getCacheSnapshot().projects ?? []).length === 1)
+  }
+
+  // ---------- ⑱ 4.0.3：超大载荷跳过内嵌 __cloudBackup，避免 .yfe 翻倍突破 64MB 上限 ----------
+  {
+    __resetMockStores()
+    __resetLocalStorage()
+    const { t, pushes } = scriptedTransport({})
+    const cloud = createCloudStore(t)
+    cloud.configure('big-backup-key')
+    await cloud.pullSnapshot()
+    const hugeContent = 'a'.repeat(CLOUD_BACKUP_MAX_JSON_CHARS + 1024)
+    await cloud.store.put('chapters', { id: 'ch_big', content: hugeContent })
+    await cloud.flushNow()
+    ok('⑱ 超大载荷仍正常完成推送', pushes.length === 1, String(pushes.length))
+    ok('⑱ 超大载荷跳过内嵌 __cloudBackup（cloudBackup 元信息为空）',
+      cloud.getCloudBackupMeta() === null, JSON.stringify(cloud.getCloudBackupMeta()))
+  }
+
+  // ---------- ⑲ 4.0.3：内容未变时推送去重（跳过重复加密与写盘）----------
+  {
+    __resetMockStores()
+    __resetLocalStorage()
+    const { t, pushes } = scriptedTransport({})
+    const cloud = createCloudStore(t)
+    cloud.configure('dedup-key')
+    await cloud.pullSnapshot()
+    await cloud.store.put('chapters', { id: 'c1', content: '未改内容' })
+    await cloud.flushNow()
+    const countAfterFirst = pushes.length
+    await cloud.flushNow()
+    ok('⑲ 内容指纹未变化时重复 flushNow 跳过重复推送',
+      countAfterFirst === 1 && pushes.length === 1, `${countAfterFirst} -> ${pushes.length}`)
   }
 
   console.log(`\nsyncGuards: ${pass} passed, ${fail} failed`)

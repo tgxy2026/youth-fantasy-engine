@@ -14,7 +14,7 @@ import { useCallback, useMemo, type SetStateAction } from 'react'
 import type { AiModeTag, TableRow, TabDef } from '@/lib/types'
 import { markAiRecord } from '@/lib/ai/aiOrigin'
 import { getCurrentProjectId, saveTableRow } from '@/lib/db'
-import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
+import { AUTONUM_GROUPS, nextAutoCodeForTab } from '@/lib/ai/autoCode'
 import { loadAtlasAiWriteTargets, type AtlasAiWriteTargets } from '@/lib/ai/atlasContext'
 import { aiWriteFieldsOf, fieldHintForAI } from '@/lib/templates/consumers'
 import { guardTabWrite } from '@/lib/templates/migrationGuard'
@@ -140,7 +140,7 @@ export function useTableAiWriteback({
     const data: Record<string, string> = {}
     tab.columns!.forEach(col => { data[col.name] = '' })
     if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
-      data[codeCol] = nextAutoCode(tab.id, rows, drafts, codeCol)
+      data[codeCol] = nextAutoCodeForTab(tab, rows, data, drafts, codeCol)
     }
     const produced = Object.keys(accepted)
     const row: TableRow = {
@@ -238,7 +238,7 @@ export function useTableAiWriteback({
           if (r.value) data[key] = r.value
         }
         if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
-          data[codeCol] = nextAutoCode(tab.id, [...rows, ...created], drafts, codeCol)
+          data[codeCol] = nextAutoCodeForTab(tab, [...rows, ...created], data, drafts, codeCol)
         }
         const producedKeys = Object.keys(data).filter(k => k !== codeCol && String(data[k] ?? '').trim().length > 0)
         const row: TableRow = {

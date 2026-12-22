@@ -10,7 +10,15 @@ import { SAVE_DEBOUNCE_MS } from '@/lib/constants'
 import { todayKey } from '@/lib/app/date'
 import { clearDeleted, resetTombs } from '@/lib/sync/syncTombstone'
 // 三路合并规则已外抽到叶子模块 syncMerge（可单独验证）；运行时依赖经 mergeCtx 注入，避免 import 环。
-import { mergeCaches, sameStores, snapshotOf, type MergeContext } from '@/lib/sync/syncMerge'
+import { mergeCaches, mergeLiveAndDiskLocal, sameStores, snapshotOf, type MergeContext } from '@/lib/sync/syncMerge'
+import {
+  buildBaseHashes,
+  buildStoresFingerprint,
+  clearBaseState,
+  loadBaseState,
+  saveBaseState,
+  type BaseHashes,
+} from '@/lib/sync/syncBaseStore'
 
 // 对象库清单/主键/本地专属判据真源在 shared/storeSchema.json（经 schemaRegistry 派生），此处 re-export。
 // revisionPayloads / taskHeads / taskUnits 虽为本地专属，仍登记在 SYNC_STORES 里作对账依据。
@@ -66,6 +74,12 @@ const mergeCtx: MergeContext = {
 // ============ 云端 StoreOps 实例工厂（传输层无关）============
 const MAX_CONFLICT_RETRY = 5
 const STATUS_EVENT = 'yfe:sync-status'
+/**
+ * 嵌入 `.yfe` 的云端每日备份 `__cloudBackup` 体积上限（JSON 字符数）。
+ * 超过此阈值时跳过内嵌第二份全量副本，避免大库翻倍后经 AES-GCM base64 膨胀突破传输/云盘上限（electron/remoteSync.cjs MAX_BYTES = 64MB）。
+ * 本机自动备份（backups/backupPayloads）不受影响。
+ */
+export const CLOUD_BACKUP_MAX_JSON_CHARS = 12 * 1024 * 1024
 
 export function createCloudStore(initialTransport: SyncTransport): CloudStoreInstance {
   let code = ''
@@ -74,12 +88,14 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
   let rev = 0
   let remoteVersion: string | undefined
   let pushTimer: ReturnType<typeof setTimeout> | null = null
+  let pushMaxWaitTimer: ReturnType<typeof setTimeout> | null = null
   let pushing = false
   let pendingPush = false
   /** 已排队的推送链：保证任意两次推送**串行**执行（见 pushNow 的说明） */
   let pushChain: Promise<unknown> = Promise.resolve()
   let initPromise: Promise<void> | null = null
   let transport: SyncTransport = initialTransport
+  let baseSlotKey = ''
 
   let authFailed = false
   let transientUnavailable = false
@@ -87,31 +103,75 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
   let epoch = 0
   let rateLimitedUntil = 0
   let syncStatus: SyncStatus = 'idle'
+  let lastSyncedAt = 0
+  let lastPushedFingerprint = ''
 
   let cloudBackup: CloudBackup | null = null
   let baseCache: SyncStores = {}
+  let persistedBaseHashes: BaseHashes | undefined
+  /** 本次会话是否已完成首次 cache 初始化（区别「启动瞬间空 cache」与「运行中含未镜像编辑的在线 cache」） */
+  let hasLiveCache = false
   /** 「读本地库快照」的注入回调，见 CloudStoreInstance.onLocalSnapshot */
   let localSnapshotProvider: (() => Promise<SyncStores>) | null = null
+  /** 「成功同步后镜像回本机数据文件」的注入回调（由 db/core.ts 注册，节流执行） */
+  let syncedMirrorHandler: ((cache: SyncStores) => void) | null = null
+
+  const activeMergeCtx = (): MergeContext => ({
+    ...mergeCtx,
+    baseHashes: persistedBaseHashes,
+  })
 
   /**
-   * 三路合并「本地那一份」的唯一来源：云模式启动瞬间内存 cache 为空，须读磁盘本机库以免短路墓碑闸。
+   * 三路合并「本地那一份」的唯一来源：
+   *   · 启动瞬间内存 cache 尚未初始化（`!hasLiveCache`）→ 读磁盘本机库，以免短路墓碑闸；
+   *   · 瞬断恢复（`hasLiveCache && includeDisk`）→ 合并在线 `cache` 与磁盘离线改动，防静默回滚；
+   *   · 正常运行时 `backgroundPull` / `409 冲突重试` → 直接用在线 `cache`（冻结磁盘文件不含新编辑）。
    * 返回 null 表示回调读取失败（本机状态未知），调用方必须中止合并而非退回空 cache。
    */
-  async function localForMerge(): Promise<SyncStores | null> {
+  async function localForMerge(opts: { includeDisk?: boolean } = {}): Promise<SyncStores | null> {
+    if (hasLiveCache && !opts.includeDisk) return cache
     if (!localSnapshotProvider) return cache
     try {
-      return await localSnapshotProvider()
+      const disk = await localSnapshotProvider()
+      if (hasLiveCache && opts.includeDisk) {
+        return mergeLiveAndDiskLocal(baseCache, disk, cache, mergeCtx)
+      }
+      return disk
     } catch {
       return null
     }
   }
 
   /**
-   * 认领新基线（推送成功后调用）。
+   * 认领新基线（推送或拉取合并成功后调用），并持久化轻量哈希以消灭跨重启假冲突。
    * 墓碑不在这里维护 —— 它记录的是「删除事件」，由 store.put / store.del 各自维护。
    */
-  function adoptBaseline() {
+  function adoptBaseline(opts: { markSynced?: boolean; mirrorLocal?: boolean; syncedFingerprint?: string } = {}) {
     baseCache = snapshotOf(cache)
+    const live = liveStores(cache)
+    persistedBaseHashes = buildBaseHashes(live, KEY_FIELD)
+    if (opts.syncedFingerprint !== undefined) {
+      lastPushedFingerprint = opts.syncedFingerprint
+    }
+    if (opts.markSynced) {
+      lastSyncedAt = Date.now()
+    }
+    if (baseSlotKey && Object.keys(persistedBaseHashes).length > 0) {
+      saveBaseState(baseSlotKey, {
+        rev,
+        remoteVersion,
+        lastSyncedAt,
+        hashes: persistedBaseHashes,
+      })
+    }
+    if (opts.mirrorLocal && syncedMirrorHandler) {
+      try { syncedMirrorHandler(snapshotOf(cache)) } catch { /* 镜像失败不影响同步主流程 */ }
+    }
+  }
+
+  function clearPushTimers() {
+    if (pushTimer) { clearTimeout(pushTimer); pushTimer = null }
+    if (pushMaxWaitTimer) { clearTimeout(pushMaxWaitTimer); pushMaxWaitTimer = null }
   }
 
   function setStatus(s: SyncStatus) {
@@ -145,33 +205,42 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
             return
           }
           if (r === 200) {
-            // 本机状态未知（localForMerge 返回 null）必须在推进 rev 之前中止，防短路墓碑闸或用旧 cache 覆盖云端
+            // 本机状态未知（localForMerge 返回 null）必须在推进 rev 之前中止，并置不可用/清 initPromise，
+            // 防止 initPromise 永久停在「空 cache、rev=0、看似已初始化」的危险状态
             let localSnapPre: SyncStores | null = null
             if (resp.enc) {
-              localSnapPre = await localForMerge()
+              localSnapPre = await localForMerge({ includeDisk: true })
               if (localSnapPre === null) {
+                transientUnavailable = true
                 setStatus('error')
+                initPromise = null
                 return
               }
             }
-            rev = Number(resp.rev) || 0
-            remoteVersion = resp.version
+            let nextCache: SyncStores
+            let nextBackup = cloudBackup
             if (resp.enc) {
               const serverCache = await codec.decryptObj(resp.enc)
-              cloudBackup = takeCloudBackup(serverCache) ?? cloudBackup
-              // 走三路合并（复用上面取过的本机快照）而非直接替换，防止本地已删记录复活
-              cache = mergeCaches(baseCache, serverCache, localSnapPre ?? cache, mergeCtx)
+              nextBackup = takeCloudBackup(serverCache) ?? nextBackup
+              // 走三路合并（复用上面取过的本机快照）而非直接替换，防止本地已删记录复活或覆盖未同步改动
+              nextCache = mergeCaches(baseCache, serverCache, localSnapPre ?? cache, activeMergeCtx())
             } else if (totalRecords(liveStores(baseCache)) > 0) {
               // 200 + 空载荷且本机基线非空只可能是云端文件异常/截断；按失败处理，绝不清空 cache/baseCache
               throw new Error('sync pull returned empty payload while local baseline is non-empty')
             } else {
-              cache = {}
+              nextCache = {}
             }
+            // 解密与合并都成功后才提交 rev / remoteVersion / cache，避免失败时污染基线元数据
+            rev = Number(resp.rev) || 0
+            remoteVersion = resp.version
+            cloudBackup = nextBackup
+            cache = nextCache
+            hasLiveCache = true
             authFailed = false
             transientUnavailable = false
             // 自愈成功需复位 'ok'（backgroundPull 仅在远端有更新时才置 ok）
             setStatus('ok')
-            adoptBaseline()
+            adoptBaseline({ markSynced: !!resp.enc, mirrorLocal: !!resp.enc && totalRecords(liveStores(nextCache)) > 0 })
             return
           }
           if (r === 0) throw new Error('sync pull network error')
@@ -228,10 +297,11 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       clearDeleted(store, rows.map(r => r?.[kf]))
     }
     adoptBaseline()
+    lastPushedFingerprint = '' // 强制推送回滚后的快照
     // pushNow 在 409 无载荷时抛错、重试耗尽时返回 {conflict:true}；两者对恢复均视为失败（false）
     let r: { conflict?: boolean } | null = null
     try {
-      r = await pushNow(() => rev)
+      r = await pushNow(() => rev, { force: true })
     } catch {
       setStatus('error')
       return false
@@ -249,7 +319,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
   async function seedFromLocal(getAll: (store: string) => Promise<unknown[]>) {
     await seedSyncFromLocal({
       getAll,
-      setCache: (next) => { cache = next },
+      setCache: (next) => { cache = next; hasLiveCache = true },
       pushNow: (baseRev) => pushNow(baseRev),
       setStatus,
     })
@@ -274,12 +344,14 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
         //    本机状态未知（null）⇒ 中止本次拉取且**不推进 rev**，留给下次轮询重试。
         const local = await localForMerge()
         if (local === null) return false
-        cache = mergeCaches(baseCache, serverCache, local, mergeCtx)
+        cache = mergeCaches(baseCache, serverCache, local, activeMergeCtx())
+        hasLiveCache = true
         rev = remoteRev
         remoteVersion = resp.version
         // 必须先判 drifted 再 adoptBaseline，否则本地被保住的改动会被误吞为「未改」
         const drifted = !sameStores(cache, serverCache, KEY_FIELD)
-        adoptBaseline()
+        const serverFp = drifted ? '' : buildStoresFingerprint(liveStores(cache), KEY_FIELD)
+        adoptBaseline({ markSynced: true, mirrorLocal: !drifted, syncedFingerprint: serverFp })
         if (drifted) schedulePush()
         setStatus('ok')
       }
@@ -292,7 +364,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
   }
 
   // 推送（带 rev 守卫）。冲突(409)时合并云端版本（本地优先）后用最新 rev 重试。
-  async function pushNowRaw(baseRev: number, depth = 0): Promise<{ conflict?: boolean }> {
+  async function pushNowRaw(baseRev: number, depth = 0, force = false): Promise<{ conflict?: boolean }> {
     // 记下这次 push 属于哪一代目录（见 epoch 的说明）
     const myEpoch = epoch
     const uploadCache: SyncPayload = liveStores(cache)
@@ -302,10 +374,22 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       setStatus('error')
       throw new Error('refuse empty push: 本地缓存为空但基线非空，已阻止空推覆盖云端')
     }
-    if (!cloudBackup || cloudBackup.day !== todayKey()) {
-      cloudBackup = { day: todayKey(), ts: Date.now(), data: liveStores(cache) }
+    // 4.0.3：推送去重 —— 内容指纹与上次已确认同步版本完全一致时跳过加密与写盘（减少网盘流量与抢锁）
+    const currentFp = buildStoresFingerprint(uploadCache, KEY_FIELD)
+    if (!force && depth === 0 && rev > 0 && lastPushedFingerprint && currentFp === lastPushedFingerprint) {
+      setStatus('ok')
+      return { conflict: false }
     }
-    uploadCache.__cloudBackup = cloudBackup
+    const uploadJsonLen = JSON.stringify(uploadCache).length
+    if (uploadJsonLen <= CLOUD_BACKUP_MAX_JSON_CHARS) {
+      if (!cloudBackup || cloudBackup.day !== todayKey()) {
+        cloudBackup = { day: todayKey(), ts: Date.now(), data: liveStores(cache) }
+      }
+      uploadCache.__cloudBackup = cloudBackup
+    } else {
+      cloudBackup = null
+      console.warn(`[sync] 数据体积较大（${uploadJsonLen} chars > ${CLOUD_BACKUP_MAX_JSON_CHARS}），本次跳过内嵌 __cloudBackup 每日备份以避免突破云端/传输 64MB 上限（本地自动备份不受影响）`)
+    }
     const enc = await codec.encryptObj(uploadCache)
     let resp: RawSyncResponse
     try {
@@ -341,7 +425,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
           setStatus('error')
           throw new Error('sync conflict merge aborted: 本机状态读取失败，已停止重试以免误合丢数据')
         }
-        cache = mergeCaches(baseCache, serverCache, local, mergeCtx)
+        cache = mergeCaches(baseCache, serverCache, local, activeMergeCtx())
       }
       rev = serverRev
       remoteVersion = resp.version
@@ -381,7 +465,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       if (myEpoch !== epoch) return { conflict: false }
       rev = resp.rev ?? baseRev + 1
       remoteVersion = resp.version
-      adoptBaseline()
+      adoptBaseline({ markSynced: true, mirrorLocal: true, syncedFingerprint: currentFp })
       setStatus('ok')
       return { conflict: false }
     }
@@ -393,8 +477,8 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
    * 推送（串行化入口）：FileTransport.push 非原子，并发同 baseRev 写会互相覆盖丢数据。
    * baseRev 支持函数以便执行时取最新 rev；409 重试须走 pushNowRaw，走 pushNow 会死锁。
    */
-  function pushNow(baseRev: number | (() => number)): Promise<{ conflict?: boolean }> {
-    const run = () => pushNowRaw(typeof baseRev === 'function' ? baseRev() : baseRev)
+  function pushNow(baseRev: number | (() => number), opts?: { force?: boolean }): Promise<{ conflict?: boolean }> {
+    const run = () => pushNowRaw(typeof baseRev === 'function' ? baseRev() : baseRev, 0, opts?.force === true)
     const next = pushChain.then(run, run)
     pushChain = next.catch(() => { /* 失败不阻断后续排队 */ })
     return next
@@ -412,7 +496,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       try { fallbackHandler?.(snapshotOf(cache)) } catch { /* 兜底失败不影响主流程 */ }
       return
     }
-    if (pushTimer) { clearTimeout(pushTimer); pushTimer = null }
+    clearPushTimers()
     if (pushing) { pendingPush = true; return }
     pushing = true
     setStatus('syncing')
@@ -431,11 +515,19 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
 
   function schedulePush() {
     if (!code) return
+    const idleMs = transport.pushDebounceMs ?? SAVE_DEBOUNCE_MS
+    const maxWaitMs = transport.pushMaxWaitMs ?? 0
     if (pushTimer) clearTimeout(pushTimer)
     pushTimer = setTimeout(() => {
-      pushTimer = null
+      clearPushTimers()
       void flushNow()
-    }, SAVE_DEBOUNCE_MS)
+    }, idleMs)
+    if (maxWaitMs > idleMs && !pushMaxWaitTimer) {
+      pushMaxWaitTimer = setTimeout(() => {
+        clearPushTimers()
+        void flushNow()
+      }, maxWaitMs)
+    }
   }
 
   const store: StoreOps = createSyncCacheStore({
@@ -462,6 +554,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       codec = createSyncCodec(c)
       epoch++ // 换目录 → 作废在途 push 的回写（见 epoch 的说明）
       cache = {}
+      hasLiveCache = false
       rev = 0
       remoteVersion = undefined
       initPromise = null
@@ -469,10 +562,20 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       transientUnavailable = false
       rateLimitedUntil = 0
       baseCache = {}
-      // 关闭同步（传空）清墓碑；换目录保留墓碑以继续识别本地删除
-      if (!c) resetTombs()
+      // 换目录时按 transport.slotKey 隔离持久化基线哈希；无 slotKey 时退回按密钥隔离
+      const prevBaseSlotKey = baseSlotKey
+      baseSlotKey = c ? (transport.slotKey || `k-${c}`) : ''
+      const savedBase = baseSlotKey ? loadBaseState(baseSlotKey) : null
+      persistedBaseHashes = savedBase?.hashes
+      lastSyncedAt = savedBase?.lastSyncedAt ?? 0
+      lastPushedFingerprint = ''
+      // 关闭同步（传空）清墓碑与当前槽位持久化基线；换目录保留墓碑以继续识别本地删除
+      if (!c) {
+        resetTombs()
+        if (prevBaseSlotKey) clearBaseState(prevBaseSlotKey)
+      }
       // 换目录必清防抖计时器与旧目录 cloudBackup，防空推或跨目录备份污染
-      if (pushTimer) { clearTimeout(pushTimer); pushTimer = null }
+      clearPushTimers()
       pendingPush = false
       cloudBackup = null
       setStatus('idle')
@@ -501,5 +604,44 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
     armUnloadFlush,
     flushNow,
     getCacheSnapshot: () => snapshotOf(cache),
+    getLastSyncedAt: () => lastSyncedAt,
+    onSyncedMirror(h) { syncedMirrorHandler = h },
+    async syncNow(): Promise<boolean> {
+      if (!code || authFailed) return false
+      await ensureInit()
+      if (transientUnavailable && !authFailed) await tryRecoverFromTransient()
+      if (authFailed || transientUnavailable) return false
+      const pulled = await backgroundPull()
+      if (!pulled) return false
+      await flushNow()
+      return !transientUnavailable && !authFailed && syncStatus !== 'error'
+    },
+    async mergeExternalEnc(enc: string): Promise<{ ok: boolean; merged: boolean; reason?: string }> {
+      if (!code) return { ok: false, merged: false, reason: '同步未开启' }
+      try {
+        await ensureInit()
+        let cipher = enc
+        try {
+          const parsed = JSON.parse(enc) as { enc?: string }
+          if (parsed && typeof parsed.enc === 'string') cipher = parsed.enc
+        } catch { /* 非外层 JSON 包装时直接按密文尝试 */ }
+        const other = await codec.decryptObj(cipher)
+        takeCloudBackup(other)
+        const local = await localForMerge()
+        if (local === null) return { ok: false, merged: false, reason: '读取本机数据失败' }
+        const before = snapshotOf(cache)
+        const next = mergeCaches(baseCache, other, local, activeMergeCtx())
+        const changed = !sameStores(before, next, KEY_FIELD)
+        if (changed) {
+          cache = next
+          hasLiveCache = true
+          lastPushedFingerprint = ''
+          schedulePush()
+        }
+        return { ok: true, merged: changed }
+      } catch (e) {
+        return { ok: false, merged: false, reason: e instanceof Error ? e.message : '冲突副本无法解密或解析' }
+      }
+    },
   }
 }

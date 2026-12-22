@@ -53,7 +53,7 @@ export interface SnapshotTombstone {
 export interface SnapshotManifest {
   protocol: number
   createdAt: number
-  project: { name: string; genre: string; projectType?: string }
+  project: { name: string; genre: string; projectType?: string; cover?: string }
   counts: Record<string, number>
   objects: { kind: string; hash: string; bytes: number; records: number }[]
   assets: { hash: string; bytes: number; mime: string }[]
@@ -78,6 +78,7 @@ const KEY_OF: Record<string, (r: Record<string, unknown>) => string> = {
   aiRuns: (r) => String(r.id ?? ''),
   tavernReports: (r) => String(r.id ?? ''),
   snapshots: (r) => String(r.id ?? ''),
+  customOptions: (r) => String(r.key ?? ''),
 }
 
 const encoder = new TextEncoder()
@@ -131,11 +132,14 @@ function sortRecords(kind: string, rows: readonly unknown[]): Record<string, unk
  * 抽掉记录里的内嵌图片，换成 `sha256:<hash>` 引用。
  *
  * 覆盖当前全部图片字段（盘点 §4）：
+ *   · `project.cover` —— 作品封面，值是 dataURL 字符串（4.0.3 新增，落进 manifest.project.cover）
  *   · `cardRecords.portrait` / `portrait2` —— 立绘，值是 dataURL 字符串
  *   · `tableRows.atlasImage.dataUrl` —— 图鉴主图，值在对象里，同对象还带 mime/宽高/字节
+ *   · `tableRows(geomaps).data['底图']` —— 地图纯图模式底图（3.9.5 新增，最大 ~800KB）
  * 🔴 新增图片字段必须同步这里；漏一个的后果是「那张图永远不同步」，且不会有任何报错。
  */
 async function extractAssets(bundle: ProjectBundle): Promise<{
+  projectCover?: string
   cardRecords: Record<string, unknown>[]
   tableRows: Record<string, unknown>[]
   assets: SnapshotAsset[]
@@ -187,10 +191,26 @@ async function extractAssets(bundle: ProjectBundle): Promise<{
       const ref = await take(img.dataUrl)
       if (ref) next.atlasImage = { ...img, dataUrl: ref }
     }
+    if (next.tabId === 'geomaps' && next.data && typeof next.data === 'object') {
+      const data = { ...(next.data as Record<string, unknown>) }
+      const mapRef = await take(data['底图'])
+      if (mapRef) {
+        data['底图'] = mapRef
+        next.data = data
+      } else if (typeof data['底图'] === 'string' && data['底图'] && !data['底图'].startsWith('sha256:')) {
+        delete data['底图']
+        next.data = data
+      }
+    }
     tableRows.push(next)
   }
 
-  return { cardRecords, tableRows, assets: [...byHash.values()] }
+  const rawCover = bundle.project?.cover
+  const coverRef = await take(rawCover)
+  const projectCover = coverRef
+    ?? (typeof rawCover === 'string' && rawCover.startsWith('sha256:') ? rawCover : undefined)
+
+  return { projectCover, cardRecords, tableRows, assets: [...byHash.values()] }
 }
 
 /** 把一类记录序列化成对象（排序 + JSON，复用未变更切片摘要并避免重复 UTF-8 编码） */
@@ -222,7 +242,7 @@ export async function buildProjectSnapshot(
   if (!bundle || !bundle.project) throw new Error('快照需要合法的项目包')
   const now = opts.now ?? Date.now()
 
-  const { cardRecords, tableRows, assets } = await extractAssets(bundle)
+  const { projectCover, cardRecords, tableRows, assets } = await extractAssets(bundle)
 
   const slices: { kind: string; rows: readonly unknown[] }[] = [
     { kind: 'chapters', rows: bundle.chapters ?? [] },
@@ -236,6 +256,10 @@ export async function buildProjectSnapshot(
     { kind: 'tavernReports', rows: bundle.tavernReports ?? [] },
     { kind: 'snapshots', rows: bundle.snapshots ?? [] },
   ]
+  // 保持 protocol: 1 向后兼容：仅当存在自定义下拉选项时才输出该分片
+  if ((bundle.customOptions ?? []).length > 0) {
+    slices.push({ kind: 'customOptions', rows: bundle.customOptions ?? [] })
+  }
 
   const counts: Record<string, number> = {}
   for (const s of slices) {
@@ -256,6 +280,7 @@ export async function buildProjectSnapshot(
       name: bundle.project.name,
       genre: bundle.project.genre,
       projectType: bundle.project.projectType,
+      ...(projectCover ? { cover: projectCover } : {}),
     },
     counts,
     objects: objects.map((o) => ({ kind: o.kind, hash: o.hash, bytes: o.bytes, records: counts[o.kind] ?? 0 })),

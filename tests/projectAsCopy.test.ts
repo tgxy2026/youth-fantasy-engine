@@ -107,6 +107,29 @@ function main() {
     ok('自定义下拉选项被如实列为未带', r.omitted.some((s) => s.includes('自定义下拉选项')), r.omitted.join('|'))
   }
 
+  // ⑤b 4.0.3：清单带 cover 与 customOptions 分片时准确继承/透传，不再误报缺口
+  {
+    const mc = manifest({
+      project: { name: '吞天神脉', genre: '东方修真', projectType: 'full', cover: 'data:image/png;base64,BBB' },
+      objects: [
+        ...m.objects,
+        { kind: 'customOptions', hash: H('f'), bytes: 1, records: 1 },
+      ],
+    })
+    const loaded = { ...loadedOf(m), [H('f')]: [{ key: 'customOption::race', value: ['精灵'] }] }
+    const r = planAsCopy({ manifest: mc, loaded, baseProject: null })
+    ok('无原项目但清单含 cover dataURL 时继承封面', r.bundle?.project.cover === 'data:image/png;base64,BBB')
+    ok('清单含 cover 时 omitted 不再把封面列为缺失',
+      r.omitted.some((s) => s.includes('作品简介')) && !r.omitted.some((s) => s.includes('封面')),
+      r.omitted.join('|'))
+    ok('清单含 customOptions 分片时透传且不报缺口',
+      r.ok
+      && r.bundle?.customOptions?.length === 1
+      && r.bundle.customOptions[0].key === 'customOption::race'
+      && !r.omitted.some((s) => s.includes('自定义下拉选项')),
+      r.omitted.join('|'))
+  }
+
   // ⑥ 拒绝条件
   {
     const bad = { protocol: 1 } as never

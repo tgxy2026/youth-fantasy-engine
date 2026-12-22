@@ -61,10 +61,11 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 60（2026-12-19 · 4.0.0）：新增 whats-new-400 接入 version-index，发版口径同步至 4.0.0。
 // 61（2026-12-20 · 4.0.1）：新增 whats-new-401 热修说明接入 version-index，发版口径同步至 4.0.1。
 // 62（2026-12-21 · 4.0.2）：新增 whats-new-402 版本说明接入 version-index，发版口径同步至 4.0.2。
-export const CONTENT_VERSION = 62
+// 63（2026-12-22 · 4.0.3）：新增 whats-new-403 版本说明接入 version-index，发版口径同步至 4.0.3。
+export const CONTENT_VERSION = 63
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '4.0.2'
+export const SUPPORTED_APP_VERSION = '4.0.3'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [

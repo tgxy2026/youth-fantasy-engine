@@ -32,7 +32,8 @@ db.setCurrentProject(pid)
   // 🔴 3.2.0 新增 revisionPayloads（W2：修订载荷本地专属，方案 §9.2）；
   //    🔴 3.3.3 · P1 新增 taskHeads / taskUnits（长任务单元台账，规划 §14.1：本机专属）。
   //    这里必须跟着改 —— 漏改就等于放行"业务表混进本地专属"这类事故。
-  const expected = ['backups', 'backupPayloads', 'revisionPayloads', 'taskHeads', 'taskUnits']
+  //    4.0.3 将 snapshots 设为 local-only（避免时光机冷数据翻倍塞进 .yfe 云盘同步包）。
+  const expected = ['snapshots', 'backups', 'backupPayloads', 'revisionPayloads', 'taskHeads', 'taskUnits']
   ok('本地专属清单没有混入业务表',
     LOCAL_ONLY_STORES.length === expected.length
     && expected.every(x => (LOCAL_ONLY_STORES as readonly string[]).includes(x)),

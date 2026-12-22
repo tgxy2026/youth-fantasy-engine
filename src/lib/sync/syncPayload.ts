@@ -144,4 +144,12 @@ export interface CloudStoreInstance {
   flushNow(): Promise<void>
   /** 当前内存 cache 的快照（store 名 → 行数组）。用于「关闭同步前把云端数据镜像进本地」。 */
   getCacheSnapshot(): SyncStores
+  /** 4.0.3：最近一次成功同步的时间戳（未同步过为 0）。 */
+  getLastSyncedAt(): number
+  /** 4.0.3：注册「成功同步后节流镜像回本机数据文件」回调（防重启后本机冻结快照引发假冲突）。 */
+  onSyncedMirror(h: (cache: SyncStores) => void): void
+  /** 4.0.3：立即执行一次「拉取合并 → 若有改动再推送」同步（供 UI「立即同步」按钮使用）。 */
+  syncNow(): Promise<boolean>
+  /** 4.0.3：把网盘生成的外部冲突副本解密并与当前 cache 安全合并（不覆盖本机改动，冲突进入冲突中心）。 */
+  mergeExternalEnc(enc: string): Promise<{ ok: boolean; merged: boolean; reason?: string }>
 }

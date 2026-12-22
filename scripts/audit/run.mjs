@@ -67,6 +67,10 @@ report.static.duplicateImpls = selfCheck.duplicateImpls
  */
 report.static.redlines = selfCheck.redlines
 /**
+ * 审计策略化第六轮（4.0.3 · 2026-12-22）：云同步安全与层级编号统一硬线。
+ */
+report.static.projectChecks = selfCheck.projectChecks
+/**
  * 未接线模块（2026-11-18）：整个模块没有任何生产代码 import。
  * 死导出按符号统计，这类形状在报告里看不见（实测 changeEvents / modeAuthority 都是），
  * 现在单列一段：按台账状态分组，gap 单独标出（能力缺口，删了等于扔方案）。
@@ -177,6 +181,11 @@ const md = ['# 审计结果', '', `状态：**${report.status}**。静态扫描�
   ...(report.static.redlines.items.length
     ? ['', ...report.static.redlines.items.map(i => `- ${i.file}:${i.line} [${i.rule}] ${i.message}`)]
     : ['', '九条红线均为 0。']),
+    '', '## 4.0.3 专项硬线：云同步安全与层级编号统一（第六轮）', '',
+  `- 检查 \`${report.static.projectChecks.checks}\` 项，命中 \`${report.static.projectChecks.items.length}\` 处（cold-cas local-only / remoteSync no-store / .bak 外迁 / 子目录防穿越 / bHash 空库守卫 / nextAutoCodeForTab 统一）`,
+  ...(report.static.projectChecks.items.length
+    ? ['', ...report.static.projectChecks.items.map(i => `- ${i.file}:${i.line} [${i.rule}] ${i.message}`)]
+    : ['', '六类专项硬线均为 0。']),
     '', '## 零覆盖台账（安全 / 数据 / 算法类，无测试但已记风险）', '',
   `- 登记 \`${report.static.coverage.entries.length}\` 个文件；按风险：${['data', 'sync', 'agent', 'ui', 'display'].map(r => `${r} \`${report.static.coverage.entries.filter(e => e.risk === r).length}\``).join(' · ')}；按状态：整体未测 \`${report.static.coverage.entries.filter(e => (e.status ?? 'open') === 'open').length}\` · 部分已测（其余靠真机） \`${report.static.coverage.entries.filter(e => e.status === 'partial').length}\``,
   `- 台账在 \`scripts/audit/coverage-ledger.json\`：每条写清\`why\`（为什么现在不补）与\`trigger\`（什么情况下必须补）；标 \`partial\` 的还必须写 \`remaining\`（剩余哪部分）与 \`coveredBy\`（哪个测试文件覆盖的，自检会核对该文件存在）`,

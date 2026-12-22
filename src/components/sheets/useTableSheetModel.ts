@@ -14,7 +14,7 @@ import type { TableRow, TabDef } from '@/lib/types'
 import {
   deleteTableRow, getCurrentProjectId, getCustomOptions, saveTableRow, type CustomOptionPayload,
 } from '@/lib/db'
-import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
+import { AUTONUM_GROUPS, nextAutoCodeForTab } from '@/lib/ai/autoCode'
 import { countCodeRefs, codeRefWarning } from '@/lib/app/codeRefs'
 import { emptyAtlasSchema, isAtlasTab } from '@/lib/atlas/schema'
 import { customColumnWidth } from '@/lib/atlas/columns'
@@ -397,7 +397,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     tab.columns!.forEach(col => { data[col.name] = '' })
     // 自动编号：世界构建 / 创作管理 / 运营维护 分组下带「编号」列的表，新增行自动续号（4 位补零，从 0001 起）
     if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
-      data[codeCol] = nextAutoCode(tab.id, rows, drafts, codeCol)
+      data[codeCol] = nextAutoCodeForTab(tab, rows, data, drafts, codeCol)
     }
     const row: TableRow = { id: uid(), projectId: getCurrentProjectId(), tabId: tab.id, data, order: rows.length, createdAt: Date.now() }
     await saveTableRow(row)
@@ -514,7 +514,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
         const r = plan.rows[i]
         const data: Record<string, string> = { ...r.data }
         if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
-          data[codeCol] = nextAutoCode(tab.id, [...rowsRef.current, ...created], {}, codeCol)
+          data[codeCol] = nextAutoCodeForTab(tab, [...rowsRef.current, ...created], data, {}, codeCol)
         }
         const row: TableRow = {
           // 🔴 稳定 id（3.1.3 · R11）：同一份包重导得到同一批 id ⇒ **重试是幂等的**，
@@ -553,7 +553,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
       failed,
       failure,
     }
-  }, [atlasConfig, atlasImageLimit, atlasImageUsage, codeCol, tab.id, tab.group, saveAtlasConfig, rowsRef, setRows, beginOperation])
+  }, [atlasConfig, atlasImageLimit, atlasImageUsage, codeCol, tab, saveAtlasConfig, rowsRef, setRows, beginOperation])
 
   /**
    * 批量导入落盘（2.6.4）：与 handleOrganize 同口径 —— 直接写库、不进 drafts；

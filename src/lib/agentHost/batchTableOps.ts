@@ -15,7 +15,7 @@ import { AGENT_MUTABLE_TABLES } from '@/lib/agentHost/updateTableRow'
 import { validateTableFields } from '@/lib/agentHost/validateTableFields'
 import { TABS } from '@/lib/schema'
 import { guardTabWrite, isTabMigrationActive } from '@/lib/templates/migrationGuard'
-import { AUTONUM_GROUPS, nextAutoCode } from '@/lib/ai/autoCode'
+import { AUTONUM_GROUPS, findSelfParentCol, nextAutoCodeForTab } from '@/lib/ai/autoCode'
 import { validateImport } from '@/lib/storage/tableIO'
 import { touchProject } from '@/lib/db'
 import { markAiRecord } from '@/lib/ai/aiOrigin'
@@ -78,6 +78,8 @@ export async function batchCreateTableRows(
     if (isTabMigrationActive(projectId, tabId)) return fail('STORAGE_BLOCKED', '该表格正在迁移模板，请稍后重试。')
     const existing = (await owner.store.getAllByIndex<TableRow>('tableRows', 'tabId', tabId)).filter(row => row.projectId === projectId)
     const workingExisting = [...existing]
+    const parentCol = findSelfParentCol(tab)
+    const displayCol = tab.displayCol ?? '名称'
     const created: TableRow[] = []
     let nextOrder = existing.reduce((max, item) => Math.max(max, item.order || 0), -1) + 1
     const baseNow = deps.now()
@@ -86,10 +88,21 @@ export async function batchCreateTableRows(
       const clean = preparedInputs[i]
       const data: Record<string, string> = Object.fromEntries(columns.map(column => [column.name, '']))
       Object.assign(data, clean)
-      if (columns.some(column => column.name === '编号') && AUTONUM_GROUPS.has(tab.group)) {
-        data['编号'] = nextAutoCode(tabId, workingExisting)
+      const fieldsToValidate = { ...clean }
+      if (parentCol && clean[parentCol]?.trim()) {
+        const parentName = clean[parentCol].trim()
+        const selfName = (clean[displayCol] ?? '').trim()
+        if (selfName && parentName === selfName) {
+          return fail('BAD_REQUEST', `第 ${i + 1} 行：字段 ${parentCol} 不能指向条目自身。`)
+        }
+        if (workingExisting.some(row => String(row.data[displayCol] ?? '').trim() === parentName)) {
+          delete fieldsToValidate[parentCol]
+        }
       }
-      const fieldError = await validateTableFields(owner, tab, clean)
+      if (columns.some(column => column.name === '编号') && AUTONUM_GROUPS.has(tab.group)) {
+        data['编号'] = nextAutoCodeForTab(tab, workingExisting, data)
+      }
+      const fieldError = await validateTableFields(owner, tab, fieldsToValidate)
       if (fieldError) return fail(fieldError.code, `第 ${i + 1} 行：${fieldError.message}`)
       if ((tabId === 'timeline' || tabId === 'history') && data['发生时间'] && !data['结束时间']) data['结束时间'] = data['发生时间']
       const check = validateImport([data], tab, { existing: workingExisting, refValues: new Map() })[0]

@@ -88,6 +88,18 @@ export function restoreAssetRefs(
       // 🔴 图没下到：整个 atlasImage 去掉（只删 dataUrl 会留下一个空壳图，界面照样报错）
       else { delete next.atlasImage; missing++ }
     }
+    // 地图纯图模式底图（3.9.5）：`tableRows(geomaps).data['底图']`
+    if (next.tabId === 'geomaps' && next.data && typeof next.data === 'object') {
+      const data = next.data as Record<string, unknown>
+      const bg = data['底图']
+      if (typeof bg === 'string' && bg.startsWith(REF_PREFIX)) {
+        const url = refs.get(bg.slice(REF_PREFIX.length))
+        const nextData = { ...data }
+        if (url) nextData['底图'] = url
+        else { delete nextData['底图']; missing++ }
+        next.data = nextData
+      }
+    }
     return next
   })
   return { records: out, missing }
@@ -113,7 +125,7 @@ export async function buildPullPlan(
     }
   }
 
-  const manifest = raw as SnapshotManifest & { revision?: number; snapshotId?: string }
+  let manifest = raw as SnapshotManifest & { revision?: number; snapshotId?: string }
   const objects = Array.isArray(manifest.objects) ? manifest.objects : []
   const assets = Array.isArray(manifest.assets) ? manifest.assets : []
 
@@ -133,6 +145,17 @@ export async function buildPullPlan(
   // ② 再下内容分片。先内容后图片的顺序不能反：能否切换取决于内容是否齐，
   //    图片只影响显示（缺图会删字段，不会让整次切换失败）。
   let missingAssets = 0
+  if (typeof manifest.project?.cover === 'string' && manifest.project.cover.startsWith(REF_PREFIX)) {
+    const url = refs.get(manifest.project.cover.slice(REF_PREFIX.length))
+    const nextProject = { ...manifest.project }
+    if (url) {
+      nextProject.cover = url
+    } else {
+      delete nextProject.cover
+      missingAssets++
+    }
+    manifest = { ...manifest, project: nextProject }
+  }
   for (const o of objects) {
     const hash = String(o?.hash || '')
     if (!hash) { failed.push('(空哈希)'); continue }
