@@ -125,7 +125,7 @@ export function snapshotDesktopCloudCache(): SyncStores {
 export function getDesktopLastSyncedAt(): number {
   return cloud.getLastSyncedAt()
 }
-export function onDesktopSyncedMirror(h: (cache: SyncStores) => void) {
+export function onDesktopSyncedMirror(h: (cache: SyncStores, opts?: { immediate?: boolean }) => void) {
   cloud.onSyncedMirror(h)
 }
 export async function syncNowDesktopCloud(): Promise<boolean> {

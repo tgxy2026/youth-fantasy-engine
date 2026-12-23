@@ -89,8 +89,11 @@ function callS3(cfg: S3Config, method: string, body?: string | null, headers?: R
  *    （没有 204 那一路），其余 4xx/5xx 一律按"读失败" —— 见下面 read 原语。
  */
 export function createS3Transport(cfg: S3Config): SyncTransport {
+  const normEndpoint = String(cfg.endpoint || '').trim().replace(/\/+$/, '')
+  const normBucket = String(cfg.bucket || '').trim().replace(/^\/+|\/+$/g, '')
+  const normKey = String(cfg.objectKey || '').trim().replace(/^\/+/, '')
   return createRemoteSyncTransport({
-    slotKey: `s3::${cfg.endpoint}::${cfg.bucket}::${cfg.objectKey}`,
+    slotKey: `s3::${normEndpoint}::${normBucket}::${normKey}`,
     /** 轻量元数据探测（HEAD）：轮询先比对 ETag / Last-Modified / Size，未变化不下载整文件 */
     async stat() {
       const r = await callS3(cfg, 'HEAD')

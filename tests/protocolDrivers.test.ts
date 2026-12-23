@@ -8,7 +8,7 @@ import { isCancelled } from '../src/lib/aiCore/transport'
 import { protocolOf } from '../src/lib/aiCore/protocol'
 import { driverFor, listModelsFor, capabilitiesOfProtocol } from '../src/lib/aiCore/protocols'
 import type { AIProvider } from '../src/lib/aiCore/core'
-import { OLLAMA_PRESET, ONLINE_PRESETS, providerFromPreset, protocolSwitchPatch } from '../src/lib/aiCore/core'
+import { OLLAMA_PRESET, ONLINE_PRESETS, LOCAL_OPENAI_PRESETS, CUSTOM_PRESET, isLikelyLocalUrl, providerFromPreset, protocolSwitchPatch } from '../src/lib/aiCore/core'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, extra = '') {
@@ -215,8 +215,18 @@ async function run(): Promise<void> {
   const olla = providerFromPreset(OLLAMA_PRESET)
   ok('预设写入：Ollama protocol=ollama',
     olla.protocol === 'ollama' && olla.type === 'ollama' && olla.local === true)
-  const custom = providerFromPreset(presetOf('自定义'))
-  ok('预设写入：自定义默认 openai-chat', custom.protocol === 'openai-chat' && custom.type === 'openai')
+  const custom = providerFromPreset(CUSTOM_PRESET)
+  ok('预设写入：自定义独立常量且默认 openai-chat', custom.protocol === 'openai-chat' && custom.type === 'openai')
+  ok('预设分组：自定义已从 ONLINE_PRESETS 拆出', !ONLINE_PRESETS.some(p => p.label === '自定义'))
+  ok('预设丰富：本地 OpenAI 预设包含 Basalt / Strata / llama.cpp / vLLM / SGLang',
+    ['Basalt（本地）', 'Strata（本地）', 'llama.cpp（本地）', 'vLLM（本地）', 'SGLang（本地）'].every(l => LOCAL_OPENAI_PRESETS.some(p => p.label === l)))
+  ok('本机地址识别：localhost / 127.0.0.1 / 192.168 / 172.16 为真，公网域名为假',
+    isLikelyLocalUrl('http://localhost:8080/v1')
+    && isLikelyLocalUrl('http://127.0.0.1:8000/v1')
+    && isLikelyLocalUrl('http://192.168.1.10:1234/v1')
+    && isLikelyLocalUrl('http://172.16.0.5:8080/v1')
+    && !isLikelyLocalUrl('https://api.deepseek.com/v1')
+    && !isLikelyLocalUrl('http://172.32.0.1/v1'))
 
   // ---------- Anthropic ----------
   mode = 'anthropic-json'

@@ -87,6 +87,8 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
   const [lastSyncedAt, setLastSyncedAt] = useState<number>(() => getDesktopLastSyncedAt())
   const [conflictCopies, setConflictCopies] = useState<ConflictCopyFile[]>([])
   const [syncingNow, setSyncingNow] = useState(false)
+  const [remoteUpdated, setRemoteUpdated] = useState(false)
+  const remoteUpdatedRef = useRef(false)
   const handleRef = useRef<SyncDirHandle | null>(null)
   const inSidebar = variant === 'sidebar'
 
@@ -102,7 +104,12 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
       setStatus(getDesktopCloudStatus())
       setActive(isDesktopCloudSyncActive())
     }
+    const onDataUpdated = () => {
+      remoteUpdatedRef.current = true
+      setRemoteUpdated(true)
+    }
     window.addEventListener('yfe:sync-status', onStatus)
+    window.addEventListener('yfe:sync-data-updated', onDataUpdated)
     getDesktopCloudTargetName()
       .then((n) => n && setTargetName(n))
       .catch(() => {})
@@ -127,6 +134,7 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
     const graceTimer = setTimeout(() => setSyncGracePassed(true), 4000)
     return () => {
       window.removeEventListener('yfe:sync-status', onStatus)
+      window.removeEventListener('yfe:sync-data-updated', onDataUpdated)
       clearInterval(id)
       clearInterval(scanId)
       clearTimeout(graceTimer)
@@ -213,11 +221,17 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
   const onSyncNow = async () => {
     if (syncingNow || busy) return
     setSyncingNow(true)
+    remoteUpdatedRef.current = false
     try {
       const ok = await syncNowDesktopCloud()
       setLastSyncedAt(getDesktopLastSyncedAt())
-      if (ok) showToast('已完成同步，可放心切换设备', 'success', 2500)
-      else showToast('当前未能完成同步，请检查网络或同步目录状态', 'error', 4000)
+      if (ok && remoteUpdatedRef.current) {
+        showToast('已拉取云端新数据，点「立即刷新」查看最新内容', 'success', 4500)
+      } else if (ok) {
+        showToast('已完成同步，可放心切换设备', 'success', 2500)
+      } else {
+        showToast('当前未能完成同步，请检查网络或同步目录状态', 'error', 4000)
+      }
     } finally {
       setSyncingNow(false)
     }
@@ -342,7 +356,17 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
         </HelpPopover></span>
       </div>
 
-      {/* 同步故障始终可见，不随配置区域收起。 */}
+      {/* 同步故障或已拉取远端新数据始终可见，不随配置区域收起。 */}
+      {connected && remoteUpdated && (
+        <div role="status"
+          title="后台或立即同步已将远端新数据合并到内存，刷新页面后即可看到最新内容。"
+          className="flex flex-wrap items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-400/10 px-2 py-1.5 text-11 text-sky-300">
+          <RefreshCw size={12} className="shrink-0" />
+          <span className="min-w-0 flex-1">云端已拉取新数据，刷新后生效</span>
+          <Button variant="bare" onClick={() => location.reload()}
+            className="shrink-0 rounded border border-sky-400/40 px-1.5 py-0.5 text-11 text-sky-300 hover:bg-sky-400/20">立即刷新</Button>
+        </div>
+      )}
       {connected && syncGracePassed && !active && (
         <div role="alert"
           title="启动时没能接上同步目标，当前改动只写在本机，未上云。"

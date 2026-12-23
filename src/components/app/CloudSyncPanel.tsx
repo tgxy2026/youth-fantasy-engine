@@ -317,8 +317,11 @@ export default function CloudSyncPanel({
     queueState: state,
     cloudRevision,
     baseRevision: binding?.baseRevision ?? 0,
+    decisionAction: decision?.action,
   })
-  const stateInfo = STATE_TEXT[displayState]
+  const stateInfo = displayState === 'queued' && decision?.action === 'pull' && state === 'idle'
+    ? { label: '云端有新版', cls: 'text-sky-400' }
+    : STATE_TEXT[displayState]
 
   return (
     <>
@@ -571,7 +574,10 @@ export default function CloudSyncPanel({
                 <div className="flex items-center gap-2 rounded-lg border border-ink-700 px-3 py-2">
                   <Link2 size={12} className="shrink-0 text-ink-500" />
                   <span className="min-w-0 flex-1 text-12 text-ink-300">
-                    自动同步{isAutoSyncRunning() ? '已开启' : '已关闭'}
+                    本书自动同步{binding.enabled ? '已开启' : '已关闭'}
+                    {binding.enabled && !isAutoSyncRunning() && (
+                      <span className="ml-1 text-11 text-ink-500">（后台暂未运行）</span>
+                    )}
                   </span>
                   <Button variant="secondary" size="xs" onClick={() => void toggleAuto()} disabled={busy}>
                     {binding.enabled ? '关闭' : '开启'}

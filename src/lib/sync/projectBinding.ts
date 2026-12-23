@@ -208,12 +208,18 @@ export function resolveDisplayState(input: {
   queueState: SyncState
   cloudRevision: number | null
   baseRevision: number
+  decisionAction?: SyncDecision['action']
 }): SyncState {
-  const { hasBinding, queueState, cloudRevision, baseRevision } = input
+  const { hasBinding, queueState, cloudRevision, baseRevision, decisionAction } = input
   if (!hasBinding) return queueState
   // 进行中/异常优先展示：它们比"已对齐"更该被看见
   if (queueState === 'syncing' || queueState === 'offline' || queueState === 'conflict' || queueState === 'blocked') {
     return queueState
+  }
+  // 真实决策态优先于版本号推导：避免把「本机与云端各有改动(conflict)」错显示成「排队中」
+  if (decisionAction === 'conflict') return 'conflict'
+  if (decisionAction === 'remote-deleted' || decisionAction === 'remote-regressed' || decisionAction === 'remote-gone') {
+    return 'blocked'
   }
   if (cloudRevision === null) return queueState
   if (cloudRevision === baseRevision) return 'synced'

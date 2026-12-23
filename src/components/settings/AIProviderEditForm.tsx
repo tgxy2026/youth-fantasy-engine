@@ -11,9 +11,10 @@ import { TestResultBar, TestingBar, ContextWindowField, TemperatureField, Sampli
 import {
   type AIProvider, type AITestResult, type PlatformPreset,
   OPENCODE_GO_BASE, headersForPresetSwitch, protocolOf, WIRE_PROTOCOL_LABELS,
-  webProtocolCorsNote, webProtocolCorsBadge, type WireProtocol,
+  webProtocolCorsNote, webProtocolCorsBadge, type WireProtocol, isLikelyLocalUrl,
 } from '@/lib/ai'
 import { WEB } from '@/lib/app/platform'
+import { WEB_LOCAL_MODEL_NOTICE } from '@/lib/aiCore/localModelAccess'
 
 interface Props {
   editing: AIProvider
@@ -51,14 +52,57 @@ export function AIProviderEditForm({
         {protocolOf(editing) === 'ollama' ? (
           <span className="flex items-center gap-1 text-success"><Cpu size={13} /> 本地 Ollama</span>
         ) : editing.local ? (
-          <span className="flex items-center gap-1 text-success"><Cpu size={13} /> 本地 OpenAI 兼容</span>
+          <span className="flex items-center gap-1 text-success"><Cpu size={13} /> 本地 · {WIRE_PROTOCOL_LABELS[protocolOf(editing)]}</span>
         ) : (
-          <span className="flex items-center gap-1 text-info"><Globe size={13} /> {WIRE_PROTOCOL_LABELS[protocolOf(editing)]}</span>
+          <span className="flex items-center gap-1 text-info"><Globe size={13} /> 联网 · {WIRE_PROTOCOL_LABELS[protocolOf(editing)]}</span>
         )}
         {webProtocolCorsBadge(protocolOf(editing)) && (
           <span className="px-1.5 py-0.5 rounded text-10 border border-amber/40 text-amber">
             {webProtocolCorsBadge(protocolOf(editing))}
           </span>
+        )}
+      </div>
+
+      <div>
+        <label className="block text-11 text-ink-500 mb-1">所属类型（本地 / 联网）</label>
+        <div className="inline-flex gap-2">
+          <Button
+            variant="toggle"
+            size="sm"
+            selected={protocolOf(editing) === 'ollama' || !!editing.local}
+            disabled={WEB}
+            title={WEB ? WEB_LOCAL_MODEL_NOTICE : '本机或局域网部署的引擎（一般免填 API 密钥，标签显示为「本地」）'}
+            onClick={() => setEditing({ ...editing, local: true })}
+          >
+            <Cpu size={12} className="text-success" /> 本地模型
+          </Button>
+          <Button
+            variant="toggle"
+            size="sm"
+            selected={protocolOf(editing) !== 'ollama' && !editing.local}
+            disabled={protocolOf(editing) === 'ollama'}
+            title={protocolOf(editing) === 'ollama' ? 'Ollama 协议默认归为本地；若为远程 OpenAI 兼容网关，请先切换接口协议' : '云端 / 远程服务（需要 API 密钥，标签显示为「联网」）'}
+            onClick={() => setEditing({ ...editing, local: false })}
+          >
+            <Globe size={12} className="text-info" /> 联网模型
+          </Button>
+        </div>
+        <p className="text-11 text-ink-500 mt-1 leading-relaxed">
+          {protocolOf(editing) === 'ollama' || editing.local
+            ? '当前按「本地模型」处理：列表显示绿色「本地」标签，一般免填 API 密钥。'
+            : '当前按「联网模型」处理：列表显示蓝色「联网」标签，需要填写 API 密钥。'}
+        </p>
+        {!WEB && protocolOf(editing) !== 'ollama' && !editing.local && isLikelyLocalUrl(editing.baseUrl) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded-md border border-amber/35 bg-amber/10 px-2.5 py-1.5 text-11 text-amber">
+            <span>检测到本机 / 局域网地址，若无需密钥可归类为本地模型。</span>
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => setEditing({ ...editing, local: true })}
+            >
+              切换为本地模型
+            </Button>
+          </div>
         )}
       </div>
 
@@ -207,7 +251,7 @@ export function AIProviderEditForm({
             >
               {presetList.map(p => <option key={p.label} value={p.label}>{p.label}</option>)}
             </select>
-            <p className="text-11 text-ink-500 mt-1">本地平台（LM Studio / LocalAI 等）一般免密钥、无需联网；联网平台需填写 API 密钥。选「自定义」可手填接口地址。</p>
+            <p className="text-11 text-ink-500 mt-1">选「自定义」可手填任意接口地址，并在上方自由切换「本地模型 / 联网模型」。</p>
           </div>
           <div>
             <label className="block text-11 text-ink-500 mb-1">API 接口地址（baseUrl）</label>

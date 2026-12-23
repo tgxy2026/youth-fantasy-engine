@@ -74,6 +74,7 @@ const mergeCtx: MergeContext = {
 // ============ 云端 StoreOps 实例工厂（传输层无关）============
 const MAX_CONFLICT_RETRY = 5
 const STATUS_EVENT = 'yfe:sync-status'
+const DATA_UPDATED_EVENT = 'yfe:sync-data-updated'
 /**
  * 嵌入 `.yfe` 的云端每日备份 `__cloudBackup` 体积上限（JSON 字符数）。
  * 超过此阈值时跳过内嵌第二份全量副本，避免大库翻倍后经 AES-GCM base64 膨胀突破传输/云盘上限（electron/remoteSync.cjs MAX_BYTES = 64MB）。
@@ -113,8 +114,8 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
   let hasLiveCache = false
   /** 「读本地库快照」的注入回调，见 CloudStoreInstance.onLocalSnapshot */
   let localSnapshotProvider: (() => Promise<SyncStores>) | null = null
-  /** 「成功同步后镜像回本机数据文件」的注入回调（由 db/core.ts 注册，节流执行） */
-  let syncedMirrorHandler: ((cache: SyncStores) => void) | null = null
+  /** 「成功同步后镜像回本机数据文件」的注入回调（由 db/core.ts 注册，节流执行；立即同步可传 immediate） */
+  let syncedMirrorHandler: ((cache: SyncStores, opts?: { immediate?: boolean }) => void) | null = null
 
   const activeMergeCtx = (): MergeContext => ({
     ...mergeCtx,
@@ -184,6 +185,14 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
     }
   }
 
+  function emitDataUpdated(source: 'init' | 'pull') {
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent(DATA_UPDATED_EVENT, { detail: { source } }))
+      } catch { /* 忽略事件派发失败 */ }
+    }
+  }
+
   async function ensureInit() {
     if (!initPromise) {
       initPromise = (async () => {
@@ -219,11 +228,17 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
             }
             let nextCache: SyncStores
             let nextBackup = cloudBackup
+            let syncedFp = ''
+            let remoteUpdated = false
             if (resp.enc) {
               const serverCache = await codec.decryptObj(resp.enc)
               nextBackup = takeCloudBackup(serverCache) ?? nextBackup
               // 走三路合并（复用上面取过的本机快照）而非直接替换，防止本地已删记录复活或覆盖未同步改动
               nextCache = mergeCaches(baseCache, serverCache, localSnapPre ?? cache, activeMergeCtx())
+              // 4.0.4：若合并结果与云端完全一致，记录已同步指纹，防止随后 syncNow()/flushNow() 无意义把数据再推回云端
+              const drifted = !sameStores(nextCache, serverCache, KEY_FIELD)
+              syncedFp = drifted ? '' : buildStoresFingerprint(liveStores(nextCache), KEY_FIELD)
+              remoteUpdated = !sameStores(localSnapPre ?? {}, nextCache, KEY_FIELD)
             } else if (totalRecords(liveStores(baseCache)) > 0) {
               // 200 + 空载荷且本机基线非空只可能是云端文件异常/截断；按失败处理，绝不清空 cache/baseCache
               throw new Error('sync pull returned empty payload while local baseline is non-empty')
@@ -240,7 +255,8 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
             transientUnavailable = false
             // 自愈成功需复位 'ok'（backgroundPull 仅在远端有更新时才置 ok）
             setStatus('ok')
-            adoptBaseline({ markSynced: !!resp.enc, mirrorLocal: !!resp.enc && totalRecords(liveStores(nextCache)) > 0 })
+            adoptBaseline({ markSynced: !!resp.enc, mirrorLocal: !!resp.enc && totalRecords(liveStores(nextCache)) > 0, syncedFingerprint: syncedFp })
+            if (remoteUpdated) emitDataUpdated('init')
             return
           }
           if (r === 0) throw new Error('sync pull network error')
@@ -344,6 +360,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
         //    本机状态未知（null）⇒ 中止本次拉取且**不推进 rev**，留给下次轮询重试。
         const local = await localForMerge()
         if (local === null) return false
+        const prevCache = snapshotOf(cache)
         cache = mergeCaches(baseCache, serverCache, local, activeMergeCtx())
         hasLiveCache = true
         rev = remoteRev
@@ -353,6 +370,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
         const serverFp = drifted ? '' : buildStoresFingerprint(liveStores(cache), KEY_FIELD)
         adoptBaseline({ markSynced: true, mirrorLocal: !drifted, syncedFingerprint: serverFp })
         if (drifted) schedulePush()
+        if (!sameStores(prevCache, cache, KEY_FIELD)) emitDataUpdated('pull')
         setStatus('ok')
       }
       return true
@@ -614,7 +632,12 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       const pulled = await backgroundPull()
       if (!pulled) return false
       await flushNow()
-      return !transientUnavailable && !authFailed && syncStatus !== 'error'
+      const ok = !transientUnavailable && !authFailed && syncStatus !== 'error'
+      // 4.0.4：手动「立即同步」成功后立刻镜像回本机数据文件，不等 4s 节流（防立即关窗留旧盘）
+      if (ok && syncedMirrorHandler && totalRecords(liveStores(cache)) > 0) {
+        try { syncedMirrorHandler(snapshotOf(cache), { immediate: true }) } catch { /* 镜像失败不影响同步结论 */ }
+      }
+      return ok
     },
     async mergeExternalEnc(enc: string): Promise<{ ok: boolean; merged: boolean; reason?: string }> {
       if (!code) return { ok: false, merged: false, reason: '同步未开启' }

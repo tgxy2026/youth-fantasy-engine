@@ -26,7 +26,7 @@ import {
   type AIProvider, type AITestResult, type PlatformPreset,
   testProvider, providerFromPreset, listModelsFor,
   loadProviders, saveProviders, saveActiveId,
-  LOCAL_PRESETS, ONLINE_PRESETS, protocolOf,
+  LOCAL_PRESETS, ONLINE_PRESETS, CUSTOM_PRESET, protocolOf,
 } from '@/lib/ai'
 import { currentModelAdvice, getWriterBudget, saveWriterBudget } from '@/lib/ai/aiWriterBudget'
 import { syncTuningWithModel } from '@/lib/tavern/settings'
@@ -62,7 +62,7 @@ export default function WelcomeAISetup({ onDone, onSkip, onBack }: Props) {
   /** 测试通过并已启用 */
   const [enabled, setEnabled] = useState(false)
 
-  // 与「模型设置 → 模型配置」同源：直接铺全量预设（ONLINE_PRESETS 末尾已含「自定义」）
+  // 与「模型设置 → 模型配置」同源：直接铺全量预设（自定义单独追加）
   const cloudPresets: PlatformPreset[] = ONLINE_PRESETS
   const localPresets: PlatformPreset[] = LOCAL_PRESETS
 
@@ -215,6 +215,16 @@ export default function WelcomeAISetup({ onDone, onSkip, onBack }: Props) {
                   {p.label}
                 </Button>
               ))}
+              <Button
+                key={CUSTOM_PRESET.label}
+                variant="secondary"
+                size="sm"
+                onClick={() => pick({ ...CUSTOM_PRESET, local: mode === 'local' })}
+                className={`flex items-center gap-1.5 ${pickedLabel === CUSTOM_PRESET.label ? 'border-amber/40 text-amber' : ''}`}
+              >
+                {mode === 'local' ? <Cpu size={12} className="text-success" /> : <Globe size={12} className="text-info" />}
+                {CUSTOM_PRESET.label}
+              </Button>
             </div>
           </div>
 

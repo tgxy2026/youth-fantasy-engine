@@ -171,6 +171,15 @@ async function main() {
     ok('冲突优先展示', d({ queueState: 'conflict' }) === 'conflict')
     ok('离线优先展示', d({ queueState: 'offline' }) === 'offline')
     ok('云端版本未知 ⇒ 沿用队列状态（不猜）', d({ cloudRevision: null }) === 'idle')
+    // 4.0.4：决策态优先于版本号推导，避免把真实冲突/阻塞误显示成「排队中」
+    ok('4.0.4 决策态 conflict ⇒ 显示冲突而非排队中',
+      d({ cloudRevision: 5244, baseRevision: 5242, decisionAction: 'conflict' }) === 'conflict')
+    ok('4.0.4 决策态 remote-deleted ⇒ 显示已暂停',
+      d({ cloudRevision: 5244, baseRevision: 5242, decisionAction: 'remote-deleted' }) === 'blocked')
+    ok('4.0.4 决策态 remote-regressed ⇒ 显示已暂停',
+      d({ cloudRevision: 5240, baseRevision: 5242, decisionAction: 'remote-regressed' }) === 'blocked')
+    ok('4.0.4 决策态 pull ⇒ 仍为 queued（UI 渲染「云端有新版」）',
+      d({ cloudRevision: 5244, baseRevision: 5242, decisionAction: 'pull' }) === 'queued')
   }
 
   // ---------- 14. 「换设备接着写」的接续绑定 ----------

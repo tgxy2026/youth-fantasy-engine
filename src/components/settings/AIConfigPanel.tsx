@@ -34,7 +34,7 @@ import AIDisabledNotice from '@/components/ai/AIDisabledNotice'
 import { syncWriterBudgetToModel } from '@/lib/ai/aiWriterBudget'
 import {
   type AIProvider, type AITestResult, type PlatformPreset,
-  LOCAL_PRESETS, ONLINE_PRESETS, LOCAL_OPENAI_PRESETS, providerFromPreset,
+  LOCAL_PRESETS, ONLINE_PRESETS, LOCAL_OPENAI_PRESETS, CUSTOM_PRESET, providerFromPreset,
   listOllamaModels, listModelsFor, testProvider,
   loadProviders, saveProviders, loadActiveId, saveActiveId, typeLabel,
   ROLE_LABEL, ROLE_HINT, DEFAULT_ROUTING, MAX_FALLBACKS,
@@ -429,12 +429,12 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
     setEditResult(null)
   }
 
-  /** 编辑态（openai 类型）平台预设下拉：本地 / 联网各自只列本组 */
+  /** 编辑态（openai 类型）平台预设下拉：本地 / 联网各自只列本组，末尾附带「自定义」供手动切回自定义地址 */
   const presetList =
     editing && protocolOf(editing) !== 'ollama'
       ? editing.local
-        ? [...LOCAL_OPENAI_PRESETS, { label: '自定义', baseUrl: '' }]
-        : ONLINE_PRESETS
+        ? [...LOCAL_OPENAI_PRESETS, CUSTOM_PRESET]
+        : [...ONLINE_PRESETS, CUSTOM_PRESET]
       : LOCAL_PRESETS
 
   const configurationPanel = (
@@ -444,10 +444,11 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
           <h2 className="text-14 font-semibold text-ink-100">{wcpView ? 'WCP 模式 · 网页资料包' : connectionView === 'agent' ? 'Agent 连接' : connectionView === 'acp' ? 'ACP 连接' : '模型配置'}</h2>
           <HelpPopover title="模型配置怎么用" width="24rem" size={14}>
             <p>全应用共用这一份模型配置 —— AI 辅助规划、逐章连写（创意写作）、取名、校对、设定补全都按这里选中的「当前」模型走；下方「AI 用途路由」还能给创作 / 审校 / 整理三类任务分别指定模型，留空即跟随当前模型；酒馆模式默认也跟随它，但可在酒馆「控制面板」里单独指定（含「整理记忆用的模型」）。桌面安装版切到 ACP 模式后，这些入口改由「ACP 连接」里的 Agent 处理，本节配置不参与。</p>
-            <p className="mt-1.5">两类平台：</p>
+            <p className="mt-1.5">三种添加方式：</p>
             <ul className="list-disc pl-4 space-y-1">
-              <li><b>本地模型</b>：Ollama / LM Studio 等，跑在你自己机器（或局域网内你自己的机器）上，一般免密钥、不需要联网；请求只发给这个地址，不经过任何第三方。</li>
-              <li><b>联网模型</b>：硅基流动 / DeepSeek / 通义 / 智谱 等，需要 API 密钥，只有填了才发出请求。</li>
+              <li><b>本地模型</b>：Ollama / LM Studio / Basalt / Strata / llama.cpp / vLLM 等，跑在你自己机器（或局域网）上，一般免密钥、不需要联网。</li>
+              <li><b>联网模型</b>：硅基流动 / DeepSeek / 通义 / 智谱 等预设平台，需要 API 密钥。</li>
+              <li><b>自定义模型</b>：不限预设平台，可自由选择协议（OpenAI 兼容 / Anthropic / Gemini / Ollama 等）及所属类型（本地或联网）。</li>
             </ul>
             <p className="mt-1.5">
               每行都有「测试」：会真实发起一次最小对话，确认这个配置能不能用（本地大模型首次调用要加载进显存，
@@ -665,16 +666,23 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
                     </div>
                   ))}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button variant="bare" onClick={() => setPickMode('local')}
                     disabled={LOCAL_MODEL_DISABLED}
                     aria-describedby={LOCAL_MODEL_DISABLED ? 'local-model-blocked' : undefined}
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-success/10 text-success border border-success/25 rounded-lg text-12 hover:bg-success/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                    title={LOCAL_MODEL_DISABLED ? WEB_LOCAL_MODEL_NOTICE : 'Ollama 与本地 OpenAI 兼容服务（LM Studio / LocalAI 等），跑在本机，一般免密钥、免联网'}>
+                    className="flex-1 min-w-[140px] flex items-center justify-center gap-1.5 px-3 py-2 bg-success/10 text-success border border-success/25 rounded-lg text-12 hover:bg-success/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    title={LOCAL_MODEL_DISABLED ? WEB_LOCAL_MODEL_NOTICE : 'Ollama / LM Studio / Basalt / Strata / llama.cpp / vLLM 等本地引擎，一般免密钥、免联网'}>
                     <Cpu size={13} /> 添加本地模型
                   </Button>
-                  <Button variant="bare" onClick={() => setPickMode('online')} className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-info/10 text-info border border-info/25 rounded-lg text-12 hover:bg-info/20 transition-colors" title="联网平台（硅基流动 / DeepSeek / 通义 / 智谱 等），需填 API 密钥">
+                  <Button variant="bare" onClick={() => setPickMode('online')}
+                    className="flex-1 min-w-[140px] flex items-center justify-center gap-1.5 px-3 py-2 bg-info/10 text-info border border-info/25 rounded-lg text-12 hover:bg-info/20 transition-colors"
+                    title="联网平台（硅基流动 / DeepSeek / 通义 / 智谱 等），需填 API 密钥">
                     <Globe size={13} /> 添加联网模型
+                  </Button>
+                  <Button variant="bare" onClick={() => startAddPreset(CUSTOM_PRESET)}
+                    className="flex-1 min-w-[140px] flex items-center justify-center gap-1.5 px-3 py-2 bg-amber/10 text-amber border border-amber/30 rounded-lg text-12 hover:bg-amber/20 transition-colors"
+                    title="手动填写任意接口地址与协议，同时支持自定义本地模型与自定义联网模型">
+                    <Pencil size={13} /> 自定义模型
                   </Button>
                 </div>
                 <ModelCapabilityPanel providers={providers} activeId={activeId}
@@ -704,8 +712,8 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
                     </div>
                     <p className="text-11 text-ink-500 mt-2 leading-relaxed">
                       {pickMode === 'local'
-                        ? '本地平台运行在本机 / 局域网，一般免密钥、无需联网；Ollama 需先「ollama pull」拉取模型。'
-                        : '联网平台需要 API 密钥，按预设填好接口地址后填入密钥与模型名即可。'}
+                        ? '本地平台运行在本机 / 局域网，一般免密钥、无需联网；Ollama 需先「ollama pull」拉取模型。多个引擎默认都用 8080 端口时，按你实际启动的端口修改地址即可。'
+                        : '联网平台需要 API 密钥，按预设填好接口地址后填入密钥与模型名即可；未列出的平台请点「自定义模型」。'}
                     </p>
                   </div>
                 )}

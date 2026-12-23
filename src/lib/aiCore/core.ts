@@ -119,11 +119,43 @@ export const OLLAMA_PRESET: PlatformPreset = { label: 'Ollama（本地）', base
  *  仅用 local 标记免除密钥要求并归类为「本地」。 */
 export const LOCAL_OPENAI_PRESETS: PlatformPreset[] = [
   { label: 'LM Studio（本地）', baseUrl: 'http://localhost:1234/v1', local: true },
+  { label: 'Basalt（本地）', baseUrl: 'http://localhost:8080/v1', local: true },
+  { label: 'Strata（本地）', baseUrl: 'http://localhost:8080/v1', local: true },
+  { label: 'llama.cpp（本地）', baseUrl: 'http://localhost:8080/v1', local: true },
+  { label: 'vLLM（本地）', baseUrl: 'http://localhost:8000/v1', local: true },
+  { label: 'SGLang（本地）', baseUrl: 'http://localhost:30000/v1', local: true },
+  { label: 'KoboldCpp（本地）', baseUrl: 'http://localhost:5001/v1', local: true },
+  { label: 'Xinference（本地）', baseUrl: 'http://localhost:9997/v1', local: true },
+  { label: 'MLX LM（本地）', baseUrl: 'http://localhost:8080/v1', local: true },
+  { label: 'TabbyAPI（本地）', baseUrl: 'http://localhost:5000/v1', local: true },
   { label: 'LocalAI（本地）', baseUrl: 'http://localhost:8080/v1', local: true },
   { label: 'GPT4All（本地）', baseUrl: 'http://localhost:4891/v1', local: true },
   { label: 'Jan（本地）', baseUrl: 'http://localhost:1337/v1', local: true },
   { label: 'TextGen WebUI（本地）', baseUrl: 'http://localhost:5000/v1', local: true },
 ]
+
+/** 自定义端点预设（独立于本地 / 联网预设组，可自由切换所属类型「本地 / 联网」与线协议） */
+export const CUSTOM_PRESET: PlatformPreset = { label: '自定义', baseUrl: '', local: false, protocol: 'openai-chat' }
+
+/** 判断接口地址是否指向本机或局域网（仅用于表单提示，不擅自改写用户选择） */
+export function isLikelyLocalUrl(rawUrl: string): boolean {
+  const s = String(rawUrl || '').trim()
+  if (!s) return false
+  try {
+    const u = new URL(/^https?:\/\//i.test(s) ? s : `http://${s}`)
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '0.0.0.0' || h.endsWith('.local')) return true
+    if (/^10\./.test(h) || /^192\.168\./.test(h)) return true
+    const m = /^172\.(\d{1,3})\./.exec(h)
+    if (m) {
+      const n = Number(m[1])
+      if (n >= 16 && n <= 31) return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
 
 /** 全部本地平台预设（Ollama + 本地 OpenAI 兼容），用于绿色「添加本地模型」按钮 */
 export const LOCAL_PRESETS: PlatformPreset[] = [OLLAMA_PRESET, ...LOCAL_OPENAI_PRESETS]
@@ -247,7 +279,6 @@ export const ONLINE_PRESETS: PlatformPreset[] = [
   { label: 'Anthropic Claude', baseUrl: 'https://api.anthropic.com', protocol: 'anthropic' },
   { label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com', protocol: 'gemini' },
   { label: 'OpenAI Responses', baseUrl: 'https://api.openai.com/v1', protocol: 'openai-responses' },
-  { label: '自定义', baseUrl: '' },
 ]
 
 /** 由平台预设生成一条未保存的 provider 草稿（类型 / 本地标记自动带好） */

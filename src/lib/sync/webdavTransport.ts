@@ -94,8 +94,10 @@ function callPath(cfg: WebdavConfig, path: string, method: string, body?: string
  * @param cfg 服务器与凭据；`remotePath` 是**相对 baseUrl** 的完整文件路径。
  */
 export function createWebdavTransport(cfg: WebdavConfig): SyncTransport {
+  const normBase = String(cfg.baseUrl || '').trim().replace(/\/+$/, '')
+  const normRel = String(cfg.remotePath || '').trim().replace(/^\/+/, '')
   return createRemoteSyncTransport({
-    slotKey: `webdav::${cfg.baseUrl}::${cfg.remotePath}`,
+    slotKey: `webdav::${normBase}::${normRel}`,
     /** 轻量元数据探测（HEAD）：轮询先比对 ETag / Last-Modified / Size，未变化不拉整文件 */
     async stat() {
       const r = await callPath(cfg, cfg.remotePath, 'HEAD')

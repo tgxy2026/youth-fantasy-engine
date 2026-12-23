@@ -110,5 +110,55 @@ mem.clear()
     out.chapters?.length === 2, JSON.stringify(out.chapters))
 }
 
+// ⑥ 4.0.4：WebDAV / S3 slotKey 规范化（首尾斜杠/空白变化不丢失持久化基线）
+{
+  const { createWebdavTransport } = await import('../src/lib/sync/webdavTransport')
+  const { createS3Transport } = await import('../src/lib/sync/s3Transport')
+  const w1 = createWebdavTransport({ baseUrl: 'https://dav.example.com/dav/', remotePath: '/yfe/a.yfe', username: '', password: '' })
+  const w2 = createWebdavTransport({ baseUrl: ' https://dav.example.com/dav ', remotePath: 'yfe/a.yfe ', username: '', password: '' })
+  ok('⑥ 4.0.4 WebDAV slotKey 规范化首尾斜杠与空白', w1.slotKey === w2.slotKey, `${w1.slotKey} vs ${w2.slotKey}`)
+  const s1 = createS3Transport({ endpoint: 'https://s3.example.com/', bucket: '/my-bucket/', objectKey: '/yfe/a.yfe', region: 'us-east-1', accessKey: '', secretKey: '' })
+  const s2 = createS3Transport({ endpoint: ' https://s3.example.com ', bucket: 'my-bucket', objectKey: 'yfe/a.yfe ', region: 'us-east-1', accessKey: '', secretKey: '' })
+  ok('⑥ 4.0.4 S3 slotKey 规范化首尾斜杠与空白', s1.slotKey === s2.slotKey, `${s1.slotKey} vs ${s2.slotKey}`)
+}
+
+// ⑦ 4.0.4：ensureInit() 拉取与云端一致后立即记指纹，syncNow() 不得无意义回推
+{
+  const { createCloudStore } = await import('../src/lib/sync/syncCore')
+  const { createSyncCodec } = await import('../src/lib/sync/syncCodec')
+  const code = 'test-404-key'
+  const codec = createSyncCodec(code)
+  const serverPayload = { projects: [{ id: 'p1', name: '云端新书', updatedAt: 100 }] }
+  const enc = await codec.encryptObj(serverPayload)
+  let pushCount = 0
+  const events: string[] = []
+  const prevWin = (globalThis as unknown as { window?: unknown }).window
+  const prevDoc = (globalThis as unknown as { document?: unknown }).document
+  ;(globalThis as unknown as { window: unknown }).window = {
+    dispatchEvent: (e: { type?: string }) => { if (e?.type) events.push(e.type) },
+    addEventListener: () => {},
+  }
+  ;(globalThis as unknown as { document: unknown }).document = {
+    visibilityState: 'visible',
+    addEventListener: () => {},
+  }
+  const cloud = createCloudStore({
+    mode: 'file',
+    slotKey: 'test::404',
+    setCode() {},
+    async pull() { return { status: 200, rev: 5, version: 'v5', enc } },
+    async push() { pushCount++; return { status: 200, rev: 6, version: 'v6' } },
+    startWatch() {},
+    stopWatch() {},
+  })
+  cloud.onLocalSnapshot(async () => ({}))
+  cloud.configure(code)
+  const synced = await cloud.syncNow()
+  ;(globalThis as unknown as { window?: unknown }).window = prevWin
+  ;(globalThis as unknown as { document?: unknown }).document = prevDoc
+  ok('⑦ 4.0.4 syncNow() 拉取新数据成功且不触发无意义回推', synced && pushCount === 0, `synced=${synced} pushCount=${pushCount}`)
+  ok('⑦ 4.0.4 ensureInit() 合并远端新数据后派发 yfe:sync-data-updated', events.includes('yfe:sync-data-updated'), events.join(','))
+}
+
 console.log(`\n———— syncBaseStore：${pass} 通过 / ${fail} 失败 ————`)
 if (fail) process.exit(1)
