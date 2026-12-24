@@ -249,9 +249,22 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
   const [items, setItems] = useState<db.TrashItem[]>([])
   const [volumes, setVolumes] = useState<Volume[]>([])
   const [busy, setBusy] = useState(false)
+  const ownerPidRef = useRef(db.getCurrentProjectId())
   useEffect(() => {
-    Promise.all([db.listTrash(), db.getAllVolumes()]).then(([t, v]) => { setItems(t); setVolumes(v) })
+    let alive = true
+    const pid = ownerPidRef.current
+    void Promise.all([db.listTrash(), db.getAllVolumes()]).then(([t, v]) => {
+      if (!alive || db.getCurrentProjectId() !== pid) return
+      setItems(t)
+      setVolumes(v)
+    })
+    return () => { alive = false }
   }, [])
+  const assertSameProject = () => {
+    if (db.getCurrentProjectId() !== ownerPidRef.current) {
+      throw new Error('项目已切换，请重新打开回收站')
+    }
+  }
   const fmt = (t: number) => new Date(t).toLocaleDateString()
   const trashIds = items.map(t => t.id)
   const sel = useBatchSelection({ ownerKey: 'trash-bin', allIds: trashIds, visibleIds: trashIds })
@@ -260,8 +273,19 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
     if (busy) return
     setBusy(true)
     try {
-      await db.restoreFromTrash(id)
+      assertSameProject()
+      const restored = await db.restoreFromTrash(id)
+      if (!restored) {
+        setItems(await db.listTrash())
+        showToast('该章节已不存在或不属于当前项目', 'info')
+        return
+      }
       setItems(await db.listTrash())
+      const nextVols = await db.getAllVolumes()
+      if (nextVols.length !== volumes.length) {
+        setVolumes(nextVols)
+        window.dispatchEvent(new Event('yfe:volumes-changed'))
+      }
       onChanged()
       showToast('已恢复章节', 'success')
     } catch (e) {
@@ -275,6 +299,7 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
     if (!await confirmDialog({ title: '彻底删除', message: '彻底删除后无法恢复，确认？', danger: true })) return
     setBusy(true)
     try {
+      assertSameProject()
       await db.purgeTrashItem(id)
       setItems(await db.listTrash())
       showToast('已彻底删除', 'success')
@@ -290,14 +315,27 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
     setBusy(true)
     let ok = 0, fail = 0
     try {
+      assertSameProject()
       for (const t of targets) {
-        try { await db.restoreFromTrash(t.id); ok++ } catch { fail++ }
+        try {
+          if (db.getCurrentProjectId() !== ownerPidRef.current) { fail++; continue }
+          const r = await db.restoreFromTrash(t.id)
+          if (r) ok++
+          else fail++
+        } catch { fail++ }
       }
       setItems(await db.listTrash())
+      const nextVols = await db.getAllVolumes()
+      if (nextVols.length !== volumes.length) {
+        setVolumes(nextVols)
+        window.dispatchEvent(new Event('yfe:volumes-changed'))
+      }
       sel.clear()
       onChanged()
-      if (fail) showToast(`已恢复 ${ok} 章，${fail} 章失败`, 'error')
+      if (fail) showToast(`已恢复 ${ok} 章，${fail} 章失败或已不存在`, 'error')
       else showToast(`已恢复 ${ok} 章`, 'success')
+    } catch (e) {
+      showToast(`恢复失败：${e instanceof Error ? e.message : String(e)}`, 'error')
     } finally { setBusy(false) }
   }
   const batchPurge = async () => {
@@ -307,13 +345,20 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
     setBusy(true)
     let ok = 0, fail = 0
     try {
+      assertSameProject()
       for (const t of targets) {
-        try { await db.purgeTrashItem(t.id); ok++ } catch { fail++ }
+        try {
+          if (db.getCurrentProjectId() !== ownerPidRef.current) { fail++; continue }
+          await db.purgeTrashItem(t.id)
+          ok++
+        } catch { fail++ }
       }
       setItems(await db.listTrash())
       sel.clear()
       if (fail) showToast(`已彻底删除 ${ok} 章，${fail} 章失败`, 'error')
       else showToast(`已彻底删除 ${ok} 章`, 'success')
+    } catch (e) {
+      showToast(`删除失败：${e instanceof Error ? e.message : String(e)}`, 'error')
     } finally { setBusy(false) }
   }
 

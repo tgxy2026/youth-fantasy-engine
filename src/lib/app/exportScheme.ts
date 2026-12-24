@@ -99,7 +99,7 @@ export async function loadSchemes(projectId: string): Promise<ExportScheme[]> {
   if (!projectId) return []
   try {
     const raw = await db.getSettingFor<ExportScheme[]>(projectId, SCHEME_SETTING_KEY, [])
-    if (!Array.isArray(raw) || raw.some(item => !item || typeof item.id !== 'string' || typeof item.name !== 'string' || !['platform', 'markdown', 'docx'].includes(item.format) || (item.chapterIds !== null && (!Array.isArray(item.chapterIds) || item.chapterIds.some(id => typeof id !== 'string'))))) throw new Error('导出方案数据格式无效')
+    if (!Array.isArray(raw) || raw.some(item => !item || typeof item.id !== 'string' || typeof item.name !== 'string' || !['platform', 'markdown', 'docx', 'pdf'].includes(item.format) || (item.chapterIds !== null && (!Array.isArray(item.chapterIds) || item.chapterIds.some(id => typeof id !== 'string'))))) throw new Error('导出方案数据格式无效')
     return raw
   } catch (err) {
     console.warn('[exportScheme] 读取导出方案失败：', err)

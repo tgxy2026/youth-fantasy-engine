@@ -231,13 +231,13 @@ export function manifestToLatestRelease(
   return {
     version: m.version,
     name: `v${m.version}`,
-    body: m.notes || '',
-    // 验签明确失败时硬阻断应用内下载直链（防被篡改清单诱骗下载）
+    body: blocked ? '' : (m.notes || ''),
+    // 验签明确失败时硬阻断应用内下载直链与不可信外链（防被篡改清单诱骗下载或钓鱼跳转）
     downloadUrl: blocked ? '' : (setup?.url ?? ''),
-    releaseUrl: m.notesUrl || GITEE_RELEASES_URL,
+    releaseUrl: blocked ? GITEE_RELEASES_URL : (m.notesUrl || GITEE_RELEASES_URL),
     // 摘要缺失就是空串（未校验）；这里不做任何"猜一个"的补救
     sha256: blocked ? '' : (setup?.sha256 ?? ''),
-    assetName: setup?.name ?? '',
+    assetName: blocked ? '' : (setup?.name ?? ''),
     manifestSignatureStatus: signatureStatus,
     manifest: m,
   }

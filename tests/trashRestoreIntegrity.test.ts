@@ -43,8 +43,8 @@ test('回收站源码契约：deleteChapter 留存台账/原顺序/快照，rest
   assert.match(chaptersSrc, /masterRowData\?: Record<string, string>/, 'TrashItem 必须包含可选 masterRowData 字段')
   assert.match(chaptersSrc, /originalOrder\?: number/, 'TrashItem 必须包含可选 originalOrder 字段')
   assert.match(chaptersSrc, /snapshots\?: Snapshot\[\]/, 'TrashItem 必须包含可选 snapshots 字段')
-  assert.match(chaptersSrc, /const chRow = await ops\.get<TableRow>\('tableRows', `ch-\$\{id\}`\)/, 'deleteChapter 必须在删行前读取台账行')
-  assert.match(chaptersSrc, /const chSnaps = await ops\.getAllByIndex<Snapshot>\('snapshots', 'chapterId', id\)/, 'deleteChapter 必须在清理前读取快照')
+  assert.match(chaptersSrc, /const chRow = await ops\.get<TableRow>\('tableRows', `ch-\$\{ch\.id\}`\)/, 'buildTrashItemForChapter 必须在删行前读取台账行')
+  assert.match(chaptersSrc, /const rawSnaps = await ops\.getAllByIndex<Snapshot>\('snapshots', 'chapterId', ch\.id\)/, 'buildTrashItemForChapter 必须在清理前读取快照')
   assert.match(chaptersSrc, /selectKeptSnapshots\(chSnaps\)/, 'deleteChapter 必须按上限挑选留存快照')
   assert.match(chaptersSrc, /if \(savedSnapshots\?\.length\)/, 'restoreFromTrash 必须恢复快照')
   assert.match(chaptersSrc, /const restoredData: Record<string, string> = masterRowData/, 'restoreFromTrash 必须还原台账历史字段')
@@ -55,6 +55,12 @@ test('回收站源码契约：deleteChapter 留存台账/原顺序/快照，rest
   assert.match(modalSrc, /const purge = async \(id: string\) => \{\s*if \(busy\) return/, 'TrashBin.purge 必须有 busy 锁')
   assert.match(modalSrc, /showToast\(`恢复失败：/, 'TrashBin.restore 必须捕获并提示失败')
   assert.match(modalSrc, /showToast\(`删除失败：/, 'TrashBin.purge 必须捕获并提示失败')
+
+  // 4.0.6 审计回归：deleteVolume 共用 buildTrashItemForChapter，且 restoreFromTrash 校验 projectId 归属
+  const volumesSrc = fs.readFileSync(path.resolve('src/lib/db/volumes.ts'), 'utf8')
+  assert.match(volumesSrc, /buildTrashItemForChapter\(/, 'deleteVolume 必须复用 buildTrashItemForChapter 保留台账与快照')
+  assert.match(chaptersSrc, /if \(!item \|\| item\.projectId !== pid\) return null/, 'restoreFromTrash 必须校验项目归属')
+  assert.match(chaptersSrc, /rawVol && rawVol\.projectId === pid/, 'restoreFromTrash 必须校验原卷项目归属')
 })
 
 test('回收站行为：删第 2 章（共 3 章）后恢复，保持位置、台账关联字段与快照，且兼容旧 TrashItem', async () => {
@@ -100,6 +106,6 @@ test('回收站行为：删第 2 章（共 3 章）后恢复，保持位置、�
 
   // 用真实 select/restore 规则核验：插回 order=1 时，c1=0, c2=1, c3=2；无 originalOrder 的旧记录落末尾。
   const src = fs.readFileSync(path.resolve('src/lib/db/chapters.ts'), 'utf8')
-  const hasRealCheck = src.includes("reorderedSibs.set(c.id, i)") && src.includes("restoredData['章节标题'] = restored.title") && src.includes("existingIds.has(s.id)")
+  const hasRealCheck = src.includes('ordered.push(restored)') && src.includes("restoredData['章节标题'] = restored.title") && src.includes('existingIds.has(s.id)')
   assert.equal(hasRealCheck, true)
 })

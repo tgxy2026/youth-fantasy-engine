@@ -90,9 +90,11 @@ test('htmlToMarkdown 剥离 script/style/nav 且不含 dangerouslySetInnerHTML /
     <nav>菜单链接</nav>
     <script>alert('xss')</script>
     <style>.a{color:red}</style>
+    <svg/>
     <h1>设定总纲</h1>
     <p>主角是<strong>林晚</strong>。</p>
     <ul><li>能力一</li><li>能力二</li></ul>
+    <script>unclosedAlert(2)
   `
   assert.equal(isRichHtmlFragment(dirty), true)
   const md = htmlToMarkdown(dirty)
@@ -100,6 +102,7 @@ test('htmlToMarkdown 剥离 script/style/nav 且不含 dangerouslySetInnerHTML /
   assert.match(md, /\*\*林晚\*\*/)
   assert.match(md, /- 能力一/)
   assert.doesNotMatch(md, /alert\('xss'\)/)
+  assert.doesNotMatch(md, /unclosedAlert/)
   assert.doesNotMatch(md, /color:red/)
   assert.doesNotMatch(md, /菜单链接/)
 })
@@ -130,20 +133,34 @@ test('readEpubText 按 spine 顺序抽取章节并拒绝 DRM 加密包', async (
   assert.ok(parsed.text.indexOf('序章') < parsed.text.indexOf('第一章'), '必须遵循 spine 顺序')
 
   const drmEpub = buildStoredZip([
-    { name: 'META-INF/encryption.xml', content: '<encryption><EncryptedData/></encryption>' },
+    { name: 'META-INF/encryption.xml', content: '<encryption><EncryptedData><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/></EncryptedData><EncryptedData><EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/></EncryptedData></encryption>' },
     { name: 'META-INF/container.xml', content: '<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>' },
   ])
   await assert.rejects(() => readEpubText(drmEpub), /DRM/)
+
+  // 4.0.6 审计回归：XML 实体解码与含非法 % 字符路径不得崩
+  const entityEpub = buildStoredZip([
+    { name: 'META-INF/container.xml', content: '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>' },
+    {
+      name: 'OEBPS/content.opf',
+      content: '<package><metadata><dc:title>A &amp; B</dc:title></metadata><manifest><item id="c1" href="100%&amp;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>',
+    },
+    { name: 'OEBPS/100%&.xhtml', content: '<html><body><p>正文成功</p></body></html>' },
+  ])
+  const entRes = await readEpubText(entityEpub)
+  assert.equal(entRes.title, 'A & B')
+  assert.match(entRes.text, /正文成功/)
 })
 
 test('splitByHeadings 识别 Markdown 与中文章节标题并忽略代码块内井号', () => {
   const md = [
-    '# 世界观',
+    '# 世界观 ##',
     '这里有魔法。',
     '```',
     '# 不是标题',
     '```',
     '## 势力格局',
+    '### 帝国',
     '两大帝国对峙。',
     '第一章 序幕',
     '故事开始于雨夜。',
@@ -151,7 +168,7 @@ test('splitByHeadings 识别 Markdown 与中文章节标题并忽略代码块内
   const chunks = splitByHeadings(md, '默认')
   assert.equal(chunks.length, 3)
   assert.equal(chunks[0].title, '世界观')
-  assert.equal(chunks[1].title, '势力格局')
+  assert.equal(chunks[1].title, '帝国')
   assert.equal(chunks[2].title, '第一章 序幕')
   assert.ok(chunks[0].chars > 0)
 })

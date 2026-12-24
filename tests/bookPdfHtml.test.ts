@@ -41,4 +41,13 @@ test('buildBookPdfHtml 严格转义 XSS、跳过空章、保留全角缩进与�
   assert.match(html, /@page/)
   assert.match(html, /break-before:\s*page/)
   assert.match(html, /class="vol-page page-break"/)
+
+  // 4.0.6 审计回归：NaN 参数安全回退 + 孤儿章在目录中也保留「未分卷章节」
+  const htmlWithOrphan = buildBookPdfHtml(
+    vols,
+    [...chs, { id: 'c4', projectId: 'p1', volumeId: 'missing-vol', order: 0, title: '番外孤儿', content: '　　番外。', wordCount: 2, summary: '', status: '完稿', createdAt: 4, updatedAt: 4 }],
+    { bookTitle: '测试', fontSizePt: Number.NaN, lineHeight: Number.NaN },
+  )
+  assert.doesNotMatch(htmlWithOrphan, /NaN/)
+  assert.match(htmlWithOrphan, /<div class="toc-vol">未分卷章节<\/div>/)
 })

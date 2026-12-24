@@ -8,7 +8,7 @@
  */
 
 const STRIP_TAGS = new Set([
-  'script', 'style', 'nav', 'aside', 'footer', 'noscript',
+  'script', 'style', 'nav', 'aside', 'footer', 'noscript', 'template',
   'iframe', 'svg', 'object', 'embed', 'form', 'button', 'input', 'select', 'textarea', 'head',
 ])
 
@@ -36,25 +36,22 @@ function renderInline(node: Node): string {
   if (tag === 'br') return '\n'
 
   const inner = Array.from(el.childNodes).map(renderInline).join('')
-  if (tag === 'strong' || tag === 'b') {
-    const t = inner.trim()
-    return t ? `**${t}**` : ''
+  const wrapMark = (mark: string) => {
+    const lead = inner.match(/^\s*/)?.[0] ?? ''
+    const trail = inner.match(/\s*$/)?.[0] ?? ''
+    const core = inner.trim()
+    return core ? `${lead}${mark}${core}${mark}${trail}` : inner
   }
-  if (tag === 'em' || tag === 'i') {
-    const t = inner.trim()
-    return t ? `*${t}*` : ''
-  }
-  if (tag === 'code') {
-    const t = inner.trim()
-    return t ? `\`${t}\`` : ''
-  }
+  if (tag === 'strong' || tag === 'b') return wrapMark('**')
+  if (tag === 'em' || tag === 'i') return wrapMark('*')
+  if (tag === 'code') return wrapMark('`')
   return inner
 }
 
 function renderTable(tableEl: Element): string {
   const rows: string[][] = []
-  const trs = tableEl.querySelectorAll('tr')
-  for (const tr of Array.from(trs)) {
+  const trs = Array.from(tableEl.querySelectorAll('tr')).filter(tr => tr.closest('table') === tableEl)
+  for (const tr of trs) {
     const cells = Array.from(tr.children)
       .filter(c => c.tagName.toLowerCase() === 'th' || c.tagName.toLowerCase() === 'td')
       .map(c => escapeTableCell(renderInline(c)))
@@ -89,6 +86,11 @@ function renderList(listEl: Element, ordered: boolean, depth = 0): string {
           continue
         }
         if (STRIP_TAGS.has(subTag)) continue
+        if (subTag === 'p' || subTag === 'div') {
+          const blockText = renderInline(n).trim()
+          if (blockText) inlinePart += (inlinePart.trim() ? '\n  ' : '') + blockText
+          continue
+        }
       }
       inlinePart += renderInline(n)
     }
@@ -172,15 +174,18 @@ function renderBlockChildren(parent: Node): string[] {
   return blocks
 }
 
-/** 无 DOMParser 环境（如纯 Node 单测）下的保守纯文本降级：先剥危险标签块，再剥标签与解码常见实体 */
+/** 无 DOMParser 环境（如纯 Node 单测）下的保守纯文本降级：先剥自闭合与成对/未闭合危险标签，再剥标签与解码常见实体 */
 function fallbackHtmlToText(html: string): string {
   let s = html
   for (const tag of STRIP_TAGS) {
-    s = s.replace(new RegExp(`<${tag}\\b[\\s\\S]*?<\\/${tag}>`, 'gi'), '')
+    s = s.replace(new RegExp(`<${tag}\\b[^>]*\\/>`, 'gi'), '')
+    s = s.replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, 'gi'), '')
+    s = s.replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*$`, 'gi'), '')
   }
-  s = s.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, lvl, inner) => `\n\n${'#'.repeat(Number(lvl))} ${inner.replace(/<[^>]+>/g, '').trim()}\n\n`)
-  s = s.replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_m, inner) => `\n- ${inner.replace(/<[^>]+>/g, '').trim()}`)
-  s = s.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_m, _t, inner) => `**${inner.replace(/<[^>]+>/g, '').trim()}**`)
+  s = s.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/gi, (_m, lvl, inner) => `\n\n${'#'.repeat(Number(lvl))} ${inner.replace(/<[^>]+>/g, '').trim()}\n\n`)
+  s = s.replace(/<li\b[^>]*>([\s\S]*?)<\/li\s*>/gi, (_m, inner) => `\n- ${inner.replace(/<[^>]+>/g, '').trim()}`)
+  s = s.replace(/<\/(td|th)\s*>/gi, ' | ')
+  s = s.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, (_m, _t, inner) => `**${inner.replace(/<[^>]+>/g, '').trim()}**`)
   s = s.replace(/<br\s*\/?>/gi, '\n')
   s = s.replace(/<\/(p|div|section|article|tr|blockquote)>/gi, '\n\n')
   s = s.replace(/<[^>]+>/g, '')

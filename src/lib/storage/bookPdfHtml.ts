@@ -54,19 +54,21 @@ export function buildBookPdfHtml(
   const intro = (options.intro ?? '').trim()
   const includeToc = options.includeToc !== false
   const includeVolumeTitle = options.includeVolumeTitle !== false
-  const fontSizePt = Math.max(9, Math.min(18, options.fontSizePt ?? 12))
-  const lineHeight = Math.max(1.2, Math.min(2.4, options.lineHeight ?? 1.85))
+  const fontSizePt = Math.max(9, Math.min(18, Number.isFinite(options.fontSizePt) ? (options.fontSizePt as number) : 12))
+  const lineHeight = Math.max(1.2, Math.min(2.4, Number.isFinite(options.lineHeight) ? (options.lineHeight as number) : 1.85))
 
   const sortedVols = [...volumes].sort((a, b) => a.order - b.order)
-  const groups: { volume: Volume | null; chapters: Chapter[] }[] = sortedVols.map(v => ({
+  const groups: { volume: Volume | null; volIndex: number; chapters: Chapter[] }[] = sortedVols.map((v, idx) => ({
     volume: v,
+    volIndex: idx + 1,
     chapters: chapters.filter(c => c.volumeId === v.id).sort((a, b) => a.order - b.order),
   }))
   const orphans = orphanChapters(sortedVols, chapters)
-  if (orphans.length > 0) groups.push({ volume: null, chapters: orphans })
+  if (orphans.length > 0) groups.push({ volume: null, volIndex: 0, chapters: orphans })
   const validGroups = groups
     .map(g => ({
       volume: g.volume,
+      volIndex: g.volIndex,
       chapters: g.chapters.filter(c => (c.content ?? '').replace(/[\s\u3000]/g, '').length > 0),
     }))
     .filter(g => g.chapters.length > 0)
@@ -82,16 +84,19 @@ export function buildBookPdfHtml(
     <section class="toc page-break">
       <h2>目录</h2>
       <div class="toc-list">
-        ${validGroups.map((g, gi) => `
-          ${includeVolumeTitle && g.volume ? `<div class="toc-vol">${escapeHtml(g.volume.title || `第 ${gi + 1} 卷`)}</div>` : ''}
+        ${validGroups.map(g => {
+          const volLabel = g.volume ? (g.volume.title || `第 ${g.volIndex} 卷`) : '未分卷章节'
+          return `
+          ${includeVolumeTitle ? `<div class="toc-vol">${escapeHtml(volLabel)}</div>` : ''}
           ${g.chapters.map(c => `<div class="toc-ch"><span>${escapeHtml(c.title || '未命名章节')}</span><span class="toc-meta">${countWords(c.content ?? '').toLocaleString()} 字</span></div>`).join('\n')}
-        `).join('\n')}
+        `
+        }).join('\n')}
       </div>
     </section>`
     : ''
 
-  const bodyHtml = validGroups.map((g, gi) => {
-    const volTitle = g.volume?.title || (g.volume ? `第 ${gi + 1} 卷` : '未分卷章节')
+  const bodyHtml = validGroups.map(g => {
+    const volTitle = g.volume ? (g.volume.title || `第 ${g.volIndex} 卷`) : '未分卷章节'
     const volHeader = includeVolumeTitle
       ? `<div class="vol-page page-break"><div class="vol-title">${escapeHtml(volTitle)}</div>${g.volume?.description ? `<p class="vol-desc">${escapeHtml(g.volume.description)}</p>` : ''}</div>`
       : ''

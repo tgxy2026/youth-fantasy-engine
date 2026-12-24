@@ -111,6 +111,7 @@ export function CodeMirrorProseEditor({
   const themeCompRef = useRef(new Compartment())
   const placeholderCompRef = useRef(new Compartment())
   const isComposingRef = useRef(false)
+  const compositionChangedDocRef = useRef(false)
   const chapterKeyRef = useRef(chapterKey)
 
   // 最新回调引用，避免因闭包变更重建 EditorView
@@ -293,30 +294,45 @@ export function CodeMirrorProseEditor({
         compositionstart() {
           clearScrollPin()
           isComposingRef.current = true
+          compositionChangedDocRef.current = false
+          cbRef.current.onAfterInputOrCompose?.(true)
           return false
         },
         compositionend(_event, view) {
           isComposingRef.current = false
+          const didChange = compositionChangedDocRef.current
+          compositionChangedDocRef.current = false
+          const expectedKey = chapterKeyRef.current
           queueMicrotask(() => {
-            if (viewRef.current !== view) return
-            const docText = view.state.doc.toString()
-            const caretPos = view.state.selection.main.head
-            const plan =
-              planPunctPairAtCaret(docText, caretPos) ??
-              planPunctPairFromCloseAtCaret(docText, caretPos)
-            if (plan) {
-              const diff = computeMinimalDiff(docText, plan.value)
-              if (diff) {
-                view.dispatch({
-                  changes: diff,
-                  selection: { anchor: plan.caret, head: plan.caret },
-                  annotations: [punctPairAnn.of(true), apiReplaceAnn.of(true)],
-                })
-                cbRef.current.onChange(plan.value)
+            if (viewRef.current !== view || chapterKeyRef.current !== expectedKey) return
+            if (didChange) {
+              const docText = view.state.doc.toString()
+              const caretPos = view.state.selection.main.head
+              const plan =
+                planPunctPairAtCaret(docText, caretPos) ??
+                planPunctPairFromCloseAtCaret(docText, caretPos)
+              if (plan) {
+                const diff = computeMinimalDiff(docText, plan.value)
+                if (diff) {
+                  view.dispatch({
+                    changes: diff,
+                    selection: { anchor: plan.caret, head: plan.caret },
+                    annotations: [punctPairAnn.of(true), apiReplaceAnn.of(true)],
+                  })
+                  cbRef.current.onChange(plan.value)
+                }
               }
             }
             cbRef.current.onAfterInputOrCompose?.(false)
           })
+          return false
+        },
+        blur(_event, view) {
+          if (isComposingRef.current && !view.composing) {
+            isComposingRef.current = false
+            compositionChangedDocRef.current = false
+            cbRef.current.onAfterInputOrCompose?.(false)
+          }
           return false
         },
         keyup() {
@@ -368,6 +384,7 @@ export function CodeMirrorProseEditor({
 
         const isUserType = update.transactions.some(tr => tr.isUserEvent('input.type'))
         const composing = isComposingRef.current || update.view.composing
+        if (composing) compositionChangedDocRef.current = true
 
         if (!composing && isUserType && !fromPunctPair) {
           let insertedData = ''
@@ -383,8 +400,9 @@ export function CodeMirrorProseEditor({
             (insertedData ? planPunctPairFromClose(nextText, head, insertedData) : null)
           if (plan) {
             const view = update.view
+            const expectedKey = chapterKeyRef.current
             queueMicrotask(() => {
-              if (viewRef.current !== view) return
+              if (viewRef.current !== view || chapterKeyRef.current !== expectedKey) return
               const cur = view.state.doc.toString()
               if (cur !== nextText) {
                 cbRef.current.onChange(cur)

@@ -20,6 +20,8 @@ import { CompanionStyleDialog } from '@/components/tavern/CompanionStyleDialog'
 import ExportFormatDialog from '@/components/dialogs/ExportFormatDialog'
 import ChapterImportDialog from '@/components/editor/ChapterImportDialog'
 import { showToast } from '@/components/dialogs/dialogs'
+import * as db from '@/lib/db'
+import { resyncChapterMasterNumbers } from '@/components/editor/novelEditorHelpers'
 
 export type EditorModalKind =
   | null | 'sensitive' | 'history' | 'trash' | 'search' | 'lock'
@@ -103,7 +105,19 @@ export function NovelEditorOverlays(p: Props) {
         <VersionHistory projectId={active.projectId} chapterId={active.id} current={draftContent} onRestore={(snapshotId, content) => restoreSnapshot(active.id, snapshotId, content)} onClose={() => setModal(null)} />
       )}
       {modal === 'trash' && (
-        <TrashBin onChanged={() => { void load(); onStatsChange?.() }} onClose={() => setModal(null)} />
+        <TrashBin
+          onChanged={() => {
+            void (async () => {
+              try {
+                const [v, c] = await Promise.all([db.getAllVolumes(), db.getAllChapters()])
+                await resyncChapterMasterNumbers(v, c)
+              } catch { /* 重排失败不阻断刷新 */ }
+              await load()
+              onStatsChange?.()
+            })()
+          }}
+          onClose={() => setModal(null)}
+        />
       )}
       {modal === 'lock' && active && (
         <FocusLock

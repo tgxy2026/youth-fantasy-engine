@@ -54,6 +54,10 @@ export function listZipEntries(buf: Uint8Array): ZipEntry[] {
       const extraLen = dv.getUint16(p + 30, true)
       const commentLen = dv.getUint16(p + 32, true)
       const localOffset = dv.getUint32(p + 42, true)
+      if (compSize === 0xffffffff || uncompSize === 0xffffffff || localOffset === 0xffffffff) {
+        throw new Error('暂不支持 Zip64 格式的压缩包')
+      }
+      if (p + 46 + nameLen > dv.byteLength) break
       const name = dec.decode(buf.subarray(p + 46, p + 46 + nameLen))
       entries.push({ name, method, flags, compSize, uncompSize, localOffset })
       p += 46 + nameLen + extraLen + commentLen
@@ -70,10 +74,11 @@ export function listZipEntries(buf: Uint8Array): ZipEntry[] {
     const uncompSize = dv.getUint32(p + 22, true)
     const nameLen = dv.getUint16(p + 26, true)
     const extraLen = dv.getUint16(p + 28, true)
+    if (p + 30 + nameLen > dv.byteLength) break
     const name = dec.decode(buf.subarray(p + 30, p + 30 + nameLen))
     const dataStart = p + 30 + nameLen + extraLen
     entries.push({ name, method, flags, compSize, uncompSize, localOffset: p })
-    if (compSize === 0) break
+    if (compSize === 0 || (flags & 0x08) !== 0) break
     p = dataStart + compSize
   }
   return entries
@@ -123,6 +128,7 @@ export async function inflateRaw(
     }
     await writePromise
   } catch (err) {
+    await writer.abort(err).catch(() => undefined)
     await writePromise.catch(() => undefined)
     throw err
   }

@@ -65,11 +65,13 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
   const [probing, setProbing] = useState(false)
   /** 4.0.6 · T1.2：导入前拆分预览（单文件或粘贴检测到 >= 2 个标题时弹出） */
   const [importPreview, setImportPreview] = useState<{
+    projectId: string
     title: string
     text: string
     sourceType: KbSourceType
     source: string
     tags?: string
+    skipped: string[]
     chunks: KbSplitChunk[]
     mode: 'whole' | 'split'
   } | null>(null)
@@ -101,6 +103,25 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
 
   const currentProject = () => db.getCurrentProjectId()
 
+  /** 解析单个导入文件（docx / epub / html / md / txt），统一返回 skipped 提醒 */
+  const parseImportFile = async (f: File): Promise<{ title: string; text: string; sourceType: KbSourceType; skipped: string[] } | { legacyDoc: true }> => {
+    let title = f.name.replace(/\.[^.]+$/, '')
+    if (isLegacyDocFileName(f.name)) return { legacyDoc: true }
+    if (isDocxFileName(f.name)) {
+      const r = await readDocxText(await f.arrayBuffer())
+      return { title, text: r.text, sourceType: 'docx', skipped: r.skipped }
+    }
+    if (isEpubFileName(f.name)) {
+      const r = await readEpubText(await f.arrayBuffer())
+      if (r.title) title = r.title
+      return { title, text: r.text, sourceType: 'epub', skipped: r.skipped }
+    }
+    if (isHtmlFileName(f.name)) {
+      return { title, text: htmlToMarkdown(await f.text()), sourceType: 'html', skipped: [] }
+    }
+    return { title, text: await f.text(), sourceType: /\.md$/i.test(f.name) ? 'md' : 'txt', skipped: [] }
+  }
+
   /** 选文件导入（txt / md / docx / epub / html；.doc 旧格式明确劝退） */
   const onFiles = async (files: FileList | null) => {
     const pid = currentProject()
@@ -111,50 +132,38 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
     let added = 0
     let truncated = 0
     const failed: string[] = []
+    const skippedAll = new Set<string>()
     try {
-      // 单文件导入且检测到多个标题时，弹出「整份导入 / 按标题拆分」预览弹窗
-      if (list.length === 1) {
-        const f = list[0]
+      for (const f of list) {
         try {
-          let text = ''
-          let sourceType: KbSourceType = 'txt'
-          let title = f.name.replace(/\.[^.]+$/, '')
-          if (isLegacyDocFileName(f.name)) {
-            showToast(`${f.name}：.doc 是旧版格式，请先另存为 .docx 或 .txt`, 'error')
-            return
-          } else if (isDocxFileName(f.name)) {
-            text = (await readDocxText(await f.arrayBuffer())).text
-            sourceType = 'docx'
-          } else if (isEpubFileName(f.name)) {
-            const epub = await readEpubText(await f.arrayBuffer())
-            text = epub.text
-            if (epub.title) title = epub.title
-            sourceType = 'epub'
-          } else if (isHtmlFileName(f.name)) {
-            text = htmlToMarkdown(await f.text())
-            sourceType = 'html'
-          } else {
-            text = await f.text()
-            sourceType = /\.md$/i.test(f.name) ? 'md' : 'txt'
+          const parsed = await parseImportFile(f)
+          if ('legacyDoc' in parsed) {
+            failed.push(`${f.name}（.doc 是旧版格式，请先另存为 .docx 或 .txt）`)
+            continue
           }
-          const chunks = splitByHeadings(text, title)
-          if (chunks.length >= 2) {
-            setImportPreview({
-              title,
-              text,
-              sourceType,
-              source: `${sourceType}:${f.name}`,
-              chunks,
-              mode: 'split',
-            })
-            return
+          for (const s of parsed.skipped) skippedAll.add(s)
+          if (list.length === 1) {
+            const chunks = splitByHeadings(parsed.text, parsed.title)
+            if (chunks.length >= 2) {
+              setImportPreview({
+                projectId: pid,
+                title: parsed.title,
+                text: parsed.text,
+                sourceType: parsed.sourceType,
+                source: `${parsed.sourceType}:${f.name}`,
+                skipped: parsed.skipped,
+                chunks,
+                mode: 'split',
+              })
+              return
+            }
           }
           const r = await importDoc({
             projectId: pid,
-            title,
-            text,
-            sourceType,
-            source: `${sourceType}:${f.name}`,
+            title: parsed.title,
+            text: parsed.text,
+            sourceType: parsed.sourceType,
+            source: `${parsed.sourceType}:${f.name}`,
           })
           if (r.ok) {
             added++
@@ -165,59 +174,19 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
         } catch (e) {
           failed.push(`${f.name}（${e instanceof Error ? e.message : String(e)}）`)
         }
-      } else {
-        for (const f of list) {
-          try {
-            let text = ''
-            let sourceType: KbSourceType = 'txt'
-            let title = f.name.replace(/\.[^.]+$/, '')
-            if (isLegacyDocFileName(f.name)) {
-              failed.push(`${f.name}（.doc 是旧版格式，请先另存为 .docx 或 .txt）`)
-              continue
-            } else if (isDocxFileName(f.name)) {
-              text = (await readDocxText(await f.arrayBuffer())).text
-              sourceType = 'docx'
-            } else if (isEpubFileName(f.name)) {
-              const epub = await readEpubText(await f.arrayBuffer())
-              text = epub.text
-              if (epub.title) title = epub.title
-              sourceType = 'epub'
-            } else if (isHtmlFileName(f.name)) {
-              text = htmlToMarkdown(await f.text())
-              sourceType = 'html'
-            } else {
-              text = await f.text()
-              sourceType = /\.md$/i.test(f.name) ? 'md' : 'txt'
-            }
-            const r = await importDoc({
-              projectId: pid,
-              title,
-              text,
-              sourceType,
-              source: `${sourceType}:${f.name}`,
-            })
-            if (r.ok) {
-              added++
-              if (r.truncated) truncated++
-            } else {
-              failed.push(`${f.name}（${r.error ?? '未知原因'}）`)
-            }
-          } catch (e) {
-            failed.push(`${f.name}（${e instanceof Error ? e.message : String(e)}）`)
-          }
-        }
       }
     } finally {
       setBusy(false)
       if (fileRef.current) fileRef.current.value = ''
     }
     if (added > 0) setVer(v => v + 1)
+    const skipHint = skippedAll.size ? `（已跳过：${[...skippedAll].join('、')}）` : ''
     if (added > 0 && failed.length === 0) {
       showToast(truncated > 0
-        ? `已导入 ${added} 篇（其中 ${truncated} 篇超长已截到 ${KB_MAX_CHARS} 字，见下方说明）`
-        : `已导入 ${added} 篇。默认未启用 —— 勾选「启用」后才会参与召回`)
+        ? `已导入 ${added} 篇（其中 ${truncated} 篇超长已截到 ${KB_MAX_CHARS} 字）${skipHint}`
+        : `已导入 ${added} 篇${skipHint}。默认未启用 —— 勾选「启用」后才会参与召回`)
     } else if (added > 0) {
-      showToast(`已导入 ${added} 篇，另有 ${failed.length} 篇失败：${failed[0]}`, 'error')
+      showToast(`已导入 ${added} 篇，另有 ${failed.length} 篇失败：${failed[0]}${skipHint}`, 'error')
     } else if (failed.length > 0) {
       showToast(`导入失败：${failed[0]}`, 'error')
     }
@@ -225,17 +194,22 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
 
   /** 执行预览弹窗确认后的导入（整份或按标题拆分） */
   const commitImportPreview = async () => {
-    const pid = currentProject()
     const pv = importPreview
-    if (!pv || !pid) return
+    if (!pv) return
+    if (currentProject() !== pv.projectId) {
+      setImportPreview(null)
+      showToast('项目已切换，已取消本次导入以防写入错误项目', 'info')
+      return
+    }
     setBusy(true)
     let added = 0
+    let failed = 0
     let truncated = 0
     let firstErr = ''
     try {
       if (pv.mode === 'whole') {
         const r = await importDoc({
-          projectId: pid,
+          projectId: pv.projectId,
           title: pv.title,
           text: pv.text,
           sourceType: pv.sourceType,
@@ -246,13 +220,15 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
           added++
           if (r.truncated) truncated++
         } else {
+          failed++
           firstErr = r.error ?? '导入失败'
         }
       } else {
         for (const chunk of pv.chunks) {
+          const itemTitle = chunk.title === pv.title ? pv.title : `${pv.title} · ${chunk.title}`.slice(0, 80)
           const r = await importDoc({
-            projectId: pid,
-            title: `${pv.title} · ${chunk.title}`.slice(0, 80),
+            projectId: pv.projectId,
+            title: itemTitle,
             text: chunk.text,
             sourceType: pv.sourceType,
             source: pv.source,
@@ -261,10 +237,15 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
           if (r.ok) {
             added++
             if (r.truncated) truncated++
-          } else if (!firstErr) {
-            firstErr = r.error ?? '导入失败'
+          } else {
+            failed++
+            if (!firstErr) firstErr = r.error ?? '导入失败'
           }
         }
+      }
+      if (added === 0) {
+        showToast(`导入失败：${firstErr || '未知原因'}`, 'error')
+        return
       }
       setImportPreview(null)
       setPasteTitle('')
@@ -272,13 +253,14 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
       setPasteSource('')
       setPasteTags('')
       setPasteOpen(false)
-      if (added > 0) {
-        setVer(v => v + 1)
-        showToast(truncated > 0
-          ? `已导入 ${added} 篇（其中 ${truncated} 篇超长已截到 ${KB_MAX_CHARS} 字）`
-          : `已导入 ${added} 篇。默认未启用 —— 勾选「启用」后才会参与召回`)
+      setVer(v => v + 1)
+      const skipHint = pv.skipped.length ? `（已跳过：${pv.skipped.join('、')}）` : ''
+      if (failed > 0) {
+        showToast(`已导入 ${added} 篇，另有 ${failed} 篇失败：${firstErr || '未知原因'}${skipHint}`, 'error')
       } else {
-        showToast(`导入失败：${firstErr || '未知原因'}`, 'error')
+        showToast(truncated > 0
+          ? `已导入 ${added} 篇（其中 ${truncated} 篇超长已截到 ${KB_MAX_CHARS} 字）${skipHint}`
+          : `已导入 ${added} 篇${skipHint}。默认未启用 —— 勾选「启用」后才会参与召回`)
       }
     } finally {
       setBusy(false)
@@ -294,7 +276,7 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
     const tags = pasteTags.trim() || undefined
     const chunks = splitByHeadings(pasteText, title)
     if (chunks.length >= 2) {
-      setImportPreview({ title, text: pasteText, sourceType: 'paste', source, tags, chunks, mode: 'split' })
+      setImportPreview({ projectId: pid, title, text: pasteText, sourceType: 'paste', source, tags, skipped: [], chunks, mode: 'split' })
       return
     }
     const r = await importDoc({
@@ -325,10 +307,15 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
     if (!md) return
     e.preventDefault()
     const el = e.currentTarget
-    const start = el.selectionStart ?? pasteText.length
-    const end = el.selectionEnd ?? pasteText.length
-    const next = pasteText.slice(0, start) + md + pasteText.slice(end)
-    setPasteText(next)
+    const start = el.selectionStart ?? 0
+    const end = el.selectionEnd ?? start
+    setPasteText(prev => prev.slice(0, start) + md + prev.slice(end))
+    requestAnimationFrame(() => {
+      try {
+        const pos = start + md.length
+        el.setSelectionRange(pos, pos)
+      } catch { /* 节点已卸载则忽略 */ }
+    })
     showToast('已将网页富文本转为 Markdown（已剥离脚本与无关导航）', 'info')
   }
 

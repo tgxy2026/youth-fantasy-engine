@@ -41,6 +41,10 @@ const version = pkg.version
 const releaseDir = path.resolve(ROOT, arg('--release-dir', 'release'))
 const outFile = path.resolve(ROOT, arg('--out', 'dist/version.json'))
 const minSupported = arg('--min-supported', '')
+if (minSupported && !/^\d+\.\d+\.\d+$/.test(minSupported)) {
+  console.error(`FAIL --min-supported 须为三段式版本号（如 4.0.0），收到：${minSupported}`)
+  process.exit(1)
+}
 const downloadBase = (process.env.YFE_DOWNLOAD_BASE || `https://gitee.com/tgxy2026/youth-fantasy-engine/releases/download/v${version}`).replace(/\/+$/, '')
 
 /** 三件产物的固定位置（与 scripts/release-artifacts.cjs 的口径一致） */
@@ -72,11 +76,15 @@ function canonicalManifestPayload(m) {
 }
 
 function readPublicKeyMeta() {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(ROOT, 'electron', 'manifestPublicKey.json'), 'utf8'))
-  } catch {
-    return { keyId: 'yfe-2026-12' }
+  const pubFile = path.join(ROOT, 'electron', 'manifestPublicKey.json')
+  if (!fs.existsSync(pubFile)) {
+    throw new Error('缺少 electron/manifestPublicKey.json，拒绝在未核对公钥时签名')
   }
+  const meta = JSON.parse(fs.readFileSync(pubFile, 'utf8'))
+  if (!meta || meta.alg !== 'ed25519' || typeof meta.keyId !== 'string' || typeof meta.publicKeyPem !== 'string') {
+    throw new Error('electron/manifestPublicKey.json 结构不合法')
+  }
+  return meta
 }
 
 /** 读取对应版本的归档更新说明 Markdown（用于内嵌进 version.json，缺省为空串不阻塞生成） */
@@ -171,9 +179,14 @@ function main() {
     const privPem = fs.readFileSync(keyFile, 'utf8')
     const privKey = crypto.createPrivateKey(privPem)
     const meta = readPublicKeyMeta()
+    const derivedPub = crypto.createPublicKey(privKey).export({ type: 'spki', format: 'pem' }).toString().trim()
+    if (derivedPub !== meta.publicKeyPem.trim()) {
+      console.error('FAIL YFE_MANIFEST_KEY_FILE 对应的公钥与 electron/manifestPublicKey.json 不匹配，已中止签名')
+      process.exit(1)
+    }
     const payload = Buffer.from(canonicalManifestPayload(manifest), 'utf8')
     const sig = crypto.sign(null, payload, privKey).toString('base64')
-    manifest.signature = { alg: 'ed25519', keyId: meta.keyId || 'yfe-2026-12', sig }
+    manifest.signature = { alg: 'ed25519', keyId: meta.keyId, sig }
     console.log(`  · 已使用 Ed25519 私钥完成清单签名（keyId=${manifest.signature.keyId}）`)
   } else {
     console.warn('  WARN 未设置 YFE_MANIFEST_KEY_FILE：本次生成的是【未签名】清单（正式发版请注入本机私钥路径）')

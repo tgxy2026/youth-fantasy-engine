@@ -5,7 +5,7 @@ import type { Volume, Chapter, TableRow } from '@/lib/types'
 import { ops, currentProjectId, touchProject } from '@/lib/db/core'
 import { countWordsWithPunct } from '@/lib/community/limits'
 import { recordRankDelta } from '@/lib/community/rankLedger'
-import type { Snapshot } from '@/lib/db/chapters'
+import { buildTrashItemForChapter } from '@/lib/db/chapters'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 
 // ============ 卷 ============
@@ -32,19 +32,23 @@ export async function saveVolume(v: Volume, owner?: OwnedOperation) {
   void touchProject(owner ? pid : currentProjectId, store)
 }
 export async function deleteVolume(id: string) {
+  const pid = currentProjectId
+  const vol = await ops.get<Volume>('volumes', id)
+  if (vol && vol.projectId !== pid) {
+    throw new Error('卷不属于当前项目，已拒绝删除。')
+  }
   const allCh = await ops.getAll<Chapter>('chapters')
   const now = Date.now()
   await ops.del('volumes', id)
   let removedWords = 0
   for (const c of allCh) {
-    if (c.projectId === currentProjectId && c.volumeId === id) {
+    if (c.projectId === pid && c.volumeId === id) {
       removedWords += countWordsWithPunct(c.content || '')
-      await ops.put('trash', { ...c, deletedAt: now, kind: 'chapter' })
+      const built = await buildTrashItemForChapter(c, now, vol?.title)
+      await ops.put('trash', built.item)
       await ops.del('chapters', c.id)
       await ops.del('tableRows', `ch-${c.id}`)
-      // 级联清理该章的「时光机」快照，避免删除后孤儿快照在库里无限堆积
-      const volSnaps = await ops.getAllByIndex<Snapshot>('snapshots', 'chapterId', c.id)
-      if (volSnaps.length) await ops.bulkDel('snapshots', volSnaps.map(s => s.id))
+      if (built.snapIds.length) await ops.bulkDel('snapshots', built.snapIds)
     }
   }
   /**
@@ -53,7 +57,7 @@ export async function deleteVolume(id: string) {
    *    「删整卷」在排行里完全看不见减少。
    * 🔴 合并成一次写入：一次删几百章不该产生几百次读改写。
    */
-  if (removedWords) void recordRankDelta(currentProjectId, -removedWords).catch(() => undefined)
+  if (removedWords) void recordRankDelta(pid, -removedWords).catch(() => undefined)
 }
 
 // ============ 卷台账（按卷建表） ============

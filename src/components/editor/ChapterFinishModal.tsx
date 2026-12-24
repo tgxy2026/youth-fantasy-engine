@@ -64,8 +64,8 @@ export function ChapterFinishModal({
           <Button
             variant="primary"
             size="sm"
-            disabled={saving}
-            onClick={() => { onMarkDone(); onClose() }}
+            disabled={saving || report.alreadyDone}
+            onClick={() => { if (!report.alreadyDone) { onMarkDone(); onClose() } }}
             className="gap-1.5"
           >
             <Check size={13} />

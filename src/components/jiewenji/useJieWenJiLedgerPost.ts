@@ -18,6 +18,7 @@ import {
   readImpact, clearImpact, analyzeChapterFutureImpact, readReviewSuggestions, clearReviewSuggestions,
   type ImpactMark, type ReviewSuggestion,
 } from '@/lib/outline/futureImpact'
+import { markChapterFinishStep } from '@/lib/editor/chapterFinishCheck'
 import { useTaskRunner, taskChapter, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 import { acpStructuredText } from '@/lib/agentHost/acpStructured'
@@ -249,6 +250,7 @@ export function useJieWenJiLedgerPost({
        * 打标是旁路：失败静默，绝不影响已经完成的整理写入。
        */
       if (r.created > 0) {
+        markChapterFinishStep(db.getCurrentProjectId(), ch, 'post', content.length)
         void analyzeChapterFutureImpact(ch, '章后整理', captureOwnedOperation(db.getCurrentProjectId()))
           .then(() => loadImpacts()).catch(() => undefined)
       }

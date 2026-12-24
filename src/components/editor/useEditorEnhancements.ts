@@ -397,6 +397,10 @@ export function useEditorEnhancements(args: Args) {
       setJieWenJiOpen(true)
       setJieWenJiAction({ nonce: ++jwNonce.current, mode: 'edit', beatText })
     },
+    openJieWenJiPost: () => {
+      setJieWenJiOpen(true)
+      setJieWenJiAction({ nonce: ++jwNonce.current, mode: 'post' })
+    },
     expandBeatWithWcp: (beatText: string) => {
       void copyText(beatText, '已复制节拍内容')
       openWcpExport('chapter-continue')

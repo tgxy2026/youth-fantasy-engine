@@ -38,6 +38,7 @@ import { applyProofReplacement, reanchorIssues, APPLY_FAILURE_TEXT } from '@/lib
 import { resolveActiveAiMode } from '@/lib/ai/aiOrigin'
 import type { Props } from '@/components/jiewenji/jieWenJiParts'
 import { useJieWenJiLedgerPost } from '@/components/jiewenji/useJieWenJiLedgerPost'
+import { markChapterFinishStep } from '@/lib/editor/chapterFinishCheck'
 import { Mode, ProofScope, PROOF_ORDER, PROOF_META, ProofState, blankProof, CONTINUE_PICKS, INSTRUCTIONS } from '@/components/jiewenji/jieWenJiParts'
 import {
   buildContinuationPlan,
@@ -253,6 +254,7 @@ export function useJieWenJiModel(props: Props) {
         acpText,
       })
       owner.assertCurrent()
+      markChapterFinishStep(owner.projectId, ch, 'proof', content.length)
       return { ch, v: res }
     })
   }

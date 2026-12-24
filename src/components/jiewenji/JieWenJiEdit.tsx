@@ -30,9 +30,16 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
   const [skills, setSkills] = useState<StyleProfile[]>([])
   useEffect(() => {
     let alive = true
-    void loadFingerprints().then(ls => { if (alive) setSkills(ls) }).catch(() => { /* 无档静默 */ })
-    return () => { alive = false }
-  }, [])
+    const load = () => {
+      void loadFingerprints().then(ls => { if (alive) setSkills(ls) }).catch(() => { /* 无档静默 */ })
+    }
+    load()
+    window.addEventListener('yfe:style-fingerprints-changed', load)
+    return () => {
+      alive = false
+      window.removeEventListener('yfe:style-fingerprints-changed', load)
+    }
+  }, [m.focusChapterId])
   const applySkill = (skill: StyleProfile) => {
     const parts: string[] = []
     if (skill.instruction?.trim()) parts.push(skill.instruction.trim())
@@ -42,7 +49,10 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
     if (skill.note?.trim()) parts.push(skill.note.trim())
     const text = parts.join('\n')
     if (!text) return
-    setDetail(prev => prev.trim() ? `${prev.trim()}\n${text}` : text)
+    setDetail(prev => {
+      if (prev.includes(text)) return prev
+      return prev.trim() ? `${prev.trim()}\n${text}` : text
+    })
   }
   // 三类「本次未带入」并成一行（设定段被预算丢 / 前几章正文没带上 / 摘要有章没填）—— 绝不静默丢
   const contMissed = [

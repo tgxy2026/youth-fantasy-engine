@@ -102,8 +102,8 @@ export default function UpdateDialog({
     // 进度订阅与下载同生命周期：先订、拿到结果后立刻退订，避免残留监听
     const off = onUpdateDownloadProgress((p) => safeSet({ kind: 'downloading', ...p }))
     try {
-      // 第三个参数是清单里的摘要；第四个参数是清单对象（主进程侧复核 Ed25519 签名，失败硬拒绝）
-      const r = await downloadInstallerPackage(latest.downloadUrl, installerFileName(latest), latest.sha256, latest.manifest)
+      // 第三个参数是清单里的摘要；第四个参数是原始清单对象（主进程侧复核 Ed25519 签名与资产绑定，失败硬拒绝）
+      const r = await downloadInstallerPackage(latest.downloadUrl, installerFileName(latest), latest.sha256, latest.manifestRaw ?? latest.manifest)
       if (!r.ok) {
         if (r.cancelled) {
           safeSet({ kind: 'idle' })
@@ -180,7 +180,7 @@ export default function UpdateDialog({
     if (phase.kind === 'error') {
       return (
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" disabled={busy} onClick={() => void startDownload()} className="gap-1.5">
+          <Button variant="primary" disabled={busy || !latest?.downloadUrl} onClick={() => void startDownload()} className="gap-1.5">
             <RotateCw size={14} /> 重试
           </Button>
           <Button variant="secondary" disabled={busy} onClick={() => void openUrl(QUARK_URL, '夸克网盘')} className="gap-1.5">

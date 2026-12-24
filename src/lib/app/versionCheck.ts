@@ -46,6 +46,8 @@ export interface LatestRelease {
   manifestSignatureStatus?: ManifestVerifyStatus
   /** 原始解析后的清单对象（用于主进程二次验签） */
   manifest?: VersionManifest
+  /** 未经裁剪/归一化的原始清单 JSON（确保与签名端 canonicalManifestPayload 逐字节一致） */
+  manifestRaw?: unknown
 }
 
 /* ---------------- 版本解析与比较 ---------------- */
@@ -192,16 +194,20 @@ export async function fetchVersionManifest(): Promise<VersionManifest | null> {
  * 查自建清单并适配成 `LatestRelease`。拿不到 → null。
  *
  * 与 Gitee 的关键差别：清单里有 `sha256`，下载器据此做完整性校验；
- * 但清单**不含更新说明正文**（那是 Release 页的事），所以 `body` 为空串。
+ * 4.0.6：验签使用**原始 JSON 对象**，避免解析裁剪（忽略未知 kind / 归一化 minSupported 等）导致合法签名误判失效。
  */
 async function fetchManifest(): Promise<LatestRelease | null> {
-  const manifest = await fetchVersionManifest()
+  const raw = await getJson(VERSION_MANIFEST_URL)
+  const manifest = parseVersionManifest(raw)
   if (!manifest) return null
+  const rawObj = raw as Record<string, unknown>
   let status: ManifestVerifyStatus = manifest.signatureMalformed ? 'invalid' : 'unverified'
   if (!manifest.signatureMalformed && manifest.signature) {
-    status = await verifyManifestSignature(manifest)
+    status = await verifyManifestSignature(rawObj)
   }
-  return manifestToLatestRelease(manifest, status)
+  const rel = manifestToLatestRelease(manifest, status)
+  // 透传原始 JSON 供主进程二次验签（与 canonicalManifestPayload 原始口径严格一致）
+  return { ...rel, manifestRaw: status === 'invalid' ? undefined : rawObj }
 }
 
 /**

@@ -78,11 +78,12 @@ function verifyManifestSig(raw, m) {
   const pubFile = path.join(ROOT, 'electron', 'manifestPublicKey.json')
   if (!fs.existsSync(pubFile)) return 'invalid'
   const pubMeta = JSON.parse(fs.readFileSync(pubFile, 'utf8'))
-  if (sig.keyId !== pubMeta.keyId) return 'invalid'
+  const sigStr = sig.sig.trim()
+  if (sig.keyId !== pubMeta.keyId || !/^[A-Za-z0-9+/]{86}==$/.test(sigStr)) return 'invalid'
   try {
     const pubKey = crypto.createPublicKey(pubMeta.publicKeyPem)
-    const sigBuf = Buffer.from(sig.sig.trim(), 'base64')
-    if (sigBuf.length !== 64) return 'invalid'
+    const sigBuf = Buffer.from(sigStr, 'base64')
+    if (sigBuf.length !== 64 || sigBuf.toString('base64') !== sigStr) return 'invalid'
     const payload = Buffer.from(canonicalManifestPayload(m), 'utf8')
     return crypto.verify(null, payload, pubKey, sigBuf) ? 'verified' : 'invalid'
   } catch {
@@ -110,7 +111,7 @@ function parseManifestShape(raw) {
       .map((a) => ({
         kind: String(a.kind ?? ''),
         name: String(a.name ?? ''),
-        size: Number(a.size ?? 0),
+        size: typeof a.size === 'number' && Number.isFinite(a.size) && a.size >= 0 ? Math.floor(a.size) : 0,
         sha256: String(a.sha256 ?? '').trim().toLowerCase(),
         url: String(a.url ?? ''),
       })),

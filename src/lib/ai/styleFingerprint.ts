@@ -310,6 +310,9 @@ function normProfile(raw: unknown): StyleProfile | null {
     dos: strArr(o.dos),
     donts: strArr(o.donts),
     ...(asText(o.note) ? { note: asText(o.note) } : {}),
+    ...(o.applyMode === 'on-demand' || o.applyMode === 'always' ? { applyMode: o.applyMode } : {}),
+    ...(asText(o.instruction) ? { instruction: asText(o.instruction) } : {}),
+    ...(asText(o.originBook) ? { originBook: asText(o.originBook) } : {}),
   }
 }
 
@@ -328,10 +331,13 @@ export async function loadFingerprints(): Promise<StyleProfile[]> {
   }
 }
 
-/** 写当前项目的全部文风档（同时让当前启用档的内存缓存失效） */
+/** 写当前项目的全部文风档（同时让当前启用档的内存缓存失效并广播变更事件） */
 export async function saveFingerprints(list: StyleProfile[]): Promise<void> {
   await db.setSetting(K_LIST, list)
   invalidateFingerprintCache()
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event('yfe:style-fingerprints-changed'))
+  }
 }
 
 /** 读当前项目启用的文风档 id（空串 = 未启用） */
@@ -397,7 +403,8 @@ export async function loadActiveFingerprint(): Promise<StyleProfile | null> {
     const id = await loadActiveFingerprintId()
     if (id) {
       const hit = (await loadFingerprints()).find(x => x.id === id)
-      fp = hit ?? null
+      // 4.0.6 · T2.3：按需调用的写作技能不得随书自动注入全局提示词
+      fp = hit && hit.applyMode !== 'on-demand' ? hit : null
     }
   } catch {
     fp = null

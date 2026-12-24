@@ -139,28 +139,45 @@ export default function BookAnalysisDialog({ onClose }: { onClose: () => void })
   /** 4.0.6 · T2.3：把作品分析提炼的写作方法存为按需调用的「写作技能」（文风档） */
   const saveAsWritingSkill = async () => {
     if (!result || !result.cards.length) return
+    const pid = getCurrentProjectId()
+    if (!pid) { showToast('当前没有打开的项目', 'error'); return }
     const ok = await confirmDialog({
       title: '存为写作技能',
       message: '将本次分析卡的写作方法存为本项目的「按需写作技能」（写入文风档列表，不会自动随书启用，可在颉文姬选区改写中按需点击调用）。确认保存？',
       confirmText: '保存为技能',
     })
     if (!ok) return
+    if (getCurrentProjectId() !== pid) {
+      showToast('项目已切换，已取消保存写作技能', 'info')
+      return
+    }
+    const clipText = (s: string, max: number) => {
+      const clean = s.replace(/\s+/g, ' ').trim()
+      return clean.length > max ? `${clean.slice(0, max)}…` : clean
+    }
     const topCards = result.cards.slice(0, 6)
-    const traits = topCards.map(c => `${c.title}：${c.content.replace(/\s+/g, ' ').slice(0, 48)}`)
+    const traits = topCards.map(c => `${c.title}：${clipText(c.content, 48)}`)
     const summaryLines = aggregate?.cards?.slice(0, 3).map(c => c.title) ?? []
-    const instruction = [
-      ...topCards.slice(0, 4).map(c => `${c.title}：${c.content.replace(/\s+/g, ' ').slice(0, 80)}`),
-    ].join('\n')
-    const sampleName = `拆书技能 · ${new Date().toLocaleDateString()}`
+    const instruction = topCards.slice(0, 4).map(c => `${c.title}：${clipText(c.content, 80)}`).join('\n')
+    const nowTag = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    const sampleName = `拆书技能 · ${new Date().toLocaleDateString()} ${nowTag}`
     setSaving(true)
     try {
+      const metricSample = raw.trim() ? [raw.slice(0, 4000)] : []
+      const metrics = metricSample.length > 0
+        ? await analyzeStyleMetrics(metricSample)
+        : { sentenceCount: 0, avgSentenceLen: 0, sentenceLenSpread: 0, dialogueRatio: 0, punctuationDensity: 0, idiomDensity: 0, repeatedWords: [] }
+      if (getCurrentProjectId() !== pid) {
+        showToast('项目已切换，已取消保存写作技能', 'info')
+        return
+      }
       await upsertFingerprint({
         id: uid(),
         name: sampleName,
         createdAt: Date.now(),
         source: 'manual',
         sampleChars: result.coverage.processedChars,
-        metrics: await analyzeStyleMetrics([raw.slice(0, 4000)]),
+        metrics,
         aiSummary: summaryLines.length ? `提炼自作品分析（${summaryLines.join('、')}）` : `提炼自作品分析（共 ${result.cards.length} 张卡）`,
         traits,
         dos: topCards.slice(0, 4).map(c => c.title),

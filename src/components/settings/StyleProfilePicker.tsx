@@ -28,7 +28,8 @@ export function StyleProfilePicker({ ownerTab, hint, boxed = true }: {
 
   const reload = useCallback(async () => {
     const [ls, id] = await Promise.all([loadFingerprints(), loadActiveFingerprintId()])
-    setProfiles(ls)
+    // 4.0.6 · T2.3：按需调用的写作技能不在「随书默认启用」下拉中展示
+    setProfiles(ls.filter(p => p.applyMode !== 'on-demand'))
     setActiveId(id)
   }, [])
 

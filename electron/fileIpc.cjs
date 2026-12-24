@@ -4,6 +4,7 @@
 const path = require('path')
 const fs = require('fs')
 const fsp = require('fs/promises')
+const crypto = require('crypto')
 const { verifyManifestSignature } = require('./updateDownload.cjs')
 
 function registerFileIpc({ ipcMain, app, dialog, shell, BrowserWindow, dataFile, downloadInstaller, cancelActiveDownload }) {
@@ -33,27 +34,54 @@ function registerFileIpc({ ipcMain, app, dialog, shell, BrowserWindow, dataFile,
    *
    * @returns 保存后的绝对路径；用户取消返回 null；失败抛异常（由调用方转成界面提示）
    */
-  ipcMain.handle('export:pdf', async (_e, html, defaultName) => {
-    const r = await dialog.showSaveDialog({
+  ipcMain.handle('export:pdf', async (e, html, defaultName) => {
+    const parent = BrowserWindow.fromWebContents(e.sender) || undefined
+    const saveOpts = {
       title: '保存为 PDF',
       defaultPath: String(defaultName || '导出文档.pdf'),
       filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
-    })
+    }
+    const r = parent ? await dialog.showSaveDialog(parent, saveOpts) : await dialog.showSaveDialog(saveOpts)
     if (r.canceled || !r.filePath) return null
 
-    const tmp = path.join(app.getPath('temp'), `yfe-print-${Date.now()}-${process.pid}.html`)
+    const tmp = path.join(app.getPath('temp'), `yfe-print-${crypto.randomUUID()}.html`)
+    const tmpFileUrl = 'file:///' + tmp.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
+    const partition = `yfe-pdf-${crypto.randomUUID()}`
     let win = null
+    let timer = null
     try {
       await fsp.writeFile(tmp, String(html ?? ''), 'utf-8')
       win = new BrowserWindow({
         show: false,
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          javascript: false,
+          partition,
+        },
       })
-      await win.loadFile(tmp)
-      const buf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4' })
+      // 阻断外部资源请求（防止 CSS url() / <img> 触发外网请求或挂起）
+      win.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+        const u = String(details.url || '').toLowerCase()
+        if (u.startsWith('data:') || u === tmpFileUrl || u.replace(/\/+/g, '/') === tmpFileUrl.replace(/\/+/g, '/')) {
+          callback({ cancel: false })
+        } else {
+          callback({ cancel: true })
+        }
+      })
+      const runPrint = async () => {
+        await win.loadFile(tmp)
+        return await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4' })
+      }
+      const timeout = new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('PDF 渲染超时（超过 60 秒），请尝试减少导出章节数')), 60000)
+      })
+      const buf = await Promise.race([runPrint(), timeout])
       await fsp.writeFile(r.filePath, buf)
       return r.filePath
     } finally {
+      if (timer) clearTimeout(timer)
       try { win?.destroy() } catch { /* 窗口已销毁 */ }
       try { await fsp.unlink(tmp) } catch { /* 临时文件清理失败不阻断导出 */ }
     }

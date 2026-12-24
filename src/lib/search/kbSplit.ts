@@ -17,7 +17,7 @@ function matchHeading(line: string): string | null {
   const t = line.trim()
   if (!t || t.length > 80) return null
   const md = t.match(MD_HEADING_RE)
-  if (md) return md[2].trim()
+  if (md) return md[2].replace(/\s+#+\s*$/, '').trim() || md[2].trim()
   if (CN_CHAPTER_RE.test(t)) return t
   return null
 }
@@ -50,9 +50,16 @@ export function splitByHeadings(rawText: string, fallbackTitle = '未命名资�
     }
     const heading = !inFence ? matchHeading(line) : null
     if (heading) {
-      flush()
-      curTitle = heading
-      curLines = [line]
+      // 若上一节仅有标题行、没有正文，合并到本节避免生成空壳条目
+      const curBodyLines = curLines.filter(l => l.trim().length > 0)
+      if (curTitle && curBodyLines.length <= 1 && matchHeading(curBodyLines[0] ?? '') !== null) {
+        curTitle = heading
+        curLines.push(line)
+      } else {
+        flush()
+        curTitle = heading
+        curLines = [line]
+      }
     } else {
       curLines.push(line)
     }

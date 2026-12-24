@@ -60,6 +60,8 @@ interface ExportPrefs {
   docxKind: 'book' | 'submission'
   docxPreset: DocxPreset
   docxLayout: DocxLayout
+  /** 整书 PDF 独立的「卷标题与分页」偏好（避免窜改平台粘贴版设置） */
+  pdfIncludeVolumeTitle?: boolean
 }
 
 /** 预设档定义（与 exporter 的 DocxLayoutOptions 同构）：投稿标准 = 宋体小四 + 缩进 2 字 + 1.5 倍行距（起点 / 晋江等投稿通用口径）；紧凑 = 五号 + 无缩进 + 单倍 */
@@ -75,6 +77,7 @@ const DEFAULT_PREFS: ExportPrefs = {
   docxKind: 'book',
   docxPreset: 'default',
   docxLayout: DOCX_PRESET_LAYOUTS.submission,
+  pdfIncludeVolumeTitle: true,
 }
 
 const PREFS_KEY = 'exportFormatPrefs'
@@ -375,14 +378,14 @@ export default function ExportFormatDialog({
   }
 
   const doExport = async () => {
-    if (busy || !mod) return
+    if (busy || (prefs.tab !== 'pdf' && !mod)) return
     if (invalidChapterIds.length) { showToast('选定章节有不可用项，请重新选择后导出', 'error'); return }
     setBusy(true)
     try {
-      if (prefs.tab === 'platform') {
+      if (prefs.tab === 'platform' && mod) {
         await mod.exportBookPlatformText(projectName, volumes, exportChapters, platformOpts, prefs.platform.includeAppendix)
         showToast(`已导出 ${projectName}-粘贴版.txt`)
-      } else if (prefs.tab === 'markdown') {
+      } else if (prefs.tab === 'markdown' && mod) {
         await mod.exportBookMDAsync(projectName, volumes, exportChapters, { headingOffset: prefs.headingOffset })
         showToast(`已导出 ${projectName}-全书.md`)
       } else if (prefs.tab === 'pdf') {
@@ -390,23 +393,27 @@ export default function ExportFormatDialog({
           bookTitle: projectName,
           intro,
           includeToc: true,
-          includeVolumeTitle: prefs.platform.includeVolumeTitle,
+          includeVolumeTitle: prefs.pdfIncludeVolumeTitle !== false,
         })
-        if (DESKTOP) {
-          const r = await exportPdfDocument(html, `${projectName}.pdf`)
+        const safeName = `${projectName.replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名作品'}.pdf`
+        if (DESKTOP && typeof window !== 'undefined' && window.electronStore?.exportPdf) {
+          const r = await exportPdfDocument(html, safeName)
           if (r.cancelled) return
           if (!r.ok) { showToast(`导出 PDF 失败：${r.error || '未知错误'}`, 'error'); return }
-          showToast(`已导出 ${projectName}.pdf`, 'success')
+          showToast(`已导出 ${safeName}`, 'success')
         } else {
           const outcome = openPrintPage(html)
           if (outcome === 'opened') {
             showToast('已打开打印预览，可在打印对话框中选择「另存为 PDF」', 'info')
-          } else {
+          } else if (outcome === 'blocked') {
             showToast('浏览器拦截了打印预览窗口，请允许弹窗后重试', 'error')
+            return
+          } else {
+            showToast('当前环境不支持打开打印预览窗口', 'error')
             return
           }
         }
-      } else {
+      } else if (mod) {
         const layout: DocxLayoutOptions | undefined = prefs.docxPreset === 'default' ? undefined : prefs.docxLayout
         if (prefs.docxKind === 'submission') {
           if (picked.size === 0) { showToast('请先选择要放进投稿稿的章节', 'error'); return }
@@ -434,8 +441,8 @@ export default function ExportFormatDialog({
         <>
           <Button variant="secondary" size="sm" onClick={onClose}>取消</Button>
           <Button variant="primary" size="sm" onClick={() => void doExport()}
-            disabled={busy || !mod || !hasContent || invalidChapterIds.length > 0 || (prefs.tab === 'docx' && prefs.docxKind === 'submission' && picked.size === 0)}
-            title={!mod ? '导出模块加载中，稍候片刻' : hasContent ? undefined : '还没有任何章节内容'}>
+            disabled={busy || (prefs.tab !== 'pdf' && !mod) || !hasContent || invalidChapterIds.length > 0 || (prefs.tab === 'docx' && prefs.docxKind === 'submission' && picked.size === 0)}
+            title={prefs.tab !== 'pdf' && !mod ? '导出模块加载中，稍候片刻' : hasContent ? undefined : '还没有任何章节内容'}>
             {busy ? '导出中…' : prefs.tab === 'platform' ? '导出粘贴版'
               : prefs.tab === 'markdown' ? '导出 Markdown'
               : prefs.tab === 'pdf' ? (DESKTOP ? '导出 PDF' : '打开打印预览（存 PDF）')
@@ -480,69 +487,7 @@ export default function ExportFormatDialog({
                 <div className="text-11 text-ink-500 py-1">方案尚未读取成功；请重新打开重试。</div>
               ) : schemes.length === 0 ? (
                 <div className="text-11 text-ink-500 py-1">暂无保存的导出方案</div>
-              ) : prefs.tab === 'pdf' ? (
-          <>
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-ink-200 text-12">卷标题与分页</span>
-                <SegGroup value={prefs.platform.includeVolumeTitle} onChange={v => patchPlatform({ includeVolumeTitle: v })} options={[
-                  { label: '显示并分卷分页', value: true as const },
-                  { label: '隐藏卷页', value: false as const },
-                ]} />
-              </div>
-              <div>
-                <div className="text-11 text-ink-500 mb-1">封面简介（可选，默认取〈作品信息〉的「正式简介」）</div>
-                <textarea
-                  value={intro}
-                  onChange={e => setIntro(e.target.value)}
-                  rows={2}
-                  placeholder="留空则封面仅显示书名与章节字数统计"
-                  className="w-full text-12 leading-relaxed bg-ink-900/60 border border-ink-700 rounded-lg p-2.5 text-ink-100 focus:border-amber/50 outline-none resize-none"
-                />
-              </div>
-              <div className="border-t border-ink-700 pt-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-ink-200 text-12">导出章节范围</span>
-                  <SegGroup value={enableChapterRange} onChange={v => setEnableChapterRange(v)} options={[
-                    { label: '全书导出', value: false },
-                    { label: '选定章节', value: true },
-                  ]} />
-                </div>
-                {enableChapterRange && (
-                  <div className="mt-2 space-y-1.5">
-                    <div className="flex items-center justify-between text-11 text-ink-500">
-                      <span>已选 {picked.size} / {chapters.length} 章</span>
-                      <span className="flex items-center gap-1">
-                        <Button variant="secondary" size="xs" onClick={() => setPicked(new Set(orderedAll.map(c => c.id)))}>全选</Button>
-                        <Button variant="secondary" size="xs" onClick={() => setPicked(new Set())}>清空</Button>
-                      </span>
-                    </div>
-                    <div className="max-h-36 overflow-y-auto border border-ink-700 rounded-lg divide-y divide-ink-700">
-                      {orderedAll.map(ch => (
-                        <label key={ch.id} className="flex items-center gap-2 px-2.5 py-1 text-12 text-ink-200 hover:bg-ink-800/60 cursor-pointer">
-                          <input type="checkbox" className="accent-[rgb(var(--amber))]" checked={picked.has(ch.id)}
-                            onChange={e => {
-                              const next = new Set(picked)
-                              if (e.target.checked) next.add(ch.id)
-                              else next.delete(ch.id)
-                              setPicked(next)
-                            }} />
-                          <span className="truncate" title={ch.title}>{ch.title}</span>
-                          <span className="ml-auto text-10 text-ink-500 shrink-0">{(ch.content || '').trim() ? undefined : '（无正文）'}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-            <p className="text-10 leading-relaxed text-ink-500">
-              {DESKTOP
-                ? '桌面版直接调用系统 Chromium 打印引擎生成 PDF（使用本机中文字体，避免乱码），含封面、目录与分卷分页，保留段首全角缩进。'
-                : '当前为网页版 / 便携版，没有直存 PDF 通道：点击后将打开打印预览窗口，在打印机下拉框选择「另存为 PDF」即可。'}
-            </p>
-          </>
-        ) : (
+              ) : (
                 <div className="max-h-32 overflow-y-auto space-y-1">
                   {schemes.map(s => {
                     const allIds = new Set(chapters.map(c => c.id))
@@ -807,7 +752,7 @@ export default function ExportFormatDialog({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-ink-200 text-12">卷标题与分页</span>
-                <SegGroup value={prefs.platform.includeVolumeTitle} onChange={v => patchPlatform({ includeVolumeTitle: v })} options={[
+                <SegGroup value={prefs.pdfIncludeVolumeTitle !== false} onChange={v => patch({ pdfIncludeVolumeTitle: v })} options={[
                   { label: '显示并分卷分页', value: true as const },
                   { label: '隐藏卷页', value: false as const },
                 ]} />

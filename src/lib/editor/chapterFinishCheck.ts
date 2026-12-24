@@ -146,3 +146,47 @@ export function evaluateChapterFinish(input: ChapterFinishInput): ChapterFinishR
     alreadyDone: input.chapterStatus === '完稿' || input.chapterStatus === '已发布',
   }
 }
+
+export interface ChapterFinishMarks {
+  proofAt?: number
+  postAt?: number
+  proofContentLen?: number
+  postContentLen?: number
+}
+
+function finishMarksKey(projectId: string, chapterId: string): string {
+  return `yfe:finish:${projectId}:${chapterId}`
+}
+
+/** 读取单章收尾标记（仅本机辅助状态，异常静默回空对象） */
+export function readChapterFinishMarks(projectId: string, chapterId: string): ChapterFinishMarks {
+  if (!projectId || !chapterId || typeof localStorage === 'undefined') return {}
+  try {
+    const raw = localStorage.getItem(finishMarksKey(projectId, chapterId))
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' ? (parsed as ChapterFinishMarks) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 写入单章校对/章后整理完成标记（失败静默不阻断主流程） */
+export function markChapterFinishStep(
+  projectId: string,
+  chapterId: string,
+  step: 'proof' | 'post',
+  contentLen?: number,
+): void {
+  if (!projectId || !chapterId || typeof localStorage === 'undefined') return
+  try {
+    const prev = readChapterFinishMarks(projectId, chapterId)
+    const now = Date.now()
+    const next: ChapterFinishMarks = step === 'proof'
+      ? { ...prev, proofAt: now, ...(typeof contentLen === 'number' ? { proofContentLen: contentLen } : {}) }
+      : { ...prev, postAt: now, ...(typeof contentLen === 'number' ? { postContentLen: contentLen } : {}) }
+    localStorage.setItem(finishMarksKey(projectId, chapterId), JSON.stringify(next))
+  } catch {
+    /* localStorage 不可用或超额时忽略 */
+  }
+}

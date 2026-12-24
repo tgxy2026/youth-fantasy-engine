@@ -116,4 +116,37 @@ test('验签失败时：manifestToLatestRelease 阻断下载直链，downloadIns
   })
   assert.equal(res.ok, false)
   assert.equal(res.reason, 'manifest-signature-invalid')
+
+  // 4.0.6 审计回归：signatureMalformed 即使无 signature 字段也必须判 invalid
+  assert.equal(verifyManifestSignature({ ...baseManifest, signatureMalformed: true }), 'invalid')
+  // 非规范 base64（带非法尾随字符）必须判 invalid
+  assert.equal(
+    verifyManifestSignature({
+      ...baseManifest,
+      signature: { alg: 'ed25519', keyId: 'yfe-2026-12', sig: Buffer.alloc(64, 1).toString('base64') + '!' },
+    }),
+    'invalid',
+  )
+  // 无效清单不得透出不可信 body 或 notesUrl
+  assert.equal(rel.body, '')
+  assert.match(rel.releaseUrl, /gitee\.com/)
+
+  // 合法签名清单与不匹配的下载地址/摘要组合时必须硬拒绝
+  const keyFile = 'F:\\软件项目\\青春幻想引擎\\.yfe-manifest-ed25519.pem'
+  const pubMeta = JSON.parse(fs.readFileSync(path.resolve('electron/manifestPublicKey.json'), 'utf8'))
+  if (fs.existsSync(keyFile)) {
+    const privKey = crypto.createPrivateKey(fs.readFileSync(keyFile, 'utf8'))
+    const payload = Buffer.from(canonicalManifestPayload(baseManifest), 'utf8')
+    const sig = crypto.sign(null, payload, privKey).toString('base64')
+    const signed = { ...baseManifest, signature: { alg: 'ed25519', keyId: pubMeta.keyId, sig } }
+    const mismatch = await downloadInstaller({
+      url: 'https://attacker.example.com/evil.exe',
+      dir: os.tmpdir(),
+      fileName: 'evil.exe',
+      expectedSha256: 'a'.repeat(64),
+      manifest: signed,
+    })
+    assert.equal(mismatch.ok, false)
+    assert.equal(mismatch.reason, 'manifest-signature-invalid')
+  }
 })

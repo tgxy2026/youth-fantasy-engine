@@ -15,6 +15,8 @@ import {
   saveActiveFingerprintId, upsertFingerprint, removeFingerprint, metricsLine,
   MIN_SAMPLE_WORDS, type StyleProfile,
 } from '@/lib/ai/styleFingerprint'
+import { getCurrentProjectId } from '@/lib/db/core'
+import { countWords } from '@/lib/editor/textStats'
 
 /** 一次最多投喂多少字参考文本（再多对提炼几乎没增量，只是白烧额度） */
 const MAX_SAMPLE_CHARS = 12000
@@ -53,6 +55,8 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
   const [chapters, setChapters] = useState<{ id: string; title: string; content: string }[]>([])
   const [chapterPick, setChapterPick] = useState('')
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const extractOwnerPidRef = useRef<string | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
 
   const t = useTaskRunner<StyleProfile>({
@@ -94,6 +98,8 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
     const res = t.result
     if (!tk || tk.status !== 'done' || !res) return
     if (handledStyleTaskIds.has(tk.id)) return
+    const ownerPid = extractOwnerPidRef.current
+    if (ownerPid && ownerPid !== getCurrentProjectId()) return
     handledStyleTaskIds.add(tk.id)
     void (async () => {
       try {
@@ -142,6 +148,7 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
     if (!texts.length) { showToast('先粘贴参考文本，或从章节 / 文件导入', 'info'); return }
     if (!writingReady) { showToast(AI_DISABLED_HINT, 'info'); return }
     const acp = acpWriting?.ready ? { generation: acpWriting.generation, name: acpWriting.name } : null
+    extractOwnerPidRef.current = getCurrentProjectId()
     t.run(
       // onToken 传空函数：它同时是流式开关（保活，避免大输入撞 180s 总超时墙）
       ctx => extractFingerprint(texts, {
@@ -195,9 +202,16 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
   }
 
   const saveNote = async () => {
-    if (!cur || busy) return
-    const next = { ...cur, note: noteDraft, instruction: instructionDraft.trim() || undefined }
-    if ((cur.note ?? '') === noteDraft && (cur.instruction ?? '') === instructionDraft.trim()) return
+    if (!cur || busyRef.current) return
+    const cleanNote = noteDraft.trim()
+    const cleanInst = instructionDraft.trim()
+    const next = {
+      ...cur,
+      ...(cleanNote ? { note: cleanNote } : { note: undefined }),
+      ...(cleanInst ? { instruction: cleanInst } : { instruction: undefined }),
+    }
+    if ((cur.note ?? '') === cleanNote && (cur.instruction ?? '') === cleanInst) return
+    busyRef.current = true
     setBusy(true)
     try {
       setList(await upsertFingerprint(next))
@@ -206,20 +220,27 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
     } catch (e) {
       showToast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'error')
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
 
   const toggleApplyMode = async (p: StyleProfile) => {
-    if (busy) return
+    if (busy || busyRef.current) return
     const nextMode: 'always' | 'on-demand' = (p.applyMode ?? 'always') === 'always' ? 'on-demand' : 'always'
+    busyRef.current = true
     setBusy(true)
     try {
       setList(await upsertFingerprint({ ...p, applyMode: nextMode }))
+      if (nextMode === 'on-demand' && activeId === p.id) {
+        await saveActiveFingerprintId('')
+        setActiveId('')
+      }
       onChanged?.()
     } catch (e) {
       showToast(`切换模式失败：${e instanceof Error ? e.message : String(e)}`, 'error')
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -240,7 +261,7 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
     }
   }
 
-  const sampleWords = sample.trim().length
+  const sampleWords = countWords(sample)
 
   return (
     <Modal open={open} onClose={onClose} title="文风档" width="lg">
@@ -330,7 +351,14 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
                     <span className="text-ink-500 text-10 shrink-0">
                       {p.sampleChars ? `${p.sampleChars} 字样本` : '手动档'}
                     </span>
-                    <Button variant="toggle" size="xs" selected={on} disabled={busy} onClick={() => void toggleActive(p.id)}>
+                    <Button
+                      variant="toggle"
+                      size="xs"
+                      selected={on}
+                      disabled={busy || p.applyMode === 'on-demand'}
+                      title={p.applyMode === 'on-demand' ? '「按需调用」技能仅在颉文姬选区改写中使用；切回「随书启用」后可默认启用' : undefined}
+                      onClick={() => void toggleActive(p.id)}
+                    >
                       {on ? '已启用' : '启用'}
                     </Button>
                     <Button variant="secondary" size="xs" disabled={busy} onClick={() => void del(p.id)}>删除</Button>
@@ -390,7 +418,8 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
                 <Button
                   variant="secondary"
                   size="xs"
-                  disabled={noteDraft === (cur.note ?? '') && instructionDraft.trim() === (cur.instruction ?? '')}
+                  disabled={busy || (noteDraft.trim() === (cur.note ?? '') && instructionDraft.trim() === (cur.instruction ?? ''))}
+                  onMouseDown={e => e.preventDefault()}
                   onClick={() => void saveNote()}
                 >
                   保存补充与指令

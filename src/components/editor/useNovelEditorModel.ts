@@ -350,7 +350,11 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   //   2) 自己再挂 pagehide / visibilitychange(hidden)：切走应用 / 最小化时也主动落一次，
   //      「打字 → 立刻关窗」不再丢最后 ≤2 秒的正文（原先只有 React 卸载才冲刷，关窗不触发卸载）。
   useEffect(() => {
-    const flush = () => { void flushEditorDraftNow() }
+    const flush = () => {
+      // IME 组合态期间切后台/失焦不强行落盘未上屏拼音
+      if (taRef.current?.isComposing?.()) return
+      void flushEditorDraftNow()
+    }
     const onVis = () => { if (document.visibilityState === 'hidden') flush() }
     registerEditorDraftFlush(async () => {
       const ch = activeRef.current
@@ -835,13 +839,16 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     }
   }, [activeId, storageOwner])
 
+  const hasPendingMeta = () => metaPending.current.size > 0
+  const flushMetaNow = () => metaFlush.current()
+
   return {
     // 结构数据（卷 / 章 / 当前章 / 序号）
     isLite, loaded, volumes, chapters, activeId, active, flat, activeIdx, nextChapterNo, chapterSeqs,
     // 章节树交互（改名 / 增删 / 拖拽重排）；setExpanded 已是持久化包装（签名兼容 Dispatch）
     expanded, setExpanded: setExpandedPersist, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态，见 savedFlash 附近的说明）
-    draftContent, aiSpans: aiOrigin.aiSpans, clearAiSpans, commitContent, onContentChange, onComposeStateChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load,
+    draftContent, aiSpans: aiOrigin.aiSpans, clearAiSpans, commitContent, onContentChange, onComposeStateChange, updateContent, updateMeta, hasPendingMeta, flushMetaNow, saving, savedFlash, diskError, diskPending, todayWords, load,
     // 挂载捕获的存储归属：全文替换等编辑器内手动落库共用，迟到回执不得写进切换后的账号/存储
     storageOwner,
     // 引用名高亮（Worker 扫描输出区间直接喂给 CM6 DecorationSet）

@@ -46,6 +46,9 @@ import { totalAiSpanChars } from '@/lib/ai/aiOrigin'
 import { ChapterBeatsBar } from '@/components/editor/ChapterBeatsBar'
 import { EditorSplitReferencePane } from '@/components/editor/EditorSplitReferencePane'
 import { ChapterFinishModal } from '@/components/editor/ChapterFinishModal'
+import { readChapterFinishMarks } from '@/lib/editor/chapterFinishCheck'
+import { countWords } from '@/lib/editor/textStats'
+import { wordCountModeOf } from '@/lib/editor/wordCountMode'
 
 interface Props {
   onStatsChange?: () => void
@@ -87,7 +90,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     // 章节树交互（改名 / 增删 / 拖拽重排）
     expanded, setExpanded, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态）
-    draftContent, aiSpans: draftAiSpans, clearAiSpans, commitContent, onContentChange, onComposeStateChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
+    draftContent, aiSpans: draftAiSpans, clearAiSpans, commitContent, onContentChange, onComposeStateChange, updateContent, updateMeta, hasPendingMeta, flushMetaNow, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
     // 引用名高亮区间（Worker 扫描后直传 CM6）
     refRanges, referenced, refNames,
     // 编辑区 refs 与光标同步
@@ -660,27 +663,38 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               onOpenFinishCheck={() => setFinishOpen(true)}
             />
 
-            {finishOpen && (
+            {finishOpen && (() => {
+              const marks = readChapterFinishMarks(db.getCurrentProjectId(), active.id)
+              return (
               <ChapterFinishModal
                 open={finishOpen}
                 onClose={() => setFinishOpen(false)}
                 chapterTitle={active.title}
                 chapterStatus={active.status}
-                isSaved={draftContent === active.content && !diskPending}
+                isSaved={draftContent === active.content && !diskPending && !hasPendingMeta()}
                 saving={saving}
                 diskError={diskError}
-                wordCount={draftContent.replace(/\s+/g, '').length}
+                wordCount={countWords(draftContent, wordCountModeOf(withPunct))}
                 chapterGoal={enhancements.chapterGoal}
                 openNotesCount={enhancements.notesCtrl.notes.filter(n => !n.resolved).length}
-                proofChecked={false}
-                postProcessDone={false}
-                onSaveNow={() => void commitContent(draftContent)}
+                proofChecked={Boolean(marks.proofAt)}
+                postProcessDone={Boolean(marks.postAt)}
+                onSaveNow={() => { void commitContent(draftContent); void flushMetaNow() }}
                 onOpenNotes={() => { enhancements.openContextTab('notes') }}
                 onOpenProof={() => setModal('typo')}
-                onOpenPostProcess={() => setJieWenJiOpen(true)}
-                onMarkDone={() => updateMeta({ status: '完稿' })}
+                onOpenPostProcess={() => enhancements.openJieWenJiPost()}
+                onMarkDone={() => {
+                  if (active.status === '完稿' || active.status === '已发布') return
+                  void (async () => {
+                    const saved = draftContent !== active.content ? await commitContent(draftContent) : { ok: true }
+                    if (!saved.ok) { showToast('请先解决正文保存失败后再标为完稿', 'error'); return }
+                    updateMeta({ status: '完稿' })
+                    void flushMetaNow()
+                  })()
+                }}
               />
-            )}
+              )
+            })()}
 
             {enhancements.splitOpen && active && (
               <EditorSplitReferencePane

@@ -76,18 +76,21 @@ function canonicalManifestPayload(m) {
  */
 function verifyManifestSignature(manifest) {
   if (!manifest || typeof manifest !== 'object') return 'invalid'
+  if (manifest.signatureMalformed === true) return 'invalid'
   const sig = manifest.signature
   if (sig === undefined || sig === null) return 'unverified'
   if (typeof sig !== 'object' || Array.isArray(sig)) return 'invalid'
-  if (sig.alg !== 'ed25519' || typeof sig.keyId !== 'string' || typeof sig.sig !== 'string' || !sig.sig.trim()) {
+  if (sig.alg !== 'ed25519' || typeof sig.keyId !== 'string' || typeof sig.sig !== 'string') {
     return 'invalid'
   }
+  const sigStr = sig.sig.trim()
+  if (!/^[A-Za-z0-9+/]{86}==$/.test(sigStr)) return 'invalid'
   const pub = loadManifestPublicKey()
   if (!pub || sig.keyId !== pub.keyId) return 'invalid'
   try {
     const payload = Buffer.from(canonicalManifestPayload(manifest), 'utf8')
-    const sigBuf = Buffer.from(sig.sig.trim(), 'base64')
-    if (sigBuf.length !== 64) return 'invalid'
+    const sigBuf = Buffer.from(sigStr, 'base64')
+    if (sigBuf.length !== 64 || sigBuf.toString('base64') !== sigStr) return 'invalid'
     return crypto.verify(null, payload, pub.publicKey, sigBuf) ? 'verified' : 'invalid'
   } catch {
     return 'invalid'
@@ -183,7 +186,7 @@ function looksLikeExe(file) {
  * >}
  */
 async function downloadInstaller({ url, dir, fileName, expectedSha256, manifest, onProgress }) {
-  // 4.0.6 · T1.1：若传入了更新清单，带签名但验签未通过时硬拒绝下载（防被篡改清单）
+  // 4.0.6 · T1.1：若传入了更新清单，带签名但验签未通过时硬拒绝下载；验签通过时进一步校验 url 与 sha256 必须匹配清单资产
   if (manifest !== undefined && manifest !== null) {
     const sigStatus = verifyManifestSignature(manifest)
     if (sigStatus === 'invalid') {
@@ -191,6 +194,21 @@ async function downloadInstaller({ url, dir, fileName, expectedSha256, manifest,
         ok: false,
         reason: 'manifest-signature-invalid',
         error: '更新清单签名校验未通过，已拒绝下载（清单可能已被篡改）',
+      }
+    }
+    if (sigStatus === 'verified' && Array.isArray(manifest.assets)) {
+      const normSha = normalizeExpectedSha256(expectedSha256)
+      const matched = manifest.assets.some((a) =>
+        a && a.kind === 'win-setup'
+        && String(a.url || '') === String(url)
+        && String(a.sha256 || '').trim().toLowerCase() === normSha
+      )
+      if (!matched) {
+        return {
+          ok: false,
+          reason: 'manifest-signature-invalid',
+          error: '下载地址或校验摘要与已验签清单不符，已拒绝下载',
+        }
       }
     }
   }
