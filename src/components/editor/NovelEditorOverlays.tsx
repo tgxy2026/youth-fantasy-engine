@@ -73,8 +73,8 @@ interface Props {
   setCompanionStyleDims: (v: StyleDimId[]) => void
   companionStyleNote: string
   setCompanionStyleNote: (v: string) => void
-  exportFormatTab: 'platform' | 'markdown' | 'docx' | null
-  setExportFormatTab: (v: 'platform' | 'markdown' | 'docx' | null) => void
+  exportFormatTab: 'platform' | 'markdown' | 'docx' | 'pdf' | null
+  setExportFormatTab: (v: 'platform' | 'markdown' | 'docx' | 'pdf' | null) => void
   projectName: string
   volumes: Volume[]
   chapters: Chapter[]

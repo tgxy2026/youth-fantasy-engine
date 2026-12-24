@@ -143,8 +143,8 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
 
   const [saving, setSaving] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
-  /** C6（2.4.2）：导出格式弹窗（'platform' 粘贴版 / 'markdown'），null = 关闭 */
-  const [exportFormatTab, setExportFormatTab] = useState<'platform' | 'markdown' | 'docx' | null>(null)
+  /** C6（2.4.2）：导出格式弹窗（'platform' / 'markdown' / 'docx' / 'pdf'），null = 关闭 */
+  const [exportFormatTab, setExportFormatTab] = useState<'platform' | 'markdown' | 'docx' | 'pdf' | null>(null)
   /** 3.0.1：正文批量导入弹窗开合（独立 state，不塞进 modal 联合类型） */
   const [importOpen, setImportOpen] = useState(false)
   /** 导出操作统一收口：按需动态加载 exporter 模块（含 zip/EPUB/DOCX 打包器），避免拖入首屏主包 */

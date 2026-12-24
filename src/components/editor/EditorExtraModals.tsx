@@ -386,7 +386,21 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
             {items.map(t => {
               const checked = sel.selectedIds.has(t.id)
               return (
-              <div key={t.id} onClick={e => sel.toggle(t.id, e.shiftKey)} className={`flex items-center gap-2.5 px-3 py-2.5 border rounded-lg cursor-pointer transition-colors ${checked ? 'bg-amber/10 border-amber/40' : 'bg-ink-800 border-ink-700 hover:border-ink-600'}`}>
+              <div
+                key={t.id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={checked}
+                onClick={e => sel.toggle(t.id, e.shiftKey)}
+                onKeyDown={e => {
+                  if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    sel.toggle(t.id, e.shiftKey)
+                  }
+                }}
+                className={`flex items-center gap-2.5 px-3 py-2.5 border rounded-lg cursor-pointer transition-colors ${checked ? 'bg-amber/10 border-amber/40' : 'bg-ink-800 border-ink-700 hover:border-ink-600'}`}
+              >
                 <BatchCheckbox checked={checked} onToggle={shift => sel.toggle(t.id, shift)} label={`选择「${t.title}」`} />
                 <div className="flex-1 min-w-0">
                   <div className="text-12 text-ink-100 truncate">{t.title}</div>

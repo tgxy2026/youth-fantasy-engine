@@ -75,8 +75,8 @@ interface Props {
   /** 导出菜单开合 —— 状态留在 useNovelEditorModel（`runExport` 里要顺手关掉），此处只读用 */
   exportOpen: boolean
   setExportOpen: Dispatch<SetStateAction<boolean>>
-  /** 打开「导出全书（Markdown / Word / 平台粘贴版）」格式弹窗 —— 弹窗本体挂在 NovelEditor 上 */
-  setExportFormatTab: (t: 'platform' | 'markdown' | 'docx' | null) => void
+  /** 打开「导出全书（Markdown / PDF / Word / 平台粘贴版）」格式弹窗 —— 弹窗本体挂在 NovelEditor 上 */
+  setExportFormatTab: (t: 'platform' | 'markdown' | 'docx' | 'pdf' | null) => void
   /** 3.0.1：打开「批量导入正文」弹窗 —— 弹窗本体挂在 NovelEditor 上 */
   setImportOpen: Dispatch<SetStateAction<boolean>>
   /** 批量章节操作完成后的回调 */
@@ -233,7 +233,7 @@ function NovelEditorChapterTree({
               <Button variant="bare"
                 onClick={() => setExportOpen(o => !o)}
                 className={`flex items-center px-1 h-6 shrink-0 rounded-lg transition-colors ${exportOpen ? 'text-amber bg-amber/15' : 'text-ink-400 hover:text-amber'}`}
-                title="导出全书：本章 / 全本 TXT / Markdown / EPUB / Word（可排版·投稿稿）/ 平台粘贴版 / 按卷 / 按章节"
+                title="导出全书：本章 / 全本 TXT / Markdown / EPUB / 整书 PDF / Word（可排版·投稿稿）/ 平台粘贴版 / 按卷 / 按章节"
               >
                 <Upload size={13} />
                 <ChevronDown size={9} className="ml-0.5 opacity-70" />
@@ -273,6 +273,13 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       className="w-full text-left !justify-start px-3 py-1.5 text-12 text-ink-100 hover:bg-ink-700 flex items-center gap-2"
                     >
                       <Upload size={11} className="text-amber" /> 导出全书（EPUB）
+                    </Button>
+                    <Button variant="bare"
+                      onClick={() => { setExportOpen(false); setExportFormatTab('pdf') }}
+                      className="w-full text-left !justify-start px-3 py-1.5 text-12 text-ink-100 hover:bg-ink-700 flex items-center gap-2"
+                      title="整书 PDF：含封面、目录与分卷分页；桌面版直出中文 PDF，网页/便携版唤起打印预览另存为 PDF"
+                    >
+                      <Upload size={11} className="text-amber" /> 导出全书（PDF）
                     </Button>
                     <Button variant="bare"
                       onClick={() => { setExportOpen(false); setExportFormatTab('docx') }}
