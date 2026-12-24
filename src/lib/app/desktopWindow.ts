@@ -35,7 +35,7 @@ export function installFullscreenShortcuts(): () => void {
       void toggleFullscreen()
     } else if (e.key === 'Escape') {
       // 有弹窗或浮层打开时，Esc 优先归浮层，不顺带退出桌面全屏
-      if (getActiveOverlayScope() !== null || document.querySelector('[role="dialog"]')) return
+      if (getActiveOverlayScope() !== null || (typeof document !== 'undefined' && document.querySelector('[role="dialog"]'))) return
       // ESC 只在全屏时退出（与浏览器一致）；非全屏时不动它，免得干扰弹窗关闭等既有语义
       void w.isFullscreen().then(on => { if (on) void w.setFullScreen(false) })
     }

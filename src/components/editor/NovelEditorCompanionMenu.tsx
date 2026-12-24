@@ -121,7 +121,7 @@ export function NovelEditorCompanionMenu(p: Props) {
             <Button variant="secondary" size="xs" onClick={onRefreshGhost} title="重新生成一句建议（Alt+/）">
               <RefreshCw size={12} /> 换一句
             </Button>
-            <Button variant="ghost" size="xs" onClick={() => dismissGhost()} title="忽略当前建议（Esc）">
+            <Button variant="secondary" size="xs" onClick={() => dismissGhost()} title="忽略当前建议（Esc）">
               <X size={12} /> 忽略
             </Button>
           </div>
@@ -166,7 +166,7 @@ export function GhostActionBar({
         <Button variant="secondary" size="xs" onClick={onRefresh} disabled={busy} title="绕过缓存换一句建议（Alt+/）">
           <RefreshCw size={12} /> 换一句
         </Button>
-        <Button variant="ghost" size="xs" onClick={onDismiss} title="忽略当前建议（Esc）">
+        <Button variant="secondary" size="xs" onClick={onDismiss} title="忽略当前建议（Esc）">
           <X size={12} /> 忽略
         </Button>
       </div>

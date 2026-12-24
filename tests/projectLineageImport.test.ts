@@ -6,6 +6,7 @@ import type { ProjectBundle } from '../src/lib/db'
 import type { Chapter, Project } from '../src/lib/types'
 import { DEMO_PROJECT_NAME } from '../src/lib/constants'
 import { planAsCopy } from '../src/lib/sync/projectAsCopy'
+import { summarizeBundleStats } from '../src/lib/db/projectImportMatch'
 import { __resetMockStores, memoryOps } from './mock-memory'
 
 let pass = 0, fail = 0
@@ -220,10 +221,19 @@ async function main() {
     ok('同源命中示范项目时标 targetIsDemo=true', demoMatch.kind === 'lineage' && demoMatch.targetIsDemo === true)
   }
 
-  // ⑤ 入口接线静态检查
+  // ⑤ 入口接线静态检查与统计纯函数
   {
     const hub = fs.readFileSync(path.join(process.cwd(), 'src/components/app/ProjectHub.tsx'), 'utf8')
     const bm = fs.readFileSync(path.join(process.cwd(), 'src/components/app/BackupManager.tsx'), 'utf8')
+    const flow = fs.readFileSync(path.join(process.cwd(), 'src/components/app/importProjectFlow.tsx'), 'utf8')
+    const stats = summarizeBundleStats({
+      exportedAt: 2000,
+      project: { id: 'p-stat', name: '统计测试', updatedAt: 2000 },
+      volumes: [{}],
+      chapters: [{ wordCount: 5 }],
+    })
+    ok('summarizeBundleStats 正确汇总卷/章/字数', stats.volumes === 1 && stats.chapters === 1 && stats.words === 5, JSON.stringify(stats))
+    ok('importProjectFlow 含同源匹配与加密/合并流程', flow.includes('findImportTargetMatch(') && flow.includes('replaceProjectFromBundle('))
     ok('ProjectHub 导入入口接入 importProjectBundleWithMatch', hub.includes('importProjectBundleWithMatch('))
     ok('BackupManager 导入迁移包入口接入 importProjectBundleWithMatch', bm.includes('importProjectBundleWithMatch('))
   }
