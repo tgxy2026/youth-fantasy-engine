@@ -75,11 +75,15 @@ export default function TavernReport() {
     if (!report) return
     const okDel = await confirmDialog({ title: '删除这份报告？', message: `「${report.sessionTitle}」的推演报告将被删除，不可恢复。`, confirmText: '删除' })
     if (!okDel) return
-    await store.deleteReport(report.id)
-    setActiveId('')
-    setReport(null)
-    await refresh()
-    showToast('已删除')
+    try {
+      await store.deleteReport(report.id)
+      setActiveId('')
+      setReport(null)
+      await refresh()
+      showToast('已删除')
+    } catch (e) {
+      showToast('删除报告失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    }
   }
 
   const grouped = (r: Report) => LEVELS.map(lv => ({ lv, items: r.findings.filter(f => f.level === lv) }))

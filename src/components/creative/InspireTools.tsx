@@ -72,8 +72,9 @@ export default function InspireTools() {
     setFavorites(next)
     await db.setSetting('nameFavorites', next)
   }
-  const copy = (name: string) => {
-    void copyText(name, '已复制到剪贴板') // 走统一入口：非安全上下文有 execCommand 兜底、失败不静默
+  const copy = async (name: string) => {
+    const ok = await copyText(name, '已复制到剪贴板') // 走统一入口：非安全上下文有 execCommand 兜底、失败不静默
+    if (!ok) return
     setCopied(name)
     clearTimeout(copiedTimer.current)
     copiedTimer.current = setTimeout(() => setCopied(''), 1200)
@@ -186,7 +187,7 @@ export default function InspireTools() {
                 >
                   {copied === n ? <span className="text-success flex items-center gap-1"><Check size={11} />已复制</span> : n}
                 </span>
-                <Button variant="bare" onClick={() => toggleFavorite(n)} className={`p-0.5 transition-colors ${favorites.includes(n) ? 'text-amber' : 'text-ink-600 hover:text-amber'}`} title="收藏">
+                <Button variant="bare" onClick={() => toggleFavorite(n)} className={`p-0.5 transition-colors ${favorites.includes(n) ? 'text-amber' : 'text-ink-600 hover:text-amber'}`} title={favorites.includes(n) ? '取消收藏' : '收藏'} aria-label={favorites.includes(n) ? '取消收藏' : '收藏'}>
                   <Star size={12} fill={favorites.includes(n) ? 'currentColor' : 'none'} />
                 </Button>
               </div>

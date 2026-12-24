@@ -65,9 +65,15 @@ export function useTavernFreeSessionOps({
   /** 临时导演指令（B2）：与剧情推演同一套；落库即生效，传 null 即清除 */
   const applyDirectorNote = async (note: TavernDirectorNote | null) => {
     if (!session) return
+    const prev = session
     const next = store.setDirectorNote(session, note)
     setSession(next)
-    await store.saveFreeSession(next).catch(() => undefined)
+    try {
+      await store.saveFreeSession(next)
+    } catch (e) {
+      setSession(cur => (cur && cur.id === prev.id ? prev : cur))
+      showToast('保存导演指令失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    }
   }
 
   const removeSession = async () => {
@@ -79,17 +85,25 @@ export function useTavernFreeSessionOps({
       danger: true,
     })
     if (!okGo) return
-    await store.deleteFreeSession(session.id)
-    setSession(null)
-    clearSessionContext()
-    await refreshSessions()
-    showToast('已删除会话')
+    try {
+      await store.deleteFreeSession(session.id)
+      setSession(null)
+      clearSessionContext()
+      await refreshSessions()
+      showToast('已删除会话')
+    } catch (e) {
+      showToast('删除会话失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    }
   }
 
   /** 在场调度（A6）：改的是这一场，落库即生效（下一轮组装就用新值） */
   const applyDirection = async (next: FreeSession) => {
-    await store.saveFreeSession(next)
-    setSession(cur => (cur && cur.id === next.id ? next : cur))
+    try {
+      await store.saveFreeSession(next)
+      setSession(cur => (cur && cur.id === next.id ? next : cur))
+    } catch (e) {
+      showToast('保存在场调度失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    }
   }
 
   return {

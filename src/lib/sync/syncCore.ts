@@ -390,7 +390,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
     // 🔴 用**记录总数**判（见 totalRecords 的说明），键数判法会被「12 个空数组」骗过去。
     if (totalRecords(uploadCache) === 0 && totalRecords(liveStores(baseCache)) > 0) {
       setStatus('error')
-      throw new Error('refuse empty push: 本地缓存为空但基线非空，已阻止空推覆盖云端')
+      throw new Error('已阻止空推覆盖云端：本地缓存为空但云端已有基线数据')
     }
     // 4.0.3：推送去重 —— 内容指纹与上次已确认同步版本完全一致时跳过加密与写盘（减少网盘流量与抢锁）
     const currentFp = buildStoresFingerprint(uploadCache, KEY_FIELD)
@@ -415,14 +415,14 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
     } catch {
       transientUnavailable = true
       setStatus('offline')
-      throw new Error('sync push network error')
+      throw new Error('同步推送网络异常')
     }
     const r = resp.status
     if (r === 409) {
       const serverRev = resp.rev ?? baseRev
       if (serverRev > 0 && !resp.enc) {
         setStatus('error')
-        throw new Error('sync conflict payload missing: 已停止重试以免覆盖云端数据')
+        throw new Error('同步冲突数据缺失，已停止重试以免覆盖云端数据')
       }
       let serverCache: SyncStores | null = null
       if (resp.enc) {
@@ -432,7 +432,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
         } catch {
           // 云端解不开时必须停手，否则重试会永久覆盖云端加密载荷
           setStatus('error')
-          throw new Error('sync conflict payload undecryptable: 已停止重试以免覆盖云端数据')
+          throw new Error('云端冲突数据无法解密，已停止重试以免覆盖云端数据')
         }
       }
       if (serverCache) {
@@ -441,7 +441,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
         const local = await localForMerge()
         if (local === null) {
           setStatus('error')
-          throw new Error('sync conflict merge aborted: 本机状态读取失败，已停止重试以免误合丢数据')
+          throw new Error('同步冲突合并已中止：本机状态读取失败，已停止重试以免误合丢数据')
         }
         cache = mergeCaches(baseCache, serverCache, local, activeMergeCtx())
       }
@@ -469,12 +469,12 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
     }
     if (r === 422) {
       setStatus('error')
-      throw new Error('server refused empty push')
+      throw new Error('云端已拒绝空数据推送')
     }
     if (r === 0) {
       transientUnavailable = true
       setStatus('offline')
-      throw new Error('sync push network error')
+      throw new Error('同步推送网络异常')
     }
     if (r === 200) {
       // 🔴 换目录期间在途的那次 push 不回写（2026-09-19 六维审计 P1-11）：它拿的是**旧目录**
@@ -488,7 +488,7 @@ export function createCloudStore(initialTransport: SyncTransport): CloudStoreIns
       return { conflict: false }
     }
     setStatus('error')
-    throw new Error('sync push failed ' + r)
+    throw new Error('同步推送失败（HTTP ' + r + '）')
   }
 
   /**

@@ -267,10 +267,24 @@ export default function RunPanel() {
                   value={renaming.text}
                   onChange={e => setRenaming({ id: it.id, text: e.target.value })}
                   onKeyDown={e => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) { void renameRun(it.id, renaming.text).then(load); setRenaming(null) }
-                    if (e.key === 'Escape') setRenaming(null)
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+                      const nextTitle = renaming.text.trim()
+                      void renameRun(it.id, renaming.text).then(() => {
+                        if (nextTitle && it.id === selId) setSession(s => (s && s.id === it.id ? { ...s, title: nextTitle } : s))
+                        return load()
+                      }).catch(err => showToast('重命名失败：' + (err instanceof Error ? err.message : String(err)), 'error'))
+                      setRenaming(null)
+                    }
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) setRenaming(null)
                   }}
-                  onBlur={() => { void renameRun(it.id, renaming.text).then(load); setRenaming(null) }}
+                  onBlur={() => {
+                    const nextTitle = renaming.text.trim()
+                    void renameRun(it.id, renaming.text).then(() => {
+                      if (nextTitle && it.id === selId) setSession(s => (s && s.id === it.id ? { ...s, title: nextTitle } : s))
+                      return load()
+                    }).catch(err => showToast('重命名失败：' + (err instanceof Error ? err.message : String(err)), 'error'))
+                    setRenaming(null)
+                  }}
                   onClick={e => e.stopPropagation()} />
               ) : (
                 <div className="flex items-center gap-1.5">
@@ -331,7 +345,7 @@ export default function RunPanel() {
               </div>
 
               {/* 右栏：工具箱（窄屏自动堆到下方） */}
-              <div data-guide="run-clues" aria-busy={busy}
+              <div data-guide="run-clues" aria-busy={busy} inert={busy}
                 className={`xl:w-[22rem] shrink-0 ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
                 <RunToolbox session={session} onPersist={persistToolbox} />
               </div>

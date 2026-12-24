@@ -301,7 +301,7 @@ export default function MarketRadarDialog({ open, onClose, defaultGenre = '', de
 
         {!running && !failure && !report && (
           <div className="text-11 text-ink-500">
-            填好上面的方向，点「开始检索」：可可这边会把查到的公开信息整理成趋势、平台适配与机会 / 风险。
+            填好上面的方向，点「开始检索」：系统会把查到的公开信息整理成趋势、平台适配与机会 / 风险。
           </div>
         )}
 

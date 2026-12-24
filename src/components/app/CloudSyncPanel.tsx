@@ -332,8 +332,8 @@ export default function CloudSyncPanel({
         onClick={() => setOpen(true)}
         // 纯图标模式下没有文字，title/aria-label 就是它唯一的"名字"——两处都要有，
         // 否则读屏软件和自动化都找不到它（2026-10-31 实机验收踩到）
-        title={binding ? `云端同步（${stateInfo.label}）` : '同步到云端'}
-        aria-label="云端同步"
+        title={binding ? `云端同步（${stateInfo.label}）` : '云端同步'}
+        aria-label={!inline ? (binding ? `云端同步（${stateInfo.label}）` : '云端同步') : undefined}
         className={inline ? `${fullWidth ? 'w-full' : ''} !justify-start gap-1.5` : 'shrink-0'}
       >
         <Cloud size={12} />
@@ -481,7 +481,7 @@ export default function CloudSyncPanel({
                     本机与云端各有改动
                   </p>
                   <p className="mt-1 text-11 leading-relaxed text-rose-200/80">
-                    {decision.reason}。点「立即同步」会<strong>以本机这一版为准</strong>上传，
+                    {decision.reason}。点「保留本机并上传」或「立即同步」会<strong>以本机这一版为准</strong>上传，
                     云端旧版会留在云端历史里。
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -513,7 +513,7 @@ export default function CloudSyncPanel({
                     </Button>
                   </div>
                   <p className="mt-1.5 text-11 text-rose-200/60">
-                    想保住本机这一版，可以先用「导出项目」存一份备份。
+                    想保住本机这一版，可以先用「导出项目包」存一份备份。
                   </p>
                 </div>
               )}
@@ -586,7 +586,7 @@ export default function CloudSyncPanel({
               )}
 
               <p className="text-11 leading-relaxed text-ink-500">
-                撤销/解除都<strong className="text-ink-400">不会删除本机内容</strong>，也不会删除云端已上传的版本。
+                解除绑定或关闭自动同步都<strong className="text-ink-400">不会删除本机内容</strong>，也不会删除云端已上传的版本。
                 同步只针对当前打开的这本作品。
               </p>
             </>

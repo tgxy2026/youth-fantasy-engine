@@ -414,7 +414,7 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
     let list = visibleDocs
     if (activeSub !== 'all') list = list.filter(d => d.tabId === activeSub)
     if (!q) {
-      const priority = ['主要角色', '次要角色', 'NPC角色', '人物关系', '国家势力', '伏笔追踪', '名词术语']
+      const priority = ['主要角色', '次要角色', 'NPC角色', '角色关系', '国家势力', '伏笔追踪', '名词术语']
       return [...list].sort((a, b) => {
         const pa = priority.indexOf(a.source), pb = priority.indexOf(b.source)
         return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb)

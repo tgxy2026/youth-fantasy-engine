@@ -3,7 +3,7 @@ import type { Project } from '@/lib/types'
 import { uid } from '@/lib/app/id'
 import { ops } from '@/lib/db/core'
 import type { StoreOps } from '@/lib/storage/storeOps'
-import { exportProject, type ProjectBundle } from '@/lib/db/projects'
+import { exportProject, resolveBundleLineageId, type ProjectBundle } from '@/lib/db/projects'
 import { collectDocsForSafetyBackup, type KbBundleDoc } from '@/lib/search/knowledgeBase'
 import { isDemoProjectName } from '@/lib/constants'
 import { currentSidecarApi } from '@/lib/storage/sidecar'
@@ -428,6 +428,8 @@ export interface RestoreOptions {
   beforeApply?: (context: { preBackupId?: string }) => void | Promise<void>
   /** 恢复独立参考资料时检查调用方上下文；失效时停止后续副作用。 */
   assertDuringApply?: () => void
+  /** 4.0.5：导入更新同源项目时显式写入/沿用的同源标识（普通备份恢复不传） */
+  lineageIdOverride?: string
 }
 
 export interface RestoreOutcome {
@@ -519,7 +521,7 @@ export async function buildBackupFile(id: string): Promise<{ filename: string; c
 export function parseBackupFile(text: string): BackupFile {
   const parsed = JSON.parse(text) as Partial<BackupFile> & { project?: unknown }
   if (parsed?.kind !== BACKUP_FILE_KIND || !parsed.bundle?.project) {
-    throw new Error('这不是备份文件（可能选到了迁移包 —— 迁移包请用「导入迁移包」）')
+    throw new Error('这不是历史备份文件（可能选到了项目包 —— 项目包请用「导入项目包」）')
   }
   return parsed as BackupFile
 }
@@ -527,6 +529,27 @@ export function parseBackupFile(text: string): BackupFile {
 /** 把外置备份文件里的数据包覆盖写回**当前项目**（file 恢复入口用；区别于导入迁移包=新建项目） */
 export async function restoreBundleToProject(projectId: string, bundle: ProjectBundle, opts?: RestoreOptions): Promise<RestoreOutcome> {
   return await applyBundleToProject(projectId, bundle, opts)
+}
+
+/**
+ * 4.0.5：用导入包原地更新/替换已存在的同源项目（或用户确认的同名旧版项目）。
+ * 复用 `applyBundleToProject`：覆盖前强制自动创建并校验安全预备份、先写后删、保留回收站与去重快照，
+ * 并固化/沿用同源标识 `lineageId`，确保后续跨设备往返始终识别为同一项目。
+ */
+export async function replaceProjectFromBundle(
+  targetPid: string,
+  bundle: ProjectBundle,
+  opts?: { preBackupLabel?: string },
+): Promise<RestoreOutcome & { lineageId: string }> {
+  const existing = await ops.get<Project>('projects', targetPid)
+  if (!existing) throw new Error('目标项目不存在，无法更新')
+  const lineageId = resolveBundleLineageId(bundle) || existing.lineageId || existing.id
+  const stamp = new Date().toLocaleString('zh-CN')
+  const outcome = await applyBundleToProject(targetPid, bundle, {
+    preBackupLabel: opts?.preBackupLabel ?? `导入更新前自动备份 · ${stamp}`,
+    lineageIdOverride: lineageId,
+  })
+  return { ...outcome, lineageId }
 }
 
 async function applyBundleToProject(targetPid: string, bundle: ProjectBundle, opts?: RestoreOptions, store: StoreOps = ops): Promise<RestoreOutcome> {

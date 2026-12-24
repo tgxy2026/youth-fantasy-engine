@@ -80,9 +80,12 @@ function registerWindowIpc({ ipcMain, app, win, bossKey, appIcon, trayState }) {
   // 🔴 Windows 实测坑：enter-full-screen 事件触发瞬间 win.isFullScreen() **还没翻转成 true**
   //（事件先于状态更新，读到的是旧值 false）——所以事件只当「状态可能变了」的信号，
   // 延迟一拍读实际值再推；快速连按时多次推送无妨，最终一次的读数就是终态。
+  let fsPushTimer = null
   const pushFullscreen = () => {
-    setTimeout(() => {
-      if (win.isDestroyed()) return
+    if (fsPushTimer) clearTimeout(fsPushTimer)
+    fsPushTimer = setTimeout(() => {
+      fsPushTimer = null
+      if (win.isDestroyed() || win.webContents.isDestroyed()) return
       win.webContents.send('window:fullscreen-changed', win.isFullScreen())
     }, 120)
   }

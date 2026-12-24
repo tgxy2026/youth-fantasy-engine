@@ -175,7 +175,7 @@ export function TavernMessageBody({ content, hidden, edited, ops }: {
                   ops.onSaveToWorld?.(sel || content)
                 }}
               >
-                收入世界书
+                收入背景设定
               </Button>
             )}
             {ops.onDelete && (

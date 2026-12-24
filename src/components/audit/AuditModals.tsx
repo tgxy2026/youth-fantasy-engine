@@ -16,7 +16,8 @@ import type { AuditIssue } from '@/lib/audit/audit'
 import { useAIReady } from '@/lib/ai/useAIReady'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { blockedHintFor } from '@/lib/ai/aiScope'
-import { useTaskRunner, chapterOwned, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
+import { useTaskRunner, chapterOwned, taskChapter, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
+import { showToast } from '@/components/dialogs/dialogs'
 
 /** AI 深度分析返回的条目形状（伏笔 / 连续性两个弹窗共用） */
 type AiFinding = { level: string; title: string; detail: string; where: string }
@@ -328,6 +329,10 @@ export function StyleAudit({ content, chapterId, onClose }: { content: string; c
   const aiError = view.error ?? null
 
   const runAiStyle = () => {
+    if (t.running) {
+      if (taskChapter(t.task) !== ch) showToast('另一章的 AI 文风体检正在进行，请稍候或先中止', 'info')
+      return
+    }
     t.run(async job => {
       job.progress({ ch }) // 🔴 章节戳必须第一行盖 —— 失败/中止时没有 result 可查，只能靠它判归属
       const styleCtx = await styleContextForAI()

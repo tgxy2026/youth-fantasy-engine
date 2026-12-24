@@ -163,7 +163,7 @@ export default function TavernCardList({
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain -mr-1 pr-1 mt-2">
       {list.length === 0 ? (
         <p className="text-11 text-ink-500 leading-relaxed px-1 pt-1">
-          还没有角色卡。点上面「新建」开始 —— 新建时要先选这张卡属于哪个故事。
+          还没有角色卡。点上面「新建角色卡」开始 —— 新建时要先选这张卡属于哪个故事。
         </p>
       ) : (
         <div className="space-y-1">

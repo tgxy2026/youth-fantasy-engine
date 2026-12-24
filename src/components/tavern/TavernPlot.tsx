@@ -164,16 +164,27 @@ export default function TavernPlot() {
 
   /** 在场调度（A6）：改的是**这一场**的安排，落库即生效 —— 下一轮组装就用新值 */
   const applyDirection = async (next: TavernSession) => {
-    await store.saveSession(next)
-    setSession(next)
+    try {
+      await store.saveSession(next)
+      setSession(next)
+    } catch (e) {
+      showToast('保存在场调度失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    }
   }
 
   /** 临时导演指令（B2）：会话级、落库即生效。传 null 即清除 */
   const applyDirectorNote = async (note: TavernDirectorNote | null) => {
     if (!session) return
+    const prev = session
     const next = store.setDirectorNote(session, note)
     setSession(next)
-    await store.saveSession(next).then(refreshList).catch(() => undefined)
+    try {
+      await store.saveSession(next)
+      await refreshList()
+    } catch (e) {
+      setSession(cur => (cur && cur.id === prev.id ? prev : cur))
+      showToast('保存导演指令失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    }
   }
   const directorRows = useMemo(
     () => casts.ai.map(c => ({ id: c.cardId, name: c.name, tag: 'AI 演', speakable: true })),
@@ -475,11 +486,15 @@ export default function TavernPlot() {
     if (!session) return
     const okDel = await confirmDialog({ title: '删除这场推演？', message: `「${session.title}」及其全部对话记录将被删除，且不可恢复。`, confirmText: '删除' })
     if (!okDel) return
-    await store.deleteSession(session.id)
-    setActiveId('')
-    setSession(null)
-    await refreshList()
-    showToast('已删除')
+    try {
+      await store.deleteSession(session.id)
+      setActiveId('')
+      setSession(null)
+      await refreshList()
+      showToast('已删除')
+    } catch (e) {
+      showToast('删除推演失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    }
   }
 
   /**

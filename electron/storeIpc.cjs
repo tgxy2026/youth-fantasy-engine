@@ -103,7 +103,18 @@ function registerStoreIpc(deps) {
           }
         }
       }
-      const integrity = store.integrityCheck(r.text ? JSON.parse(r.text) : null)
+      let parsedForCheck = null
+      if (r.text) {
+        try {
+          parsedForCheck = JSON.parse(r.text)
+        } catch (err) {
+          return {
+            text: null, path: dataFile(), missing: false, v3: true, revision: null, walSeq: 0,
+            error: `本地数据 JSON 解析失败（${err && err.message ? err.message : String(err)}）。为免覆盖原文件，已暂停写入；请从自动备份恢复后重试。`,
+          }
+        }
+      }
+      const integrity = store.integrityCheck(parsedForCheck)
       if (!integrity.ok) {
         const detail = (integrity.missing || []).slice(0, 4)
           .map(x => `${x.store}（清单 ${x.expected} 行 / 实际 ${x.actual} 行）`).join('；')

@@ -50,7 +50,7 @@ export default function SubmissionReportDialog({ onClose }: { onClose: () => voi
         const refs: ChapterRef[] = sorted.map(c => ({ id: c.id, title: c.title || '', no: seq.get(c.id) ?? 0, body: c.content ?? '' }))
         const tickets = mergeIntake([], intakeFromReports(reports, refs).items).items
         const todoAt = reports.reduce((m, r) => Math.max(m, r.at ?? 0), 0)
-        const readerLine = reader ? `最近一次读者探针（${reader.lens}）：${reader.summary}（${reader.notes} 条反馈）` : null
+        const readerLine = reader ? `最近一次读者视角审问（${reader.lens}）：${reader.summary}（${reader.notes} 条反馈）` : null
         const bodyLines = series.observations.length
           ? (readerLine ? [...series.observations, readerLine] : series.observations)
           : (readerLine ? [readerLine] : [])

@@ -116,7 +116,7 @@ const backupId = await (async () => {
 
   let msg = ''
   try { db.parseBackupFile(JSON.stringify({ project: { id: 'p' }, volumes: [] })) } catch (e) { msg = (e as Error).message }
-  ok('🔴 把迁移包当备份文件会被明确拒绝', msg.includes('迁移包'), msg)
+  ok('🔴 把项目包当备份文件会被明确拒绝', msg.includes('项目包'), msg)
 
   // 从外置文件恢复**当前项目**
   const target = (await db.getAllChapters())[0]

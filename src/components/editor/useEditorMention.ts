@@ -142,7 +142,6 @@ export function useEditorMention({ enabled, refNames, taRef, selRef, onContentCh
     const { caret } = applyMentionReplacement(ta.value, live, name)
     ta.focus()
     ta.replaceRange(live.start, live.end, name, caret, caret)
-    changeRef.current(ta.value)
     selRef.current = { start: caret, end: caret }
     close()
   }, [close, selRef, taRef])

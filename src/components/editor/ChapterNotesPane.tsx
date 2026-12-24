@@ -26,7 +26,7 @@ interface Props {
   error: string
   notes: ChapterNote[]
   onRetry: () => void
-  onAddNote: (category: ChapterNoteCategory, body: string, range: { start: number; end: number }) => Promise<void>
+  onAddNote: (category: ChapterNoteCategory, body: string, range: { start: number; end: number }) => Promise<boolean>
   onToggleResolved: (id: string) => Promise<void>
   onReanchor: (id: string, start: number, end: number) => Promise<void>
   onDelete: (id: string) => Promise<void>
@@ -72,8 +72,8 @@ export function ChapterNotesPane({
     const sel = getSelectionRange() ?? { start: 0, end: 0 }
     setBusy(true)
     try {
-      await onAddNote(draftCategory, text, sel)
-      setDraftBody('')
+      const ok = await onAddNote(draftCategory, text, sel)
+      if (ok) setDraftBody('')
     } finally {
       setBusy(false)
     }
@@ -120,7 +120,7 @@ export function ChapterNotesPane({
       note.body.slice(0, 60),
       { chapterId, chapterNo, chapterTitle },
     )
-    if (res.ok) showToast('已生成优化工单来源报告（可在「优化工单」加载）', 'success')
+    if (res.ok) showToast('已生成优化工单来源报告（可在「检查工具 → 全书优化工单」加载）', 'success')
     else showToast(res.error || '加入工单失败', 'error')
   }
 

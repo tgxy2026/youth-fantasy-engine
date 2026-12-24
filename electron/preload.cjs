@@ -103,7 +103,7 @@ contextBridge.exposeInMainWorld('electronAgentHost', {
   modeRecover: payload => ipcRenderer.invoke('agent-host:mode-recover', payload),
   ready: () => ipcRenderer.send('agent-host:ready'),
   onCall: handler => {
-    ipcRenderer.on('agent-host:request', (_event, msg) => {
+    const listener = (_event, msg) => {
       if (!msg || typeof msg.id !== 'string') return
       Promise.resolve()
         .then(() => handler(msg.payload))
@@ -112,7 +112,9 @@ contextBridge.exposeInMainWorld('electronAgentHost', {
           id: msg.id,
           result: { ok: false, code: 'INTERNAL', error: error && error.message ? error.message : String(error) },
         }))
-    })
+    }
+    ipcRenderer.on('agent-host:request', listener)
+    return () => ipcRenderer.removeListener('agent-host:request', listener)
   },
 })
 

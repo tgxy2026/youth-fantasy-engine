@@ -18,6 +18,8 @@ import {
 
 /** 一次最多投喂多少字参考文本（再多对提炼几乎没增量，只是白烧额度） */
 const MAX_SAMPLE_CHARS = 12000
+/** 模块级记录已处理/已提示过的文风档任务 ID：关窗重开或切页签后不重复写入、不复活已删档、不重弹旧错误 */
+const handledStyleTaskIds = new Set<string>()
 
 /**
  * 「文风档」管理窗（2.8.0 · 台账 #015）。
@@ -49,9 +51,8 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
   const [noteDraft, setNoteDraft] = useState('')
   const [chapters, setChapters] = useState<{ id: string; title: string; content: string }[]>([])
   const [chapterPick, setChapterPick] = useState('')
+  const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
-  /** 已处理的完成结果 task id（防同一条结果被重复落库） */
-  const handled = useRef('')
 
   const t = useTaskRunner<StyleProfile>({
     ownerTab, kind: 'style-fingerprint-extract', title: '提炼文风档',
@@ -88,21 +89,30 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
     const tk = t.task
     const res = t.result
     if (!tk || tk.status !== 'done' || !res) return
-    if (handled.current === tk.id) return
-    handled.current = tk.id
+    if (handledStyleTaskIds.has(tk.id)) return
+    handledStyleTaskIds.add(tk.id)
     void (async () => {
-      const ls = await upsertFingerprint(res)
-      setList(ls)
-      setPicked(res.id)
-      setSample('')
-      setName('')
-      onChanged?.()
-      showToast(`已生成文风档「${res.name}」—— 点右边的「启用」才会生效`, 'success')
+      try {
+        const ls = await upsertFingerprint(res)
+        setList(ls)
+        setPicked(res.id)
+        setSample('')
+        setName('')
+        onChanged?.()
+        showToast(`已生成文风档「${res.name}」—— 点右边的「启用」才会生效`, 'success')
+      } catch (e) {
+        handledStyleTaskIds.delete(tk.id)
+        showToast(`保存文风档失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+      }
     })()
   }, [t.task, t.result, onChanged])
 
   useEffect(() => {
-    if (t.task?.status === 'failed' && t.error) showToast(`提炼失败：${t.error}`, 'error')
+    const tk = t.task
+    if (!tk || tk.status !== 'failed' || !t.error) return
+    if (handledStyleTaskIds.has(tk.id)) return
+    handledStyleTaskIds.add(tk.id)
+    showToast(`提炼失败：${t.error}`, 'error')
   }, [t.task, t.error])
 
   const takeChapter = (id: string) => {
@@ -151,34 +161,64 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
   }
 
   const toggleActive = async (id: string) => {
+    if (busy) return
     const next = activeId === id ? '' : id
-    await saveActiveFingerprintId(next)
-    setActiveId(next)
-    onChanged?.()
-    showToast(next ? '已启用该文风档 —— 续写 / 整章改写 / 伴写都会按它落笔' : '已停用文风档 —— 回到不使用文风档的状态', 'success')
+    setBusy(true)
+    try {
+      await saveActiveFingerprintId(next)
+      setActiveId(next)
+      onChanged?.()
+      showToast(next ? '已启用该文风档 —— 续写 / 整章改写 / 伴写都会按它落笔' : '已停用文风档 —— 回到不使用文风档的状态', 'success')
+    } catch (e) {
+      showToast(`切换文风档失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const renamePicked = async (v: string) => {
-    if (!cur || v.trim() === cur.name) return
+    if (!cur || busy || v.trim() === cur.name) return
     const next = { ...cur, name: v.trim() || cur.name }
-    setList(await upsertFingerprint(next))
-    onChanged?.()
+    setBusy(true)
+    try {
+      setList(await upsertFingerprint(next))
+      onChanged?.()
+    } catch (e) {
+      showToast(`重命名失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const saveNote = async () => {
-    if (!cur) return
+    if (!cur || busy) return
     const next = { ...cur, note: noteDraft }
     if ((cur.note ?? '') === noteDraft) return
-    setList(await upsertFingerprint(next))
-    onChanged?.()
+    setBusy(true)
+    try {
+      setList(await upsertFingerprint(next))
+      onChanged?.()
+    } catch (e) {
+      showToast(`保存备注失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const del = async (id: string) => {
+    if (busy) return
     const target = list.find(x => x.id === id)
-    setList(await removeFingerprint(id))
-    setActiveId(prev => (prev === id ? '' : prev))
-    onChanged?.()
-    showToast(`已删除文风档「${target?.name ?? ''}」`, 'success')
+    setBusy(true)
+    try {
+      setList(await removeFingerprint(id))
+      setActiveId(prev => (prev === id ? '' : prev))
+      onChanged?.()
+      showToast(`已删除文风档「${target?.name ?? ''}」`, 'success')
+    } catch (e) {
+      showToast(`删除文风档失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const sampleWords = sample.trim().length
@@ -262,10 +302,10 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
                     <span className="text-ink-500 text-10 shrink-0">
                       {p.sampleChars ? `${p.sampleChars} 字样本` : '手动档'}
                     </span>
-                    <Button variant="toggle" size="xs" selected={on} onClick={() => void toggleActive(p.id)}>
+                    <Button variant="toggle" size="xs" selected={on} disabled={busy} onClick={() => void toggleActive(p.id)}>
                       {on ? '已启用' : '启用'}
                     </Button>
-                    <Button variant="secondary" size="xs" onClick={() => void del(p.id)}>删除</Button>
+                    <Button variant="secondary" size="xs" disabled={busy} onClick={() => void del(p.id)}>删除</Button>
                   </div>
                 )
               })}
@@ -279,6 +319,7 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
             <div className="flex items-center gap-2">
               <span className="text-ink-500 text-10 shrink-0">档名</span>
               <input
+                key={cur.id}
                 defaultValue={cur.name}
                 onBlur={e => void renamePicked(e.target.value)}
                 className="flex-1 bg-ink-800 border border-ink-700 rounded px-2 py-1 text-12 text-ink-100 outline-none focus:border-amber/40"

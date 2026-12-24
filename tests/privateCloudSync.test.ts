@@ -244,12 +244,14 @@ const remote = nodeRequire(path.join(process.cwd(), 'electron/remoteSync.cjs')) 
     /return false \/\/ 解析失败一律不放行/.test(remoteSrc))
   ok('自签 · 关闭时还原 setCertificateVerifyProc(null)', /setCertificateVerifyProc\(null\)/.test(remoteSrc))
   ok('自签 · 只在开关打开时才走专用会话',
-    /trustSelfSignedActive \? ensureCertProc\(\) : null/.test(remoteSrc))
+    /useSelfSigned \? ensureSelfSignedSession\(\) : null/.test(remoteSrc))
   ok('自签 · 开关默认 false（主进程侧初值）', /let trustSelfSignedActive = false/.test(remoteSrc))
   ok('自签 · 逐请求显式授权（webdavRequest 读 init.trustSelfSigned）',
-    /setTrustSelfSigned\(opts\.trustSelfSigned === true\)/.test(remoteSrc))
+    /const trustSelfSigned = opts\.trustSelfSigned === true/.test(remoteSrc)
+    && /request\(u, \{ method: opts\.method, headers, body: opts\.body, trustSelfSigned \}\)/.test(remoteSrc))
   ok('自签 · 逐请求显式授权（s3Request 读 p.trustSelfSigned）',
-    /setTrustSelfSigned\(p\.trustSelfSigned === true\)/.test(remoteSrc))
+    /const trustSelfSigned = p\.trustSelfSigned === true/.test(remoteSrc)
+    && /request\(url, \{ method, headers, body: payload, trustSelfSigned \}\)/.test(remoteSrc))
   ok('自签 · 无 Electron 时静默退回全局 fetch（单测不炸）',
     /require\('electron'\)\.session/.test(remoteSrc) && /catch \{\s*\n\s*return null \/\/ 单测/.test(remoteSrc))
 

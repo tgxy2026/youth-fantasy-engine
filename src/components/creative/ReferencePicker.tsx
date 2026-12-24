@@ -85,7 +85,7 @@ export default function ReferencePicker({ selected, onChange, disabled }: {
               参考来自「作品分析」保存的成果（默认都是<b className="text-ink-300">草稿</b>，未审也带「未审」标记）。
               它们只是<b className="text-ink-300">写法参考</b>：发送时会明确告诉模型「非本项目原文、不要照搬情节与人名、不是设定」。
               <span className="block mt-1 text-ink-500">
-                作者灵感、结构模板、知识库各有自己的入口，不会混进这份参考里 —— 这里只放「从别处作品学到的写法」。
+                作者灵感、结构模板、「素材资料 → 我的资料」各有自己的入口，不会混进这份参考里 —— 这里只放「从别处作品学到的写法」。
               </span>
             </p>
             {err !== '' && <div role="alert" className="text-11 text-amber">成果读取失败：{err}（本次将不带参考）</div>}

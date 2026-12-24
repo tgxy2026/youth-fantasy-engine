@@ -272,8 +272,8 @@ export function describeDataFileReject(parsed: unknown): string | null {
     && (Array.isArray(o.chapters) || Array.isArray(o.volumes) || Array.isArray(o.tableRows))
   if (looksProjectBundle) {
     const name = (o.project as { name?: unknown }).name
-    return `这是单本书的备份文件${typeof name === 'string' && name ? `（《${name}》）` : ''}，不是整库数据。\n`
-      + '请到「项目中心」对应该书卡片上的「导入项目」打开它；\n'
+    return `这是单本书的项目包${typeof name === 'string' && name ? `（《${name}》）` : ''}，不是整库数据。\n`
+      + '请到「项目中心」顶栏点击「导入项目包」打开它；\n'
       + '若想整体搬迁（全部项目 + 设定），请在原设备的左下角数据坞用「导出全部数据」。'
   }
   return null

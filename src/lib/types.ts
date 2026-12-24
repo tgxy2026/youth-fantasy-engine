@@ -158,6 +158,8 @@ export interface Project {
   projectType?: 'full' | 'custom'
   /** 自定义项目启用的功能全集（tab id + 编辑器/基础设施伪 id）。仅 projectType==='custom' 时使用；其余形态忽略。 */
   features?: string[]
+  /** 4.0.5：跨设备导出/导入同源标识（首次导出或导入时固化，后续往返始终保留；另存副本时重置以保持独立） */
+  lineageId?: string
 }
 
 export interface Volume {

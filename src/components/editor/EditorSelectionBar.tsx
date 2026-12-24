@@ -51,7 +51,7 @@ export function EditorSelectionBar({
           disabled={!writingReady}
           onClick={() => { onRewrite(act, range); onClose() }}
           className="px-1.5 py-0.5 rounded text-ink-200 hover:bg-ink-800 hover:text-amber disabled:opacity-40"
-          title={writingReady ? `用颉文姬对选中片段做「${act}」` : '请先在模型设置配置模型或连接 ACP'}
+          title={writingReady ? `用颉文姬对选中片段做「${act}」` : '请先在「模型设置」配置模型或连接 ACP Agent'}
         >
           {act === '润色' && <Wand2 size={10} className="mr-0.5" />}
           {act === '去AI味' && <Sparkles size={10} className="mr-0.5" />}

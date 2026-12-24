@@ -144,7 +144,7 @@ export default function GeoMapFloatingHud({
         </button>
         <FloatBtn onClick={onFitView} title="适应画面（把全部内容放进视野）" ariaLabel="适应画面"><Maximize2 size={13} /></FloatBtn>
         {!isImageMode && selected && (
-          <FloatBtn onClick={() => onFitSelected(selected)} title="定位到选中范围" ariaLabel="定位选中范围"><LocateFixed size={13} /></FloatBtn>
+          <FloatBtn onClick={() => onFitSelected(selected)} title="定位到选中范围" ariaLabel="定位到选中范围"><LocateFixed size={13} /></FloatBtn>
         )}
       </div>
 

@@ -254,14 +254,22 @@ export default function App() {
 
   useEffect(() => {
     if (bossKeyMode() !== 'overlay') return
+    let enabled = readBoolPref('boss-key-enabled', true)
+    let accel = bossAccel
     const onKey = (e: KeyboardEvent) => {
-      if (!matchesAccel(e, bossAccel)) return
+      if (!enabled || e.repeat || e.isComposing || e.keyCode === 229) return
+      if (document.body.dataset.bossRecording === '1') return
+      if (!matchesAccel(e, accel)) return
       e.preventDefault()
       e.stopPropagation()
       if (bossCoveredRef.current) restoreBoss()
       else coverBoss()
     }
-    const onPref = () => setBossAccel(normalizeAccel(readStringPref('boss-key-accel')) || BOSS_DEFAULT_ACCEL)
+    const onPref = () => {
+      enabled = readBoolPref('boss-key-enabled', true)
+      accel = normalizeAccel(readStringPref('boss-key-accel')) || BOSS_DEFAULT_ACCEL
+      setBossAccel(accel)
+    }
     window.addEventListener('keydown', onKey, true)
     window.addEventListener(BOSS_PREF_CHANGED_EVENT, onPref)
     window.addEventListener(BOSS_COVER_EVENT, coverBoss)
@@ -454,6 +462,7 @@ export default function App() {
     // 免得「上个项目的题材」还挂在模块级状态上（首页若渲染任何页签名会露馅）。
     setActivePack(DEFAULT_PACK)
     setVisCtx(c => ({ ...c, pack: DEFAULT_PACK }))
+    setSearchOpen(false)
     setProjectId(null)
     setProjectName('')
   }, [])
@@ -466,12 +475,16 @@ export default function App() {
 
   const exportCurrent = useCallback(async () => {
     if (!projectId) return
-    const bundle = await db.exportProject(projectId)
-    downloadBlob(
-      `青春幻想引擎备份-${projectName}-${new Date().toISOString().slice(0, 10)}.json`,
-      new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }),
-    )
-    markExported() // 记录「已导出到外部文件」，#031 提醒据此重新计时
+    try {
+      const bundle = await db.exportProject(projectId)
+      downloadBlob(
+        `青春幻想引擎备份-${projectName}-${new Date().toISOString().slice(0, 10)}.json`,
+        new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }),
+      )
+      markExported() // 记录「已导出到外部文件」，#031 提醒据此重新计时
+    } catch (e) {
+      showToast('导出失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    }
   }, [projectId, projectName])
 
   /** 真正执行换页签（可见性校验 + 后台任务轻提示 + 落到目标页） */
@@ -626,7 +639,7 @@ export default function App() {
    */
   const appGuide = useAppLevelGuide(activeTab, !!projectId)
   const { communityOpen, setCommunityOpen, spriteEnabled, selfGuideReady } = useAppWindowEvents({
-    visCtx, activeTab, navRequest: navGate.request, navigate, setSearchOpen,
+    visCtx, activeTab, projectId, bossCovered, navRequest: navGate.request, navigate, setSearchOpen,
   })
   const communityOverlay = communityOpen ? (
     <Suspense fallback={<div className="fixed inset-0 bg-black/60" style={{ zIndex: Z.modal }} role="status" aria-label="正在打开投稿广场" />}>

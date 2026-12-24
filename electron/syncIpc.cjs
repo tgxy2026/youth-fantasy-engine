@@ -53,10 +53,12 @@ function registerSyncIpc({ ipcMain, dialog, getSecretVault, backupDir }) {
       return { ok: false, reason: e && e.message ? String(e.message) : String(e) }
     }
   })
+  let tmpSeq = 0
   ipcMain.handle('sync:writeFile', async (_e, p, text) => {
+    let tmp = ''
     try {
       const safe = assertSyncPath(p)
-      const tmp = safe + '.tmp'
+      tmp = `${safe}.${process.pid}.${++tmpSeq}.tmp`
       await fsp.writeFile(tmp, String(text), 'utf-8')
       // 4.0.3：优先把回退副本写进本机 userData/sync-bak（copyFile 兼容跨盘符），
       // 避免 .bak 落在网盘同步目录里造成双倍上传与额外 rename 文件锁竞争。
@@ -74,6 +76,7 @@ function registerSyncIpc({ ipcMain, dialog, getSecretVault, backupDir }) {
       await fsp.rename(tmp, safe)
       return { ok: true, error: null }
     } catch (err) {
+      if (tmp) await fsp.unlink(tmp).catch(() => {})
       return { ok: false, error: String(err) }
     }
   })
@@ -139,14 +142,16 @@ function registerSyncIpc({ ipcMain, dialog, getSecretVault, backupDir }) {
     }
   })
   ipcMain.handle('sync:writeSubfile', async (_e, dirPath, subdir, fileName, text) => {
+    let tmp = ''
     try {
       const { dir, file } = resolveSubfile(dirPath, subdir, fileName)
       await fsp.mkdir(dir, { recursive: true })
-      const tmp = file + '.tmp'
+      tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`
       await fsp.writeFile(tmp, String(text), 'utf-8')
       await fsp.rename(tmp, file)
       return { ok: true, error: null }
     } catch (err) {
+      if (tmp) await fsp.unlink(tmp).catch(() => {})
       return { ok: false, error: String(err) }
     }
   })
@@ -181,11 +186,15 @@ function registerQuitFlush({ app, ipcMain, BrowserWindow }) {
       app.quit()
       return
     }
-    const timer = setTimeout(() => { app.quit() }, 2500)
-    ipcMain.once('sync:flush-done', () => {
+    const onDone = () => {
       clearTimeout(timer)
       app.quit()
-    })
+    }
+    const timer = setTimeout(() => {
+      ipcMain.removeListener('sync:flush-done', onDone)
+      app.quit()
+    }, 2500)
+    ipcMain.once('sync:flush-done', onDone)
   })
 }
 

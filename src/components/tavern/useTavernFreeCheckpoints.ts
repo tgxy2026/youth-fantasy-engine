@@ -24,13 +24,13 @@ export function useTavernFreeCheckpoints({
 
   /** 读齐这一场所有在场角色的记忆（含用户扮演那位 —— Ta 也有自己的记忆条目） */
   const readAllMemories = async (s: FreeSession) => {
-    const list = await Promise.all(s.charIds.map(id => store.getMemory(id).catch(() => null)))
+    const list = await Promise.all(s.charIds.map(id => store.getMemory(id)))
     return list.filter((m): m is NonNullable<typeof m> => !!m)
   }
 
-  /** 把一组记忆写回存储 —— 🔴 回滚链路上**必须先于会话落库**，理由见 rollbackToCp 的注释 */
+  /** 把一组记忆写回存储 —— 🔴 回滚链路上**必须先于会话落库**，任何失败都必须抛出以阻止会话单独回退 */
   const writeMemories = async (list: Awaited<ReturnType<typeof readAllMemories>>) => {
-    await Promise.all(list.map(m => store.saveMemory(m).catch(() => undefined)))
+    await Promise.all(list.map(m => store.saveMemory(m)))
   }
 
   const saveCheckpoint = () => {
@@ -42,9 +42,13 @@ export function useTavernFreeCheckpoints({
     if (!session) return
     const s = session
     void (async () => {
-      const memories = await readAllMemories(s)
-      await commit(store.addFreeCheckpoint(s, memories, label))
-      showToast(`已存检查点（第 ${s.messages.length} 条，含 ${memories.length} 位角色的记忆）`, 'info')
+      try {
+        const memories = await readAllMemories(s)
+        await commit(store.addFreeCheckpoint(s, memories, label))
+        showToast(`已存检查点（第 ${s.messages.length} 条，含 ${memories.length} 位角色的记忆）`, 'info')
+      } catch (e) {
+        showToast(`存检查点失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+      }
     })()
   }
 
@@ -65,23 +69,31 @@ export function useTavernFreeCheckpoints({
       confirmText: '回到这里',
     })
     if (!okGo) return
-    const cur = await readAllMemories(s)
-    const r = store.rollbackFreeToCheckpoint(s, cpId, cur)
-    if (!r) return
-    // 🔴 顺序有讲究：**先写记忆、再落会话**。反过来的话，中途失败会留下
-    //    「会话已退回去、记忆没退」——Ta 会记得那些已经不存在的事（比反过来更难发现）。
-    await writeMemories(r.restore)
-    await commit(r.session)
-    showToast(`已回到「${name}」（可撤销）`)
+    try {
+      const cur = await readAllMemories(s)
+      const r = store.rollbackFreeToCheckpoint(s, cpId, cur)
+      if (!r) return
+      // 🔴 顺序有讲究：**先写记忆、再落会话**。反过来的话，中途失败会留下
+      //    「会话已退回去、记忆没退」——Ta 会记得那些已经不存在的事（比反过来更难发现）。
+      await writeMemories(r.restore)
+      await commit(r.session)
+      showToast(`已回到「${name}」（可撤销）`)
+    } catch (e) {
+      showToast(`回滚失败：${e instanceof Error ? e.message : String(e)}（原会话未改写）`, 'error')
+    }
   }
 
   const undoRollbackCp = async () => {
     if (!session?.undoSnapshot) return
     const r = store.undoFreeRollback(session)
     if (!r) return
-    await writeMemories(r.restore)
-    await commit(r.session)
-    showToast('已撤销这次回滚')
+    try {
+      await writeMemories(r.restore)
+      await commit(r.session)
+      showToast('已撤销这次回滚')
+    } catch (e) {
+      showToast(`撤销回滚失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    }
   }
 
   const dropCp = (cpId: string) => {

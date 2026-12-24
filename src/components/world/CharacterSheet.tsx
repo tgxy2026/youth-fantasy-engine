@@ -806,7 +806,7 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
                     <span className="text-13 font-medium truncate">{current.name}</span>
                   </Button>
                   {isDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber shrink-0" title={UNSAVED_CHANGES_HINT} />}
-                  <Button variant="bare" iconOnly size="xs" title={`查看「${rec.name}」在正文中的提及`}
+                  <Button variant="bare" iconOnly size="xs" title={`查看「${current.name}」在正文中的提及`} aria-label={`查看「${current.name}」在正文中的提及`}
                     onClick={e => { e.stopPropagation(); setMention({ id: current.id, name: current.name, aliases: readAliases(tab.id, current.data) }) }}
                     className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all">
                     <Search size={12} />

@@ -289,7 +289,7 @@ export function createFileTransport(handle: SyncDirHandle, fixedName?: string): 
     }
     const fs = getNodeFs()
     // 无可用的文件后端：宁可如实报「读失败」而拒绝推送，也不要当空库去覆盖云端
-    if (!fs) return { ok: false, reason: 'node fs 后端不可用' }
+    if (!fs) return { ok: false, reason: '本地文件写入通道不可用' }
     try {
       return { ok: true, text: await fs.promises.readFile(p, 'utf8') }
     } catch (e) {
@@ -308,16 +308,16 @@ export function createFileTransport(handle: SyncDirHandle, fixedName?: string): 
       //    但「什么都没返回」时旧实现**静默当成功** —— 与读侧自相矛盾（nodeRead 拿不到后端会如实
       //    报错，写侧却假装写成功）。一次没写进去的 push 被当成成功 ⇒ 上层不再重试、界面停在
       //    「同步中」，而目录里一个字都没有（目录不可写 / 磁盘满 / IPC 桥异常时最常见）。
-      if (raw == null) throw new Error('sync write failed: 主进程未返回结果')
+      if (raw == null) throw new Error('同步写入失败：主进程未返回结果')
       if (typeof raw === 'object') {
         const r = raw as { ok?: boolean; error?: unknown }
-        if (r.ok !== true) throw new Error('sync write failed: ' + (r.error || '未知原因'))
+        if (r.ok !== true) throw new Error('同步写入失败：' + (r.error || '未知原因'))
       }
       return
     }
     const fs = getNodeFs()
     // 与 nodeRead 同一条纪律：拿不到可写后端就如实报错，绝不静默「成功」
-    if (!fs) throw new Error('node fs 后端不可用（同步文件未写入）')
+    if (!fs) throw new Error('本地文件写入通道不可用（同步文件未写入）')
     const tmp = p + '.tmp'
     await fs.promises.writeFile(tmp, text, 'utf8')
     try {

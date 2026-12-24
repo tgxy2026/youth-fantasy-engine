@@ -107,14 +107,14 @@ export function GuestDataBar() {
       <div className="flex items-center gap-1.5">
         <div
           className="flex h-8 items-center gap-2 rounded-full border border-ink-700 bg-ink-800/60 px-3 text-12 text-ink-300"
-          title={WEB_ACCOUNT_LOCAL ? '账号作品保存在当前浏览器。换设备或清除浏览器数据后将无法找回，请定期导出备份。' : '游客模式：数据保存在当前浏览器（IndexedDB）。换设备或清除浏览器数据后将无法找回，请定期导出备份。'}
+          title={WEB_ACCOUNT_LOCAL ? '账号作品保存在当前浏览器。换设备或清除浏览器数据后将无法找回，请定期导出备份。' : '游客模式：数据仅保存在当前浏览器的本地存储中。换设备或清除浏览器数据后将无法找回，请定期导出备份。'}
         >
           <ShieldAlert size={12} className="text-amber/80" />
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
           <span className="whitespace-nowrap">已存本机</span>
         </div>
         <Button variant="bare" onClick={doExport} disabled={!!busy}
-          title="导出作品数据：下载 JSON 文件；不含独立知识库和语义索引" className={iconBtn}>
+          title="导出全部数据：下载 JSON 文件；不含独立知识库和语义索引" className={iconBtn}>
           <HardDriveUpload size={14} className={busy === 'export' ? 'animate-pulse' : ''} />
         </Button>
         <Button variant="bare" onClick={doImport} disabled={!!busy}

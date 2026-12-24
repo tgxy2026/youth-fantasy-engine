@@ -208,7 +208,7 @@ export function DesktopDataBar() {
           onSave={() => void flushDesktop()}
           title={
             state.saveConflict
-              ? '数据已被另一处更新：请点右侧「导出数据」留档后重新打开本页'
+              ? '数据已被另一处更新：请点右侧「导出全部数据」留档后重新打开本页'
               : state.lastError
                 ? '保存出错，点击重试'
                 : state.dataPath
@@ -216,7 +216,7 @@ export function DesktopDataBar() {
                   : `最后保存：${time}（点击立即保存到本地数据文件）`
           }
         />
-        <Button variant="bare" onClick={doExport} disabled={!!busy} title="导出数据文件：把本机全部数据导出一个 JSON 文件，用于留档或搬到别的电脑" className={iconBtn}>
+        <Button variant="bare" onClick={doExport} disabled={!!busy} title="导出全部数据：把本机全部数据导出为一个 JSON 文件，用于留档或搬到别的电脑" className={iconBtn}>
           <HardDriveUpload size={14} className={busy === 'export' ? 'animate-pulse' : ''} />
         </Button>
         <Button variant="bare" onClick={doImport} disabled={!!busy} title="导入数据文件：选择之前导出的数据文件，替换本机全部数据" className={iconBtn}>
@@ -233,7 +233,7 @@ export function DesktopDataBar() {
 
       {state.saveConflict && (
         <p role="alert" className="text-[11px] leading-snug text-red-400">
-          数据已被另一处更新，本窗口已停止保存（继续写只会一直冲突、关窗会丢）。请点上方「导出数据」留档，
+          数据已被另一处更新，本窗口已停止保存（继续写只会一直冲突、关窗会丢）。请点上方「导出全部数据」留档，
           再重新打开本页合并。
         </p>
       )}
@@ -246,7 +246,7 @@ export function DesktopDataBar() {
           title={state.dataPath
             // 🔴 2026-10-13：这条路径是「手动复制数据文件当备份」的入口 —— 该文件是**明文**整库
             //    （含 AI 密钥），必须就地提醒，否则用户拷走它等于把密钥一起备份出去。
-            ? `数据文件：${state.dataPath}\n点击在资源管理器中打开该文件夹\n\n该文件是明文整库（含 AI 密钥等本机设置），请勿直接当备份外传。要留档请用「导出数据文件」——它会剔除密钥。`
+            ? `数据文件：${state.dataPath}\n点击在资源管理器中打开该文件夹\n\n该文件是明文整库（含 AI 密钥等本机设置），请勿直接当备份外传。要留档请用「导出全部数据」——它会剔除密钥。`
             : '点击打开数据文件夹'}
           className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-ink-700 bg-ink-800/60 px-2.5 text-11 text-ink-400 transition-colors hover:border-amber/50 hover:text-ink-200"
         >

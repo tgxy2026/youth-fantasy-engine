@@ -33,7 +33,7 @@ export interface NotesController {
   error: string
   notes: ChapterNote[]
   retry: () => void
-  addNote: (category: ChapterNoteCategory, body: string, range: { start: number; end: number }) => Promise<void>
+  addNote: (category: ChapterNoteCategory, body: string, range: { start: number; end: number }) => Promise<boolean>
   toggleResolved: (id: string) => Promise<void>
   reanchor: (id: string, start: number, end: number) => Promise<void>
   remove: (id: string) => Promise<void>
@@ -44,7 +44,7 @@ export interface ScratchpadController {
   error: string
   clips: ScratchpadClip[]
   retry: () => void
-  addClip: (text: string) => Promise<void>
+  addClip: (text: string) => Promise<boolean>
   removeClip: (id: string) => Promise<void>
 }
 
@@ -147,6 +147,9 @@ export default function ChapterContextPanel({
         if (norm.outlineId) existing[ch.id] = norm.outlineId
       }))
       setBatchRows(planBatchOutlineBindings(chapters, volumes, outlineCards, existing))
+    } catch {
+      showToast('读取章节细纲绑定状态失败，请重试', 'error')
+      setBatchOpen(false)
     } finally {
       setBatchBusy(false)
     }
@@ -178,7 +181,7 @@ export default function ChapterContextPanel({
   // Esc = 收起抽屉（与弹窗同一习惯）；焦点与正文不受影响，作者接着写
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
       // 弹窗开着时 Esc 先归弹窗：这里不去抢
       if (document.querySelector('[role="dialog"]')) return
       e.preventDefault()
@@ -494,7 +497,7 @@ export default function ChapterContextPanel({
 
       <footer className="px-3 py-2 border-t border-ink-700 text-10 text-ink-500 leading-relaxed shrink-0">
         跟随当前章：切换章节会换成那一章自己的绑定与固定项，正文草稿与光标留在编辑区。
-        <span className="mt-1 block">固定只方便本章查看；续写是否带入固定资料，仍按「续写计划」里你勾选的来源，不因打开这个抽屉而改变；导出 WCP 网页资料包时会自动带入这些固定资料。</span>
+        <span className="mt-1 block">固定只方便本章查看；续写是否带入固定资料，仍按「颉文姬 · 编辑 → 续写 → 给 AI 的资料」里你勾选的来源，不因打开这个抽屉而改变；导出 WCP 网页资料包时会自动带入这些固定资料。</span>
         {!docked && <span className="mt-1 block text-ink-600">窄窗口下抽屉浮在正文右侧，按 Esc 或右上角 × 收起，快捷键与工具栏都仍可用。</span>}
       </footer>
       <Modal

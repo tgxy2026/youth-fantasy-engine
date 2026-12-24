@@ -59,9 +59,9 @@ export async function decryptJSON<T>(text: string, password: string): Promise<T>
   try {
     env = JSON.parse(text)
   } catch {
-    throw new Error('迁移包内容不是合法的 JSON 格式')
+    throw new Error('项目包内容不是合法的 JSON 格式')
   }
-  if (!env || env.encrypted !== true) throw new Error('该文件不是加密迁移包')
+  if (!env || env.encrypted !== true) throw new Error('该文件不是加密项目包')
   // 三个字段一起解析：坏一份就整包不可解，逐个别报错反而说不清是哪儿坏了
   let salt: Uint8Array<ArrayBuffer>
   let ct: Uint8Array<ArrayBuffer>
@@ -71,7 +71,7 @@ export async function decryptJSON<T>(text: string, password: string): Promise<T>
     ct = fromB64(env.data)
     iv = fromB64(env.iv)
   } catch {
-    throw new Error('迁移包已损坏：加密字段不是合法的 Base64（原数据未改动）')
+    throw new Error('项目包已损坏：加密内容格式异常（原数据未改动）')
   }
   const key = await deriveKey(password, salt)
   /**
@@ -90,7 +90,7 @@ export async function decryptJSON<T>(text: string, password: string): Promise<T>
   try {
     return JSON.parse(dec.decode(plain)) as T
   } catch {
-    throw new Error('迁移包解密后的内容不是合法的 JSON 格式（可能加密内容已损坏）')
+    throw new Error('项目包解密后的内容不是合法的 JSON 格式（可能加密内容已损坏）')
   }
 }
 

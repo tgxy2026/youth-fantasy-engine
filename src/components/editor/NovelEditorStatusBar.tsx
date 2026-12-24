@@ -298,7 +298,7 @@ export function NovelEditorStatusBar({
       </Button>
       {showPageWide && (
         <Button variant="bare"
-          onClick={() => { const v = !pageWide; setPageWide(v); localStorage.setItem('novel-page-wide', v ? '1' : '0') }}
+          onClick={() => { const v = !pageWide; setPageWide(v); try { localStorage.setItem('novel-page-wide', v ? '1' : '0') } catch { /* ignore */ } }}
           className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
             ${pageWide ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
           title={pageWide ? '当前：码字区铺满窗口（点击改为限宽阅读）' : '当前：限宽阅读（点击改为铺满窗口）'}
@@ -307,7 +307,7 @@ export function NovelEditorStatusBar({
         </Button>
       )}
       <Button variant="bare"
-        onClick={() => { const v = !typewriter; setTypewriter(v); localStorage.setItem('novel-typewriter', v ? '1' : '0') }}
+        onClick={() => { const v = !typewriter; setTypewriter(v); try { localStorage.setItem('novel-typewriter', v ? '1' : '0') } catch { /* ignore */ } }}
         className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
           ${typewriter ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
         title="打字机模式：输入行自动保持在屏幕中部（只改滚动，不改明暗）"

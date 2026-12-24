@@ -148,8 +148,10 @@ export function planAsCopy(input: AsCopyInput): AsCopyResult {
   const manifestCover = typeof manifest.project?.cover === 'string' && manifest.project.cover.startsWith('data:')
     ? manifest.project.cover
     : undefined
-  const project: Project = base
-    ? { ...base, name, createdAt: now, updatedAt: now }
+  // 另存为独立副本时剥离原项目同源标识（4.0.5），避免副本后续导出覆盖原书
+  const baseWithoutLineage = base ? (({ lineageId: _drop, ...rest }) => rest)(base) : null
+  const project: Project = baseWithoutLineage
+    ? { ...baseWithoutLineage, name, createdAt: now, updatedAt: now }
     : {
         id: '',
         name,

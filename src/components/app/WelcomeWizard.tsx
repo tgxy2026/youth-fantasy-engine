@@ -27,6 +27,8 @@ import type { ProjectBundle } from '@/lib/db'
 import { Button } from '@/components/common/Button'
 import { showToast } from '@/components/dialogs/dialogs'
 import BrandMark from '@/components/common/BrandMark'
+import { decryptJSON, isEncrypted } from '@/lib/storage/crypto'
+import PromptModal from '@/components/dialogs/PromptModal'
 import { APP_VERSION_LABEL } from '@/lib/app/env'
 import workbenchBg from '@/assets/workbench-bg.png'
 import WelcomeAISetup from '@/components/app/WelcomeAISetup'
@@ -60,8 +62,8 @@ const CARDS: { key: Choice; icon: ReactNode; iconCls: string; title: string; bod
     key: 'import',
     icon: <FileDown size={16} />,
     iconCls: 'bg-info/15 text-info',
-    title: '我有备份',
-    body: '导入之前用本软件导出的 .json 备份，把整本书原样还原回来。',
+    title: '我有项目包',
+    body: '导入之前用本软件导出的 .json 项目包（支持加密包），把整本书原样还原回来。',
   },
 ]
 
@@ -75,6 +77,7 @@ export default function WelcomeWizard({ onDone }: Props) {
   /** 3.9.0 · 三档开书预设（默认「标准网文连载」，老用户仍可一键选完整世界引擎） */
   const [preset, setPreset] = useState<PresetId>('standard')
   const [busy, setBusy] = useState(false)
+  const [importPwdText, setImportPwdText] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   /** 向导收尾：记一笔「已走过向导」，以后不再弹 */
@@ -99,17 +102,41 @@ export default function WelcomeWizard({ onDone }: Props) {
     }
   }
 
-  /** 导入备份：备份里通常已带模型配置，故不再走 AI 步骤 */
+  /** 导入项目包：包内通常已带模型配置，故不再走 AI 步骤 */
+  const finishImportBundle = async (bundle: ProjectBundle) => {
+    const id = await db.importProject(bundle)
+    void rebuildKbIndexAfterRestore(id)
+    showToast(`项目「${bundle.project?.name ?? ''}」导入成功`)
+    await finish(id)
+  }
+
   const importBackup = async (file: File) => {
     setBusy(true)
     try {
-      const bundle = JSON.parse(await file.text()) as ProjectBundle
-      const id = await db.importProject(bundle)
-      void rebuildKbIndexAfterRestore(id)
-      showToast(`项目「${bundle.project?.name ?? ''}」导入成功`)
-      await finish(id)
+      const text = await file.text()
+      if (isEncrypted(text)) {
+        setBusy(false)
+        setImportPwdText(text)
+        return
+      }
+      await finishImportBundle(JSON.parse(text) as ProjectBundle)
     } catch (e) {
-      showToast(`导入失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+      showToast(`导入失败：${(e instanceof Error ? e.message : String(e)) || '未知原因（原数据未改动）'}`, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitImportPwd = async (pwd: string) => {
+    const text = importPwdText
+    setImportPwdText(null)
+    if (!text) return
+    setBusy(true)
+    try {
+      const bundle = await decryptJSON<ProjectBundle>(text, pwd)
+      await finishImportBundle(bundle)
+    } catch (e) {
+      showToast(`导入失败：${(e instanceof Error ? e.message : String(e)) || '密码错误或文件损坏'}`, 'error')
     } finally {
       setBusy(false)
     }
@@ -140,7 +167,7 @@ export default function WelcomeWizard({ onDone }: Props) {
         {step === 'start' ? (
           <>
             <h2 className="text-15 font-semibold text-ink-100 mb-1">你想怎么开始？</h2>
-            <p className="text-12 text-ink-400 mb-4">选一个，随时可以改 —— 三个入口在项目管理页也都找得到。</p>
+            <p className="text-12 text-ink-400 mb-4">选一个，随时可以改 —— 三个入口在项目中心也都找得到。</p>
 
             {/* WEB-16：首启向导是游客**必定会看**的一屏，而此前的四重告知都在页面边缘
                 （登录页/底部胶囊/左下角数据坞），最容易就在这一屏说清「数据在哪」。
@@ -192,7 +219,7 @@ export default function WelcomeWizard({ onDone }: Props) {
                   <label className="block text-11 text-ink-400 mb-1">作品题材</label>
                   <GenrePackSelect value={genre} onChange={setGenre} className="w-full" />
                   <div className="mt-1 text-10 leading-relaxed text-ink-500">
-                    决定《开书定位》各页签里的字段说明与示例随哪一套走；不影响页签数量（完整项目六页签全有）。
+                    决定「开书定位」各页签里的字段说明与示例随哪一套走；不影响页签数量（完整项目七个页签全有）。
                     <br />
                     🔴 它<b className="text-ink-400">默认不会告诉 AI</b>：想让模型知道你的题材，
                     建好项目后在「编辑项目」里打开「把作品题材告诉 AI」，或填《作品信息》页的「类型赛道」。
@@ -226,7 +253,7 @@ export default function WelcomeWizard({ onDone }: Props) {
               {/* 🔴 静止态带文字的按钮走 secondary，不用 ghost（2026-09-22 六维审计 P2）：
                   ghost 无边框，在这一屏上会被当成"普通文字"而不是"可点的次要操作" */}
               <Button variant="secondary" size="md" onClick={() => finish(null)} disabled={busy}>
-                跳过，直接进入项目管理
+                跳过，直接进入项目中心
               </Button>
               <Button
                 variant="primary"
@@ -237,7 +264,7 @@ export default function WelcomeWizard({ onDone }: Props) {
                 onClick={() => { if (choice === 'import') fileRef.current?.click(); else setStep('ai') }}
               >
                 {busy && <Loader2 size={13} className="animate-spin" />}
-                {choice === 'import' ? '选择备份文件' : '下一步'}
+                {choice === 'import' ? '选择项目包文件' : '下一步'}
                 {choice !== 'import' && !busy && <ArrowRight size={13} />}
               </Button>
             </div>
@@ -261,6 +288,15 @@ export default function WelcomeWizard({ onDone }: Props) {
           />
         )}
       </div>
+      <PromptModal
+        open={importPwdText !== null}
+        title="输入项目包密码"
+        label="该项目包已加密，请输入导出时设置的密码。"
+        password
+        confirmText="导入"
+        onSubmit={submitImportPwd}
+        onCancel={() => setImportPwdText(null)}
+      />
     </div>
   )
 }

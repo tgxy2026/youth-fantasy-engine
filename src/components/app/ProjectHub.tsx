@@ -22,6 +22,10 @@ import BrandMark from '@/components/common/BrandMark'
 import { downloadBlob } from '@/lib/storage/zip'
 import { markExported } from '@/lib/sync/backupReminder'
 import { rebuildKbIndexAfterRestore } from '@/lib/search/kbRestoreIndex'
+import { invalidateTemplateCache } from '@/lib/templates/cache'
+import { importProjectBundleWithMatch, formatImportFlowToast } from '@/components/app/importProjectFlow'
+import { decryptJSON, isEncrypted } from '@/lib/storage/crypto'
+import PromptModal from '@/components/dialogs/PromptModal'
 import { APP_VERSION_LABEL } from '@/lib/app/env'
 import { usePersistedBool } from '@/lib/settings/uiPrefs'
 import { DEFAULT_PACK, normalizeGenrePack, setActivePack } from '@/lib/schemaTemplates/index'
@@ -106,6 +110,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   // 内置背景开关（2.6.1）：与侧栏弹窗同键，跨实例同步
   const [bgHidden] = usePersistedBool('workbench-bg-hidden', false)
   const [backupName, setBackupName] = useState('')
+  const [importPwdText, setImportPwdText] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const list = await db.getAllProjects()
@@ -282,7 +287,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   const removeProject = async (p: Row) => {
     if (!await confirmDialog({
       title: '删除项目',
-      message: `确定删除项目「${p.name}」？\n其全部设定、大纲与正文将一并删除，界面上不可恢复！\n\n删除前会**自动做一份备份**，之后可在「备份与恢复 → 孤儿备份」里恢复为副本（示范项目不参与备份）。`,
+      message: `确定删除项目「${p.name}」？\n其全部设定、大纲与正文将一并删除，界面上不可恢复！\n\n删除前会自动做一份备份，之后可在「备份与恢复 → 孤儿备份清理」里恢复为副本（示范项目不参与备份）。`,
       danger: true,
     })) return
     setBusy(true)
@@ -303,7 +308,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
       }
       await db.deleteProject(p.id)
       showToast(meta
-        ? '项目已删除；需要时可到「备份与恢复 → 孤儿备份」恢复为副本'
+        ? '项目已删除；需要时可到「备份与恢复 → 孤儿备份清理」恢复为副本'
         : '示范项目已删除（示范项目不参与备份，可随时重新创建）', 'success', 6000)
       await load()
     } catch (e) {
@@ -316,25 +321,47 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   const exportProject = async (p: Row) => {
     const bundle = await db.exportProject(p.id)
     downloadBlob(
-      `青春幻想引擎备份-${p.name}-${new Date().toISOString().slice(0, 10)}.json`,
+      `青春幻想引擎-项目包-${p.name}-${new Date().toISOString().slice(0, 10)}.json`,
       new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }),
     )
-    // OPT-011：这是**单本书**备份（不是整库）—— 说清去哪导入，避免用户拿去
+    // OPT-011：这是**单本书**项目包（不是整库）—— 说清去哪导入，避免用户拿去
     // 数据坞的「导入数据文件」被拒后卡住（2026-10-19 社区反馈复现结论）
-    showToast(`已导出《${p.name}》备份（单本书）。\n换设备还原请用「项目中心」的「导入项目」；整体搬迁请用左下角数据坞的「导出全部数据」。`, 'success', 7000)
+    showToast(`已导出《${p.name}》项目包（单本书，含同源标识；如需加密请到「备份与恢复 → 导出项目包（可加密）」）。\n换设备还原或合并更新请用「项目中心」顶栏的「导入项目包」；整体搬迁请用左下角数据坞的「导出全部数据」。`, 'success', 7000)
     markExported() // #031：记录「已导出到外部文件」，提醒据此重新计时
+  }
+
+  const finishImportBundle = async (bundle: ProjectBundle) => {
+    const result = await importProjectBundleWithMatch(bundle)
+    if (result.mode === 'cancelled') return
+    void rebuildKbIndexAfterRestore(result.projectId)
+    if (result.mode === 'updated') invalidateTemplateCache()
+    const notice = formatImportFlowToast(result)
+    showToast(notice.message, notice.type, notice.duration)
+    onOpen(result.projectId)
   }
 
   const importProject = async (file: File) => {
     try {
       const text = await file.text()
-      const bundle = JSON.parse(text) as ProjectBundle
-      const id = await db.importProject(bundle)
-      void rebuildKbIndexAfterRestore(id)
-      showToast(`项目「${bundle.project?.name ?? ''}」导入成功`)
-      onOpen(id)
+      if (isEncrypted(text)) {
+        setImportPwdText(text)
+        return
+      }
+      await finishImportBundle(JSON.parse(text) as ProjectBundle)
     } catch (e) {
-      showToast(`导入失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+      showToast(`导入失败：${(e instanceof Error ? e.message : String(e)) || '未知原因（原数据未改动）'}`, 'error')
+    }
+  }
+
+  const submitImportPwd = async (pwd: string) => {
+    const text = importPwdText
+    setImportPwdText(null)
+    if (!text) return
+    try {
+      const bundle = await decryptJSON<ProjectBundle>(text, pwd)
+      await finishImportBundle(bundle)
+    } catch (e) {
+      showToast(`导入失败：${(e instanceof Error ? e.message : String(e)) || '密码错误或文件损坏'}`, 'error')
     }
   }
 
@@ -386,8 +413,8 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
           <Button variant="secondary" size="md" onClick={createDemo} disabled={busy} title="一键创建含完整示例数据的测试项目">
             <BookPlus size={14} /> 创建示范项目
           </Button>
-          <Button variant="secondary" size="md" onClick={() => fileRef.current?.click()}>
-            <FileDown size={14} /> 导入已有项目
+          <Button variant="secondary" size="md" onClick={() => fileRef.current?.click()} title="从 .json 项目包导入（支持加密包；同源项目可更新合并，也可另存为新副本）">
+            <FileDown size={14} /> 导入项目包
           </Button>
           {/* 3.5.0 · 投稿广场：不依赖打开任何一本书；未登录可浏览，登录后才能投稿 */}
           <Button variant="secondary" size="md" onClick={openCommunity} title="打开投稿广场（可浏览、投稿、评论与排行）">
@@ -563,14 +590,22 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
                 onEdit={startEdit}
                 onExport={exportProject}
                 onExportCompendium={async p => {
-                  db.setCurrentProject(p.id)
-                  const { exportSettingCompendium } = await import('@/lib/storage/exporter')
-                  void exportSettingCompendium(p.name)
+                  try {
+                    db.setCurrentProject(p.id)
+                    const { exportSettingCompendium } = await import('@/lib/storage/exporter')
+                    await exportSettingCompendium(p.name)
+                  } catch (e) {
+                    showToast('导出设定集失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+                  }
                 }}
                 onExportHtmlBible={async p => {
-                  db.setCurrentProject(p.id)
-                  const { exportSettingBibleHtml } = await import('@/lib/storage/htmlBibleExporter')
-                  void exportSettingBibleHtml(p.name)
+                  try {
+                    db.setCurrentProject(p.id)
+                    const { exportSettingBibleHtml } = await import('@/lib/storage/htmlBibleExporter')
+                    await exportSettingBibleHtml(p.name)
+                  } catch (e) {
+                    showToast('导出 HTML 设定百科失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+                  }
                 }}
                 onOpenBackup={p => { setBackupName(p.name); setBackupPid(p.id) }}
                 onDelete={removeProject}
@@ -619,6 +654,15 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
       )}
 
       {appIconOpen && <AppIconDialog onClose={() => setAppIconOpen(false)} />}
+      <PromptModal
+        open={importPwdText !== null}
+        title="输入项目包密码"
+        label="该项目包已加密，请输入导出时设置的密码。"
+        password
+        confirmText="导入"
+        onSubmit={submitImportPwd}
+        onCancel={() => setImportPwdText(null)}
+      />
       {helpOpen && (
         <Modal open onClose={() => setHelpOpen(false)} title="使用答疑助手" width="2xl" maxHeight="86vh" className="help-modal">
           {/* projectOpen={false}：这里没有打开项目，所有「前往功能」禁用并说明要先开项目 */}

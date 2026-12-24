@@ -255,7 +255,7 @@ export default function TavernScriptAside({
           <p className="mt-1.5 text-10 leading-relaxed text-ink-400">
             世界设定「每轮都要给模型看」，写太长会挤掉对话历史；建议 400–1200 字，
             把「不写出来模型就会瞎编」的那几件大事写清楚即可。
-            细节让背景设定（关键词触发）去扛 —— 它命中才注入，不占常驻额度。
+            细节让「世界书词条」（关键词触发）去扛 —— 命中才注入，不占常驻额度。
           </p>
           {story && (
             <div className="mt-2 space-y-1 text-11 text-ink-400">

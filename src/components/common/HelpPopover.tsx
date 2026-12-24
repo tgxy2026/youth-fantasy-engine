@@ -141,6 +141,7 @@ export default function HelpPopover({
       if (isOverlayObscured(btnRef.current)) return
       const t = e.target as Node
       if (btnRef.current?.contains(t) || popRef.current?.contains(t)) return
+      if (t instanceof Element && t.closest('[data-ui-popup-root], [data-touch-menu]')) return
       setOpen(false)
     }
     window.addEventListener('scroll', onMove, true)

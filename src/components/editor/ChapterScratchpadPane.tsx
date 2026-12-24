@@ -13,7 +13,7 @@ interface Props {
   error: string
   clips: ScratchpadClip[]
   onRetry: () => void
-  onAddClip: (text: string) => Promise<void>
+  onAddClip: (text: string) => Promise<boolean>
   onInsertAtCaret: (text: string) => void
   onDeleteClip: (id: string) => Promise<void>
 }
@@ -29,8 +29,8 @@ export function ChapterScratchpadPane({
     if (!trimmed || status !== 'ready' || busy) return
     setBusy(true)
     try {
-      await onAddClip(trimmed)
-      setDraft('')
+      const ok = await onAddClip(trimmed)
+      if (ok) setDraft('')
     } finally {
       setBusy(false)
     }

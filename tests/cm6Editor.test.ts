@@ -111,6 +111,11 @@ const collect = (set: ReturnType<typeof buildCm6DecorationSet>, docLen: number) 
     && cm6Comp.includes('history()')
     && cm6Comp.includes('foldPx(')
     && cm6Comp.includes('currentUiZoom()'))
+  ok('CodeMirrorProseEditor 将业务 keydown 设为 Prec.highest（防 defaultKeymap 吞掉 Ctrl+Enter / → / Enter）',
+    /Prec\.highest\(EditorView\.domEventHandlers\(\{\s*keydown\(event\)/.test(cm6Comp))
+  ok('CodeMirrorProseEditor 切章同步不污染撤销栈且 replaceRange/beforeinput 滚动光标入视口',
+    cm6Comp.includes('Transaction.addToHistory.of(false)')
+    && (cm6Comp.match(/scrollIntoView:\s*true/g) ?? []).length >= 2)
   ok('decorations.ts 已移除 12 万字截断与 HTML 拼接',
     !decoSrc.includes('renderDecoratedHtml') && !decoSrc.includes('isDecorationTooLong'))
 }

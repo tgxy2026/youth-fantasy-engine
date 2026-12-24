@@ -195,12 +195,14 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
       }
       setBios(prev => ({ ...prev, [selectedCard.id]: r.bio! }))
       showToast('已保存角色小传正文', 'success')
+    } catch (e) {
+      showToast('保存小传失败：' + (e instanceof Error ? e.message : String(e)), 'error')
     } finally {
       setSavingProse(false)
     }
   }, [selectedCard, savingProse, proseDirty, proseDraft])
 
-  useSaveHotkey(handleSaveProse)
+  useSaveHotkey(handleSaveProse, !!selectedCard && proseDirty && !savingProse)
 
   const bioCardIdsSet = useMemo(() => new Set(Object.keys(bios)), [bios])
   const bioCards = useMemo(
@@ -369,11 +371,11 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
       {bioCards.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center border border-dashed border-ink-700 rounded-xl text-ink-500 gap-2.5 p-8">
           <ScrollText size={26} className="text-ink-600" />
-          <p className="text-13 text-ink-300">{cards.length > 0 ? '还没有建立任何角色小传' : '项目内还没有角色卡片'}</p>
+          <p className="text-13 text-ink-300">{cards.length > 0 ? '还没有建立任何角色小传' : '项目内还没有角色卡'}</p>
           <p className="text-11 text-ink-500">
             {cards.length > 0
               ? '请从已有「主要角色 / 次要角色 / NPC 角色」中挑选人物，即可开始编写小传正文与节点轴。'
-              : '请先在「主要角色」「次要角色」或「NPC 角色」页签建好角色卡片，再来这里编写小传。'}
+              : '请先在「主要角色」「次要角色」或「NPC 角色」页签建好角色卡，再来这里编写小传。'}
           </p>
           <div className="flex flex-wrap items-center gap-2 pt-1">
             {cards.length > 0 ? (

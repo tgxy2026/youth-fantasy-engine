@@ -16,6 +16,7 @@ import { Copy, GitCompare } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import { copyText } from '@/components/dialogs/dialogs'
+import { getTab } from '@/lib/schema'
 import { foldVh } from '@/lib/settings/theme'
 import { diffWorldVersions, formatDiffAsMarkdown, type WorldDiffKind } from '@/lib/world/worldDiff'
 import type { WorldStoredRecord } from '@/lib/world/worldTypes'
@@ -145,7 +146,7 @@ export default function WorldVersionDiffDialog({ world, open, onClose }: {
                       <span className={`shrink-0 ${DIFF_STYLE[e.diffKind]}`}>{DIFF_LABEL[e.diffKind]}</span>
                       <span className="text-ink-100">{e.name || '（未命名）'}</span>
                       <span className="text-10 text-ink-500">
-                        {e.tabId} · {KIND_LABEL[e.kind] ?? e.kind}
+                        {getTab(e.tabId)?.name ?? e.tabId} · {KIND_LABEL[e.kind] ?? e.kind}
                       </span>
                       {e.activeChanged && (
                         <span className="text-10 text-amber">
@@ -193,7 +194,7 @@ export default function WorldVersionDiffDialog({ world, open, onClose }: {
                   <ul className="mt-1 space-y-0.5 pl-2">
                     {diff.entryDiffs.filter(e => e.diffKind === 'unchanged').slice(0, MAX_ROWS).map(e => (
                       <li key={`${e.tabId}::${e.kind}::${e.rowId}`} className="text-10 text-ink-500">
-                        {e.name || '（未命名）'} · {e.tabId}
+                        {e.name || '（未命名）'} · {getTab(e.tabId)?.name ?? e.tabId}
                       </li>
                     ))}
                   </ul>

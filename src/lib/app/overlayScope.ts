@@ -81,7 +81,7 @@ function syncListener() {
 
 function syncBackground() {
   const overlay = topDialog()?.panel.parentElement
-  const targets = new Set(overlay ? [...document.body.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el !== overlay) : [])
+  const targets = new Set(overlay ? [...document.body.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el !== overlay && !el.hasAttribute('data-toast')) : [])
   for (const [element, previous] of isolated) {
     if (targets.has(element)) continue
     element.inert = previous.inert

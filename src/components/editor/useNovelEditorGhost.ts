@@ -320,21 +320,20 @@ export function useNovelEditorGhost({
    */
   const acceptGhost = () => {
     if (!ghost) return false
-    // 再夹一次：从"算出建议"到"按下 Tab"之间，正文理论上不会变（变了就会清掉 ghost），
-    // 但夹一次的成本是零，换来的是绝不可能越界写入。
-    const at = Math.min(ghost.at, draftContent.length)
-    const next = draftContent.slice(0, at) + ghost.text + draftContent.slice(at)
+    // 以实时编辑器文档长度夹紧偏移，防止快速输入后闭包里的 draftContent 滞后一帧
+    const curTa = taRef.current
+    const liveDoc = curTa ? curTa.value : draftRef.current
+    const at = Math.min(ghost.at, liveDoc.length)
+    const next = liveDoc.slice(0, at) + ghost.text + liveDoc.slice(at)
     const pos = at + ghost.text.length
     const produced = ghost.text.length   // 先取长度：下面 setGhost(null) 之后这个建议就没了
     const ghostText = ghost.text
     const ghostMode = ghost.mode
     setGhost(null)
-    // 走 CM6 原生事务保留撤销栈
-    const curTa = taRef.current
+    // 走 CM6 原生事务保留撤销栈；replaceRange 内部已同步触发 onContentChange，不再重复调用
     if (curTa) {
       curTa.focus()
       curTa.replaceRange(at, at, ghostText, pos, pos)
-      onContentChange(curTa.value)
     } else {
       onContentChange(next)
     }
@@ -358,7 +357,10 @@ export function useNovelEditorGhost({
   const refreshGhost = () => {
     const at = taRef.current?.selectionStart ?? caret
     const before = ghostBefore(at)
-    if (before.trim().length < 12) return
+    if (before.trim().length < 12) {
+      showToast('光标前不足 12 字，暂时无法生成伴写建议', 'info')
+      return
+    }
     const key = ghostKey(before)
     ghostCache.current.delete(key)
     ghostFail.current = 0
@@ -369,41 +371,52 @@ export function useNovelEditorGhost({
 
   /** 编辑器按键：先处理伴写的采纳/丢弃/手动触发，其余按键原样放行 */
   const onEditorKeyDown = (e: KeyboardEvent | ReactKeyboardEvent<HTMLElement>) => {
-    const isComposing = 'nativeEvent' in e ? e.nativeEvent.isComposing : e.isComposing
-    if (e.key === 'Escape' && ghost) { dismissGhost(taRef.current?.selectionStart ?? caret); return }
-    // Ctrl/Cmd+Enter 采纳建议（2.4.0 · A5：接手原 Tab 的职责 —— Tab 已让给缩进）
-    // 必须 preventDefault：不让它落成换行。
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    const isComposing = ('nativeEvent' in e ? e.nativeEvent.isComposing : e.isComposing) || e.keyCode === 229
+    // 输入法组合态优先：选字期间的 Esc / Enter / → / Alt+\ 等按键一律放行
+    if (isComposing) return
+    if (e.key === 'Escape' && ghost) {
       e.preventDefault()
-      if (isComposing) return      // 输入法选字期间不抢键
+      dismissGhost(taRef.current?.selectionStart ?? caret)
+      return
+    }
+    // Ctrl/Cmd+Enter 采纳建议（2.4.0 · A5：接手原 Tab 的职责 —— Tab 已让给缩进）
+    // 兼容主键盘 Enter 与小键盘 NumpadEnter，排除 Ctrl+Shift/Alt+Enter 避免误抢
+    const isEnter = e.key === 'Enter' || ('code' in e && (e.code === 'Enter' || e.code === 'NumpadEnter'))
+    if (isEnter && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      e.preventDefault()
       if (ghost && acceptGhost()) return         // 有建议 → 采纳
       if (companion && ready) refreshGhost()   // 没建议 → 主动要一句（与 Alt+\ 同款手感）
       return
     }
-    // Alt+/ 换一句（原 Ctrl+Enter 让位给「采纳」；用 e.code 判键，避免不同键盘布局下 e.key 不一致）
-    // 与 Ctrl+Enter / Alt+\ 同口径：输入法选字期间不抢键；未开启伴写/模型未就绪时不发请求
-    if (e.altKey && (e.key === '/' || e.code === 'Slash')) {
-      if (isComposing || !companion || !ready) return
+    // Alt+/ 换一句（排除 Ctrl/Meta 避免 Windows AltGr 冲突；用 e.code 兜底键盘布局差异）
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === '/' || ('code' in e && e.code === 'Slash'))) {
+      if (!companion || !ready) return
       e.preventDefault()
       refreshGhost()
       return
     }
-    // ⚠️ Tab 不再由伴写处理（2.4.0 · A5）：Tab / Shift+Tab 无条件归「缩进」——
-    //    同一个键在有/无建议时含义不同，作者无法预判按下去会发生什么。
-    // → 采纳：仅当光标已在正文末尾（避免与"向右移光标"的日常操作打架）
-    if (e.key === 'ArrowRight' && ghost) {
+    // ⚠️ Tab 不再由伴写处理（2.4.0 · A5）：Tab / Shift+Tab 无条件归「缩进」
+    // → 采纳：仅当无修饰键、无选区且光标已在实时正文末尾
+    if (e.key === 'ArrowRight' && ghost && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
       const ta = taRef.current
-      if (ta && ta.selectionStart === draftContent.length && acceptGhost()) { e.preventDefault(); return }
+      if (ta && ta.selectionStart === ta.selectionEnd && ta.selectionStart === ta.value.length && acceptGhost()) {
+        e.preventDefault()
+        return
+      }
     }
-    // 手动触发 Alt+\（复刻 WPS 的手动伴写键）：重置熔断并立即请求，不等防抖
-    if (e.altKey && (e.key === '\\' || e.code === 'Backslash')) {
-      // 与 Ctrl+Enter 同口径：输入法选字期间不抢键；未开启伴写时不发请求
-      if (isComposing || !companion || !ready) return
+    // 手动触发 Alt+\（复刻 WPS 的手动伴写键）：清除 Esc 抑制并重置熔断，立即请求不等防抖
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === '\\' || ('code' in e && e.code === 'Backslash'))) {
+      if (!companion || !ready) return
       e.preventDefault()
       ghostFail.current = 0
+      ghostDismissed.current = null
       const at = taRef.current?.selectionStart ?? caret
       const before = ghostBefore(at)
-      if (before.trim().length >= 12) void fireGhost(before, at, ghostKey(before))
+      if (before.trim().length < 12) {
+        showToast('光标前不足 12 字，暂时无法生成伴写建议', 'info')
+        return
+      }
+      void fireGhost(before, at, ghostKey(before))
       return
     }
   }
@@ -412,6 +425,6 @@ export function useNovelEditorGhost({
     companion, setCompanion, companionLen, setCompanionLen, companionDeAi, setCompanionDeAi,
     companionStyleNote, setCompanionStyleNote, companionStyleDims, setCompanionStyleDims,
     companionStyleSpec, setCompanionStyleSpec,
-    styleNotePrompt, setStyleNotePrompt, ghost, ghostBusy, dismissGhost, refreshGhost, onEditorKeyDown,
+    styleNotePrompt, setStyleNotePrompt, ghost, ghostBusy, acceptGhost, dismissGhost, refreshGhost, onEditorKeyDown,
   }
 }

@@ -127,7 +127,8 @@ const stages = [
       ['4.0.1', '热修：含图作品备份/删前备份恢复 + Toast 遮挡修复'],
       ['4.0.2', 'AI 来源标识 + 实体改名级联 + 批量操作 + MCP 补齐与精简'],
       ['4.0.3', '分设备零冲突云盘同步 + 假冲突与流量治理 + 层级编号统一'],
-    ['4.0.4', '云同步冲突误显排队中、开关一致性与 WebDAV 拉取修复 ◀ 当前', 'now'],
+    ['4.0.4', '云同步冲突误显排队中、开关一致性与 WebDAV 拉取修复'],
+    ['4.0.5', '跨设备导出/导入同源标识，往返导回自动合并更新 ◀ 当前', 'now'],
     ],
   },
 ]
@@ -154,12 +155,12 @@ li.now .dot{background:#ffd166;box-shadow:0 0 0 3px rgba(244,185,66,.22);transfo
 li.now .v,li.now .t{color:#ffd166;font-weight:700}
 .foot{margin-top:22px;padding-top:15px;border-top:1px solid #33363c;color:#7b828c;font-size:11.5px;line-height:1.7}
 </style></head><body>
-<h1>版本演进 · 1.0.0 → 4.0.4</h1>
+<h1>版本演进 · 1.0.0 → 4.0.5</h1>
 ${stages.map(s => `<div class="stage">
 <div class="stage-head"><div class="stage-line"><span class="tag">${s.tag}</span><span class="stage-title">${s.title}</span></div><span class="stage-note">${s.note}</span></div>
 <ul class="track">${s.rows.map(([v, t, cls]) => `<li class="${cls || ''}"><span class="dot"></span><span class="v">${v}</span><span class="t">${t}</span></li>`).join('')}</ul>
 </div>`).join('\n')}
-<div class="foot">从 29 个页签起步，到 10 大板块 58 个页签 ——<br>世界观、角色、大纲、正文，串成一条线。<br>4.0.4：云同步冲突态与开关一致性修复 · WebDAV 拉取去回推 · 刷新提示横幅。</div>
+<div class="foot">从 29 个页签起步，到 10 大板块 58 个页签 ——<br>世界观、角色、大纲、正文，串成一条线。<br>4.0.5：跨设备导出/导入同源标识 · 往返导回自动识别并合并更新。</div>
 </body></html>`
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true })

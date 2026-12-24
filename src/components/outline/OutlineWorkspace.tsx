@@ -246,7 +246,7 @@ export default function OutlineWorkspace({
                       <div key={cf.key} data-workspace-field={cf.key} className="px-4 py-3 grid grid-cols-[140px_1fr] gap-3 hover:bg-ink-800/40 transition-colors">
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-12 font-medium text-ink-100" title={cf.description || `自定义字段（${cf.key}）`}>{cf.label}</span>
+                            <span className="text-12 font-medium text-ink-100" title={cf.description || '自定义字段'}>{cf.label}</span>
                             {hasAiField(draft.data, cf.key) && <AiOriginBadge mode={hasAiField(draft.data, cf.key)!} compact />}
                           </div>
                           {cf.description && <div className="field-desc mt-0.5">{cf.description}</div>}
@@ -274,7 +274,7 @@ export default function OutlineWorkspace({
                         <div key={cf.key} data-workspace-field={cf.key} className="px-4 py-3 grid grid-cols-[140px_1fr] gap-3 hover:bg-ink-800/40 transition-colors">
                           <div>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-12 font-medium text-ink-100" title={cf.description || `自定义字段（${cf.key}）`}>{cf.label}</span>
+                              <span className="text-12 font-medium text-ink-100" title={cf.description || '自定义字段'}>{cf.label}</span>
                               {hasAiField(draft.data, cf.key) && <AiOriginBadge mode={hasAiField(draft.data, cf.key)!} compact />}
                             </div>
                             {cf.description && <div className="field-desc mt-0.5">{cf.description}</div>}

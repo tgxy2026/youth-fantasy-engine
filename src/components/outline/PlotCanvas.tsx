@@ -324,7 +324,7 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
     if (!writingReady || generating) return
     const chosen = chapters.filter(c => selected.has(c.id))
     if (chosen.length === 0) { showToast('请先在左侧选择至少一个章节', 'info'); return }
-    showToast('AI 推演本生成需要 30–90 秒，请耐心等待（并非卡死）', 'info')
+    showToast('AI 生成推演需要 30–90 秒，请耐心等待（并非卡死）', 'info')
     const controller = new AbortController()
     genAbortRef.current = controller
     setGenerating({ i: 0, total: chosen.length })
@@ -746,14 +746,16 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
                       onPointerDown={e => e.stopPropagation()}
                       onClick={e => { e.stopPropagation(); beginCardEdit(c, 'body') }}
                       onDoubleClick={e => e.stopPropagation()}
-                      className="absolute -top-2 right-5 w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-400 hover:text-amber hover:border-amber/50 items-center justify-center hidden group-hover:flex"
+                      className="absolute -top-2 right-5 w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-400 hover:text-amber hover:border-amber/50 items-center justify-center hidden group-hover:flex group-focus-within:flex"
                       title="编辑标题与要点"
                       aria-label="编辑卡片"
                     ><Pencil size={10} /></Button>
                     <Button variant="bare"
-                      onPointerDown={e => { e.stopPropagation(); removeCard(c.id) }}
-                      className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-400 hover:text-danger hover:border-red-400 items-center justify-center hidden group-hover:flex"
+                      onPointerDown={e => e.stopPropagation()}
+                      onClick={e => { e.stopPropagation(); removeCard(c.id) }}
+                      className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-400 hover:text-danger hover:border-red-400 items-center justify-center hidden group-hover:flex group-focus-within:flex"
                       title="删除该卡"
+                      aria-label="删除卡片"
                     ><X size={11} /></Button>
                   </div>
                 )

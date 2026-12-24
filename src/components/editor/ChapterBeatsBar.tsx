@@ -12,7 +12,7 @@ export interface BeatsController {
   error: string
   beats: SceneBeat[]
   retry: () => void
-  addBeat: (text: string) => Promise<void>
+  addBeat: (text: string) => Promise<boolean>
   toggleBeat: (id: string) => Promise<void>
   moveBeat: (id: string, dir: -1 | 1) => Promise<void>
   removeBeat: (id: string) => Promise<void>
@@ -38,8 +38,8 @@ export function ChapterBeatsBar({ open, setOpen, ctrl, writingReady, onExpandWit
     if (!t || ctrl.status !== 'ready' || busy) return
     setBusy(true)
     try {
-      await ctrl.addBeat(t)
-      setDraft('')
+      const ok = await ctrl.addBeat(t)
+      if (ok) setDraft('')
     } finally {
       setBusy(false)
     }

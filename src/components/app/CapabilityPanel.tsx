@@ -85,7 +85,7 @@ export default function CapabilityPanel() {
         })}
       </div>
       <p className="px-5 pb-4 text-10 leading-relaxed text-ink-600">
-        这一栏只说明「探测得到的结论」，不等于真机验收：全屏被拒、软键盘、下载目的地等还要在目标设备上实测（S-05～S-11）。
+        这一栏只说明「探测得到的结论」，具体表现（如全屏是否被拦截、软键盘遮挡、下载保存位置等）仍需在当前设备上实际操作确认。
         换设备、换浏览器或登录 / 退出账号后，点「重新检测」看最新结果。
       </p>
     </section>

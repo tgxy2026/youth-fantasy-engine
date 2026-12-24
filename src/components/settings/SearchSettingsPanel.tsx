@@ -83,7 +83,7 @@ export default function SearchSettingsPanel() {
         <div className="min-w-0 flex-1">
           <p className="text-11 text-ink-100">联网检索设置读取失败</p>
           <p className="mt-0.5 text-10 text-ink-500 leading-relaxed">
-            为避免把已保存的服务商与密钥覆盖成出厂值，这里暂时<b>禁止修改</b>。请重试；若反复失败，先看「数据管理」里的数据文件状态。
+            为避免把已保存的服务商与密钥覆盖成出厂值，这里暂时<b>禁止修改</b>。请重试；若反复失败，先看左下角「本机存储 / 云端存储 / 本地存储」里的数据文件状态。
           </p>
         </div>
         <Button variant="secondary" size="sm" onClick={() => load()}>重试</Button>

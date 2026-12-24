@@ -229,6 +229,7 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
     setReplacing({ done: 0, total: chaptersTouched })
     const compiled = !legacy ? compileQuery(query) : undefined
     let completed = 0
+    let snapFailed = 0
     try {
       for (const hit of targets) {
         if (cancelReplaceRef.current) break
@@ -237,7 +238,11 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
           ? replaceAllInContent(oldText, needle, replacement)
           : replaceAllWithQuery(oldText, query, replacement, compiled)
         const nextSpans = updateAiSpansOnEdit(normalizeAiSpans(hit.chapter.aiSpans ?? [], oldText.length), oldText, next)
-        await db.createSnapshot(hit.chapter, 'auto', owner).catch(() => undefined)
+        try {
+          await db.createSnapshot(hit.chapter, 'auto', owner)
+        } catch {
+          snapFailed++
+        }
         // 🔴 只写正文相关字段（字段级 patch），不用 `saveChapter({ ...hit.chapter, ... })`：
         //    chapter 是**搜索那一刻**的快照，整章写回会把作者期间改过的标题/状态覆盖掉，
         //    也会把旧快照的正文盖掉自动保存刚落库的新稿（2026-10-17 全量审计 P2）。
@@ -248,10 +253,11 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
         completed++
         setReplacing({ done: completed, total: chaptersTouched })
       }
+      const snapNote = snapFailed > 0 ? `；注意：${snapFailed} 章替换前快照未建成` : ''
       if (cancelReplaceRef.current) {
-        showToast(`已取消批量替换（已完成 ${completed}/${chaptersTouched} 章，已保留替换前快照）`, 'info')
+        showToast(`已取消批量替换（已完成 ${completed}/${chaptersTouched} 章${snapFailed > 0 ? snapNote : '，已保留替换前快照'}）`, snapFailed > 0 ? 'error' : 'info')
       } else {
-        showToast(`已替换 ${replaceable} 处（${runLabel}）`)
+        showToast(`已替换 ${replaceable} 处（${runLabel}${snapNote}）`, snapFailed > 0 ? 'error' : 'success')
       }
     } catch (e) {
       showToast(saveFailureMessage('替换失败：', e), 'error')

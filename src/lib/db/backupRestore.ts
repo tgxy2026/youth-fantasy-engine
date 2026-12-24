@@ -132,12 +132,18 @@ export async function applyBundleToProject(
    *   · 对应不上的（那章在备份里已被删掉）⇒ **保持原样**，不删也不猜。
    *     ⚠️ 绝不按章节标题去猜：同名章会串档，那是比"查不到"更糟的错。
    */
+  // 记录既有快照去重签名：避免跨设备 A→B→A 多次导出/更新导入时重复堆叠同一批快照，
+  // 并在命中既有快照时原地改指到新 chapterId（否则时光机按新章 id 查不到）。
+  const existingSnapBySig = new Map<string, Snapshot>()
+  const snapSigOf = (s: Snapshot) =>
+    `${s.createdAt}\u0000${s.source ?? 'auto'}\u0000${s.label ?? ''}\u0000${s.chapterTitle}\u0000${s.content}`
   {
     const snaps = await store.getAllByIndex<Snapshot>('snapshots', 'projectId', targetPid)
     for (const s of snaps) {
       const nid = chMap.get(s.chapterId)
-      if (!nid || nid === s.chapterId) continue
-      await store.put('snapshots', { ...s, chapterId: nid })
+      const updated = nid && nid !== s.chapterId ? { ...s, chapterId: nid } : s
+      if (updated !== s) await store.put('snapshots', updated)
+      existingSnapBySig.set(snapSigOf(updated), updated)
     }
   }
   /**
@@ -148,13 +154,25 @@ export async function applyBundleToProject(
    * `snapshots` 分片，若不写，覆盖后「时光机」里云端那几年的记录会凭空消失。
    *
    * 口径与 `importProject` 完全一致：chapterId 必须映射到新章；映射不到就跳过
-   * （绝不按标题猜，同名章会串档）。
+   * （绝不按标题猜，同名章会串档）。4.0.5 起按内容签名去重并重指向新章 id，防多次往返膨胀与悬空。
    */
   if (bundle.snapshots?.length) {
     for (const s of bundle.snapshots) {
       const ncid = chMap.get(s.chapterId)
       if (!ncid) continue
-      await store.put('snapshots', { ...s, id: uid(), projectId: targetPid, chapterId: ncid })
+      const sig = snapSigOf(s)
+      const existing = existingSnapBySig.get(sig)
+      if (existing) {
+        if (existing.chapterId !== ncid) {
+          const repointed = { ...existing, chapterId: ncid }
+          await store.put('snapshots', repointed)
+          existingSnapBySig.set(sig, repointed)
+        }
+        continue
+      }
+      const added = { ...s, id: uid(), projectId: targetPid, chapterId: ncid }
+      await store.put('snapshots', added)
+      existingSnapBySig.set(sig, added)
     }
   }
   for (const f of bundle.formData) {
@@ -269,15 +287,28 @@ export async function applyBundleToProject(
   // 4. 同步项目元数据（成为该历史版本）
   const old = await store.get<Project>('projects', targetPid)
   if (old) {
-    await store.put('projects', {
+    const incomingType = bundle.project.projectType === 'full' || bundle.project.projectType === 'custom'
+      ? bundle.project.projectType
+      : undefined
+    const nextLineageId = opts?.lineageIdOverride ?? old.lineageId
+    const next: Project = {
       ...old,
       name: bundle.project.name,
       genre: bundle.project.genre ?? '',
       intro: bundle.project.intro ?? '',
       ...(bundle.project.cover !== undefined ? { cover: bundle.project.cover } : {}),
+      ...(incomingType ? { projectType: incomingType } : {}),
+      ...(incomingType === 'custom'
+        ? { features: Array.isArray(bundle.project.features) ? bundle.project.features : (old.features ?? []) }
+        : incomingType === 'full'
+          ? { features: undefined }
+          : {}),
+      ...(nextLineageId ? { lineageId: nextLineageId } : {}),
       // 3.3.5 · D3 语义准确：保留备份中真实的历史修改时间（若缺失则保留现有作品时间或当前时间）
       updatedAt: bundle.project.updatedAt || old.updatedAt || Date.now(),
-    })
+    }
+    if (incomingType === 'full') delete next.features
+    await store.put('projects', next)
   }
 
   return {

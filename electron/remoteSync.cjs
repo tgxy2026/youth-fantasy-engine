@@ -172,6 +172,22 @@ function ensureCertProc() {
   }
   return ses
 }
+function ensureSelfSignedSession() {
+  const ses = getCertSession()
+  if (!ses || typeof ses.setCertificateVerifyProc !== 'function') return null
+  if (certProcRegistered && certProcState === true) return ses
+  try {
+    ses.setCertificateVerifyProc((req, callback) => {
+      if (isSelfSignedError(req) && certCoversHost(req)) callback(0)
+      else callback(-3)
+    })
+    certProcRegistered = true
+    certProcState = true
+  } catch {
+    certProcRegistered = false
+  }
+  return ses
+}
 function setTrustSelfSigned(on) {
   trustSelfSignedActive = on === true
   ensureCertProc()
@@ -213,15 +229,15 @@ async function request(url, init) {
   }
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), REQ_TIMEOUT_MS)
-  let res
   try {
     // 🔴 开关打开时改走专用 partition 会话的 fetch —— 只有 `ses.fetch` 会触发
     //    `setCertificateVerifyProc`（全局 fetch / `net.fetch(url,{session})` 实测都不触发）。
-    const ses = trustSelfSignedActive ? ensureCertProc() : null
+    const useSelfSigned = typeof opts.trustSelfSigned === 'boolean' ? opts.trustSelfSigned : trustSelfSignedActive
+    const ses = useSelfSigned ? ensureSelfSignedSession() : null
     const doFetch = ses && typeof ses.fetch === 'function'
       ? (u, o) => ses.fetch(u, o)
       : (u, o) => fetch(u, o)
-    res = await doFetch(url.toString(), {
+    const res = await doFetch(url.toString(), {
       method,
       headers,
       cache: 'no-store',
@@ -229,38 +245,38 @@ async function request(url, init) {
       redirect: 'follow',
       signal: ctrl.signal,
     })
+    if (res.url && !/^https?:/i.test(res.url)) {
+      return fail('被重定向到非 http(s) 地址，已中止')
+    }
+    const reader = res.body && typeof res.body.getReader === 'function' ? res.body.getReader() : null
+    const chunks = []
+    let received = 0
+    if (reader) {
+      for (;;) {
+        const step = await reader.read()
+        if (step.done) break
+        received += step.value.byteLength
+        if (received > MAX_BYTES) {
+          try { await reader.cancel() } catch { /* 忽略 */ }
+          return fail('响应超过 ' + Math.round(MAX_BYTES / 1024 / 1024) + 'MB 上限，已中止', { status: res.status })
+        }
+        chunks.push(Buffer.from(step.value))
+      }
+    } else {
+      const buf = Buffer.from(await res.arrayBuffer())
+      if (buf.byteLength > MAX_BYTES) {
+        return fail('响应超过 ' + Math.round(MAX_BYTES / 1024 / 1024) + 'MB 上限，已中止', { status: res.status })
+      }
+      chunks.push(buf)
+    }
+    const outHeaders = {}
+    try {
+      for (const [k, v] of res.headers.entries()) outHeaders[k.toLowerCase()] = v
+    } catch { /* 忽略 header 读取失败 */ }
+    return { ok: true, status: res.status, text: Buffer.concat(chunks).toString('utf-8'), headers: outHeaders }
   } finally {
     clearTimeout(timer)
   }
-  if (res.url && !/^https?:/i.test(res.url)) {
-    return fail('被重定向到非 http(s) 地址，已中止')
-  }
-  const reader = res.body && typeof res.body.getReader === 'function' ? res.body.getReader() : null
-  const chunks = []
-  let received = 0
-  if (reader) {
-    for (;;) {
-      const step = await reader.read()
-      if (step.done) break
-      received += step.value.byteLength
-      if (received > MAX_BYTES) {
-        try { await reader.cancel() } catch { /* 忽略 */ }
-        return fail('响应超过 ' + Math.round(MAX_BYTES / 1024 / 1024) + 'MB 上限，已中止', { status: res.status })
-      }
-      chunks.push(Buffer.from(step.value))
-    }
-  } else {
-    const buf = Buffer.from(await res.arrayBuffer())
-    if (buf.byteLength > MAX_BYTES) {
-      return fail('响应超过 ' + Math.round(MAX_BYTES / 1024 / 1024) + 'MB 上限，已中止', { status: res.status })
-    }
-    chunks.push(buf)
-  }
-  const outHeaders = {}
-  try {
-    for (const [k, v] of res.headers.entries()) outHeaders[k.toLowerCase()] = v
-  } catch { /* 忽略 header 读取失败 */ }
-  return { ok: true, status: res.status, text: Buffer.concat(chunks).toString('utf-8'), headers: outHeaders }
 }
 
 /** 把 URL path 各段做最小百分号编码（保留 / 分隔；空格、中文、特殊符号转义；不重复编码已转义字符） */
@@ -290,8 +306,8 @@ async function webdavRequest(url, init) {
     return fail(e && e.message ? e.message : e)
   }
   const opts = init || {}
-  // 🔴 逐请求显式授权：只有本次调用带了 trustSelfSigned:true 才放宽证书校验
-  setTrustSelfSigned(opts.trustSelfSigned === true)
+  // 🔴 逐请求显式传入：避免并发请求互相覆盖模块级自签证书开关
+  const trustSelfSigned = opts.trustSelfSigned === true
   const headers = Object.assign({}, opts.headers || {})
   const user = typeof opts.username === 'string' ? opts.username : ''
   let pass = typeof opts.password === 'string' ? opts.password : ''
@@ -304,7 +320,7 @@ async function webdavRequest(url, init) {
     headers['Authorization'] = 'Basic ' + Buffer.from(user + ':' + pass, 'utf-8').toString('base64')
   }
   try {
-    return await request(u, { method: opts.method, headers, body: opts.body })
+    return await request(u, { method: opts.method, headers, body: opts.body, trustSelfSigned })
   } catch (err) {
     return fail(err && err.message ? err.message : err)
   }
@@ -444,8 +460,8 @@ async function s3Request(p) {
   } catch (e) {
     return fail(e && e.message ? e.message : e)
   }
-  // 🔴 逐请求显式授权：只有本次调用带了 trustSelfSigned:true 才放宽证书校验
-  setTrustSelfSigned(p.trustSelfSigned === true)
+  // 🔴 逐请求显式传入：避免并发请求互相覆盖模块级自签证书开关
+  const trustSelfSigned = p.trustSelfSigned === true
   const path = String(p.path || '')
   let url
   if (p.style === 'virtual') {
@@ -467,7 +483,7 @@ async function s3Request(p) {
   }
   const headers = Object.assign({}, p.headers || {}, auth)
   try {
-    return await request(url, { method, headers, body: payload })
+    return await request(url, { method, headers, body: payload, trustSelfSigned })
   } catch (err) {
     return fail(err && err.message ? err.message : err)
   }

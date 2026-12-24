@@ -35,7 +35,7 @@ export function GenrePackSelect({
       value={value}
       onChange={e => onChange(e.target.value as GenrePack)}
       className={`${SELECT_CLS} ${className}`}
-      title="选择作品题材：决定《开书定位》各页签里的字段名与填写说明随哪一套走；不影响页签数量。"
+      title="选择作品题材：决定「开书定位」各页签里的字段名与填写说明随哪一套走；不影响页签数量。"
     >
       {GENRE_PACKS.map(p => <option key={p} value={p}>{p}</option>)}
     </select>

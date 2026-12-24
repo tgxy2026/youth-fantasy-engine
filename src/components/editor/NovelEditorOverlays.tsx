@@ -222,8 +222,10 @@ export function NovelEditorOverlays(p: Props) {
           const note = v.note.trim()
           setCompanionStyleDims(v.dims)
           setCompanionStyleNote(note)
-          if (note) localStorage.setItem('novel-companion-style', note)
-          else localStorage.removeItem('novel-companion-style')
+          try {
+            if (note) localStorage.setItem('novel-companion-style', note)
+            else localStorage.removeItem('novel-companion-style')
+          } catch { /* ignore */ }
           setStyleNotePrompt(false)
           showToast(v.dims.length || note ? '已保存伴写文风补充' : '已清空伴写文风补充', 'success')
         }}

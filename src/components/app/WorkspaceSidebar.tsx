@@ -136,8 +136,8 @@ export default function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) 
             iconOnly
             size="sm"
             onClick={() => props.onNavigate('dashboard')}
-            title="青春幻想引擎 · 回到仪表盘"
-            aria-label="回到仪表盘"
+            title="青春幻想引擎 · 回到写作面板"
+            aria-label="回到写作面板"
           >
             <BrandMark size={19} className="text-amber" />
           </Button>
@@ -194,8 +194,8 @@ export default function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) 
           iconOnly
           size="sm"
           onClick={props.onExitProject}
-          title="返回项目列表"
-          aria-label="返回项目列表"
+          title="返回项目中心"
+          aria-label="返回项目中心"
         >
           <ArrowLeft size={16} />
         </Button>

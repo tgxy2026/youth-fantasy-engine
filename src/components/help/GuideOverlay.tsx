@@ -210,8 +210,9 @@ export default function GuideOverlay({ guide, startStep = 0, onClose, onOpenArti
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     // 输入法组合期间的 Escape 属于候选词，不当作退出（规划 §3.4 键盘要求）
-    if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
       event.preventDefault()
+      event.stopPropagation()
       close('skip')
       return
     }
@@ -299,7 +300,7 @@ export default function GuideOverlay({ guide, startStep = 0, onClose, onOpenArti
         {index === 0 && onDisableAuto && (
           <Button variant="bare" onClick={onDisableAuto}
             className="mt-2 px-0 py-0 text-10 text-ink-500 underline decoration-dotted hover:text-ink-300 transition-colors">
-            以后不再自动弹出（可在设置里恢复）
+            以后不再自动弹出（可在「使用指南 → 分步引导」里恢复）
           </Button>
         )}
         {/* 读屏播报：步骤变化要能被感知，但不重复朗读整段正文 */}

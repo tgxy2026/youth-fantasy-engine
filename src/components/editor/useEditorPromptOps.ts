@@ -65,7 +65,7 @@ export function useEditorPromptOps({
   const removeVolume = async (vol: Volume) => {
     if (isFreeVolume(vol)) { showToast('「自由章节」是托管未归类章节的系统保留卷，不能删除', 'error'); return }
     const count = chapters.filter(c => c.volumeId === vol.id).length
-    if (!await confirmDialog({ title: '删除分卷', message: `此操作会同时删除【正文编辑·章节管理】与【章节总表】两处的分卷「${vol.title}」及其全部 ${count} 章，数据将移入回收站（可恢复）。确定要删除吗？`, danger: true })) return
+    if (!await confirmDialog({ title: '删除分卷', message: `此操作会同时删除【正文编辑 · 章节目录】与【章节总表】两处的分卷「${vol.title}」及其全部 ${count} 章，数据将移入回收站（可恢复）。确定要删除吗？`, danger: true })) return
     await db.deleteVolume(vol.id)
     if (active && active.volumeId === vol.id) setActiveId(null)
     await load()

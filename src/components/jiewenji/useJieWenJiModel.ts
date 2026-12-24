@@ -58,6 +58,9 @@ type ProofProgress = ChProgress & { done: number; total: number }
 
 /** 续写面板默认勾选的资料（与 `CONTINUE_PICKS.def` **同源**，杜绝两处各写一份） */
 const CONT_DEFAULT_PICKS = CONTINUE_PICKS.filter(p => p.def).map(p => p.key)
+// 跨挂载保存归属校验闭包（任务存活在 aiTaskCenter 里，组件卸载再回来仍需能验原项目/存储上下文）
+const rewriteOwners = new Map<RewriteResult, () => void>()
+const continuationOwners = new Map<string, () => void>()
 
 export function useJieWenJiModel(props: Props) {
   const { content, openingText, getSelectionText, getSelectionRange, onApplyAdvice, onApplyContent, summary, chapterTitle, onLedgerCommitted, focusChapterId, actionRequest } = props
@@ -87,7 +90,7 @@ export function useJieWenJiModel(props: Props) {
   const toggleSprite = () => {
     const next = !spriteOn
     setSpriteOn(next)
-    localStorage.setItem(LS_SPRITE_ENABLED, next ? '1' : '0')
+    try { localStorage.setItem(LS_SPRITE_ENABLED, next ? '1' : '0') } catch { /* ignore */ }
     window.dispatchEvent(new CustomEvent('jiewenji:sprite-setting', { detail: next }))
     showToast(next ? '右侧精灵已显示' : '右侧精灵已隐藏（仍可从工具栏打开 AI 编辑）', 'success')
   }
@@ -275,12 +278,11 @@ export function useJieWenJiModel(props: Props) {
   const [detail, setDetail] = useState('')
   const [targetWords, setTargetWords] = useState<number | undefined>(undefined)
   // 结果连同**选区快照**一起存（写入前要比对，避免 AI 请求期间正文已改、建议段插错位置）
-  const rewriteT = useTaskRunner<ChOwned<{ data: RewriteResult; selText: string }>, ChProgress>({
+  const rewriteT = useTaskRunner<ChOwned<{ data: RewriteResult; selText: string; start: number; end: number; snapshotContent: string; projectId: string; generation?: string }>, ChProgress>({
     ownerTab: 'editor', kind: 'jiewenji-rewrite', title: '颉文姬 · 选区改稿',
     writes: ['chapters'], // 建议段最终会写进正文
   })
   const rewriteView = chapterOwned(rewriteT, ch)
-  const rewriteOwner = useRef<{ result: RewriteResult; validate: () => void; generation?: string } | null>(null)
   const rewriteLive = useRef({ ch, content })
   rewriteLive.current = { ch, content }
   const rewrite: { loading: boolean; data?: RewriteResult; error?: string; selText?: string | null } = {
@@ -295,9 +297,9 @@ export function useJieWenJiModel(props: Props) {
       showToast('请在当前正文中重新选择要修改的文字', 'info')
       return
     }
-    const start = range.start
-    const end = range.end
-    const owner = captureOwnedOperation(db.getCurrentProjectId())
+    const { start, end } = range
+    const projectId = db.getCurrentProjectId()
+    const owner = captureOwnedOperation(projectId)
     const validate = () => {
       owner.assertCurrent()
       const nowRange = getSelectionRange?.()
@@ -306,7 +308,6 @@ export function useJieWenJiModel(props: Props) {
         throw new Error('章节、草稿或选区已变化，请重新选择后生成。')
       }
     }
-    // 🔴 要求也在发起时**快照**：任务跑在 store 里，跑的过程中作者可能已经改了额外要求
     const snapAsk = { instruction, detail, targetWords }
     rewriteT.run(async job => {
       job.progress({ ch })
@@ -328,25 +329,29 @@ export function useJieWenJiModel(props: Props) {
       })
       job.signal.throwIfAborted()
       validate()
-      rewriteOwner.current = { result: data, validate, generation: acpGeneration }
-      return { ch, v: { data, selText: snapSel } }
+      rewriteOwners.set(data, owner.assertCurrent)
+      return { ch, v: { data, selText: snapSel, start, end, snapshotContent: content, projectId, generation: acpGeneration } }
     })
   }
 
   const applyAdvice = async () => {
-    if (!rewrite.data?.rewritten) { showToast('暂无有效建议可写入，请重新生成', 'info'); return }
-    // 选区过期校验：AI 请求期间正文可能已改，写入前比对快照，避免建议段插错位置
+    const meta = rewriteView.data
+    if (!meta?.data?.rewritten) { showToast('暂无有效建议可写入，请重新生成', 'info'); return }
     try {
-      if (rewriteOwner.current?.result !== rewrite.data) throw new Error('选区快照已失效，请重新生成。')
-      const generation = rewriteOwner.current.generation
-      if (generation) await assertAcpWritingCurrent(generation)
-      if (rewriteOwner.current?.result !== rewrite.data) throw new Error('选区快照已失效，请重新生成。')
-      rewriteOwner.current.validate()
+      const assertOwner = rewriteOwners.get(meta.data)
+      if (assertOwner) assertOwner()
+      else if (db.getCurrentProjectId() !== meta.projectId) throw new Error('项目已切换，请回到原项目核对。')
+      if (meta.generation) await assertAcpWritingCurrent(meta.generation)
+      const nowRange = getSelectionRange?.()
+      if (rewriteLive.current.ch !== ch || rewriteLive.current.content !== meta.snapshotContent ||
+          nowRange?.start !== meta.start || nowRange?.end !== meta.end || getSelectionText?.() !== meta.selText) {
+        throw new Error('章节、草稿或选区已变化，请重新选择后生成。')
+      }
     } catch (error) {
       showToast(error instanceof Error ? error.message : '选区已失效，请重新生成。', 'info')
       return
     }
-    onApplyAdvice?.(rewrite.data.rewritten, getSelectionRange?.() ?? null, resolveActiveAiMode(!!rewriteOwner.current?.generation))
+    onApplyAdvice?.(meta.data.rewritten, getSelectionRange?.() ?? null, resolveActiveAiMode(!!meta.generation))
   }
 
   // ============ 续写（2.9.2 · ③）：接本章末尾往下写 → 建议段 ============
@@ -382,7 +387,6 @@ export function useJieWenJiModel(props: Props) {
   const [contPrevTextCount, setContPrevTextCount] = useState(1)
   /** 3.3.5 · 冻结的续写计划快照（确保预估与发送完全同一份，变更即失效） */
   const [contSnapshot, setContSnapshot] = useState<ContinuationSnapshot | null>(null)
-  const continuationOwner = useRef<{ snapshotId: string; assertCurrent: () => void } | null>(null)
   const continuationLive = useRef({ content, focusChapterId, chapterTitle, contPlot, contWords, contPicks, contSummaryCount, contPrevTextCount })
   continuationLive.current = { content, focusChapterId, chapterTitle, contPlot, contWords, contPicks, contSummaryCount, contPrevTextCount }
   /** 资料用量预览（勾选变化时防抖重算；**只读、不调模型、不烧额度**） */
@@ -516,7 +520,7 @@ export function useJieWenJiModel(props: Props) {
       return
     }
     const owner = captureOwnedOperation(curPid)
-    continuationOwner.current = { snapshotId: snap.id, assertCurrent: owner.assertCurrent }
+    continuationOwners.set(snap.id, owner.assertCurrent)
     showToast('颉文姬续写已启动，会接在本章末尾往下写；篇幅较大时耗时较久，并非卡死', 'info')
     contT.run(async job => {
       job.progress({ ch, text: '' })
@@ -591,10 +595,10 @@ export function useJieWenJiModel(props: Props) {
     const resultSnapshot = contDone ? contTask?.result?.v.snapshot : undefined
     if (resultSnapshot) {
       try {
-        if (continuationOwner.current?.snapshotId !== resultSnapshot.id) throw new Error('续写上下文已失效')
+        const assertOwner = continuationOwners.get(resultSnapshot.id)
+        if (assertOwner) assertOwner()
         if (resultSnapshot.acpGeneration) await assertAcpWritingCurrent(resultSnapshot.acpGeneration)
-        if (continuationOwner.current?.snapshotId !== resultSnapshot.id) throw new Error('续写上下文已失效')
-        continuationOwner.current.assertCurrent()
+        if (assertOwner) assertOwner()
       } catch {
         showToast('项目或存储空间已变化，请复制内容并重新核对。', 'error')
         return

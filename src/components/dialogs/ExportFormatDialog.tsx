@@ -541,7 +541,7 @@ export default function ExportFormatDialog({
                 <span className="text-ink-200 text-12">附设定集</span>
                 <SegGroup value={prefs.platform.includeAppendix} onChange={v => patchPlatform({ includeAppendix: v })} options={[
                   { label: '不附', value: false as const },
-                  { label: '附在文末', value: true as const, title: '把「设定集导出」的全部内容转成纯文本接在正文后，便于投稿时备查' },
+                  { label: '附在文末', value: true as const, title: '把「导出设定集」的全部内容转成纯文本接在正文后，便于投稿时备查' },
                 ]} />
               </div>
 
@@ -769,7 +769,7 @@ export default function ExportFormatDialog({
 
         {/* 清楚说明稿件导出不是完整备份 */}
         <div className="pt-2 border-t border-ink-700 text-10 text-ink-500 leading-relaxed">
-          💡 稿件导出为格式化纯文本或文档，不包含版本快照与世界观设置，请勿当作项目完整备份。若需备份整部作品，请使用「项目管理 → 导出备份包」。
+          💡 稿件导出为格式化纯文本或文档，不包含版本快照与世界观设置，请勿当作项目完整备份。若需备份整部作品，请使用「项目中心 → 导出项目包」。
         </div>
       </div>
     </Modal>

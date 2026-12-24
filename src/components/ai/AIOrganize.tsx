@@ -1,5 +1,5 @@
 import { foldVh } from '@/lib/settings/theme'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Sparkles, Check, Loader2, AlertCircle, RefreshCw, CircleStop,
   CheckSquare, Square, BookOpen, ClipboardPaste, Database,
@@ -66,7 +66,7 @@ export default function AIOrganize({ tab, existing, calendars = [], ctx = { type
 
   // 🔴 接到任务中心（清单 #009）：切页签 / 关弹窗都不会再掐断请求，结果也不会蒸发。
   //    弹窗重开时 `result` 直接从任务中心读回，因此「切走再回来」结果仍在。
-  const t = useTaskRunner<OrganizeResult, string>({
+  const t = useTaskRunner<OrganizeResult & { mode?: AiModeTag }, string>({
     ownerTab: tab.id, kind: 'organize', title: `AI 整理 · ${tab.name}`,
     // 整理结果会写进这张表 —— 若别的任务同时也在写它，任务中心会轻提示一次（不阻断）
     writes: [`table:${tab.id}`],
@@ -107,8 +107,6 @@ export default function AIOrganize({ tab, existing, calendars = [], ctx = { type
 
   const stop = () => t.stop()
 
-  const runModeRef = useRef<AiModeTag>('api')
-
   const run = () => {
     // 前置校验放在**起任务之前** —— 「没勾章节」这类问题当场提示即可，不该起一个必然失败的任务
     if (mode === 'chapters' && picked.size === 0) {
@@ -123,7 +121,7 @@ export default function AIOrganize({ tab, existing, calendars = [], ctx = { type
     // ⚠️ 闭包参数**不能叫 `ctx`** —— 会遮蔽组件的 `props.ctx`（VisCtx），
     //    传进 organizeRows 的就不是项目可见性上下文了（tsc 当场抓到过）。
     const generation = acpWriting?.generation
-    runModeRef.current = resolveActiveAiMode(!!generation)
+    const taskMode: AiModeTag = resolveActiveAiMode(!!generation)
     const agentName = acpWriting?.name ?? 'ACP Agent'
     t.run(async job => {
       // 只要结果不回写：整理出来的只是候选行，作者勾选后才由 onAdd 写入表格，
@@ -142,7 +140,7 @@ export default function AIOrganize({ tab, existing, calendars = [], ctx = { type
 
       // 执行体在 lib/organizeRows.ts —— 与「一键拆书」末尾的「整理关系」阶段共用同一套口径
       // （候选值注入 / 项目资料打包 / 本地判重），不让两处各写一份导致漂移。
-      return organizeRows(tab, {
+      const res = await organizeRows(tab, {
         existing,
         sourceText: src,
         useCtx: srcUseCtx,
@@ -154,6 +152,7 @@ export default function AIOrganize({ tab, existing, calendars = [], ctx = { type
         onPhase: job.progress,
         ...(acpText ? { acpText } : {}),
       })
+      return { ...res, mode: taskMode }
     }, info => {
       // 🔴 通知也必须按**真实结果**说话：解析不出条目时若还弹「已完成 —— 结果保存在该页签」，
       //    作者只会以为整理成功、表里没东西而已（与面板红框自相矛盾）。
@@ -179,7 +178,7 @@ export default function AIOrganize({ tab, existing, calendars = [], ctx = { type
     if (rows.length === 0) return
     setAdding(true)
     try {
-      await onAdd(rows, runModeRef.current)
+      await onAdd(rows, result.mode ?? 'api')
       onClose()
     } catch (e) {
       setApplyErr(e instanceof Error ? e.message : String(e))

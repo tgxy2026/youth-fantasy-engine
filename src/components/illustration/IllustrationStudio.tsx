@@ -12,6 +12,7 @@ import {
 import SafeImage from '@/components/common/SafeImage'
 import { Button } from '@/components/common/Button'
 import { confirmDialog, copyText, showToast } from '@/components/dialogs/dialogs'
+import { getActiveOverlayScope } from '@/lib/app/overlayScope'
 import { Z } from '@/lib/app/zLayer'
 import { readStringPref, writeStringPref } from '@/lib/settings/uiPrefs'
 import { readAsDataURL } from '@/lib/media/imageShrink'
@@ -95,10 +96,12 @@ export default function IllustrationStudio() {
   useEffect(() => {
     if (!session.open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
-        if (previewCand) setPreviewCand(null)
-        else closeIllustrationStudio()
-      }
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+      if (getActiveOverlayScope() !== null) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (previewCand) setPreviewCand(null)
+      else closeIllustrationStudio()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

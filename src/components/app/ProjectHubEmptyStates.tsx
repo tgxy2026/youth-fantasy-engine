@@ -37,7 +37,7 @@ export function ProjectHubNoProjects({
             <BookPlus size={14} /> 创建示范项目
           </Button>
           <Button variant="secondary" size="md" onClick={onImport}>
-            <FileDown size={14} /> 导入已有项目
+            <FileDown size={14} /> 导入项目包
           </Button>
         </div>
       </div>

@@ -759,7 +759,7 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
                   <td colSpan={effectiveColumns.length + 2} className="px-4 py-16 text-center text-ink-500">
                     <div data-guide="table-empty" className="flex flex-col items-center gap-2">
                       <Plus size={20} className="text-ink-600" />
-                      <span>{rows.length === 0 ? (isMaster ? '各卷台账还没有章节，去左侧各卷「章节台账」表录入即可在此汇总显示' : '还没有记录，点击右上角「新增一行」开始') : '没有符合筛选条件的记录'}</span>
+                      <span>{rows.length === 0 ? (isMaster ? '各卷台账还没有章节，去左侧各卷「章节台账」表录入即可在此汇总显示' : tab.id === 'relations' ? '还没有记录，点击右上角「新增一条关系」开始' : '还没有记录，点击右上角「新增一行」开始') : '没有符合筛选条件的记录'}</span>
                     </div>
                   </td>
                 </tr>

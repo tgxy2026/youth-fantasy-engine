@@ -26,7 +26,7 @@ export default function JieWenJiPostProcess({ m }: { m: JieWenJiModel }) {
       <div className="rounded-lg border border-ink-700 yfe-surface-3 p-2.5">
         <div className="flex items-start justify-between gap-2">
           <div className="text-11 text-ink-300 leading-relaxed">
-            写完本章后一键整理「事实 / 伏笔 / 关系 / 人物状态」四类变化。
+            写完本章后一键整理「事实·设定 / 伏笔 / 角色关系 / 人物状态 / 角色小传节点 / 物品流转」六类变化。
             <span className="text-ink-500">AI 只负责抽取，「是否已登记、是否真变了」由程序精确比对；没登记过的一律只提示、不凭空建，采纳前都要你勾选。</span>
             {/* 3.6.0 补登记：这一页会把本章正文发给模型，必须让作者看得见（与其它 AI 入口同口径） */}
             <AIDataSourceNote feature="jiewenji-post" className="mt-1.5" />

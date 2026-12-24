@@ -26,6 +26,17 @@ import { isSensitiveSettingKey } from '@/lib/storage/sensitiveMeta'
 // 3.6.0 · A1：作者成果记录导入时的显式重映射（纯函数，不反向依赖 db）
 import { ARTEFACT_SETTING_KEY, remapArtefactsForImport } from '@/lib/artefacts/remap'
 import { flattenAll } from '@/lib/outline/chapterSeq'
+import { resolveProjectLineageId, resolveBundleLineageId } from '@/lib/db/projectImportMatch'
+export {
+  resolveProjectLineageId,
+  resolveBundleLineageId,
+  findImportTargetMatch,
+  summarizeBundleStats,
+  type ImportMatchKind,
+  type ImportFreshness,
+  type ImportTargetMatch,
+  type BundleStatsSummary,
+} from '@/lib/db/projectImportMatch'
 
 // ============ 项目 ============
 // 旧版项目形态 'lite'(精简) / 'minimal'(极简) 已移除；把存储中残留的旧值归一化为 'full'
@@ -325,6 +336,8 @@ export interface ProjectBundle {
   app: 'youth-fantasy-engine'
   version: number
   exportedAt: number
+  /** 4.0.5：项目同源标识（与 project.lineageId 一致，用于跨设备往返识别同一项目） */
+  lineageId?: string
   project: Project
   volumes: Volume[]
   chapters: Chapter[]
@@ -411,11 +424,14 @@ export async function exportProject(
   const kb = includeKb ? await collectDocsForBundle(id) : []
   const prefix = `${id}::`
   const customOptPrefix = `customOption::${id}::`
+  const lineageId = resolveProjectLineageId(project)
+  const exportedProject: Project = lineageId && !project.lineageId ? { ...project, lineageId } : project
   return {
     app: 'youth-fantasy-engine',
     version: 3,
     exportedAt: Date.now(),
-    project,
+    ...(lineageId ? { lineageId } : {}),
+    project: exportedProject,
     volumes: volumes.filter(v => v.projectId === id),
     chapters: chapters.filter(c => c.projectId === id),
     formData: formData
@@ -447,17 +463,23 @@ export async function exportProject(
   }
 }
 
-/** 导入项目：生成全新 projectId / 内部 id，避免与现有数据冲突；返回新项目 id */
-export async function importProject(bundle: ProjectBundle): Promise<string> {
+/**
+ * 导入项目：生成全新本地 projectId / 内部 id，避免与现有数据冲突；返回新项目 id。
+ * 4.0.5：默认保留包内 `lineageId`（或旧版包 `project.id`），使往返导出再导回可识别为同一项目；
+ * 若显式传 `opts.asCopy = true`（另存为独立副本），则重置 `lineageId = newPid` 避免后续互相覆盖。
+ */
+export async function importProject(bundle: ProjectBundle, opts?: { asCopy?: boolean }): Promise<string> {
   if (!bundle || bundle.app !== 'youth-fantasy-engine' || !bundle.project) {
     throw new Error('不是有效的项目备份文件')
   }
   const newPid = uid()
   const now = Date.now()
+  const lineageId = opts?.asCopy ? newPid : (resolveBundleLineageId(bundle) || newPid)
   const map = new Map<string, string>() // 旧 chapterId -> 新 id（章节总表联动行名需要同步换）
 
   await ops.put('projects', {
     ...bundle.project, id: newPid,
+    lineageId,
     name: bundle.project.name,
     createdAt: now, updatedAt: now,
   } as Project)

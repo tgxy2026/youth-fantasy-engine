@@ -96,7 +96,7 @@ export function useEditorEnhancements(args: Args) {
   const setChapterGoalValue = useCallback((value: number) => {
     const next = normalizeChapterGoal(value)
     setChapterGoal(next)
-    localStorage.setItem('novel-chapter-goal', String(next))
+    try { localStorage.setItem('novel-chapter-goal', String(next)) } catch { /* ignore */ }
     if (projectId) {
       void db.setSettingFor(projectId, 'goalChapter', next)
       window.dispatchEvent(new CustomEvent(CHAPTER_GOAL_EVENT, { detail: { projectId, value: next } }))
@@ -265,14 +265,18 @@ export function useEditorEnhancements(args: Args) {
     if (!ta || range.end <= range.start) return
     const selected = ta.value.slice(range.start, range.end)
     if (!selected.trim()) return
-    void aux.scratchpadCtrl.addClip(selected).then(() => {
+    void aux.scratchpadCtrl.addClip(selected).then(ok => {
+      if (!ok) return
+      if (taRef.current !== ta || ta.value.slice(range.start, range.end) !== selected) {
+        showToast('已保存到废稿暂存匣；正文已变化，未自动删去原文', 'info')
+        return
+      }
       ta.focus()
       ta.replaceRange(range.start, range.end, '', range.start, range.start)
       selRef.current = { start: range.start, end: range.start }
-      onContentChange(ta.value)
       showToast('已移入本章废稿暂存匣（支持 Ctrl+Z 撤销）', 'success')
     })
-  }, [aux.scratchpadCtrl, onContentChange, selRef, taRef])
+  }, [aux.scratchpadCtrl, selRef, taRef])
 
   // ---- B1: 行内实体速览 ----
   const [entityPeek, setEntityPeek] = useState<EntityPeekState | null>(null)
@@ -316,7 +320,7 @@ export function useEditorEnhancements(args: Args) {
   // ---- C4: 斜杠命令 ----
   const onSlashAction = useCallback((id: SlashActionId) => {
     if (id === 'focus-dim') setFocusDim(!focusDim)
-    else if (id === 'typewriter') { const n = !typewriter; setTypewriter(n); localStorage.setItem('novel-typewriter', n ? '1' : '0') }
+    else if (id === 'typewriter') { const n = !typewriter; setTypewriter(n); try { localStorage.setItem('novel-typewriter', n ? '1' : '0') } catch { /* ignore */ } }
     else if (id === 'split') toggleSplit()
     else if (id === 'notes') openContextTab('notes')
     else if (id === 'scratchpad') openContextTab('scratchpad')

@@ -269,18 +269,18 @@ export default function ProjectHubDetail({
                 <span>导出与备份</span>
               </h3>
               <div className="flex flex-col gap-1.5 flex-1 justify-center">
-                <Tooltip label="导出单本书完整 JSON 备份" className="w-full">
+                <Tooltip label="导出单本书完整项目包（.json 明文，导回可自动识别合并；如需加密请到「备份与恢复」导出）" className="w-full">
                   <Button
                     variant="secondary"
                     size="sm"
                     className="w-full !justify-between group"
                     onClick={() => onExport(selected)}
-                    title="导出 JSON 备份"
-                    aria-label="导出 JSON 备份"
+                    title="导出项目包"
+                    aria-label="导出项目包"
                   >
                     <span className="inline-flex items-center gap-1.5 min-w-0">
                       <FileUp size={13} className="text-amber shrink-0" />
-                      <span className="truncate">导出 JSON 备份</span>
+                      <span className="truncate">导出项目包</span>
                     </span>
                     <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
                   </Button>
@@ -312,7 +312,7 @@ export default function ProjectHubDetail({
                   >
                     <span className="inline-flex items-center gap-1.5 min-w-0">
                       <BookText size={13} className="text-amber shrink-0" />
-                      <span className="truncate">导出 HTML 百科</span>
+                      <span className="truncate">导出 HTML 设定百科</span>
                     </span>
                     <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
                   </Button>
@@ -346,7 +346,7 @@ export default function ProjectHubDetail({
                 <span>危险操作</span>
               </h3>
               <p className="relative text-11 text-ink-400 leading-relaxed mb-3">
-                删除后《{selected.name}》的设定、大纲、正文与统计将一并移除且不可撤销，建议先导出 JSON 备份。
+                删除后《{selected.name}》的设定、大纲、正文与统计将一并移除且不可撤销，建议先导出项目包。
               </p>
               <Button
                 variant="danger"

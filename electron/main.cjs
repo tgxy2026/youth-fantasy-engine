@@ -592,7 +592,7 @@ app.whenReady().then(async () => {
     })
     if (choice === 1) event.preventDefault() // Electron 语义：preventDefault = 忽略页面拦截，允许关闭
   })
-  void startModeService().catch(error => {
+  void agentIpc.startModeService().catch(error => {
     console.warn('[connection-mode] 启动失败：' + (error && error.message ? error.message : String(error)))
   })
 

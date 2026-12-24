@@ -6,7 +6,7 @@ import type { ReferenceJump } from '@/lib/app/navigation'
 import type { EditorPosition } from '@/lib/app/referenceIntent'
 
 const GuidePage = lazyPage(() => import('@/components/app/GuidePage'), '使用指南')
-const Dashboard = lazyPage(() => import('@/components/app/Dashboard'), '仪表盘')
+const Dashboard = lazyPage(() => import('@/components/app/Dashboard'), '写作面板')
 const NovelEditor = lazyPage(() => import('@/components/editor/NovelEditor'), '正文编辑')
 const FormSheet = lazyPage(() => import('@/components/sheets/FormSheet'), '表单')
 const WorldSetSheet = lazyPage(() => import('@/components/sheets/WorldSetSheet'), '世界设定')
@@ -15,9 +15,9 @@ const TableSheet = lazyPage(() => import('@/components/sheets/TableSheet'), '表
 const CharacterSheet = lazyPage(() => import('@/components/world/CharacterSheet'), '角色卡')
 const CharacterBioPage = lazyPage(() => import('@/components/world/CharacterBioPage'), '角色小传')
 const OutlineSheet = lazyPage(() => import('@/components/outline/OutlineSheet'), '大纲')
-const AboutPage = lazyPage(() => import('@/components/app/AboutPage'), '关于')
-const GeoMapEditor = lazyPage(() => import('@/components/world/GeoMapEditor'), '地图')
-const PlotCanvas = lazyPage(() => import('@/components/outline/PlotCanvas'), '剧情画布')
+const AboutPage = lazyPage(() => import('@/components/app/AboutPage'), '关于打赏')
+const GeoMapEditor = lazyPage(() => import('@/components/world/GeoMapEditor'), '地图编辑')
+const PlotCanvas = lazyPage(() => import('@/components/outline/PlotCanvas'), '情节推演')
 const InspireTools = lazyPage(() => import('@/components/creative/InspireTools'), '灵感启发')
 const ModelSettingsPanel = lazyPage(() => import('@/components/settings/ModelSettingsPanel'), '模型设置')
 const CheckTools = lazyPage(() => import('@/components/audit/CheckTools'), '检查工具')

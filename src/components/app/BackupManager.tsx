@@ -12,6 +12,7 @@ import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import { rebuildKbIndexAfterRestore } from '@/lib/search/kbRestoreIndex'
 import { invalidateTemplateCache } from '@/lib/templates/cache'
+import { importProjectBundleWithMatch, formatImportFlowToast } from '@/components/app/importProjectFlow'
 import { drillSummary, runBackupDrill, type DrillResult } from '@/lib/db/backupDrill'
 import { describeQuota } from '@/lib/app/quotaNotice'
 import type { QuotaLevel } from '@/lib/app/storageQuota'
@@ -21,7 +22,7 @@ interface Props {
   projectName: string
   onClose: () => void
   onRestored: () => void
-  /** 导入迁移包成功后，用新项目 id 打开它（由 ProjectHub 的 onOpen 承接） */
+  /** 导入项目包成功后，打开项目（由 ProjectHub 的 onOpen 承接） */
   onImported?: (projectId: string) => void
 }
 
@@ -40,9 +41,14 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
 
   // 恢复 / 导入成功后都要重新拉列表，故用 useCallback 钉住引用供 effect 依赖
   const load = useCallback(async () => {
-    const list = await db.listBackups(projectId)
-    setBackups(list)
-    setLoaded(true)
+    try {
+      const list = await db.listBackups(projectId)
+      setBackups(list)
+    } catch (e) {
+      showToast('读取备份列表失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    } finally {
+      setLoaded(true)
+    }
   }, [projectId])
   useEffect(() => { void load() }, [load])
 
@@ -74,7 +80,7 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
   const restoreOrphan = async (meta: db.BackupRecord) => {
     if (!await confirmDialog({
       title: '恢复为副本',
-      message: '将这份「已删除项目」的备份恢复成一个**新项目**（不会覆盖任何现有作品）。\n\n恢复后会立刻打开它。确定继续？',
+      message: '将这份「已删除项目」的备份恢复成一个「新项目」（不会覆盖任何现有作品）。\n\n恢复后会立刻打开它。确定继续？',
       confirmText: '恢复为副本',
     })) return
     setBusy(true)
@@ -173,9 +179,17 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
   }
 
   const remove = async (id: string) => {
+    if (busy) return
     if (!await confirmDialog({ title: '删除备份', message: '确定删除这份备份？', danger: true })) return
-    await db.deleteBackup(id)
-    load()
+    setBusy(true)
+    try {
+      await db.deleteBackup(id)
+      await load()
+    } catch (e) {
+      showToast('删除备份失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const backupNow = async () => {
@@ -234,7 +248,7 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
     void describeQuota().then(setQuota).catch(() => {})
   }, [])
 
-  // ============ v1.3 迁移 / 换机：导出加密或明文迁移包，导入到另一台设备 ============
+  // ============ v1.3 迁移 / 换机：导出加密或明文项目包，导入到另一台设备 ============
   // v1.6：密码输入改走应用内 PromptModal（浏览器 prompt 在 Electron 桌面端无实现）
   const [pwdPrompt, setPwdPrompt] = useState<null | { kind: 'export' | 'import'; exportBundle?: db.ProjectBundle; importText?: string }>(null)
 
@@ -245,7 +259,7 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
       const bundle = await db.exportProject(projectId)
       setPwdPrompt({ kind: 'export', exportBundle: bundle })
     } catch (e) {
-      showToast('导出迁移包失败：' + (e as Error).message, 'error')
+      showToast('导出项目包失败：' + (e as Error).message, 'error')
     } finally {
       setBusy(false)
     }
@@ -266,12 +280,12 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
         content = JSON.stringify(p.exportBundle, null, 2)
       }
       downloadBlob(
-        `青春幻想引擎-迁移包-${projectName}-${new Date().toISOString().slice(0, 10)}${tag}.json`,
+        `青春幻想引擎-项目包-${projectName}-${new Date().toISOString().slice(0, 10)}${tag}.json`,
         new Blob([content], { type: 'application/json' }),
       )
-      markExported() // #031：迁移包也是导出到外部文件，同样算一次备份
+      markExported() // #031：项目包也是导出到外部文件，同样算一次备份
     } catch (e) {
-      showToast('导出迁移包失败：' + (e as Error).message, 'error')
+      showToast('导出项目包失败：' + (e as Error).message, 'error')
     } finally {
       setBusy(false)
     }
@@ -279,10 +293,13 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
 
   const finishImport = async (bundle: db.ProjectBundle) => {
     try {
-      const newPid = await db.importProject(bundle)
-      void rebuildKbIndexAfterRestore(newPid)
-      showToast('导入成功！即将打开该项目')
-      onImported?.(newPid)
+      const result = await importProjectBundleWithMatch(bundle)
+      if (result.mode === 'cancelled') return
+      void rebuildKbIndexAfterRestore(result.projectId)
+      if (result.mode === 'updated') invalidateTemplateCache()
+      const notice = formatImportFlowToast(result)
+      showToast(notice.message, notice.type, notice.duration)
+      onImported?.(result.projectId)
       onClose()
     } catch (err) {
       // 兜底文案：底层异常可能没有 message（WebCrypto 就是空串），不能让冒号后面空着
@@ -331,7 +348,7 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
 
   /**
    * C2：从**外置备份文件**恢复**当前项目**。
-   * 与「导入迁移包」的区别：迁移包是「换机搬运 → 新建一个项目」，这里是把备份覆盖回本项目。
+   * 与「导入项目包」的区别：项目包用于「跨设备搬运 / 同源更新或另存副本」，这里是把单份历史备份覆盖回本项目。
    */
   const backupFileInput = useRef<HTMLInputElement>(null)
   const onBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -614,27 +631,27 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
               <span className="text-11 text-ink-500">把整个项目打包带走，换设备完整恢复</span>
             </div>
             <div className="text-11 text-ink-400 leading-relaxed mb-2.5">
-              导出为「迁移包」文件（含全部卷 / 章 / 设定 / 角色卡）。可设密码加密（AES-GCM，密码不出本机）；
-              在另一台设备的同款软件里导入即可完整恢复。自动备份（上方）仅在本机滚动保留，迁移包用于跨设备搬运。
+              导出为「项目包」文件（含全部卷 / 章 / 设定 / 角色卡与同源标识，格式与项目中心「导出项目包」一致）。可设密码加密（AES-GCM，密码不出本机）；
+              在另一台设备的同款软件里通过「导入项目包」即可还原或自动合并更新。自动备份（上方）仅在本机滚动保留，项目包用于跨设备搬运。
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <Button variant="bare"
                 onClick={exportMigration}
                 disabled={busy}
                 className="flex items-center gap-1 px-3 py-1.5 text-12 text-amber border border-amber/30 rounded-lg hover:bg-amber/10 disabled:opacity-50"
-                title="导出整个项目为迁移包（可加密）"
+                title="导出整个项目为项目包（可设密码加密）"
               >
-                <Upload size={12} /> 导出迁移包
+                <Upload size={12} /> 导出项目包（可加密）
               </Button>
               <Button variant="bare"
                 onClick={() => fileInput.current?.click()}
                 disabled={busy}
                 className="flex items-center gap-1 px-3 py-1.5 text-12 text-ink-100 border border-ink-600 rounded-lg hover:bg-ink-800 disabled:opacity-50"
-                title="从迁移包文件恢复项目（会新建一个项目）"
+                title="从项目包文件导入项目（支持加密包；同源项目可更新合并，也可另存为新副本）"
               >
-                <FileDown size={12} /> 导入迁移包
+                <FileDown size={12} /> 导入项目包
               </Button>
-              {/* C2：备份外置 —— 恢复回**当前项目**（与上面「导入迁移包=新建项目」不同） */}
+              {/* C2：备份外置 —— 恢复回**当前项目**（与上面「导入项目包」不同） */}
               <Button variant="bare"
                 onClick={() => backupFileInput.current?.click()}
                 disabled={busy}
@@ -652,8 +669,7 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
               <Trash2 size={13} className="text-danger" />
               <span className="text-13 font-semibold text-ink-100">孤儿备份清理</span>
               <HelpPopover title="什么是孤儿备份？" width="21rem" size={12}>
-                删除项目时，其自动备份按约定会保留（防止误删后无法找回）。项目删除后，这些备份不在普通列表里，但可以在这里**恢复为副本**（新建一个项目，不覆盖现有作品）。确认不需要后再清理。
-                建议定期清理。位置：桌面/便携版位于本地数据目录（backups 索引与 blobs/ 外置载荷）；网页版位于浏览器本地存储或云端账号存储。
+                {'删除项目时，其自动备份按约定会保留（防止误删后无法找回）。项目删除后，这些备份不在普通列表里，但可以在这里**恢复为副本**（新建一个项目，不覆盖现有作品）。确认不需要后再清理，建议定期清理。\n\n位置：桌面/便携版位于本地数据文件所在目录的备份文件夹；网页版位于浏览器本地存储或云端账号存储。'}
               </HelpPopover>
             </div>
             <div className="text-11 text-ink-400 leading-relaxed mb-2.5">
@@ -696,7 +712,7 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
               <Trash2 size={13} className="text-danger" />
               <span className="text-13 font-semibold text-ink-100">孤儿载荷清理</span>
               <HelpPopover title="什么是孤儿载荷？" width="21rem" size={12}>
-                {'每份备份由两部分组成：「备份记录」（下面列表里那一行）与「数据载荷」（具体快照内容）。\n\n若某次删除或恢复中途出错，可能留下「载荷还在、记录已经没了」的残留 —— 它不会出现在任何列表里，你既看不到、也无法恢复，只会持续占用存储空间。\n\n位置：桌面/便携版位于数据文件或同级 blobs/ 外置载荷目录；网页版位于对应存储区的载荷对象中。'}
+                {'每份备份由两部分组成：「备份记录」（下方列表里那一行）与「数据载荷」（具体快照内容）。\n\n若某次删除或恢复中途出错，可能留下「载荷还在、记录已经没了」的残留 —— 它不会出现在任何列表里，你既看不到、也无法恢复，只会持续占用存储空间。\n\n位置：桌面/便携版位于本地数据文件所在目录的备份文件夹；网页版位于对应存储区中。'}
               </HelpPopover>
             </div>
             <div className="text-11 text-ink-400 leading-relaxed mb-2.5">
@@ -723,10 +739,10 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
       {/* v1.6：应用内输入弹窗（替代浏览器 prompt，桌面端可用） */}
       <PromptModal
         open={!!pwdPrompt}
-        title={pwdPrompt?.kind === 'export' ? '设置迁移包密码' : '输入迁移包密码'}
+        title={pwdPrompt?.kind === 'export' ? '设置项目包密码' : '输入项目包密码'}
         label={pwdPrompt?.kind === 'export'
-          ? '留空 = 不加密，直接导出明文迁移包；加密后对方需输入同一密码才能导入。'
-          : '该迁移包已加密，请输入导出时设置的密码。'}
+          ? '留空 = 不加密，直接导出明文项目包；加密后对方需输入同一密码才能导入。'
+          : '该项目包已加密，请输入导出时设置的密码。'}
         password
         allowEmpty={pwdPrompt?.kind === 'export'}
         confirmText={pwdPrompt?.kind === 'export' ? '导出' : '导入'}

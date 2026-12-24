@@ -91,7 +91,7 @@ let writeLockReason = ''
  * 冲突后 runtime 会冻结写入，本窗口必须引导「导出留档 → 重新打开」，不能继续假装保存。
  */
 let saveConflict = false
-const CONFLICT_TEXT = '数据已在另一处更新（可能同时开了另一个窗口，或另一台设备在写同一目录）：为避免覆盖，本窗口已暂停保存。请点右侧「导出数据」留档，再重新打开本页。'
+const CONFLICT_TEXT = '数据已在另一处更新（可能同时开了另一个窗口，或另一台设备在写同一目录）：为避免覆盖，本窗口已暂停保存。请点右侧「导出全部数据」留档，再重新打开本页。'
 /**
  * 分域存储胶水（3.8.0 · S2）。`active()` 为真表示本次数据来自 `data-v3`：
  * 日常写盘只追加 WAL，整库 JSON 不再参与写入。未启用 = 老库整文件模式（行为与 3.8.0 一致）。
@@ -459,7 +459,7 @@ export async function importDesktopData(): Promise<{ ok: boolean; cancelled?: bo
   if (o.app !== 'youth-fantasy-engine' || o.kind !== 'portable-data') {
     // OPT-011：拿错文件时给指路（单本书备份 ⇒ 去项目中心导入），别只甩一句格式不对
     const guide = describeDataFileReject(parsed)
-    return { ok: false, error: guide ?? '这不是有效的小说工坊数据文件（请选择便携版创建的 .json 数据文件）' }
+    return { ok: false, error: guide ?? '这不是有效的青春幻想引擎数据文件（请选择本软件导出的 .json 数据文件）' }
   }
   // 🔴 格式版本闸必须在 `data = ...` 之前（理由同便携版：替换后再拒绝就晚了）
   const versionProblem = describeFileVersionProblem(parsed)

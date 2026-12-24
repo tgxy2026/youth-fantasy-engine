@@ -32,7 +32,7 @@ import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import NovelEditorChapterTree from '@/components/editor/NovelEditorChapterTree'
 import type { WcpSceneId } from '@/lib/wcp/wcpTypes'
-import { NovelEditorCompanionMenu } from '@/components/editor/NovelEditorCompanionMenu'
+import { GhostActionBar, NovelEditorCompanionMenu } from '@/components/editor/NovelEditorCompanionMenu'
 import { NovelEditorStatusBar } from '@/components/editor/NovelEditorStatusBar'
 import { NovelEditorOverlays } from '@/components/editor/NovelEditorOverlays'
 import { NovelEditorSummaryBar } from '@/components/editor/NovelEditorSummaryBar'
@@ -91,7 +91,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     // 编辑区 refs 与光标同步
     scrollRef, taRef, selRef, syncSel, getSelText, syncTypewriter,
     // AI 伴写（ghost 叠层 / 钢笔设置 / 采纳）
-    companion, setCompanion, companionLen, setCompanionLen, companionDeAi, setCompanionDeAi, companionStyleNote, setCompanionStyleNote, companionStyleDims, setCompanionStyleDims, companionStyleSpec, setCompanionStyleSpec, ghost, ghostBusy, dismissGhost, onEditorKeyDown, insertAdvice, clearAdvice, openingText,
+    companion, setCompanion, companionLen, setCompanionLen, companionDeAi, setCompanionDeAi, companionStyleNote, setCompanionStyleNote, companionStyleDims, setCompanionStyleDims, companionStyleSpec, setCompanionStyleSpec, ghost, ghostBusy, acceptGhost, dismissGhost, refreshGhost, onEditorKeyDown, insertAdvice, clearAdvice, openingText,
     // 摘要（本章摘要 / 批量重算）
     summarizing, genSummary, stopSummary, regenAllSummaries, regenAll, stopRegenAll, regenFailures, summaryRef,
     // 面板与尺寸（专注 / 检索栏 / 字号 / 页宽 / 打字机）
@@ -285,7 +285,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
   )
 
   const { replaceAllText, applyIndent, insertNewlineWithIndent, handlePaste } = useEditorTextFormat({
-    taRef, selRef, indentUnit, pasteNormalize, updateContent, onContentChange,
+    taRef, selRef, indentUnit, pasteNormalize, updateContent,
   })
   const mention = useEditorMention({ enabled: loaded, refNames, taRef, selRef, onContentChange, chapterId: active?.id ?? null })
   const enhancements = useEditorEnhancements({
@@ -327,7 +327,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
       enhancements.jumpRecent(e.key === '[' ? 1 : -1)
       return
     }
-    if (e.key === 'Tab') {
+    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault()
       applyIndent(e.shiftKey ? 'out' : 'in')
       return
@@ -358,6 +358,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
   const companionTools = (
     <NovelEditorCompanionMenu
       writingReady={writingReady} acpWriting={acpWriting} ghostBusy={ghostBusy}
+      hasGhost={!!ghost} onAcceptGhost={() => { acceptGhost() }} onRefreshGhost={refreshGhost}
       companion={companion} setCompanion={setCompanion} dismissGhost={dismissGhost}
       companionLen={companionLen} setCompanionLen={setCompanionLen}
       companionDeAi={companionDeAi} setCompanionDeAi={setCompanionDeAi}
@@ -491,7 +492,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               </Button>
               {/* 工具栏总说明：逐个按钮讲清用途 */}
               <HelpPopover title="工具栏按钮速查" width="27rem" size={14} className="shrink-0">
-                {'标题行保留章节导航、标题、状态与保存。\n工具行保留撤销/恢复、颉文姬、AI 伴写、本章资料、设定检索与专注以及 WCP 接力（「本页指引」在左下角侧栏）。其余操作在「工具」中按整理与检查、版本与检索、写作视图分组；都可点击或用键盘进入。\n\n【导航】← →：上一章 / 下一章（切章会先自动保存当前草稿）。\n【标题】中间输入框：改本章标题；右侧下拉：章节状态（构思/细纲/草稿/修改/完稿/已发布），会同步到章节总表与写作面板统计。\n\n【整理与检查】（「工具」菜单第一组）\n· ↶ / ↷：撤销 / 恢复 —— 与 Ctrl+Z / Ctrl+Y 同一个原生撤销栈（AI 插入、一键排版、缩进都可撤销）；点击会把焦点交回正文；\n· 敏感词检测（本章），命中可直接替换；\n· 排版与缩进：可设缩进单位，一键排版默认「保留你已有的缩进」、只清理多余空行与行尾空白（另有「统一为段首缩进」用于整章版面严格对齐）；\n· 校对（本章）：本地错别字直接查；AI 校对分「查错别字与语病」与「查逻辑与设定矛盾」两块，需配置模型或连接 ACP。\n· 伏笔闭环看板 / 连续性校验 / 文风体检（仅完整项目）：查全书伏笔闭环、时间线与设定冲突、本章坏习惯词与省略号。\n\n【AI 与接力】\n· 颉文姬：AI 编辑（校对·文字层/校对·逻辑层/综合诊断/选区改稿/审读/简报/设定补登/章后整理，需配置模型或连接 ACP）；\n· AI 伴写（颉文姬右侧，默认关闭）：停笔会在光标处透出一句浅灰续写建议（Ctrl+Enter 采纳、继续打字 / Esc / 移动光标即忽略、Alt+/ 换一句、Alt+\\ 手动触发，需配置模型或连接 ACP）；\n· WCP 接力：不用 API Key，导出本章续写 / 润色资料包给网页模型或本地 Agent，或粘贴回复 / 扫描 outbox 回流正文与候选。\n\n【导出】（2.8.0 起不在工具行）\n· 全书导出的唯一入口是左侧「章节」栏右上角的「导出」图标：本章 / 全本 TXT / Markdown / EPUB / DOCX / 平台粘贴版 / 按卷 / 按章节逐一导出；其中 DOCX 在弹窗里可选排版预设（字号 / 对齐 / 首行缩进 / 行距 / 字体，或「跟随默认」保持原样），也能一键导出投稿稿件（书名大号居中 + 简介 + 选定章节，简介默认取〈作品信息〉的「正式简介」）。\n\n【资料、版本与检索】\n· 保存：手动保存（Ctrl+S），有未保存的改动时高亮并带呼吸圆点；\n· 本章资料：展开右侧面板查看本章细纲、固定资料与正文引用（可就地跳转）；\n· 时光机 / 回收站（在「工具」菜单）：按时间点回滚或存命名快照 / 恢复误删的卷章；\n· 全文检索（Ctrl/Cmd+K 或「工具」菜单）：搜章节正文 / 角色 / 设定；\n· 搜索替换（在「工具」菜单）：先选模式 —— 「仅搜索」查本章或全书（正文与章名），点结果跳转，不改动任何正文；批量改写再切到「搜索并替换」；\n· 引用名内联高亮 / 前往本章细纲 / 小黑屋强制码字（在「工具」菜单写作视图组）。\n\n【视图】\n· 设定检索：显示 / 隐藏右侧或抽屉设定检索栏；\n· 专注布局：隐藏目录与检索栏只留正文。'}
+                {'标题行保留章节导航、标题、状态与保存。\n工具行保留撤销/恢复、颉文姬、AI 伴写、本章资料、设定检索与专注以及 WCP 接力（「本页指引」在左下角侧栏）。其余操作在「工具」中按整理与检查、版本与检索、写作视图分组；都可点击或用键盘进入。\n\n【导航】← →：上一章 / 下一章（切章会先自动保存当前草稿）。\n【标题】中间输入框：改本章标题；右侧下拉：章节状态（构思/细纲/草稿/修改/完稿/已发布），会同步到章节总表与写作面板统计。\n\n【整理与检查】（「工具」菜单第一组）\n· ↶ / ↷：撤销 / 恢复 —— 与 Ctrl+Z / Ctrl+Y 同一个原生撤销栈（AI 插入、一键排版、缩进都可撤销）；点击会把焦点交回正文；\n· 敏感词检测（本章），命中可直接替换；\n· 排版与缩进：可设缩进单位，一键排版默认「保留你已有的缩进」、只清理多余空行与行尾空白（另有「统一为段首缩进」用于整章版面严格对齐）；\n· 校对（本章）：本地错别字直接查；AI 校对分「查错别字与语病」与「查逻辑与设定矛盾」两块，需配置模型或连接 ACP。\n· 伏笔闭环看板 / 连续性校验 / 文风体检（未启用相关功能模块时不显示）：查全书伏笔闭环、时间线与设定冲突、本章坏习惯词与省略号。\n\n【AI 与接力】\n· 颉文姬：AI 编辑（校对·文字层/校对·逻辑层/综合诊断/选区改稿/审读/简报/设定补登/章后整理，需配置模型或连接 ACP）；\n· AI 伴写（颉文姬右侧，默认关闭）：停笔会在光标处透出一句浅灰续写建议（Ctrl+Enter 采纳、继续打字 / Esc / 移动光标即忽略、Alt+/ 换一句、Alt+\\ 手动触发，需配置模型或连接 ACP）；\n· WCP 接力：不用 API Key，导出本章续写 / 润色资料包给网页模型或本地 Agent，或粘贴回复 / 扫描本地接力目录回流正文与候选。\n\n【导出】\n· 全书导出的唯一入口是左侧「章节」栏右上角的「导出」图标：本章 / 全本 TXT / Markdown / EPUB / DOCX / 平台粘贴版 / 按卷 / 按章节逐一导出；其中 DOCX 在弹窗里可选排版预设（字号 / 对齐 / 首行缩进 / 行距 / 字体，或「跟随默认」保持原样），也能一键导出投稿稿件（书名大号居中 + 简介 + 选定章节，简介默认取〈作品信息〉的「正式简介」）。\n\n【资料、版本与检索】\n· 保存：手动保存（Ctrl+S），有未保存的改动时高亮并带呼吸圆点；\n· 本章资料：展开右侧面板查看本章细纲、固定资料与正文引用（可就地跳转）；\n· 时光机 / 回收站（在「工具」菜单）：按时间点回滚或存命名快照 / 恢复误删的卷章；\n· 全文检索（Ctrl/Cmd+K 或「工具」菜单）：搜章节正文 / 角色 / 设定；\n· 搜索替换（在「工具」菜单）：先选模式 —— 「仅搜索」查本章或全书（正文与章名），点结果跳转，不改动任何正文；批量改写再切到「搜索并替换」；\n· 引用名内联高亮 / 前往本章细纲 / 小黑屋强制码字（在「工具」菜单写作视图组）。\n\n【视图】\n· 设定检索：显示 / 隐藏左侧设定检索栏（窄屏下以左侧抽屉打开）；\n· 专注布局：隐藏目录与检索栏只留正文。'}
               </HelpPopover>
               {/* AI 片段汇总胶囊：统一固定在工具栏最右侧 */}
               {draftAiSpans.length > 0 && (
@@ -634,6 +635,10 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                 />
               </div>
             </div>
+
+            {companion && ghost && (
+              <GhostActionBar busy={ghostBusy} onAccept={() => { acceptGhost() }} onRefresh={refreshGhost} onDismiss={() => dismissGhost()} />
+            )}
 
             <NovelEditorStatusBar
               draftContent={draftContent} withPunct={withPunct} onToggleWithPunct={() => setWithPunct(!withPunct)} todayWords={todayWords}

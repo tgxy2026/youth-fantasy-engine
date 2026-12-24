@@ -127,6 +127,8 @@ export function useJieWenJiLedgerPost({
       } else if (r.failed.length > 0) {
         showToast(`补登失败：${r.failed.join('、')}`, 'error')
       }
+    } catch (e) {
+      showToast('补登失败：' + (e instanceof Error ? e.message : String(e)), 'error')
     } finally {
       setLedgerSaving(false)
     }
@@ -246,11 +248,20 @@ export function useJieWenJiLedgerPost({
        * 此路径**不经 changeBus**（applyPostProcess 内部多次写，逐条发射会风暴）。
        * 打标是旁路：失败静默，绝不影响已经完成的整理写入。
        */
-      void analyzeChapterFutureImpact(ch, '章后整理', captureOwnedOperation(db.getCurrentProjectId()))
-        .then(() => loadImpacts()).catch(() => undefined)
-      const done = new Set(picked.map(i => i.key))
+      if (r.created > 0) {
+        void analyzeChapterFutureImpact(ch, '章后整理', captureOwnedOperation(db.getCurrentProjectId()))
+          .then(() => loadImpacts()).catch(() => undefined)
+      }
+      const failedSet = new Set(r.failed)
+      const didFail = (i: PostProcessItem) =>
+        failedSet.has(i.label) ||
+        (i.kind === 'entity' && !!i.raw && failedSet.has((i.raw as { name?: string }).name ?? '')) ||
+        failedSet.has(i.key)
+      const done = new Set(picked.filter(i => !didFail(i)).map(i => i.key))
       setPost(s => ({ ...s, items: s.items.filter(i => !done.has(i.key)) }))
-      setPostPicked(new Set())
+      setPostPicked(prev => new Set([...prev].filter(k => !done.has(k))))
+    } catch (e) {
+      showToast('章后整理写入失败：' + (e instanceof Error ? e.message : String(e)), 'error')
     } finally {
       setPostSaving(false)
     }

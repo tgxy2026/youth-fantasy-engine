@@ -80,8 +80,7 @@ export default function PromptModal({
         value={val}
         onChange={e => setVal(e.target.value)}
         onKeyDown={e => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit()
-          if (e.key === 'Escape') onCancel()
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) submit()
         }}
         placeholder={placeholder}
         className="w-full bg-ink-900 border border-ink-600 rounded-lg px-3 py-2 text-13 text-ink-100 outline-none focus:border-amber/60 placeholder:text-ink-500 mb-4"

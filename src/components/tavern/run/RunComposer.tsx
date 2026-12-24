@@ -73,7 +73,10 @@ export default function RunComposer({
           value={actionText}
           onChange={e => onChange(e.target.value)}
           onKeyDown={e => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && canSend) onSend()
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && (e.ctrlKey || e.metaKey) && canSend) {
+              e.preventDefault()
+              onSend()
+            }
           }} />
         {busy ? (
           <Button variant="secondary" size="md" onClick={onCancel} title="中止本轮 KP 请求（已掷的检定仍会留下一条行动记录）">

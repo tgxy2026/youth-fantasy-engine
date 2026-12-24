@@ -199,7 +199,7 @@ export default function RunSetupDialog({ open, busy, worlds, onCreate, onClose }
             引用世界版本（可选）
             <select className="h-9 bg-ink-900 border border-ink-700 rounded-lg px-2 text-12 text-ink-100 outline-none focus:border-amber/50"
               value={worldPick} onChange={e => setWorldPick(e.target.value)} disabled={worldOptions.length === 0}>
-              <option value="">{worldOptions.length ? '不引用世界' : '还没有世界包（可稍后在「世界」里建）'}</option>
+              <option value="">{worldOptions.length ? '不引用世界' : '还没有世界包（可稍后在「世界引擎」里建）'}</option>
               {worldOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </label>
@@ -244,7 +244,7 @@ export default function RunSetupDialog({ open, busy, worlds, onCreate, onClose }
               <select className="h-8 bg-ink-900 border border-ink-700 rounded px-2 text-12 text-ink-100 outline-none"
                 aria-label="选择故事剧本" value={scriptPick} onChange={e => pickScript(e.target.value)}
                 disabled={scripts.length === 0}>
-                <option value="">{scripts.length ? '选择一份剧本…' : '还没有故事剧本（可到酒馆 → 故事剧本 新建）'}</option>
+                <option value="">{scripts.length ? '选择一份剧本…' : '还没有故事剧本（可到「酒馆模式 → 故事剧本」新建）'}</option>
                 {scripts.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
               <span className="text-10 text-ink-500">只取名称 / 情境 / 目标作为场景卡骨架，不写死剧情。</span>
@@ -274,7 +274,7 @@ export default function RunSetupDialog({ open, busy, worlds, onCreate, onClose }
             你扮演的角色（可选）
             <select className="h-9 bg-ink-900 border border-ink-700 rounded-lg px-2 text-12 text-ink-100 outline-none focus:border-amber/50"
               value={playerCharId} onChange={e => setPlayerCharId(e.target.value)} disabled={chars.length === 0}>
-              <option value="">{chars.length ? '演自己 / 暂不指定' : '还没有角色卡（可稍后到酒馆 → 角色卡片新建）'}</option>
+              <option value="">{chars.length ? '演自己 / 暂不指定' : '还没有角色卡（可稍后到「酒馆模式 → 角色卡片」新建）'}</option>
               {chars.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </label>

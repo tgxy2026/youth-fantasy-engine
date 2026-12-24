@@ -84,7 +84,9 @@ export default function BossKeySettings() {
    */
   useEffect(() => {
     if (!recording) return
+    document.body.dataset.bossRecording = '1'
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
       e.preventDefault()
       e.stopPropagation()
       if (e.key === 'Escape') {
@@ -102,7 +104,10 @@ export default function BossKeySettings() {
       void commitRef.current(true, accelText)
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    return () => {
+      delete document.body.dataset.bossRecording
+      window.removeEventListener('keydown', onKey, true)
+    }
   }, [recording])
 
   const commit = async (nextEnabled: boolean, nextAccel: string) => {

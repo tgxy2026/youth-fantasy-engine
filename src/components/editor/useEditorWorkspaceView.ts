@@ -157,7 +157,7 @@ export function useEditorWorkspaceView({ enabled, activeId, taRef, scrollRef, co
         for (const name of events) el.removeEventListener(name, cancel, { capture: true })
       }
     }
-  }, [enabled, taRef, scrollRef])
+  }, [enabled, activeId, taRef, scrollRef])
 
   // ---------- 恢复：进章 / 回编辑器时，内容还是那一份才恢复选区与位置 ----------
   useEffect(() => {

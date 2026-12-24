@@ -86,10 +86,10 @@ export function useTableAtlasConfig({
       try {
         await invalidateIndex(pid)
         owner.assertCurrent()
-        showToast('字段的 AI 可见性已变更，旧语义索引作废 —— 请在「语义检索」里重建后再使用', 'error')
+        showToast('字段的 AI 可见性已变更，旧语义索引作废 —— 请在「模型设置 → 语义检索」里重建后再使用', 'error')
       } catch {
         if (!owner.current()) return
-        showToast('旧语义索引作废失败，请到「语义检索」手动重建', 'error')
+        showToast('旧语义索引作废失败，请到「模型设置 → 语义检索」手动重建', 'error')
       }
     }
   }, [tab.id, atlasConfig, beginOperation])

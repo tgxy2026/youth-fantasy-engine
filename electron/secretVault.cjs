@@ -21,7 +21,7 @@ function emptyDoc() {
 
 function createSecretVault({ safeStorage, fsp, file }) {
   const dir = path.dirname(file)
-  const tmp = `${file}.tmp`
+  let tmpSeq = 0
   let doc = emptyDoc()
   let loaded = false
   let locked = false
@@ -46,9 +46,15 @@ function createSecretVault({ safeStorage, fsp, file }) {
   async function writeDoc() {
     doc.updatedAt = Date.now()
     await fsp.mkdir(dir, { recursive: true })
+    const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`
     const text = JSON.stringify(doc, null, 2)
-    await fsp.writeFile(tmp, text, { encoding: 'utf-8', mode: 0o600 })
-    await fsp.rename(tmp, file)
+    try {
+      await fsp.writeFile(tmp, text, { encoding: 'utf-8', mode: 0o600 })
+      await fsp.rename(tmp, file)
+    } catch (err) {
+      await fsp.unlink(tmp).catch(() => {})
+      throw err
+    }
   }
 
   async function load() {

@@ -44,7 +44,8 @@ export default function AiDisclosureDialog({
     //    非安全上下文（file:// 便携版）下它直接不可用 ⇒ 「复制申报说明」失败，
     //    而该功能的定位正是「可直接粘贴到平台申报入口」，失败等于整块作废。
     //    copyText 内部有 execCommand 兜底 + 统一 toast，失败也不静默。
-    await copyText(draft, '申报说明已复制到剪贴板')
+    const ok = await copyText(draft, '申报说明已复制到剪贴板')
+    if (!ok) return
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }

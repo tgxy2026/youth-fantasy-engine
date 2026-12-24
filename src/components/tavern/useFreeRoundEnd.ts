@@ -197,6 +197,12 @@ export function useFreeRoundEnd({
         endedAt: res.endedAt,
         updatedAt: Date.now(),
       }
+      // 收尾完成瞬间若已被中止，绝不落库归档（防止状态显示「已中止」但会话已被标为只读）
+      if (ctx.signal.aborted) {
+        const abortErr = new Error('已中止收尾')
+        abortErr.name = 'AbortError'
+        throw abortErr
+      }
       assertSummaryLock(lockToken)
       await store.saveFreeSession(updated)
       setSession(cur => (cur && cur.id === updated.id ? updated : cur))

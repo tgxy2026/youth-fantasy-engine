@@ -147,8 +147,8 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
     writeStringPref(`writing-next-snoozed:${projectId}`, '{}')
   }
   const exportBackup = async () => {
-    try { await onExport(); showToast('项目备份已导出', 'success') }
-    catch (e) { showToast(`导出备份失败：${e instanceof Error ? e.message : String(e)}`, 'error') }
+    try { await onExport(); showToast('项目包已导出', 'success') }
+    catch (e) { showToast(`导出项目包失败：${e instanceof Error ? e.message : String(e)}`, 'error') }
   }
   const dismissUpgrade = () => {
     writeStringPref(upgradeDismissKey(projectId), '1')
@@ -268,12 +268,12 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
           </h2>
           <HelpPopover title="「继续创作」按什么排" width="23rem" size={12}>
             <div className="space-y-1.5 text-11 leading-relaxed">
-              <p>这里不是"最近改过的章节列表"，而是<b>按你上次停下的位置</b>给下一步建议：接着写哪一章、哪份细纲还没落成正文、哪些候选还等你审。</p>
+              <p>这里不是"最近改过的章节列表"，而是<b>按你上次停下的位置</b>给下一步建议：接着写哪一章、还有哪些未用灵感或未回收伏笔待处理。</p>
               <p>下面的「接下来可以处理」是按<b>未完成的动作</b>排的，不是按时间 —— 所以它可能包含很久以前留着的候选；点进去处理掉，它就从这里消失。</p>
               <p>换项目后这块会重算，不会沿用上一个项目的进度。</p>
             </div>
           </HelpPopover>
-          <Button variant="primary" solid size="sm" onClick={() => onNavigate('editor', recent?.id)} aria-label={recent ? `继续写作：${recent.title || '未命名章'}` : '进入正文编辑，建立第一章'}>
+          <Button variant="primary" solid size="sm" onClick={() => onNavigate('editor', recent?.id)} aria-label={recent ? `继续写作：${recent.title || '未命名章'}` : '开始建立章节（进入正文编辑）'}>
             {recent ? '继续写作' : '开始建立章节'} <ChevronRight size={14} />
           </Button>
           {recent && (
@@ -375,7 +375,7 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
           <Button variant="bare" className="rounded-lg border border-ink-700 bg-ink-800/40 p-2 text-left hover:border-amber/40" onClick={() => onNavigate('editor')}>{chapters.length ? '✓' : '○'} 建卷与建章</Button>
           <Button variant="bare" className="rounded-lg border border-ink-700 bg-ink-800/40 p-2 text-left hover:border-amber/40" onClick={() => onNavigate('editor', recent?.id)}>{chapters.some(c => c.wordCount > 0) ? '✓' : '○'} 写入正文</Button>
           <Button variant="bare" className="rounded-lg border border-ink-700 bg-ink-800/40 p-2 text-left hover:border-amber/40" onClick={() => setOpenPanel('board')}>{chapterOutlines.length || chapters.some(c => c.summary.trim()) ? '✓' : '○'} 查看章节规划</Button>
-          <Button variant="bare" className="rounded-lg border border-ink-700 bg-ink-800/40 p-2 text-left hover:border-amber/40" onClick={() => void exportBackup()}>↗ 导出项目备份</Button>
+          <Button variant="bare" className="rounded-lg border border-ink-700 bg-ink-800/40 p-2 text-left hover:border-amber/40" onClick={() => void exportBackup()}>↗ 导出项目包</Button>
         </div>}
 
         {boardOpen && <div id="work-panel-board" className="mt-3 pt-3 border-t border-ink-700/60">

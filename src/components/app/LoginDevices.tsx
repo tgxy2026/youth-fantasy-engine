@@ -174,7 +174,7 @@ export default function LoginDevices() {
         <div className="space-y-3">
           <p className="text-12 leading-relaxed text-ink-400">
             同一个账号可以在多台设备上同时登录，这里列出它们。
-            撤回一台<strong className="text-ink-300">不会删除云端数据</strong>，只是那台设备需要重新登录。
+            撤销一台<strong className="text-ink-300">不会删除云端数据</strong>，只是那台设备需要重新登录。
           </p>
 
           {error && (

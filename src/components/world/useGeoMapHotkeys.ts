@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef } from 'react'
 import type { HotActions } from '@/components/world/geoMapModelTypes'
+import { getActiveOverlayScope } from '@/lib/app/overlayScope'
 
 export function useGeoMapHotkeys(actions: HotActions) {
   const hotRef = useRef<HotActions | null>(null)
@@ -15,10 +16,11 @@ export function useGeoMapHotkeys(actions: HotActions) {
       const h = hotRef.current
       if (!h) return
       if (h.mapMode === '图片') return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+      if (getActiveOverlayScope() !== null || document.querySelector('[role="dialog"]')) return
       const el = e.target as HTMLElement | null
       const tag = el?.tagName || ''
       const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el?.isContentEditable
-      if (e.isComposing) return
       const mod = e.ctrlKey || e.metaKey
       const key = e.key.toLowerCase()
       if (key === 'escape') {

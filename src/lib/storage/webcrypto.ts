@@ -36,7 +36,7 @@ type CryptoHost = { crypto?: CryptoApi }
  */
 export function webcrypto(): CryptoApi {
   const c = (globalThis as CryptoHost).crypto
-  if (!c || !c.subtle) throw new Error('当前环境不支持 WebCrypto（crypto.subtle 缺失）')
+  if (!c || !c.subtle) throw new Error('当前环境不支持加密解密功能（缺少 WebCrypto 支持）')
   return c
 }
 

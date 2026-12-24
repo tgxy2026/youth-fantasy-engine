@@ -6,7 +6,7 @@
  * 所有外部行为通过 `EditorSurface` 暴露，与 React 控制逻辑与输入法防线完全对齐。
  */
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react'
-import { Annotation, Compartment, EditorState, type Extension } from '@codemirror/state'
+import { Annotation, Compartment, EditorState, Prec, Transaction, type Extension } from '@codemirror/state'
 import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, redo, undo } from '@codemirror/commands'
 import type { EditorCoords, EditorSurface } from '@/lib/editor/editorSurface'
@@ -249,6 +249,15 @@ export function CodeMirrorProseEditor({
       themeCompRef.current.of(buildThemeExtension(fs, pb)),
       placeholderCompRef.current.of(cmPlaceholder(ph)),
       proseDecorationExtension(),
+      // 最高优先级拦截：让业务快捷键（AI 伴写 Ctrl+Enter / → / Alt+\ / Alt+/ / Esc、@ 补全、/ 命令、Tab/Enter 缩进）
+      // 优先于 CM6 defaultKeymap（后者内置了 Mod-Enter / ArrowRight / Enter 等绑定，会提前吞掉事件）
+      Prec.highest(EditorView.domEventHandlers({
+        keydown(event) {
+          clearScrollPin()
+          const handled = cbRef.current.onKeyDown?.(event)
+          return handled === true || event.defaultPrevented
+        },
+      })),
       EditorView.domEventHandlers({
         beforeinput(event, view) {
           if (isComposingRef.current || view.composing) return false
@@ -258,16 +267,12 @@ export function CodeMirrorProseEditor({
             view.dispatch({
               changes: { from: main.from, to: main.to, insert: event.data },
               selection: { anchor: main.from + event.data.length },
+              scrollIntoView: true,
               userEvent: 'input.type',
             })
             return true
           }
           return false
-        },
-        keydown(event) {
-          clearScrollPin()
-          const handled = cbRef.current.onKeyDown?.(event)
-          return handled === true || event.defaultPrevented
         },
         wheel() {
           clearScrollPin()
@@ -547,6 +552,7 @@ export function CodeMirrorProseEditor({
           v.dispatch({
             changes: { from: a, to: b, insert: text },
             selection: { anchor: sa, head: sb },
+            scrollIntoView: true,
             annotations: apiReplaceAnn.of(true),
           })
           cbRef.current.onChange(v.state.doc.toString())
@@ -715,7 +721,7 @@ export function CodeMirrorProseEditor({
           anchor: Math.min(prevSel.anchor, nextLen),
           head: Math.min(prevSel.head, nextLen),
         },
-        annotations: syncFromPropsAnn.of(true),
+        annotations: [syncFromPropsAnn.of(true), Transaction.addToHistory.of(false)],
       })
     }
   }, [chapterKey, value])

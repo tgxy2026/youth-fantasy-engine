@@ -99,7 +99,8 @@ export function PlotCanvasConnHandles({
             {onCycleConnKind && (
               <button
                 type="button"
-                onPointerDown={e => { e.stopPropagation(); onCycleConnKind(i) }}
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => { e.stopPropagation(); onCycleConnKind(i) }}
                 title="点击切换连线逻辑关系（因果 → 分支 → 回环）"
                 className="px-1.5 py-0.5 rounded bg-ink-850/95 border border-ink-600 text-9 text-ink-200 hover:border-amber/60 whitespace-nowrap shadow-sm"
                 style={{ color: meta.color }}
@@ -109,7 +110,8 @@ export function PlotCanvasConnHandles({
             )}
             <Button
               variant="bare"
-              onPointerDown={e => { e.stopPropagation(); onRemoveConn(i) }}
+              onPointerDown={e => e.stopPropagation()}
+              onClick={e => { e.stopPropagation(); onRemoveConn(i) }}
               title="取消这条推演链"
               aria-label="取消这条推演链"
               className="w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-300 hover:text-danger hover:border-red-400 flex items-center justify-center"

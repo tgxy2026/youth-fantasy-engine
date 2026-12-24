@@ -114,11 +114,16 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
     const onDown = (e: MouseEvent) => {
       if (keepToolsOnOutsideClick) return
       const el = e.target as Element | null
-      if (el?.closest('[data-settings-trigger], [role="dialog"], [role="menu"]')) return
+      if (el?.closest('[data-settings-trigger], [role="dialog"], [role="menu"], [data-ui-popup-root]')) return
       if (flyoutRef.current && !flyoutRef.current.contains(e.target as Node)) onCloseTools()
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) onCloseTools()
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+      if (document.querySelector('[role="dialog"]')) return
+      if (document.querySelector('[data-ui-popup-root]')?.childElementCount) return
+      e.preventDefault()
+      e.stopPropagation()
+      onCloseTools()
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
@@ -352,10 +357,10 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
           </div>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
-          <Button onClick={onExitProject} title="返回项目列表" aria-label="切换项目" variant="ghost" iconOnly size="xs">
+          <Button onClick={onExitProject} title="返回项目中心" aria-label="返回项目中心" variant="ghost" iconOnly size="xs">
             <ArrowLeft size={13} />
           </Button>
-          <Button onClick={onExport} title="导出当前项目 JSON 备份" aria-label="备份当前项目" variant="ghost" iconOnly size="xs">
+          <Button onClick={onExport} title="导出项目包（.json）" aria-label="导出项目包" variant="ghost" iconOnly size="xs">
             <Upload size={13} />
           </Button>
         </div>
@@ -569,7 +574,7 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
             size="xs"
             onClick={onCloseTools}
             title="收起设置面板"
-            aria-label="关闭设置面板"
+            aria-label="收起设置面板"
           >
             <X size={13} />
           </Button>

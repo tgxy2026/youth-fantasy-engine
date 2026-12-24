@@ -303,11 +303,11 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
         <h2 className="text-base font-bold text-ink-50">我的参考资料</h2>
         <span className="text-12 text-ink-400">长期挂载 · 按需召回</span>
         <HelpPopover title="我的参考资料怎么用" side="right" width="24rem" size={13}>
-          <p>把设定集 / 资料 / 笔记挂在这里，写作时 AI 会按「与当前章节意思相近」自动捞出相关片段补进上下文 —— 与上面那些内置素材不同，这些是<b>给你的 AI 读</b>的。</p>
+          <p>把设定集 / 资料 / 笔记挂在这里，写作时 AI 会按「与当前章节意思相近」自动捞出相关片段补进上下文 —— 与「内置参考」不同，这些是<b>给你的 AI 读</b>的。</p>
           <p className="mt-1.5">与「一键拆书」的区别：拆书是把一本书<b>一次性</b>抽成设定、抽完就散；这里是<b>长期挂着</b>、随时可用。</p>
           <p className="mt-1.5">🔴 <b>导入不会自动生效</b>：要你在列表里勾选「启用」，它才会参与召回。导入本身也不消耗额度。</p>
           <p className="mt-1.5">配好嵌入模型走语义匹配（更准）；没配则退化为关键词匹配（还能用，只是差些）。</p>
-          <p className="mt-1.5">📁 资料只存在本机：<b>不参与云盘同步</b>。默认也不打进备份 / 导出 —— 要连资料一起搬走，就在列表下方勾选「随导出 / 备份带走」。</p>
+          <p className="mt-1.5">📁 资料只存在本机：<b>不参与云同步</b>。默认也不打进备份 / 导出 —— 要连资料一起搬走，就在列表下方勾选「导出项目包 / 导出备份文件时，连这些资料一起带走」。</p>
           <AIDataSourceNote feature="kb-recall" />
         </HelpPopover>
       </div>
@@ -541,7 +541,7 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
             onChange={e => void onToggleInBackup(e.target.checked)}
           />
           <span className="text-11 text-ink-400">
-            导出迁移包 / 导出备份文件时，连这些资料一起带走
+            导出项目包 / 导出备份文件时，连这些资料一起带走
             <span className="block text-10 text-ink-500">
               自动备份（每 5 分钟 / 每日）恒定不含资料 —— 长文档反复写进高频备份会让数据文件迅速变大；资料本身始终不参与云盘同步。
             </span>

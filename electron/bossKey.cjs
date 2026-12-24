@@ -77,6 +77,7 @@ function toggle(win) {
     win.hide()
     return { ok: true, hidden: true }
   }
+  if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
   send(win, { hidden: false })
@@ -155,7 +156,8 @@ function dispose() {
 function showWindow(win) {
   const w = win || attachedWin
   if (!w || w.isDestroyed()) return { ok: false, error: '窗口不可用' }
-  if (!w.isVisible()) {
+  if (!w.isVisible() || w.isMinimized()) {
+    if (w.isMinimized()) w.restore()
     w.show()
     w.focus()
     send(w, { hidden: false })

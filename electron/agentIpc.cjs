@@ -561,7 +561,7 @@ function registerAgentIpc({
     })
   })
 
-  return { invalidateEnginePage }
+  return { invalidateEnginePage, startModeService }
 }
 
 module.exports = { registerAgentIpc }

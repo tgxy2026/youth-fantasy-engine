@@ -238,6 +238,8 @@ export function GeoMapSidebar({
         showToast('已保存「' + name + '」设置', 'success')
       }
       onChanged()
+    } catch (e) {
+      showToast('保存地图失败：' + (e instanceof Error ? e.message : String(e)), 'error')
     } finally {
       setBusy(false)
     }
@@ -274,6 +276,8 @@ export function GeoMapSidebar({
       await db.deleteTableRow(m.id)
       showToast('已删除「' + name + '」', 'success')
       onChanged()
+    } catch (e) {
+      showToast('删除地图失败：' + (e instanceof Error ? e.message : String(e)), 'error')
     } finally {
       setBusy(false)
     }

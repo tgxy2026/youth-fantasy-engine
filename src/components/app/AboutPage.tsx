@@ -182,7 +182,7 @@ export default function AboutPage() {
                 />
                 <div className="text-lg font-semibold text-ink-50">铁骨咸鱼</div>
                 <p className="text-ink-400 text-xs mt-2 leading-relaxed">
-                  在你的世界中讲述你的故事（B站主页有软件使用的视频教程，欢迎加群交流分享或反馈Bug）
+                  在你的世界中讲述你的故事（B 站主页有软件使用的视频教程，欢迎加群交流分享或反馈 Bug）
                 </p>
                 <a
                   href={BILI_URL}
@@ -272,7 +272,7 @@ export default function AboutPage() {
                     <Download size={13} /> 前往 Gitee 下载 <ExternalLink size={11} />
                   </a>
                   <p className="mt-3 text-10 leading-relaxed text-ink-500">
-                    换设备前请先在左下角设置中的存储区导出 JSON 备份，再按目标版本的导入提示操作。
+                    换设备前请先在左下角设置中的存储区「导出全部数据」，再按目标版本的导入提示操作。
                   </p>
                 </>
               ) : (
@@ -333,7 +333,7 @@ export default function AboutPage() {
                   <p className="mt-4 text-11 text-ink-400 leading-relaxed">
                     网页版<strong className="text-ink-300">不需要更新</strong>：刷新页面即加载最新版本。
                     想离线使用、或需要导出 PDF / 更换应用图标等桌面能力，可到发布页下载桌面版 ——
-                    可先在网页存储区导出 JSON 备份，再按桌面版导入提示操作。
+                    可先在网页存储区「导出全部数据」，再按桌面版导入提示操作。
                   </p>
                 ) : PORTABLE ? (
                   <p className="mt-4 text-11 text-ink-400 leading-relaxed">

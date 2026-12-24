@@ -64,8 +64,14 @@ function registerDataPathIpc({
       if (!await acquireDataGuard(p)) return { ok: false, path: null, adopted: false, error: '目标数据文件正被其他实例使用或无法取得独占权。' }
       let adopted = false
       let copied = 0
+      let targetExists = false
       try {
         await fsp.access(p)
+        targetExists = true
+      } catch {
+        targetExists = false
+      }
+      if (targetExists) {
         adopted = true // 目标已有数据文件 → 通常是另一台设备同步过来的，改用那份
         // 🔴 接管别人的资料时**不搬外置文件**：两套备份混进同一个 blobs 目录会互相覆盖。
         //    提示口径由渲染层负责（adopted 已回传），这里只保证不静默混库。
@@ -91,7 +97,7 @@ function registerDataPathIpc({
             error: '目标位置的数据文件是空库（没有项目和设定）。为免看起来像“资料消失”，已取消切换；如确实要用空库，请先在原位置新建项目再切换。',
           }
         }
-      } catch {
+      } else {
         // 🔴 3.8.2 深查：目标位置可能有上次遗留的 blobs/data-v3（数据文件已不在）。
         //    直接往里拷会把两份分片混在同一个 store 目录，装配时旧记录会「复活」；先挪到旁边（不删）。
         const parked = blobMove.parkTargetTrees(p)
@@ -141,8 +147,14 @@ function registerDataPathIpc({
       if (!await acquireDataGuard(p)) return { ok: false, path: null, adopted: false, error: '目标数据文件正被其他实例使用或无法取得独占权。' }
       let adopted = false
       let copied = 0
+      let targetExists = false
       try {
         await fsp.access(p)
+        targetExists = true
+      } catch {
+        targetExists = false
+      }
+      if (targetExists) {
         adopted = true // 默认位置原本就有数据 → 沿用那份
         let targetText = ''
         try { targetText = await fsp.readFile(p, 'utf-8') } catch { targetText = '' }
@@ -163,7 +175,7 @@ function registerDataPathIpc({
             error: '默认位置的数据文件是空库（没有项目和设定）。为免看起来像“资料消失”，已取消切换。',
           }
         }
-      } catch {
+      } else {
         // 🔴 同上：回迁也要先挪走默认位置可能残留的旧目录，避免两份分片混在一起
         const parked = blobMove.parkTargetTrees(p)
         if (!parked.ok) {

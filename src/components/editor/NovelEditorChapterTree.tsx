@@ -307,7 +307,9 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                     <div className="my-1 mx-2 border-t border-ink-700" />
                     <div className="px-3 py-1 text-10 text-ink-500">按章节导出</div>
                     <Button variant="bare"
+                      disabled={allChapters.length === 0}
                       onClick={async () => {
+                        if (allChapters.length === 0) return
                         // 每章一个文件——使用循环 setTimeout 避免浏览器拦截多个下载
                         const m = await import('@/lib/storage/exporter')
                         let i = 0
@@ -320,7 +322,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                         tick()
                         setExportOpen(false)
                       }}
-                      className="w-full text-left !justify-start px-3 py-1.5 text-12 text-ink-200 hover:bg-ink-700 flex items-center gap-2"
+                      className="w-full text-left !justify-start px-3 py-1.5 text-12 text-ink-200 hover:bg-ink-700 flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Upload size={11} /> 全部章节逐一导出（{chapters.length} 个文件）
                     </Button>
@@ -650,7 +652,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                                 <Hash size={12} />
                               </Button>
                             )}
-                            <span className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                            <span className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
                               {!ch.excludeFromNumbering && (
                                 <Button variant="bare"
                                   onClick={e => { e.stopPropagation(); toggleExcludeNumbering(ch) }}

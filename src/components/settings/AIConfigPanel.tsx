@@ -441,7 +441,7 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
     <section className="rounded-lg border border-ink-700 bg-ink-850/30">
       <div className="shrink-0 px-4 py-3 border-b border-ink-700">
         <div className="flex items-center gap-1.5">
-          <h2 className="text-14 font-semibold text-ink-100">{wcpView ? 'WCP 模式 · 网页资料包' : connectionView === 'agent' ? 'Agent 连接' : connectionView === 'acp' ? 'ACP 连接' : '模型配置'}</h2>
+          <h2 className="text-14 font-semibold text-ink-100">{wcpView ? 'WCP 模式 · 网页资料包' : connectionView === 'agent' ? 'MCP 模式 · Agent 连接' : connectionView === 'acp' ? 'ACP 连接' : '模型配置'}</h2>
           <HelpPopover title="模型配置怎么用" width="24rem" size={14}>
             <p>全应用共用这一份模型配置 —— AI 辅助规划、逐章连写（创意写作）、取名、校对、设定补全都按这里选中的「当前」模型走；下方「AI 用途路由」还能给创作 / 审校 / 整理三类任务分别指定模型，留空即跟随当前模型；酒馆模式默认也跟随它，但可在酒馆「控制面板」里单独指定（含「整理记忆用的模型」）。桌面安装版切到 ACP 模式后，这些入口改由「ACP 连接」里的 Agent 处理，本节配置不参与。</p>
             <p className="mt-1.5">三种添加方式：</p>
@@ -504,7 +504,7 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
         <ConnectionModeCapsule status={modeStatus} />
       </div>
       {!wcpView && !(connectionView === 'acp' && modeStatus?.phase === 'stable' && modeStatus.mode === 'acp') && <div className="px-4 pt-2.5" data-connection-mode-state={modeStatus?.phase ?? 'loading'}>
-        {modeStatus === null ? <p className="text-11 text-ink-500">正在读取连接模式…</p> : modeStatus.phase === 'switching' ? (
+        {modeStatus === null ? <p className="text-11 text-ink-500">正在读取运行模式…</p> : modeStatus.phase === 'switching' ? (
           <div className="rounded-lg border border-amber/30 bg-amber/[0.07] px-3 py-2.5">
             <p className="flex items-center gap-2 text-12 text-amber">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber" />
@@ -515,7 +515,7 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
           </div>
         ) : modeStatus.phase === 'blocked' ? (
           <div className="rounded-lg border border-amber/30 bg-amber/[0.07] px-3 py-2.5 text-11 leading-relaxed">
-            <p className="text-12 font-medium text-amber">连接模式不可用：{modeStatus.reason || '状态未确认'}</p>
+            <p className="text-12 font-medium text-amber">运行模式不可用：{modeStatus.reason || '状态未确认'}</p>
             {modeStatus.lock && <p className="mt-1 text-ink-400">检测到宿主锁：PID {modeStatus.lock.pid ?? '未知（记录损坏）'}{modeStatus.lock.alive === true ? '（进程仍在运行）' : modeStatus.lock.alive === false ? '（进程已退出）' : ''}</p>}
             {modeStatus.canRecover ? <>
               <p className="mt-1 text-ink-400">安全恢复会释放遗留锁、停用未确认的 Agent 连接、把不可信模式记录留档，并固定回到 API 模式；不会删除作品数据或 Agent 请求账本。</p>

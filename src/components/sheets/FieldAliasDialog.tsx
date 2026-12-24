@@ -178,7 +178,7 @@ export default function FieldAliasDialog({
                     <div key={t.key} className="px-3 py-2">
                       <div className="flex items-center gap-3">
                         <div className="w-[38%] shrink-0 min-w-0">
-                          <div className="text-12 text-ink-200 truncate" title={t.key}>{t.label}</div>
+                          <div className="text-12 text-ink-200 truncate" title={t.label}>{t.label}</div>
                           <div className="text-10 text-ink-500 truncate" title={t.hint}>{t.hint}</div>
                         </div>
                         <div className="flex-1 min-w-0">

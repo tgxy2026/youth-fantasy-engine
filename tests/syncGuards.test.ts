@@ -75,7 +75,7 @@ async function main() {
       threw = true
       msg = e instanceof Error ? e.message : String(e)
     }
-    ok('🔴 全空载荷被拒（不是「12 个空 store 也算有内容」）', threw && /empty push/.test(msg), msg)
+    ok('🔴 全空载荷被拒（不是「12 个空 store 也算有内容」）', threw && /空推覆盖云端/.test(msg), msg)
     ok('被拒时没有真的推上去', pushes.length === afterSeed, `${pushes.length} vs ${afterSeed}`)
   }
 
@@ -98,7 +98,7 @@ async function main() {
       threw = true
       msg = e instanceof Error ? e.message : String(e)
     }
-    ok('🔴 云端载荷解不开时抛错（不再拿本地 cache 去覆盖它）', threw && /undecryptable/.test(msg), msg)
+    ok('🔴 云端载荷解不开时抛错（不再拿本地 cache 去覆盖它）', threw && /无法解密/.test(msg), msg)
     ok('🔴 只尝试了一次，不进入重试循环', pushCount === 1, String(pushCount))
     ok('状态置为 error（界面不会假装同步中）', cloud.getStatus() === 'error', cloud.getStatus())
   }

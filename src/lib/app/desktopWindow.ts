@@ -4,6 +4,7 @@
  * 🔴 只有桌面版接管 F11 / ESC；浏览器与便携版保持原生语义，不抢键。
  */
 import type { ElectronWindowAPI } from './desktopBridges'
+import { getActiveOverlayScope } from './overlayScope'
 
 /** 是否有窗口控制桥（B2 真·全屏）：桌面版 preload 注入；浏览器 / 便携版没有 */
 export const HAS_WINDOW_BRIDGE: boolean =
@@ -27,10 +28,14 @@ export function installFullscreenShortcuts(): () => void {
   const w = windowApi()
   if (!w) return () => {}
   const onKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
     if (e.key === 'F11') {
       e.preventDefault() // 桌面版接管 F11，避免浏览器语义（webview 场景）叠加
       void toggleFullscreen()
     } else if (e.key === 'Escape') {
+      // 有弹窗或浮层打开时，Esc 优先归浮层，不顺带退出桌面全屏
+      if (getActiveOverlayScope() !== null || document.querySelector('[role="dialog"]')) return
       // ESC 只在全屏时退出（与浏览器一致）；非全屏时不动它，免得干扰弹窗关闭等既有语义
       void w.isFullscreen().then(on => { if (on) void w.setFullScreen(false) })
     }

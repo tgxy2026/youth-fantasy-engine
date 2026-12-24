@@ -58,20 +58,21 @@ const editor = read('src/components/editor/NovelEditorCompanionMenu.tsx') + '\n'
   ok('🔴 refreshGhost 重置熔断与 Esc 抑制（否则上一次的拒绝会挡住这次主动请求）',
     /ghostFail\.current = 0/.test(ghost) && /ghostDismissed\.current = null/.test(ghost))
   ok('前文太短时不发请求（与自动伴写同一道门槛）',
-    /if \(before\.trim\(\)\.length < 12\) return/.test(ghost))
+    /if \(before\.trim\(\)\.length < 12\)[\s\S]{0,80}?return/.test(ghost))
 }
 
 // ---------- ④ 🔴 按键接线（2.4.0 · A5 换过键位，见下）----------
 {
   // 🆕 A5：Tab 无条件让给编辑器缩进 ⇒ 采纳改由 Ctrl+Enter 承担
   ok('🔴 Ctrl/Cmd+Enter 接到「采纳」（原 Tab 的职责）',
-    /e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\)/.test(ghost) && /acceptGhost\(\)/.test(ghost))
-  ok('🔴 采纳分支先 preventDefault（不让它落成换行）',
-    /e\.preventDefault\(\)\s*\n\s*if \((?:isComposing|e\.nativeEvent\.isComposing)\) return/.test(ghost))
+    /isEnter && \(e\.ctrlKey \|\| e\.metaKey\)/.test(ghost) && /acceptGhost\(\)/.test(ghost))
+  ok('🔴 入口先守 isComposing（输入法选字期间不抢 Esc / Enter / → / Alt+\\）且采纳分支先 preventDefault',
+    /if \(isComposing\) return\s*\n\s*if \(e\.key === 'Escape' && ghost\)/.test(ghost)
+    && /if \(isEnter && \(e\.ctrlKey \|\| e\.metaKey\) && !e\.altKey && !e\.shiftKey\) \{\s*\n\s*e\.preventDefault\(\)/.test(ghost))
   ok('🔴 「换一句」改挂 Alt+/（原 Ctrl+Enter 让位给采纳）',
-    /e\.altKey && \(e\.key === '\/' \|\| e\.code === 'Slash'\)/.test(ghost))
+    /e\.altKey && !e\.ctrlKey && !e\.metaKey && \(e\.key === '\/' \|\| \('code' in e && e\.code === 'Slash'\)\)/.test(ghost))
   ok('原有的 Alt+\\ 手动触发保留（那是"首次触发"，与"换一句"分工不同）',
-    /e\.altKey && \(e\.key === '\\\\' \|\| e\.code === 'Backslash'\)/.test(ghost))
+    /e\.altKey && !e\.ctrlKey && !e\.metaKey && \(e\.key === '\\\\' \|\| \('code' in e && e\.code === 'Backslash'\)\)/.test(ghost))
   ok('→ 采纳保留（光标已在正文末尾时）',
     /e\.key === 'ArrowRight' && ghost/.test(ghost))
   // 🔴 本用例的核心：Tab 必须**不再**出现在伴写的按键处理里 ——

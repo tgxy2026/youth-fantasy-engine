@@ -30,6 +30,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDownUp, MoreHorizontal } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Z } from '@/lib/app/zLayer'
+import { getActiveOverlayScope } from '@/lib/app/overlayScope'
 
 export interface MoreMenuItem {
   key: string
@@ -59,7 +60,13 @@ export default function TableMoreMenu({ items, label, title }: Props) {
     const onDown = (e: MouseEvent) => {
       if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false)
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+      if (getActiveOverlayScope() !== null || document.querySelector('[role="dialog"]')) return
+      e.preventDefault()
+      e.stopPropagation()
+      setOpen(false)
+    }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
     return () => {

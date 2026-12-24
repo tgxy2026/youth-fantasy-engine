@@ -191,24 +191,28 @@ export default function TavernScript() {
     const sid = activeStoryId
     if (!sid) { showToast('先选中一个故事，再导出', 'error'); return }
     if (dirty) { showToast('有未保存的改动 —— 先点「保存」，再导出', 'error'); return }
-    const s = await getStory(sid)
-    if (!s) { showToast('这个故事已经不存在了', 'error'); return }
-    const scs = await listScripts()
-    const full: ScriptDraftFields[] = []
-    for (const it of scs.filter(x => x.storyId === sid)) {
-      const sc = await getScript(it.id)
-      if (sc) {
-        full.push({
-          name: sc.name, situation: sc.situation, opening: sc.opening,
-          playerRole: sc.playerRole, goal: sc.goal, taboo: sc.taboo,
-        })
+    try {
+      const s = await getStory(sid)
+      if (!s) { showToast('这个故事已经不存在了', 'error'); return }
+      const scs = await listScripts()
+      const full: ScriptDraftFields[] = []
+      for (const it of scs.filter(x => x.storyId === sid)) {
+        const sc = await getScript(it.id)
+        if (sc) {
+          full.push({
+            name: sc.name, situation: sc.situation, opening: sc.opening,
+            playerRole: sc.playerRole, goal: sc.goal, taboo: sc.taboo,
+          })
+        }
       }
+      const text = serializeStoryImport({
+        name: s.name, setting: s.setting, entries: s.entries ?? [], scripts: full,
+      })
+      downloadText(`${storyDisplayName(s)}.txt`, text)
+      showToast(`已导出「${storyDisplayName(s)}」—— 词条 ${s.entries?.length ?? 0} 条 · 剧本 ${full.length} 份`)
+    } catch (e) {
+      showToast('导出故事失败：' + (e instanceof Error ? e.message : String(e)), 'error')
     }
-    const text = serializeStoryImport({
-      name: s.name, setting: s.setting, entries: s.entries ?? [], scripts: full,
-    })
-    downloadText(`${storyDisplayName(s)}.txt`, text)
-    showToast(`已导出「${storyDisplayName(s)}」—— 词条 ${s.entries?.length ?? 0} 条 · 剧本 ${full.length} 份`)
   }
 
   const save = async () => {
@@ -255,16 +259,20 @@ export default function TavernScript() {
         danger: true,
       })
       if (!okGo) return
-      const { reboundChars } = await deleteStory(story.id)
-      await refresh()
-      setStory(null)
-      setKind(null)
-      setStoryDirty(false)
-      // 解绑了卡要说清楚去向 —— 不说的话作者会以为那几张卡跟着没了
-      showToast(
-        reboundChars
-          ? `已删除故事 · ${reboundChars} 张角色卡已移到「未归属」，可在角色卡片里重新归类`
-          : '已删除故事')
+      try {
+        const { reboundChars } = await deleteStory(story.id)
+        await refresh()
+        setStory(null)
+        setKind(null)
+        setStoryDirty(false)
+        // 解绑了卡要说清楚去向 —— 不说的话作者会以为那几张卡跟着没了
+        showToast(
+          reboundChars
+            ? `已删除故事 · ${reboundChars} 张角色卡已移到「未归属」，可在角色卡片里重新归类`
+            : '已删除故事')
+      } catch (e) {
+        showToast('删除故事失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+      }
       return
     }
     if (kind === 'script' && cur) {
@@ -275,12 +283,16 @@ export default function TavernScript() {
         danger: true,
       })
       if (!okGo) return
-      await deleteScript(cur.id)
-      await refresh()
-      setCur(null)
-      setKind(null)
-      setScriptDirty(false)
-      showToast('已删除剧本')
+      try {
+        await deleteScript(cur.id)
+        await refresh()
+        setCur(null)
+        setKind(null)
+        setScriptDirty(false)
+        showToast('已删除剧本')
+      } catch (e) {
+        showToast('删除剧本失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+      }
     }
   }
 

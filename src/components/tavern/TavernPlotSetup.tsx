@@ -562,7 +562,7 @@ export default function TavernPlotSetup({ open, onCreate, onCancel }: Props) {
             </section>
 
             <div className="text-11 text-ink-500 border-t border-ink-700 pt-2">
-              ⚠️ 角色卡与人物关系表都是「全书当前快照」、没有时间版本。
+              ⚠️ 角色卡与角色关系表都是「全书当前快照」、没有时间版本。
               推演早期剧情时，若卡上写着他「已继任宗主」，带进去就会错位 —— 请留意这种状态错位。
             </div>
           </>

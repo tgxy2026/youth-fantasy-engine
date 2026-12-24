@@ -91,34 +91,63 @@ export default function PlotCandidatePanel({ onClose }: { onClose: () => void })
       for (let i = 1; i < r.created; i++) recordAiMetric('candidate', 'shown')
       showToast(`已生成 ${r.created} 条候选（只保存候选，细纲未改动）`, 'success')
       setCands((await loadPlotCandidates(pid)).list)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
   }
 
   const apply = async (c: PlotCandidate) => {
-    const r = await applyPlotCandidate(pid, c.id)
-    setLastReport(reportLines(r.report))
-    setCands((await loadPlotCandidates(pid)).list)
-    if (r.ok) { recordAiMetric('candidate', 'accepted'); showToast(`已写入 ${r.report.okCount} 个字段`, 'success') }
-    else setErr(r.error ?? '没有写入任何字段')
+    if (busy) return
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await applyPlotCandidate(pid, c.id)
+      setLastReport(reportLines(r.report))
+      setCands((await loadPlotCandidates(pid)).list)
+      if (r.ok) { recordAiMetric('candidate', 'accepted'); showToast(`已写入 ${r.report.okCount} 个字段`, 'success') }
+      else setErr(r.error ?? '没有写入任何字段')
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
   }
 
   const revert = async (c: PlotCandidate) => {
-    const r = await revertPlotCandidate(pid, c.id)
-    setCands((await loadPlotCandidates(pid)).list)
-    if (r.ok) { recordAiMetric('candidate', 'undone'); showToast(`已撤销 ${r.reverted} 个字段`, 'success'); setLastReport([]) }
-    else {
-      setErr(r.error ?? '撤销失败')
-      setLastReport(r.blocked.map(b => `${b.label}：当前「${b.current}」，应用后应为「${b.expected}」`))
+    if (busy) return
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await revertPlotCandidate(pid, c.id)
+      setCands((await loadPlotCandidates(pid)).list)
+      if (r.ok) { recordAiMetric('candidate', 'undone'); showToast(`已撤销 ${r.reverted} 个字段`, 'success'); setLastReport([]) }
+      else {
+        setErr(r.error ?? '撤销失败')
+        setLastReport(r.blocked.map(b => `${b.label}：当前「${b.current}」，应用后应为「${b.expected}」`))
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
     }
   }
 
   const discard = async (c: PlotCandidate) => {
-    const ok = await discardPlotCandidate(pid, c.id, '作者在面板里放弃')
-    if (ok) {
-      recordAiMetric('candidate', 'rejected')
-      setCands((await loadPlotCandidates(pid)).list); showToast('已放弃（保留记录）', 'info')
+    if (busy) return
+    setBusy(true)
+    setErr('')
+    try {
+      const ok = await discardPlotCandidate(pid, c.id, '作者在面板里放弃')
+      if (ok) {
+        recordAiMetric('candidate', 'rejected')
+        setCands((await loadPlotCandidates(pid)).list); showToast('已放弃（保留记录）', 'info')
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
     }
   }
 

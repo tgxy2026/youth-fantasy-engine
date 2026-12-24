@@ -63,6 +63,7 @@ export interface JieWenJiPanelLayout {
     onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void
     onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => void
     onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => void
+    onPointerCancel: (e: React.PointerEvent<HTMLDivElement>) => void
   }
 }
 
@@ -266,6 +267,7 @@ export function useJieWenJiPanelLayout(): JieWenJiPanelLayout {
       onPointerDown: onResizePointerDown,
       onPointerMove: onResizePointerMove,
       onPointerUp: endResize,
+      onPointerCancel: endResize,
     },
   }
 }

@@ -8,12 +8,11 @@ interface Opts {
   indentUnit: IndentUnit
   pasteNormalize: boolean
   updateContent: (content: string) => void
-  onContentChange: (value: string) => void
 }
 
 /** 编辑器原生 CM6 撤销栈写入、Tab 缩进、回车续缩进与粘贴归一 */
 export function useEditorTextFormat({
-  taRef, selRef, indentUnit, pasteNormalize, updateContent, onContentChange,
+  taRef, selRef, indentUnit, pasteNormalize, updateContent,
 }: Opts) {
   const replaceAllText = (next: string) => {
     const ta = taRef.current
@@ -23,7 +22,6 @@ export function useEditorTextFormat({
     const pos = Math.min(caretBefore, next.length)
     ta.replaceRange(0, ta.value.length, next, pos, pos)
     selRef.current = { start: pos, end: pos }
-    onContentChange(ta.value)
   }
 
   const applyIndent = (dir: 'in' | 'out') => {
@@ -39,9 +37,14 @@ export function useEditorTextFormat({
     const next = dir === 'in' ? indentBlock(block, indentUnit) : outdentBlock(block, indentUnit)
     if (next === block) return
     ta.focus()
-    ta.replaceRange(blockStart, blockEnd, next, blockStart, blockStart + next.length)
-    selRef.current = { start: blockStart, end: blockStart + next.length }
-    onContentChange(ta.value)
+    if (s0 === s1) {
+      const nextCaret = Math.max(blockStart, Math.min(blockStart + next.length, s0 + (next.length - block.length)))
+      ta.replaceRange(blockStart, blockEnd, next, nextCaret, nextCaret)
+      selRef.current = { start: nextCaret, end: nextCaret }
+    } else {
+      ta.replaceRange(blockStart, blockEnd, next, blockStart, blockStart + next.length)
+      selRef.current = { start: blockStart, end: blockStart + next.length }
+    }
   }
 
   const insertNewlineWithIndent = () => {
@@ -55,7 +58,6 @@ export function useEditorTextFormat({
     ta.focus()
     const caret = s0 + text.length
     ta.replaceRange(s0, s1, text, caret, caret)
-    onContentChange(ta.value)
   }
 
   const handlePaste = (e: ClipboardEvent | ReactClipboardEvent<HTMLElement>) => {
@@ -70,7 +72,6 @@ export function useEditorTextFormat({
     const s0 = ta.selectionStart, s1 = ta.selectionEnd
     const caret = s0 + normalized.length
     ta.replaceRange(s0, s1, normalized, caret, caret)
-    onContentChange(ta.value)
   }
 
   return { replaceAllText, applyIndent, insertNewlineWithIndent, handlePaste }

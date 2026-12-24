@@ -36,7 +36,7 @@ export function portableWriteLockCopy(web: boolean): {
       subject: '云端数据',
       writeBackTo: '云端',
       primaryLabel: '导出全部数据',
-      backupHint: '建议先导出一份 JSON 备份（可导入桌面版），再决定是否继续。',
+      backupHint: '建议先点「导出全部数据」留档（JSON，可导入桌面版），再决定是否继续。',
     }
   }
   return {

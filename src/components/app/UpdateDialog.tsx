@@ -263,6 +263,8 @@ export default function UpdateDialog({
     <Modal
       open={open}
       onClose={downloading ? () => {} : onClose}
+      dismissible={!downloading}
+      showCloseButton={!downloading}
       title={`发现新版本 v${latest?.version ?? ''}`}
       width="md"
       footer={footer()}

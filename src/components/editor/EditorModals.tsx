@@ -11,7 +11,7 @@ import { aiProofreadText, aiProofreadLogic, isReplaceable, type ProofreadIssue, 
 import { applyProofReplacement, reanchorIssues, APPLY_FAILURE_TEXT } from '@/lib/editor/proofApply'
 import { useTaskRunner, taskChapter, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
 import { buildProjectContext } from '@/lib/ai/aiContext'
-import { confirmDialog } from '@/components/dialogs/dialogs'
+import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { CopyProofText, proofIssueKey } from '@/components/editor/CopyProofText'
 import { locateFailureText, locateProofIssue } from '@/lib/editor/proofLocate'
 import type { ProofLocateTarget } from '@/components/editor/proofLocateChannel'
@@ -223,7 +223,11 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
 
   const runScope = (scope: ProofScope) => {
     const tk = runnerOf(scope)
-    if (!writingReady || tk.running) return
+    if (!writingReady) return
+    if (tk.running) {
+      if (taskChapter(tk.task) !== ch) showToast(`另一章的「${scope === 'text' ? '文字层' : '逻辑层'}」校对正在进行，请稍候或先中止`, 'info')
+      return
+    }
     // 校对的目标文本在发起时**快照**进闭包（任务跑在 store 里，期间组件可能已卸载）
     const target = text
     tk.run(async job => {

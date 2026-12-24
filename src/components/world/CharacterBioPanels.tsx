@@ -484,7 +484,7 @@ export function AddBioCharacterModal({
 
         {cards.length === 0 ? (
           <div className="rounded-xl border border-dashed border-ink-700 py-8 px-4 text-center space-y-2.5">
-            <p className="text-13 text-ink-300">项目内还没有任何角色卡片</p>
+            <p className="text-13 text-ink-300">项目内还没有任何角色卡</p>
             <p className="text-11 text-ink-500">请先前往「主要角色」「次要角色」或「NPC 角色」建好角色，再来编写角色小传。</p>
             {onNavigateTab && (
               <div className="flex flex-wrap justify-center gap-2 pt-1">

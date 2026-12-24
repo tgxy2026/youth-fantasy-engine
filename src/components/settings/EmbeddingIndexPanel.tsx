@@ -152,7 +152,7 @@ export default function EmbeddingIndexPanel({ providers }: Props) {
     try {
       const proj = await db.getProject(pid).catch(() => undefined)
       const r = await exportPortableVectorBundle(pid, proj?.name)
-      showToast(`已导出随行向量包（${r.count} 块，${(r.byteLength / 1024).toFixed(1)} KB）`, 'success')
+      showToast(`已导出向量包（${r.count} 块，${(r.byteLength / 1024).toFixed(1)} KB）`, 'success')
     } catch (e) {
       showToast(`导出向量包失败：${e instanceof Error ? e.message : String(e)}`, 'error')
     } finally {
@@ -342,12 +342,12 @@ export default function EmbeddingIndexPanel({ providers }: Props) {
                 ref={vecImportRef}
                 type="file"
                 accept=".yfevec"
-                aria-label="选择便携向量随行包文件"
+                aria-label="选择向量包文件"
                 className="hidden"
                 onChange={e => void doImportVecBundle(e.target.files?.[0] ?? null)}
               />
               <Button variant="secondary" size="sm" disabled={bundleBusy} onClick={() => vecImportRef.current?.click()}
-                title="导入之前导出的 .yfevec 便携向量随行包">
+                title="导入之前导出的 .yfevec 向量包">
                 <Upload size={12} /> 导入向量包
               </Button>
             </>

@@ -93,7 +93,7 @@ export default function MascotSettingsDialog({ onClose, onSaved }: {
         <div className="flex items-center gap-2">
           <span className="text-12 text-ink-100">显示看板娘</span>
           <HelpPopover title="看板娘设置怎么用" width="22rem">
-            {'项目管理首页右下角的那位古风立绘。关掉后首页不再显示；重新打开立即恢复。\n\n· 想换成自己的图：点「上传图片」，推荐透明背景的 PNG 竖幅立绘；\n· 图片会等比缩放并压缩到 200KB 以内存本机（不进项目数据、不随云盘同步）；\n· 「恢复默认」一键回到内置立绘。'}
+            {'项目中心右下角的那位古风立绘。关掉后首页不再显示；重新打开立即恢复。\n\n· 想换成自己的图：点「上传图片」，推荐透明背景的 PNG 竖幅立绘；\n· 图片会等比缩放并压缩到 200KB 以内存本机（不进项目数据、不随云盘同步）；\n· 「恢复默认」一键回到内置立绘。'}
           </HelpPopover>
           <div className="ml-auto">
             <Button

@@ -30,10 +30,11 @@ export default function AssistantDock({ onClose, children }: Props) {
   // Esc 只在焦点真的落在面板里时才关：它不是模态，不该抢别处的 Esc（例如正在正文里按 Esc 收提示）
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       const panel = panelRef.current
       if (!panel || !panel.contains(document.activeElement)) return
       event.preventDefault()
+      event.stopPropagation()
       closeRef.current()
     }
     window.addEventListener('keydown', onKey)

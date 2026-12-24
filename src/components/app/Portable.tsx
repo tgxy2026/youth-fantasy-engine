@@ -104,7 +104,7 @@ export function PortableDataBar() {
                 : `最后保存：${time}（点击立即保存到数据文件）`
           }
         />
-        <Button variant="bare" onClick={doExport} disabled={!!busy} title="导出数据文件：把全部数据导出为一个 JSON 文件（浏览器下载），用于留档或搬到别的电脑" className={iconBtn}>
+        <Button variant="bare" onClick={doExport} disabled={!!busy} title="导出全部数据：把全部数据导出为一个 JSON 文件（浏览器下载），用于留档或搬到别的电脑" className={iconBtn}>
           <HardDriveUpload size={14} className={busy === 'export' ? 'animate-pulse' : ''} />
         </Button>
         <Button variant="bare" onClick={doImport} disabled={!!busy} title="导入数据文件：选择之前导出的数据文件，替换本机全部数据" className={iconBtn}>

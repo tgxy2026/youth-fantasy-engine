@@ -533,7 +533,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   const changeFontSize = (delta: number) => {
     setFontSize(prev => {
       const v = Math.min(28, Math.max(14, prev + delta))
-      localStorage.setItem('novel-font-size', String(v))
+      try { localStorage.setItem('novel-font-size', String(v)) } catch { /* ignore */ }
       return v
     })
   }
@@ -693,7 +693,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     companion, setCompanion, companionLen, setCompanionLen, companionDeAi, setCompanionDeAi,
     companionStyleNote, setCompanionStyleNote, companionStyleDims, setCompanionStyleDims,
     companionStyleSpec, setCompanionStyleSpec,
-    styleNotePrompt, setStyleNotePrompt, ghost, ghostBusy, dismissGhost, onEditorKeyDown,
+    styleNotePrompt, setStyleNotePrompt, ghost, ghostBusy, acceptGhost, dismissGhost, refreshGhost, onEditorKeyDown,
   } = useNovelEditorGhost({
     activeId, draftContent, aiReady, caret, setCaret, selRef, taRef, ghostDismissed, draftRef, onContentChange,
     // 3.5.5 · ACP 伴写：桌面 ACP 已连接时不必再配 API 模型
@@ -825,7 +825,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     // 编辑区 refs 与光标同步
     scrollRef, taRef, selRef, syncSel, getSelText, syncTypewriter,
     // AI 伴写（ghost 叠层 / 钢笔设置 / 采纳）
-    companion, setCompanion, companionLen, setCompanionLen, companionDeAi, setCompanionDeAi, companionStyleNote, setCompanionStyleNote, companionStyleDims, setCompanionStyleDims, companionStyleSpec, setCompanionStyleSpec, ghost, ghostBusy, dismissGhost, onEditorKeyDown, insertAdvice, clearAdvice, openingText,
+    companion, setCompanion, companionLen, setCompanionLen, companionDeAi, setCompanionDeAi, companionStyleNote, setCompanionStyleNote, companionStyleDims, setCompanionStyleDims, companionStyleSpec, setCompanionStyleSpec, ghost, ghostBusy, acceptGhost, dismissGhost, refreshGhost, onEditorKeyDown, insertAdvice, clearAdvice, openingText,
     // 摘要（本章摘要 / 批量重算）
     summarizing, genSummary, stopSummary, regenAllSummaries, regenAll, stopRegenAll, regenFailures, summaryRef,
     // 面板与尺寸（专注 / 检索栏 / 字号 / 页宽 / 打字机）

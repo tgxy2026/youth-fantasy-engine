@@ -10,6 +10,7 @@ import NumberField from '@/components/common/NumberField'
 import { GOAL_ACTUAL_COLOR } from '@/lib/settings/palette'
 import { useMonoTheme } from '@/lib/settings/useMonoTheme'
 import { usePersistedBool } from '@/lib/settings/uiPrefs'
+import { showToast } from '@/components/dialogs/dialogs'
 
 interface Props {
   totalWords: number
@@ -93,17 +94,26 @@ export default function WritingGoals({ totalWords, dailyStats }: Props) {
   const burndownDiff = lastPoint ? lastPoint.actualCum - lastPoint.targetCum : 0
 
   const save = async (patch: Partial<{ daily: number; chapter: number; total: number; deadline: string }>) => {
-    if (patch.daily !== undefined) { setDaily(patch.daily); await db.setSetting('goalDaily', patch.daily) }
-    if (patch.chapter !== undefined) {
-      const next = normalizeChapterGoal(patch.chapter)
-      setChapterGoal(next)
-      await db.setSetting('goalChapter', next)
-      window.dispatchEvent(new CustomEvent(CHAPTER_GOAL_EVENT, {
-        detail: { projectId: db.getCurrentProjectId(), value: next },
-      }))
+    const prev = { daily, chapter: chapterGoal, total, deadline }
+    try {
+      if (patch.daily !== undefined) { setDaily(patch.daily); await db.setSetting('goalDaily', patch.daily) }
+      if (patch.chapter !== undefined) {
+        const next = normalizeChapterGoal(patch.chapter)
+        setChapterGoal(next)
+        await db.setSetting('goalChapter', next)
+        window.dispatchEvent(new CustomEvent(CHAPTER_GOAL_EVENT, {
+          detail: { projectId: db.getCurrentProjectId(), value: next },
+        }))
+      }
+      if (patch.total !== undefined) { setTotal(patch.total); await db.setSetting('goalTotal', patch.total) }
+      if (patch.deadline !== undefined) { setDeadline(patch.deadline); await db.setSetting('goalDeadline', patch.deadline) }
+    } catch (e) {
+      setDaily(prev.daily)
+      setChapterGoal(prev.chapter)
+      setTotal(prev.total)
+      setDeadline(prev.deadline)
+      showToast('保存写作目标失败：' + (e instanceof Error ? e.message : String(e)), 'error')
     }
-    if (patch.total !== undefined) { setTotal(patch.total); await db.setSetting('goalTotal', patch.total) }
-    if (patch.deadline !== undefined) { setDeadline(patch.deadline); await db.setSetting('goalDeadline', patch.deadline) }
   }
 
   if (!loaded) return <div className="py-6 text-center text-ink-500 text-12">加载中…</div>

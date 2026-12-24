@@ -294,12 +294,13 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
     setDirty(true)
   }
 
-  const selectSub = async (id: string) => {
-    if (id === sel) return
-    if (!(await flush(true))) return  // 🔴 保存失败不得切走或覆写草稿，否则刚改的字会静默丢失
+  const selectSub = async (id: string): Promise<boolean> => {
+    if (id === sel) return true
+    if (!(await flush(true))) return false  // 🔴 保存失败不得切走或覆写草稿，否则刚改的字会静默丢失
     setSel(id)
     setDraft(subs.find(s => s.id === id)?.data ?? {})
     setDirty(false)
+    return true
   }
 
   /** 新建一条（并列结构：没有母级，创建后即选中并可编辑） */
@@ -326,9 +327,13 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
   const renameSub = async (name: string) => {
     const n = name.trim()
     if (!n || !selSub) return
-    await db.saveSubSet(tab.id, { ...selSub, name: n })
-    setSubs(prev => prev.map(s => (s.id === selSub.id ? { ...s, name: n } : s)))
-    showToast(`已改名为「${n}」`, 'success')
+    try {
+      await db.saveSubSet(tab.id, { ...selSub, name: n })
+      setSubs(prev => prev.map(s => (s.id === selSub.id ? { ...s, name: n } : s)))
+      showToast(`已改名为「${n}」`, 'success')
+    } catch (e) {
+      showToast(`改名失败：${e instanceof Error ? e.message : String(e)}`, 'error', 8000)
+    }
   }
 
   /**
@@ -368,8 +373,12 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
   }
 
   const toggleActive = async (id: string, on: boolean) => {
-    await db.setSubActive(tab.id, id, on)
-    setActiveIds(await db.getActiveSubIds(tab.id))
+    try {
+      await db.setSubActive(tab.id, id, on)
+      setActiveIds(await db.getActiveSubIds(tab.id))
+    } catch (e) {
+      showToast(`更新启用状态失败：${e instanceof Error ? e.message : String(e)}`, 'error', 8000)
+    }
   }
 
   /**
@@ -382,28 +391,32 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
    *   绝不改动已存在的条目，也不覆盖活跃态。
    */
   const createFromWorldbase = async () => {
-    const base = await db.getSubSets('worldbase').catch(() => [] as CardRecord[])
-    if (!base.length) {
-      showToast('《世界设定》还没有子项 —— 先在那里把清单建好，再来新建', 'info')
-      return
+    try {
+      const base = await db.getSubSets('worldbase').catch(() => [] as CardRecord[])
+      if (!base.length) {
+        showToast('《世界设定》还没有子项 —— 先在那里把清单建好，再来新建', 'info')
+        return
+      }
+      const byName = new Map(subs.map(s => [s.name, s]))
+      let created = 0
+      for (const b of base) {
+        if (byName.has(b.name)) continue          // 同名已存在 ⇒ 绝不动它
+        const rec = { id: uid(), projectId: '', tabId: '', name: b.name, data: {}, order: subs.length + created } as CardRecord
+        await db.saveSubSet(tab.id, rec)
+        byName.set(b.name, rec)
+        created++
+      }
+      setSubs(await db.getSubSets(tab.id))
+      setActiveIds(await db.getActiveSubIds(tab.id))
+      showToast(
+        created > 0
+          ? `已从《世界设定》新建 ${created} 个条目（内容还是空的，逐个填）`
+          : '这里的条目都齐了，没有需要新建的',
+        'success',
+      )
+    } catch (e) {
+      showToast(`从《世界设定》新建失败：${e instanceof Error ? e.message : String(e)}`, 'error', 8000)
     }
-    const byName = new Map(subs.map(s => [s.name, s]))
-    let created = 0
-    for (const b of base) {
-      if (byName.has(b.name)) continue          // 同名已存在 ⇒ 绝不动它
-      const rec = { id: uid(), projectId: '', tabId: '', name: b.name, data: {}, order: subs.length + created } as CardRecord
-      await db.saveSubSet(tab.id, rec)
-      byName.set(b.name, rec)
-      created++
-    }
-    setSubs(await db.getSubSets(tab.id))
-    setActiveIds(await db.getActiveSubIds(tab.id))
-    showToast(
-      created > 0
-        ? `已从《世界设定》新建 ${created} 个条目（内容还是空的，逐个填）`
-        : '这里的条目都齐了，没有需要新建的',
-      'success',
-    )
   }
 
   if (loading) return <LoadingState />
@@ -539,7 +552,7 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
                     {/* 🔴 必须先切到本行再动作：这两个按钮在 map 里，闭包里有 s，
                         但 setNaming / delSub 作用于「当前选中项」。不传 id ⇒ 点 A 行删掉 B 行，
                         且删除不可撤销。2026-10-02 六维审计 P0。 */}
-                    <button onClick={() => { setSel(s.id); setDraft(s.data ?? {}); setDirty(false); setNaming('rename') }}
+                    <button onClick={() => { void selectSub(s.id).then(ok => { if (ok) setNaming('rename') }) }}
                       title={`改名「${s.name}」`}
                       className="rounded p-0.5 text-ink-500 hover:text-ink-200"
                     >

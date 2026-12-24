@@ -18,6 +18,7 @@ export function EditorMentionPopup({ view, onPick, onHover }: Props) {
     <div
       role="listbox"
       aria-label={view.trigger === '[[' ? '[[ 实体补全' : '@ 实体补全'}
+      onMouseDown={event => event.preventDefault()}
       className="absolute z-30 w-72 rounded-lg border border-ink-700 bg-ink-900/95 backdrop-blur-sm shadow-xl overflow-hidden"
       style={{ left: `${view.left}px`, top: `${view.top}px` }}
     >
@@ -33,7 +34,6 @@ export function EditorMentionPopup({ view, onPick, onHover }: Props) {
               role="option"
               aria-selected={index === view.activeIndex}
               className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors ${index === view.activeIndex ? 'bg-amber/15 text-amber' : 'text-ink-200 hover:bg-ink-800/70'}`}
-              onMouseDown={event => event.preventDefault()}
               onMouseEnter={() => onHover(index)}
               onClick={() => onPick(item)}
             >

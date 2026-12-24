@@ -82,7 +82,7 @@ export function useEditorSlashMenu({
     [taRef],
   )
 
-  const sync = useCallback(() => {
+  const sync = useCallback((repositionOnly = false) => {
     const ta = taRef.current
     if (!enabled || !ta || composingRef.current) { close(); return }
     const caret = ta.selectionStart ?? 0
@@ -97,7 +97,7 @@ export function useEditorSlashMenu({
       items,
       left,
       top,
-      activeIndex: prev ? Math.min(prev.activeIndex, items.length - 1) : 0,
+      activeIndex: repositionOnly && prev ? Math.min(prev.activeIndex, items.length - 1) : (prev && prev.items.length === items.length ? Math.min(prev.activeIndex, items.length - 1) : 0),
     }))
   }, [enabled, taRef, measure, close])
 
@@ -116,18 +116,30 @@ export function useEditorSlashMenu({
     if (!enabled) { close(); return }
     const ta = taRef.current
     if (!ta) return
+    const onSelect = () => sync()
+    const onKeyUp = () => sync()
     const onBlur = () => { if (popupRef.current) close() }
-    const onClick = () => { if (popupRef.current) close() }
-    const onScroll = () => { if (popupRef.current) close() }
+    const onClick = () => sync()
+    const onScroll = () => { if (popupRef.current) sync(true) }
+    const onCompositionStart = () => { composingRef.current = true; close() }
+    const onCompositionEnd = () => { composingRef.current = false; window.setTimeout(() => sync(), 0) }
+    ta.addEventListener('select', onSelect)
+    ta.addEventListener('keyup', onKeyUp)
     ta.addEventListener('blur', onBlur)
     ta.addEventListener('click', onClick)
     ta.addEventListener('scroll', onScroll)
+    ta.addEventListener('compositionstart', onCompositionStart)
+    ta.addEventListener('compositionend', onCompositionEnd)
     return () => {
+      ta.removeEventListener('select', onSelect)
+      ta.removeEventListener('keyup', onKeyUp)
       ta.removeEventListener('blur', onBlur)
       ta.removeEventListener('click', onClick)
       ta.removeEventListener('scroll', onScroll)
+      ta.removeEventListener('compositionstart', onCompositionStart)
+      ta.removeEventListener('compositionend', onCompositionEnd)
     }
-  }, [enabled, chapterId, taRef, close])
+  }, [enabled, chapterId, taRef, sync, close])
 
   const replaceRangeWithUndo = useCallback((start: number, end: number, replacement: string) => {
     const ta = taRef.current
@@ -136,19 +148,23 @@ export function useEditorSlashMenu({
     const nextCaret = start + replacement.length
     ta.replaceRange(start, end, replacement, nextCaret, nextCaret)
     selRef.current = { start: nextCaret, end: nextCaret }
-    onChangeRef.current(ta.value)
   }, [selRef, taRef])
 
   const insertAtTrigger = useCallback((replacement: string) => {
     const ta = taRef.current
     const match = matchRef.current
-    if (!ta) return
-    const start = match ? match.start : ta.selectionStart
-    const end = match ? match.end : ta.selectionEnd
-    replaceRangeWithUndo(start, end, replacement)
+    if (!ta || !match) return
+    const live = detectSlashCommand(ta.value, ta.selectionStart, false)
+    if (!live || live.start !== match.start || live.end !== match.end) return
+    replaceRangeWithUndo(live.start, live.end, replacement)
   }, [replaceRangeWithUndo, taRef])
 
   const pick = useCallback((item: SlashCommandItem) => {
+    const ta = taRef.current
+    const match = matchRef.current
+    if (!ta || !match) { close(); return }
+    const live = detectSlashCommand(ta.value, ta.selectionStart, false)
+    if (!live || live.start !== match.start || live.end !== match.end) { close(); return }
     if (item.id === 'divider') {
       insertAtTrigger('\n***\n')
       close()
@@ -161,7 +177,7 @@ export function useEditorSlashMenu({
       return
     }
     onExecRef.current(item.id)
-  }, [close, insertAtTrigger])
+  }, [close, insertAtTrigger, taRef])
 
   const onKeyDown = useCallback((e: KeyboardEvent | ReactKeyboardEvent<HTMLElement>) => {
     const isComposing = 'nativeEvent' in e ? e.nativeEvent.isComposing : e.isComposing

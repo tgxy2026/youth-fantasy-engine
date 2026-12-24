@@ -585,11 +585,19 @@ function WebdavForm({ busy, onEnable }: { busy: boolean; onEnable: (ready: boole
     setTesting(false)
     setTested(r.ok)
     showToast(r.message, r.ok ? 'success' : 'error', 6000)
-    if (r.ok) await saveWebdavConfig(cfg()).catch(() => {})
+    if (r.ok) {
+      try { await saveWebdavConfig(cfg()) }
+      catch (e) { showToast('保存 WebDAV 配置失败：' + (e instanceof Error ? e.message : String(e)), 'error') }
+    }
   }
   const onGo = async () => {
     if (!tested) { showToast('请先点「测试连接」确认可用', 'error'); return }
-    await saveWebdavConfig(cfg()).catch(() => {})
+    try {
+      await saveWebdavConfig(cfg())
+    } catch (e) {
+      showToast('保存 WebDAV 配置失败，未启用同步：' + (e instanceof Error ? e.message : String(e)), 'error')
+      return
+    }
     onEnable(true)
   }
 
@@ -630,7 +638,7 @@ function TrustSelfSignedToggle({ checked, onChange, tip }: { checked: boolean; o
       </label>
       <p className={checked ? 'text-11 leading-snug text-amber/90' : 'text-11 leading-snug text-ink-600'}>
         {checked
-          ? '注意：已开启：将放行「证书链不受信（自签）」的连接。仅对本同步通道生效，AI / 检索等其他流量不受影响；主机名不符、证书过期或已吊销仍会被拒绝。若同步地址是公网服务器，请勿勾选。'
+          ? '注意：已开启，将放行「证书链不受信（自签）」的连接。仅对本同步通道生效，AI / 检索等其他流量不受影响；主机名不符、证书过期或已吊销仍会被拒绝。若同步地址是公网服务器，请勿勾选。'
           : tip}
       </p>
     </div>
@@ -669,11 +677,19 @@ function S3Form({ busy, onEnable }: { busy: boolean; onEnable: (ready: boolean) 
     setTesting(false)
     setTested(r.ok)
     showToast(r.message, r.ok ? 'success' : 'error', 6000)
-    if (r.ok) await saveS3Config(cfg()).catch(() => {})
+    if (r.ok) {
+      try { await saveS3Config(cfg()) }
+      catch (e) { showToast('保存 S3 配置失败：' + (e instanceof Error ? e.message : String(e)), 'error') }
+    }
   }
   const onGo = async () => {
     if (!tested) { showToast('请先点「测试连接」确认可用', 'error'); return }
-    await saveS3Config(cfg()).catch(() => {})
+    try {
+      await saveS3Config(cfg())
+    } catch (e) {
+      showToast('保存 S3 配置失败，未启用同步：' + (e instanceof Error ? e.message : String(e)), 'error')
+      return
+    }
     onEnable(true)
   }
 
@@ -687,7 +703,7 @@ function S3Form({ busy, onEnable }: { busy: boolean; onEnable: (ready: boolean) 
       <Field label="SecretKey" value={secretKey} onChange={(v) => { setSecretKey(v); setTested(false) }} placeholder="…" type="password" />
       <label className="flex items-center gap-1.5 text-11 text-ink-400">
         <input type="checkbox" checked={style === 'virtual'} onChange={(e) => { setStyle(e.target.checked ? 'virtual' : 'path'); setTested(false) }} />
-        虚拟主机风格（AWS 默认；MinIO 通常用 path 风格）
+        虚拟主机风格（AWS 默认；MinIO 通常用路径风格 / Path 风格）
       </label>
       <TrustSelfSignedToggle
         checked={trustSelfSigned}

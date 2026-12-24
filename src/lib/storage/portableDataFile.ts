@@ -136,7 +136,7 @@ export async function importPortableDataImpl(
   if (!isPortableDataFile(parsed)) {
     // OPT-011：同桌面口径 —— 拿错文件（单本书备份）时给指路
     const guide = describeDataFileReject(parsed)
-    return { ok: false, error: guide ?? '这不是有效的小说工坊数据文件（请选择本软件导出的数据文件）' }
+    return { ok: false, error: guide ?? '这不是有效的青春幻想引擎数据文件（请选择本软件导出的数据文件）' }
   }
   // 🔴 格式版本闸必须在 `replacePortableData` **之前**：一旦替换，内存已经是新文件的空壳，
   //    再拒绝就晚了（旧数据在内存里也没了，下次写盘变真丢）。

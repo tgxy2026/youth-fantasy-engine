@@ -227,7 +227,7 @@ export function useCloudSyncActions({
       const blob = new Blob([JSON.stringify(r.bundle)], { type: 'application/json' })
       downloadBlob(cloudCopyFileName(r.name, r.revision), blob)
       const notes = r.omitted.length ? `；${r.omitted.join('；')}` : ''
-      showToast(`已导出云端第 ${r.revision} 版${notes}。可在项目中心用「导入项目」打开`, 'success')
+      showToast(`已导出云端第 ${r.revision} 版${notes}。可在项目中心用「导入项目包」打开`, 'success')
     } catch (e) {
       showToast(e instanceof Error ? e.message : '导出失败', 'error')
     } finally {
@@ -418,7 +418,7 @@ export function useCloudSyncActions({
       if (!r.ok || !r.bundle) { showToast(r.reason, 'error'); return }
       const blob = new Blob([JSON.stringify(r.bundle)], { type: 'application/json' })
       downloadBlob(cloudCopyFileName(r.name, r.revision), blob)
-      showToast(`已导出云端第 ${rev} 版。可在项目中心用「导入项目」打开`, 'success', 6000)
+      showToast(`已导出云端第 ${rev} 版。可在项目中心用「导入项目包」打开`, 'success', 6000)
     } catch (e) {
       showToast(e instanceof Error ? e.message : '导出失败', 'error')
     } finally {

@@ -14,8 +14,10 @@ function onFocus(event: FocusEvent) {
 }
 function onKey(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 's') return
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return
   const scope = getActiveOverlayScope()
+  // 非 Modal 覆盖层（如 BossOverlay / GuideOverlay / BookVersionPanel / MigrationWizard）打开时，不透传给背后页面
+  if (scope === null && document.querySelector('[role="dialog"]')) return
   const candidates = entries.filter(entry => entry.scope === scope)
   const focused = regionAt(document.activeElement)
   const target = focused ? candidates.find(entry => entry.id === focused)

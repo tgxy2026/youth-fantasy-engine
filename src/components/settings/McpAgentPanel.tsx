@@ -148,7 +148,7 @@ export default function McpAgentPanel({ status, granted, hasProject, stdio, onAp
     </div>
     <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" variant="secondary" onClick={() => void refresh()} disabled={probing}>{probing ? '自检中…' : '连通自检'}</Button>
-      <span className="text-11 text-ink-500">{live?.running ? (live.enabled ? '可写连接已开启' : '可写连接未开启，MCP 调用会被拒绝') : '宿主未运行'}</span>
+      <span className="text-11 text-ink-500">{live?.running ? (live.enabled ? '写入连接已开启' : '写入连接未开启，MCP 调用会被拒绝') : '宿主未运行'}</span>
     </div>
     {probeResult && <p className={`text-11 ${probeResult.ok && !probeResult.note ? 'text-emerald-400' : 'text-amber'}`}>{probeResult.summary}</p>}
 

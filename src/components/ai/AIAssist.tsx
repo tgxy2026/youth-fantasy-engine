@@ -27,7 +27,7 @@ import { useTaskRunner } from '@/lib/ai/aiTaskCenter'
 import { buildProjectContext } from '@/lib/ai/aiContext'
 import { readExcludeUnusedIdeas, writeExcludeUnusedIdeas } from '@/lib/ai/ideasContextPref'
 import { authorBlock, newAuthorFence } from '@/lib/ai/promptGuard'
-import { getCurrentProjectId, getSetting, setSetting } from '@/lib/db'
+import { getCurrentProjectId, getSetting, getSettingFor, setSetting, setSettingFor } from '@/lib/db'
 import { uid } from '@/lib/app/id'
 import { Button } from '@/components/common/Button'
 import { clipText } from '@/lib/editor/textClip'
@@ -216,6 +216,7 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
     setStreamingText('')
     // 会话清单**不在这里快照**（见下方落库处）：任务跑在 store 里，完成时要读**最新**清单再合并
     const bringCtx = bringContext
+    const ownerProjectId = getCurrentProjectId()
     t.run(async job => {
       let sys = getAssistPrompt()
       if (cfg) sys = composeSystemPrompt(sys, cfg)
@@ -258,8 +259,16 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
       //    发起时会话快照给不了"期间发生了什么"：作者在等回复时点「新建对话」/「切换会话」
       //    都会**立刻落库**（见 newSession / persist），拿旧快照覆盖就会把那段时间新建的会话
       //    从磁盘上抹掉（内存里还在，一重载就没了）。`upsert` 按 id 合并 ⇒ 读最新是无损的。
-      const latest = (await getSetting<ChatSession[]>(SESSIONS_KEY, [])) ?? []
-      void setSetting(SESSIONS_KEY, upsert(latest, nextSession))
+      if (job.signal.aborted) {
+        const abortErr = new Error('已取消')
+        abortErr.name = 'AbortError'
+        throw abortErr
+      }
+      if (getCurrentProjectId() !== ownerProjectId) {
+        return nextSession
+      }
+      const latest = (await getSettingFor<ChatSession[]>(ownerProjectId, SESSIONS_KEY, [])) ?? []
+      await setSettingFor(ownerProjectId, SESSIONS_KEY, upsert(latest, nextSession))
       return nextSession
     })
   }
@@ -279,8 +288,9 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(copiedTimer.current), [])
 
-  const copyMsg = (id: string, content: string) => {
-    void copyText(content, '已复制到剪贴板') // 走统一入口：非安全上下文有 execCommand 兜底、失败不静默
+  const copyMsg = async (id: string, content: string) => {
+    const ok = await copyText(content, '已复制到剪贴板') // 走统一入口：非安全上下文有 execCommand 兜底、失败不静默
+    if (!ok) return
     setCopied(id)
     copiedTimer.current = setTimeout(() => setCopied(prev => (prev === id ? null : prev)), 1200)
   }
@@ -296,7 +306,7 @@ export default function AIAssist({ reloadKey = 0 }: { reloadKey?: number }) {
         <Sparkles size={14} className="text-amber" />
         <h2 className="text-13 font-semibold text-ink-100">AI 辅助规划</h2>
         <HelpPopover title="AI 辅助规划怎么用" width="23rem" className="ml-0.5">
-          {'多轮对话式辅助：左侧可新建 / 切换 / 重命名 / 删除多个规划会话；右侧与模型连续对话。\n\n· 勾选「带入项目资料」可让模型参考你的世界观与角色设定，给出的建议更贴设定；\n· 灵感激发 / 剧情人物世界观规划 / 一致性自查（不生成正文）；\n· 首次使用先到「工作面板 → 模型设置」添加并选择模型；桌面安装版也可以改用「ACP 连接」里的 Agent，两者任一就绪即可对话。'}
+          {'多轮对话式辅助：左侧可新建 / 切换 / 重命名 / 删除多个规划会话；右侧与模型连续对话。\n\n· 勾选「带入项目资料」可让模型参考你的世界观与角色设定，给出的建议更贴设定；\n· 灵感激发 / 剧情人物世界观规划 / 一致性自查（不生成正文）；\n· 首次使用先到「工作面板 → 模型设置」添加并选择模型；桌面安装版也可以在「运行模式」切换到「ACP 模式」并连接 Agent，两者任一就绪即可对话。'}
           <AIDataSourceNote feature="ai-assist" />
         </HelpPopover>
       </div>

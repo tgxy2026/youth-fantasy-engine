@@ -65,7 +65,7 @@ export function CharacterDetailPane({
                       const permissions = fieldPermissions.get(key)
                       const val = draft.data[key] ?? ''
                       const labelTitle = field.atlasField
-                        ? (field.desc || `自定义字段（存储键 ${key}，改名不影响已填内容）`)
+                        ? (field.desc || '自定义字段（改名不影响已填内容）')
                         : field.label !== field.name
                           ? `${field.name}（存储键不变，AI 按当前名称理解）`
                           : undefined

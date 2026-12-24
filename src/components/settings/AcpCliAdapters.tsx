@@ -103,7 +103,7 @@ export default function AcpCliAdapters({ status, api, disabled, onChanged }: {
     <div className="space-y-3 border-t border-ink-700 px-3 py-2.5">
       <p className="text-11 leading-relaxed text-ink-500">
         填写本机可执行文件（支持 <code className="font-mono">.exe / .cmd / .bat</code>）的完整路径与启动参数；程序须通过 stdin/stdout 讲 ACP（换行 JSON-RPC）。
-        进程由宿主启动并随应用回收，与内置 Antigravity 一样受模式互斥约束。只登记**可信**程序。
+        进程由宿主启动并随应用回收，与内置 Antigravity 一样受模式互斥约束。只登记<b className="text-ink-300">可信</b>程序。
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-11 text-ink-500">常用参数模板：</span>

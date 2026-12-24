@@ -107,7 +107,7 @@ export function useChapterAuxStores(projectId: string, chapterId: string | null,
     notes: notesState.list,
     retry: loadNotes,
     addNote: async (category: ChapterNoteCategory, body: string, range: { start: number; end: number }) => {
-      if (!chapterId || notesState.status !== 'ready') return
+      if (!chapterId || notesState.status !== 'ready') return false
       const note = buildChapterNote({
         projectId, chapterId, text: draftRef.current,
         start: range.start, end: range.end, category, body,
@@ -115,7 +115,11 @@ export function useChapterAuxStores(projectId: string, chapterId: string | null,
       const saved = await safeMutate(() => mutateChapterNotes(projectId, chapterId, doc => ({
         ...doc, notes: [note, ...doc.notes], updatedAt: Date.now(),
       }), captureOwnedOperation(projectId)))
-      if (saved) setNotesState({ status: 'ready', error: '', list: saved.notes })
+      if (saved) {
+        setNotesState({ status: 'ready', error: '', list: saved.notes })
+        return true
+      }
+      return false
     },
     toggleResolved: async (id: string) => {
       if (!chapterId || notesState.status !== 'ready') return
@@ -160,12 +164,16 @@ export function useChapterAuxStores(projectId: string, chapterId: string | null,
     clips: scratchState.list,
     retry: loadScratch,
     addClip: async (text: string) => {
-      if (!chapterId || scratchState.status !== 'ready' || !text.trim()) return
+      if (!chapterId || scratchState.status !== 'ready' || !text.trim()) return false
       const clip = buildScratchpadClip(projectId, chapterId, text)
       const saved = await safeMutate(() => mutateChapterScratchpad(projectId, chapterId, doc => ({
         ...doc, clips: [clip, ...doc.clips], updatedAt: Date.now(),
       }), captureOwnedOperation(projectId)))
-      if (saved) setScratchState({ status: 'ready', error: '', list: saved.clips })
+      if (saved) {
+        setScratchState({ status: 'ready', error: '', list: saved.clips })
+        return true
+      }
+      return false
     },
     removeClip: async (id: string) => {
       if (!chapterId || scratchState.status !== 'ready') return
@@ -182,12 +190,16 @@ export function useChapterAuxStores(projectId: string, chapterId: string | null,
     beats: beatsState.list,
     retry: loadBeats,
     addBeat: async (text: string) => {
-      if (!chapterId || beatsState.status !== 'ready' || !text.trim()) return
+      if (!chapterId || beatsState.status !== 'ready' || !text.trim()) return false
       const beat = buildSceneBeat(projectId, chapterId, text)
       const saved = await safeMutate(() => mutateChapterBeats(projectId, chapterId, doc => ({
         ...doc, beats: [...doc.beats, beat], updatedAt: Date.now(),
       }), captureOwnedOperation(projectId)))
-      if (saved) setBeatsState({ status: 'ready', error: '', list: saved.beats })
+      if (saved) {
+        setBeatsState({ status: 'ready', error: '', list: saved.beats })
+        return true
+      }
+      return false
     },
     toggleBeat: async (id: string) => {
       if (!chapterId || beatsState.status !== 'ready') return

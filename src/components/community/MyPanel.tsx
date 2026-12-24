@@ -81,14 +81,15 @@ export default function MyPanel({ onEdit, onChanged }: Props) {
    */
   useEffect(() => { markMineBadgeRead() }, [])
 
-  async function act(key: string, fn: () => Promise<unknown>, message: string) {
+  async function act(key: string, fn: () => Promise<unknown>, message: string): Promise<boolean> {
     setBusy(key); setNotice(''); setError('')
     try {
       await fn()
       setNotice(message)
       await load()
       onChanged()
-    } catch (e) { setError(errorText(e)) } finally { setBusy('') }
+      return true
+    } catch (e) { setError(errorText(e)); return false } finally { setBusy('') }
   }
 
   async function appeal(p: MyPost) {
@@ -164,8 +165,8 @@ export default function MyPanel({ onEdit, onChanged }: Props) {
   async function saveSort() {
     const cur = sorting
     if (!cur) return
-    await act(`sort-${cur.id}`, () => reorderCollection(cur.id, cur.items.map((i) => i.id)), '顺序已保存')
-    setSorting(null)
+    const ok = await act(`sort-${cur.id}`, () => reorderCollection(cur.id, cur.items.map((i) => i.id)), '顺序已保存')
+    if (ok) setSorting(null)
   }
 
   /** 保存合集改名。空名不发请求（服务端也会拒，但没必要多跑一趟） */  async function saveRename() {
@@ -173,8 +174,8 @@ export default function MyPanel({ onEdit, onChanged }: Props) {
     if (!cur) return
     const title = cur.title.trim()
     if (!title) { setError('合集名称不能为空'); return }
-    await act(`rename-${cur.id}`, () => updateCollection(cur.id, { title }), '合集名称已更新')
-    setEditingCol(null)
+    const ok = await act(`rename-${cur.id}`, () => updateCollection(cur.id, { title }), '合集名称已更新')
+    if (ok) setEditingCol(null)
   }
 
   /**
