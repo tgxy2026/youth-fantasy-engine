@@ -279,13 +279,34 @@ async function runStep(step) {
       runCmd('bash', ['server/deploy.sh', 'www'], { YFE_SKIP_BUILD: '1' })
       break
     case 'push': {
-      const defaultCa = path.join(os.homedir(), '.workbuddy', 'steamtools-ca.pem')
-      const ca = process.env.YFE_STEAMTOOLS_CA || (fs.existsSync(defaultCa) ? defaultCa : '')
-      const gitArgs = ca ? ['-c', 'http.sslBackend=openssl', '-c', `http.sslCAInfo=${ca}`] : []
       const githubRemote = process.env.YFE_GITHUB_REMOTE || 'github'
       runCmd('git', ['push', 'gitee', 'main', TAG])
-      runCmd('git', [...gitArgs, 'push', githubRemote, 'main', TAG])
-      break
+      const explicitCa = process.env.YFE_STEAMTOOLS_CA || ''
+      if (explicitCa) {
+        if (!fs.existsSync(explicitCa)) {
+          throw new Error(`YFE_STEAMTOOLS_CA 指定的 CA 文件不存在: ${explicitCa}`)
+        }
+        runCmd('git', ['-c', 'http.sslBackend=openssl', '-c', `http.sslCAInfo=${explicitCa}`, 'push', githubRemote, 'main', TAG])
+        break
+      }
+      // 默认优先走系统 TLS 根证书；仅在证书校验失败且本机存在 SteamTools CA 时自动回退重试一次，
+      // 避免未开启 SteamTools 代理时用单个自签 CA 覆盖系统根证书而报 local issuer certificate (20)。
+      const first = spawnSync('git', ['push', githubRemote, 'main', TAG], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: process.env,
+      })
+      if (first.stdout) process.stdout.write(first.stdout)
+      if (first.stderr) process.stderr.write(first.stderr)
+      if (first.status === 0) break
+      const errText = `${first.stdout || ''}\n${first.stderr || ''}`
+      const defaultCa = path.join(os.homedir(), '.workbuddy', 'steamtools-ca.pem')
+      if (/SSL certificate|local issuer certificate|self[- ]signed/i.test(errText) && fs.existsSync(defaultCa)) {
+        console.warn(`[release] 系统 TLS 推送 GitHub 证书校验失败，回退使用 ${defaultCa} 重试一次`)
+        runCmd('git', ['-c', 'http.sslBackend=openssl', '-c', `http.sslCAInfo=${defaultCa}`, 'push', githubRemote, 'main', TAG])
+        break
+      }
+      throw new Error(`命令失败 (${first.status ?? 1}): git push ${githubRemote} main ${TAG}`)
     }
     case 'gitee-assets':
       await uploadGiteeAssets()
