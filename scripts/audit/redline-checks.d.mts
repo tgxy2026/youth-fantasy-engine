@@ -9,6 +9,9 @@ export type RedlineRule =
   | 'redline.border-ink-800'
   | 'redline.dangerously-html'
   | 'redline.data-runtime-import'
+  | 'redline.hover-only-actions'
+  | 'redline.copy-unchecked'
+  | 'redline.global-keydown-ime'
 
 export interface RedlineFinding {
   rule: RedlineRule

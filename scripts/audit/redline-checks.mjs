@@ -7,7 +7,7 @@
 //   3.9.2 第五轮再将三项零误报边界（border-ink-800 / 非白名单 dangerouslySetInnerHTML /
 //   data 层运行期 import）升格为硬线 16–18，全部预期在全仓长期为 0。
 //
-// 【九条规则】
+// 【十二条规则】
 //   10. `redline.clipboard`           —— 裸 navigator.clipboard（复制应走 dialogs.tsx 的 copyText()）
 //   11. `redline.raw-vh`              —— 内联 vh/vw 长度未走 foldVh() / --ui-zoom 折算
 //   12. `redline.svg-css-var`         —— SVG 表现属性直接写 rgb(var(--...))（应走 style={{}}）
@@ -17,6 +17,9 @@
 //   16. `redline.border-ink-800`      —— 使用 border-ink-800（浅色主题下失真，应统一 border-ink-700）
 //   17. `redline.dangerously-html`    —— 全仓禁止 dangerouslySetInnerHTML（正文已迁至 CodeMirror 6，白名单清零）
 //   18. `redline.data-runtime-import` —— src/data/** 静态数据层禁止非 import type 的运行期导入
+//   19. `redline.hover-only-actions`  —— hidden group-hover:flex 缺少 group-focus-within:flex（键盘不可达）
+//   20. `redline.copy-unchecked`      —— void copyText(...) 后紧跟 setCopied(（未检查返回值会假报「已复制」）
+//   21. `redline.global-keydown-ime`  —— 全局 window/document keydown 监听未见 isComposing / overlayScope 守卫
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -166,10 +169,50 @@ export function scanRedlinesSource(file, text, preMasked) {
     })
   }
 
+  // 19. hidden group-hover:flex 缺少 group-focus-within:flex（键盘聚焦无法显示操作按钮）
+  lines.forEach((l, i) => {
+    if (/\bhidden\s+group-hover:flex\b/.test(l) && !/\bgroup-focus-within:flex\b/.test(l)) {
+      findings.push({
+        rule: 'redline.hover-only-actions',
+        file: rel,
+        line: i + 1,
+        message: `hidden group-hover:flex 须配 group-focus-within:flex，避免键盘聚焦无法操作：${l.trim().slice(0, 90)}`,
+      })
+    }
+  })
+
+  // 20. void copyText(...) 后紧跟 setCopied(（未检查返回值会假报「已复制」）
+  lines.forEach((l, i) => {
+    if (!/\bvoid\s+copyText\s*\(/.test(l)) return
+    const win = lines.slice(i, Math.min(lines.length, i + 5)).join('\n')
+    if (/\bsetCopied\s*\(/.test(win)) {
+      findings.push({
+        rule: 'redline.copy-unchecked',
+        file: rel,
+        line: i + 1,
+        message: `void copyText(...) 未检查返回值即更新 setCopied，失败会假报「已复制」：${l.trim().slice(0, 90)}`,
+      })
+    }
+  })
+
+  // 21. 全局 window/document keydown 监听未见 isComposing 守卫（前 45 行）
+  lines.forEach((l, i) => {
+    if (!/\b(?:window|document)\.addEventListener\s*\(\s*['"]keydown['"]/.test(l)) return
+    const win = lines.slice(Math.max(0, i - 45), i + 1).join('\n')
+    if (!/isComposing|overlayScope|useSaveHotkey/.test(win)) {
+      findings.push({
+        rule: 'redline.global-keydown-ime',
+        file: rel,
+        line: i + 1,
+        message: `全局 keydown 监听前 45 行内未见 isComposing 守卫（防输入法组合期误抢键）：${l.trim().slice(0, 90)}`,
+      })
+    }
+  })
+
   return findings
 }
 
-/** 全仓扫描红线 10–18 */
+/** 全仓扫描红线 10–21 */
 export function scanRedlines(root, opts = {}) {
   const findings = []
   if (opts.snapshot?.files) {

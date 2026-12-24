@@ -133,5 +133,146 @@ export function scanProjectChecks(root, opts = {}) {
     })
   }
 
+  // ============ 4.0.5 第七轮：CM6 优先级 / IME / 浮层 / Electron 宿主 / 同源导入 ============
+  const cm6Src = read('src/components/editor/CodeMirrorProseEditor.tsx')
+  checked++
+  if (!cm6Src || !/Prec\.highest\(EditorView\.domEventHandlers\(\{\s*keydown\(/.test(stripComments(cm6Src))) {
+    findings.push({
+      rule: 'cm6.keydown-prec-highest',
+      file: 'src/components/editor/CodeMirrorProseEditor.tsx',
+      line: 1,
+      message: 'CodeMirrorProseEditor 必须以 Prec.highest 包裹业务 keydown，防 defaultKeymap 吞掉 Ctrl+Enter / → / Enter',
+    })
+  }
+  checked++
+  if (!cm6Src || !/Transaction\.addToHistory\.of\(false\)/.test(stripComments(cm6Src))) {
+    findings.push({
+      rule: 'cm6.sync-no-history',
+      file: 'src/components/editor/CodeMirrorProseEditor.tsx',
+      line: 1,
+      message: 'CodeMirrorProseEditor 外部同步事务须带 Transaction.addToHistory.of(false)，防切章后 Ctrl+Z 退回上一章',
+    })
+  }
+
+  const ghostSrc = read('src/components/editor/useNovelEditorGhost.ts')
+  checked++
+  if (ghostSrc) {
+    const clean = stripComments(ghostSrc)
+    const idxIme = clean.indexOf('if (isComposing) return')
+    const idxEsc = clean.indexOf("if (e.key === 'Escape' && ghost)")
+    if (idxIme < 0 || idxEsc < 0 || idxIme > idxEsc) {
+      findings.push({
+        rule: 'editor.ghost-ime-first',
+        file: 'src/components/editor/useNovelEditorGhost.ts',
+        line: 1,
+        message: 'onEditorKeyDown 必须在处理 Escape / Ctrl+Enter 之前先执行 if (isComposing) return',
+      })
+    }
+  } else {
+    findings.push({ rule: 'editor.ghost-ime-first', file: 'src/components/editor/useNovelEditorGhost.ts', line: 1, message: '缺失 useNovelEditorGhost.ts' })
+  }
+
+  const overlaySrc = read('src/lib/app/overlayScope.ts')
+  checked++
+  if (!overlaySrc || !/hasAttribute\(['"]data-toast['"]\)/.test(stripComments(overlaySrc))) {
+    findings.push({
+      rule: 'overlay.toast-not-inert',
+      file: 'src/lib/app/overlayScope.ts',
+      line: 1,
+      message: 'overlayScope.syncBackground 必须跳过 data-toast 根节点，防止弹窗下方的 Toast 操作按钮被 inert 禁用',
+    })
+  }
+
+  const agentIpcSrc = read('electron/agentIpc.cjs')
+  const mainSrc = read('electron/main.cjs')
+  checked++
+  if (!agentIpcSrc || !mainSrc
+    || !/return\s*\{[^}]*\bstartModeService\b[^}]*\}/.test(stripComments(agentIpcSrc))
+    || !/\bagentIpc\.startModeService\s*\(/.test(stripComments(mainSrc))) {
+    findings.push({
+      rule: 'electron.agent-mode-exported',
+      file: 'electron/main.cjs',
+      line: 1,
+      message: 'electron/agentIpc.cjs 必须导出 startModeService 且 main.cjs 须经 agentIpc.startModeService() 调用',
+    })
+  }
+
+  const dataPathSrc = read('electron/dataPathIpc.cjs')
+  checked++
+  if (!dataPathSrc || (stripComments(dataPathSrc).match(/if\s*\(\s*targetExists\s*\)/g) ?? []).length < 2) {
+    findings.push({
+      rule: 'electron.datapath-access-isolated',
+      file: 'electron/dataPathIpc.cjs',
+      line: 1,
+      message: 'setDataPath 与 resetDataPath 须先独立判定 targetExists 再分支，防止接管失败误落入覆盖分支',
+    })
+  }
+
+  const storeIpcSrc = read('electron/storeIpc.cjs')
+  checked++
+  if (!storeIpcSrc || /integrityCheck\([^)]*JSON\.parse\(/.test(stripComments(storeIpcSrc))) {
+    findings.push({
+      rule: 'electron.store-load-json-guarded',
+      file: 'electron/storeIpc.cjs',
+      line: 1,
+      message: 'store:load 禁止直接把裸 JSON.parse(r.text) 传入 integrityCheck，须先 try/catch 返回写锁错误',
+    })
+  }
+
+  checked++
+  if (remoteSrc) {
+    const clean = stripComments(remoteSrc)
+    const bodyIdx = clean.indexOf('reader.read()')
+    const clearIdx = clean.indexOf('clearTimeout(timer)')
+    if (bodyIdx >= 0 && clearIdx >= 0 && clearIdx < bodyIdx) {
+      findings.push({
+        rule: 'electron.remote-sync-timeout-covers-body',
+        file: 'electron/remoteSync.cjs',
+        line: 1,
+        message: 'remoteSync.cjs 的 clearTimeout(timer) 不得早于响应体读取（reader.read / arrayBuffer）',
+      })
+    }
+    const wdStart = clean.indexOf('async function webdavRequest(')
+    const s3Start = clean.indexOf('async function s3Request(')
+    const wdBody = wdStart >= 0 && s3Start > wdStart ? clean.slice(wdStart, s3Start) : ''
+    const s3Body = s3Start >= 0 ? clean.slice(s3Start) : ''
+    if (/setTrustSelfSigned\s*\(/.test(wdBody) || /setTrustSelfSigned\s*\(/.test(s3Body)) {
+      findings.push({
+        rule: 'electron.remote-sync-timeout-covers-body',
+        file: 'electron/remoteSync.cjs',
+        line: 1,
+        message: 'webdavRequest / s3Request 禁止再改写全局 setTrustSelfSigned，须逐请求显式传 trustSelfSigned',
+      })
+    }
+  }
+
+  const vaultSrc = read('electron/secretVault.cjs')
+  checked++
+  if (!vaultSrc || !ipcSrc
+    || /`\$\{file\}\.tmp`|\bfile\s*\+\s*['"]\.tmp['"]|\bsafe\s*\+\s*['"]\.tmp['"]/.test(stripComments(vaultSrc) + '\n' + stripComments(ipcSrc))) {
+    findings.push({
+      rule: 'electron.unique-tmp-files',
+      file: 'electron/syncIpc.cjs',
+      line: 1,
+      message: 'secretVault.cjs / syncIpc.cjs 须使用带 pid + 序号的唯一临时文件名，防止并发写入撞名',
+    })
+  }
+
+  const hubSrc = read('src/components/app/ProjectHub.tsx')
+  const bmSrc = read('src/components/app/BackupManager.tsx')
+  const copySrc = read('src/lib/sync/projectAsCopy.ts')
+  checked++
+  if (!hubSrc || !bmSrc || !copySrc
+    || !/importProjectBundleWithMatch\s*\(/.test(stripComments(hubSrc))
+    || !/importProjectBundleWithMatch\s*\(/.test(stripComments(bmSrc))
+    || !/lineageId/.test(stripComments(copySrc))) {
+    findings.push({
+      rule: 'lineage.import-wiring',
+      file: 'src/components/app/ProjectHub.tsx',
+      line: 1,
+      message: 'ProjectHub 与 BackupManager 须统一接入 importProjectBundleWithMatch，且 projectAsCopy.ts 须剥离 lineageId',
+    })
+  }
+
   return { checks: checked, findings }
 }

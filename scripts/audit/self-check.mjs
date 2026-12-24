@@ -250,36 +250,35 @@ export function auditSelfCheck(root = DEFAULT_ROOT, options = {}) {
   }
 
   /**
-   * 审计策略化第四轮（2026-11-26）+ 第五轮（2026-12-12）：
-   * 把红线 10–18 升格为结构化硬线，命中直接让自检失败、阻断 complete。
+   * 审计策略化第四轮（2026-11-26）+ 第五轮（2026-12-12）+ 第七轮（2026-12-24）：
+   * 把红线 10–21 升格为结构化硬线，命中直接让自检失败、阻断 complete。
    */
   const redlines = options.redlines ?? scanRedlines(root, snapOpts)
   result.checks.push({
-    name: '界面与交互红线清零（10–18）',
+    name: '界面与交互红线清零（10–21）',
     status: redlines.findings.length ? 'failed' : 'passed',
     detail: redlines.findings.length
       ? redlines.findings.map(f => `${f.file}:${f.line} [${f.rule}]`).join(', ')
-      : `扫描 ${redlines.files} 个源码文件，红线 10–18 全部为 0`,
+      : `扫描 ${redlines.files} 个源码文件，红线 10–21 全部为 0`,
   })
   if (redlines.findings.length) {
     result.issues.push(`界面与交互红线命中 ${redlines.findings.length} 处：${redlines.findings.map(f => `${f.file}:${f.line}`).join(', ')}`)
   }
 
   /**
-   * 审计策略化第六轮（4.0.3 · 2026-12-22）：
-   * 云同步安全不变量（cold-cas local-only / no-store / bak 外迁 / 子目录防穿越 / bHash 空库守卫）
-   * 与层级自动编号统一硬线（禁止各建行入口裸调 nextAutoCode）。
+   * 审计策略化第六轮（4.0.3 · 2026-12-22）+ 第七轮（4.0.5 · 2026-12-24）：
+   * 云同步安全不变量、层级编号统一，以及 CM6/IME/浮层/Electron 宿主/同源导入硬线。
    */
   const projectChecks = options.projectChecks ?? scanProjectChecks(root)
   result.checks.push({
-    name: '4.0.3 云同步安全与层级编号统一',
+    name: '4.0.3/4.0.5 专项硬线（云同步 / 编号 / 交互 / 宿主 / 同源导入）',
     status: projectChecks.findings.length ? 'failed' : 'passed',
     detail: projectChecks.findings.length
       ? projectChecks.findings.map(f => `${f.file}:${f.line} [${f.rule}]`).join(', ')
       : `${projectChecks.checks} 项检查全部通过`,
   })
   if (projectChecks.findings.length) {
-    result.issues.push(`4.0.3 专项硬线命中 ${projectChecks.findings.length} 处：${projectChecks.findings.map(f => `${f.file}:${f.line} [${f.rule}]`).join(', ')}`)
+    result.issues.push(`4.0.3/4.0.5 专项硬线命中 ${projectChecks.findings.length} 处：${projectChecks.findings.map(f => `${f.file}:${f.line} [${f.rule}]`).join(', ')}`)
   }
 
   const structBudget = validateStructureBudget({

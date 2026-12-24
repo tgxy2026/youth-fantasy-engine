@@ -154,8 +154,21 @@ function main() {
     ok('🔴 高风险零覆盖对账能拦住未登记新文件',
       covHit.unregistered.length === 1 && covHit.unregistered[0].file === fakeNewModal)
 
-    ok('当前仓库红线 10–18 全部为 0', scanRedlines(process.cwd()).findings.length === 0,
+    ok('当前仓库红线 10–21 全部为 0', scanRedlines(process.cwd()).findings.length === 0,
       JSON.stringify(scanRedlines(process.cwd()).findings))
+    ok('🔴 抓到红线 19：hidden group-hover:flex 缺少 group-focus-within:flex',
+      scanRedlinesSource(fakeUi, '<span className="hidden group-hover:flex" />').some(x => x.rule === 'redline.hover-only-actions'))
+    ok('带 group-focus-within:flex 不误报红线 19',
+      !scanRedlinesSource(fakeUi, '<span className="hidden group-hover:flex group-focus-within:flex" />').some(x => x.rule === 'redline.hover-only-actions'))
+    ok('🔴 抓到红线 20：void copyText 后直接 setCopied',
+      scanRedlinesSource(fakeUi, 'void copyText(x, "ok")\nsetCopied(x)').some(x => x.rule === 'redline.copy-unchecked'))
+    ok('检查返回值后 setCopied 不误报红线 20',
+      !scanRedlinesSource(fakeUi, 'const ok = await copyText(x, "ok")\nif (!ok) return\nsetCopied(x)').some(x => x.rule === 'redline.copy-unchecked'))
+    ok('🔴 抓到红线 21：全局 keydown 缺 isComposing 守卫',
+      scanRedlinesSource(fakeUi, "window.addEventListener('keydown', onKey)").some(x => x.rule === 'redline.global-keydown-ime'))
+    ok('带 isComposing 守卫不误报红线 21',
+      !scanRedlinesSource(fakeUi, "const onKey = (e) => { if (e.isComposing) return }\nwindow.addEventListener('keydown', onKey)").some(x => x.rule === 'redline.global-keydown-ime'))
+
     const policy = JSON.parse(read('scripts/audit/platform/policy.json')) as { editorAuditPaths?: string[] }
     ok('policy.json 已登记 3.9.2 editorAuditPaths（16 项）', Array.isArray(policy.editorAuditPaths) && policy.editorAuditPaths.length === 16)
     const ledger = JSON.parse(read('scripts/audit/coverage-ledger.json')) as { entries: { file: string }[] }
@@ -166,17 +179,28 @@ function main() {
 
     const self = read('scripts/audit/self-check.mjs')
     const runner = read('scripts/audit/run.mjs')
-    ok('自检已接红线 10–18 与高风险零覆盖对账',
+    ok('自检已接红线 10–21 与高风险零覆盖对账',
       self.includes('scanRedlines(root') && self.includes('reconcileHotCoverage('))
-    ok('报告里能看见红线 10–18 结果', runner.includes('report.static.redlines'))
+    ok('报告里能看见红线 10–21 结果', runner.includes('report.static.redlines'))
 
-    // 4.0.3 第六轮：云同步安全与层级编号统一硬线
+    // 4.0.3 第六轮 + 4.0.5 第七轮：云同步安全 / 层级编号 / CM6 / IME / 浮层 / Electron 宿主 / 同源导入硬线
     const badProject = scanProjectChecks(process.cwd(), {
       read: (rel) => {
         if (rel === 'shared/storeSchema.json') return JSON.stringify({ stores: [{ name: 'snapshots', tier: 'cold-cas', external: { desktop: true }, syncPolicy: 'sync' }] })
-        if (rel === 'electron/remoteSync.cjs') return 'fetch(url, {})'
-        if (rel === 'electron/syncIpc.cjs') return 'fsp.rename(safe, safe + ".bak")'
+        if (rel === 'electron/remoteSync.cjs') return 'async function req(){ clearTimeout(timer); await reader.read() }\nasync function webdavRequest(){ setTrustSelfSigned(true) }\nasync function s3Request(){}'
+        if (rel === 'electron/syncIpc.cjs') return 'const tmp = safe + ".tmp"; fsp.rename(safe, safe + ".bak")'
+        if (rel === 'electron/secretVault.cjs') return 'const tmp = `${file}.tmp`'
+        if (rel === 'electron/agentIpc.cjs') return 'return { invalidateEnginePage }'
+        if (rel === 'electron/main.cjs') return 'void startModeService()'
+        if (rel === 'electron/dataPathIpc.cjs') return 'try { await fsp.access(p) } catch {}'
+        if (rel === 'electron/storeIpc.cjs') return 'store.integrityCheck(JSON.parse(r.text))'
         if (rel === 'src/lib/sync/syncMerge.ts') return 'if (b === undefined && bHash === undefined) {}'
+        if (rel === 'src/components/editor/CodeMirrorProseEditor.tsx') return 'EditorView.domEventHandlers({ keydown(event) {} })'
+        if (rel === 'src/components/editor/useNovelEditorGhost.ts') return "if (e.key === 'Escape' && ghost) {}\nif (isComposing) return"
+        if (rel === 'src/lib/app/overlayScope.ts') return 'function syncBackground() {}'
+        if (rel === 'src/components/app/ProjectHub.tsx') return 'importProject()'
+        if (rel === 'src/components/app/BackupManager.tsx') return 'importProject()'
+        if (rel === 'src/lib/sync/projectAsCopy.ts') return 'export function planAsCopy() {}'
         return 'nextAutoCode("geo", rows)'
       },
     })
@@ -187,8 +211,21 @@ function main() {
       && badProject.findings.some(f => f.rule === 'sync.subfile-traversal'))
     ok('🔴 第六轮硬线能拦住 bHash 缺空库守卫', badProject.findings.some(f => f.rule === 'sync.base-hash-empty-guard'))
     ok('🔴 第六轮硬线能拦住裸调 nextAutoCode', badProject.findings.some(f => f.rule === 'autocode.shared-helper'))
+    ok('🔴 第七轮硬线能拦住 CM6 缺 Prec.highest 与撤销栈隔离',
+      badProject.findings.some(f => f.rule === 'cm6.keydown-prec-highest')
+      && badProject.findings.some(f => f.rule === 'cm6.sync-no-history'))
+    ok('🔴 第七轮硬线能拦住伴写 IME 守卫顺序错误与 toast 被 inert',
+      badProject.findings.some(f => f.rule === 'editor.ghost-ime-first')
+      && badProject.findings.some(f => f.rule === 'overlay.toast-not-inert'))
+    ok('🔴 第七轮硬线能拦住 Electron 五类宿主缺陷',
+      badProject.findings.some(f => f.rule === 'electron.agent-mode-exported')
+      && badProject.findings.some(f => f.rule === 'electron.datapath-access-isolated')
+      && badProject.findings.some(f => f.rule === 'electron.store-load-json-guarded')
+      && badProject.findings.some(f => f.rule === 'electron.remote-sync-timeout-covers-body')
+      && badProject.findings.some(f => f.rule === 'electron.unique-tmp-files'))
+    ok('🔴 第七轮硬线能拦住同源导入接线缺失', badProject.findings.some(f => f.rule === 'lineage.import-wiring'))
     const realProject = scanProjectChecks(process.cwd())
-    ok('当前仓库 4.0.3 第六轮硬线全部为 0', realProject.findings.length === 0, JSON.stringify(realProject.findings))
+    ok('当前仓库 4.0.3/4.0.5 专项硬线全部为 0', realProject.findings.length === 0, JSON.stringify(realProject.findings))
   }
 
   console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'} auditRules ${pass}/${pass + fail}`)
