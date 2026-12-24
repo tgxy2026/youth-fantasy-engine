@@ -20,7 +20,7 @@ import { withProjectSettingsLock } from '@/lib/storage/projectSettingsLock'
 export interface ExportScheme {
   id: string
   name: string
-  format: 'platform' | 'markdown' | 'docx'
+  format: 'platform' | 'markdown' | 'docx' | 'pdf'
   /** 选定章节 id 列表；null 表示全书导出（默认） */
   chapterIds: string[] | null
   /** 选用的排版或格式配置摘要（可选） */

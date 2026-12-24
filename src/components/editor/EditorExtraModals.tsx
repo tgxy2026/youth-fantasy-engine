@@ -257,14 +257,32 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
   const sel = useBatchSelection({ ownerKey: 'trash-bin', allIds: trashIds, visibleIds: trashIds })
 
   const restore = async (id: string) => {
-    await db.restoreFromTrash(id)
-    setItems(await db.listTrash())
-    onChanged()
+    if (busy) return
+    setBusy(true)
+    try {
+      await db.restoreFromTrash(id)
+      setItems(await db.listTrash())
+      onChanged()
+      showToast('已恢复章节', 'success')
+    } catch (e) {
+      showToast(`恢复失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
   }
   const purge = async (id: string) => {
+    if (busy) return
     if (!await confirmDialog({ title: '彻底删除', message: '彻底删除后无法恢复，确认？', danger: true })) return
-    await db.purgeTrashItem(id)
-    setItems(await db.listTrash())
+    setBusy(true)
+    try {
+      await db.purgeTrashItem(id)
+      setItems(await db.listTrash())
+      showToast('已彻底删除', 'success')
+    } catch (e) {
+      showToast(`删除失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
   }
   const batchRestore = async () => {
     if (busy || sel.selectedCount === 0) return
@@ -332,8 +350,8 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
                     {!volumes.some(v => v.id === t.volumeId) && <span className="text-amber ml-1">（原卷已删，恢复后放入「已恢复章节」卷）</span>}
                   </div>
                 </div>
-                <Button variant="bare" onClick={e => { e.stopPropagation(); void restore(t.id) }} className="px-2.5 py-1 bg-success/10 text-success border border-success/25 rounded-md text-11 hover:bg-success/20 transition-colors">恢复</Button>
-                <Button variant="bare" onClick={e => { e.stopPropagation(); void purge(t.id) }} className="px-2.5 py-1 bg-danger/10 text-danger border border-danger/25 rounded-md text-11 hover:bg-danger/20 transition-colors">彻底删除</Button>
+                <Button variant="bare" disabled={busy} onClick={e => { e.stopPropagation(); void restore(t.id) }} className="px-2.5 py-1 bg-success/10 text-success border border-success/25 rounded-md text-11 hover:bg-success/20 transition-colors disabled:opacity-50">恢复</Button>
+                <Button variant="bare" disabled={busy} onClick={e => { e.stopPropagation(); void purge(t.id) }} className="px-2.5 py-1 bg-danger/10 text-danger border border-danger/25 rounded-md text-11 hover:bg-danger/20 transition-colors disabled:opacity-50">彻底删除</Button>
               </div>
               )
             })}
@@ -343,9 +361,23 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
               <button type="button" onClick={sel.allVisibleSelected ? sel.clear : sel.selectAllVisible} className="text-11 text-ink-400 hover:text-amber transition-colors">
                 {sel.allVisibleSelected ? '取消全选' : `全选全部 (${items.length})`}
               </button>
-              <Button variant="bare"
-                onClick={async () => { if (await confirmDialog({ title: '清空回收站', message: `彻底清空 ${items.length} 个章节？不可恢复！`, danger: true })) { await db.emptyTrash(); setItems([]); sel.clear() } }}
-                className="px-3 py-1.5 text-11 text-ink-400 hover:text-danger transition-colors"
+              <Button variant="bare" disabled={busy}
+                onClick={async () => {
+                  if (busy) return
+                  if (!await confirmDialog({ title: '清空回收站', message: `彻底清空 ${items.length} 个章节？不可恢复！`, danger: true })) return
+                  setBusy(true)
+                  try {
+                    await db.emptyTrash()
+                    setItems([])
+                    sel.clear()
+                    showToast('回收站已清空', 'success')
+                  } catch (e) {
+                    showToast(`清空失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+                className="px-3 py-1.5 text-11 text-ink-400 hover:text-danger transition-colors disabled:opacity-50"
               >清空回收站</Button>
             </div>
           )}

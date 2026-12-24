@@ -56,3 +56,6 @@ export function setNetProxy(_cfg: { enabled: boolean; rules?: string; bypass?: s
 export function netFetch(): Promise<{ ok: false; error: string }> {
   return Promise.resolve({ ok: false, error: '测试环境没有主进程代发能力' })
 }
+export function verifyManifestSignature(): Promise<'verified' | 'unverified' | 'invalid'> {
+  return Promise.resolve('unverified')
+}

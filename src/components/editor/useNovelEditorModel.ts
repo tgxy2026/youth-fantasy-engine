@@ -492,8 +492,32 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
       setCaret(taRef.current.selectionStart)
     }
     clearTimeout(autosaveTimer.current)
-    autosaveTimer.current = setTimeout(() => commitContent(draftRef.current), 2000)
+    // IME 组合态期间不启动自动保存，避免中文选词停顿超过 2 秒把未上屏拼音写入正文与快照（4.0.6 · T0.2）
+    if (taRef.current?.isComposing?.()) {
+      syncTypewriter(v)
+      return
+    }
+    autosaveTimer.current = setTimeout(() => {
+      if (taRef.current?.isComposing?.()) return
+      void commitContent(draftRef.current)
+    }, 2000)
     syncTypewriter(v)
+  }
+
+  /** 输入法组合态切换：组合中取消待触发保存，组合结束后若草稿有未保存改动则重新计时 2s 自动保存 */
+  const onComposeStateChange = (composing: boolean) => {
+    if (composing) {
+      clearTimeout(autosaveTimer.current)
+      return
+    }
+    const cur = activeRef.current
+    if (cur && draftRef.current !== cur.content) {
+      clearTimeout(autosaveTimer.current)
+      autosaveTimer.current = setTimeout(() => {
+        if (taRef.current?.isComposing?.()) return
+        void commitContent(draftRef.current)
+      }, 2000)
+    }
   }
 
   /**
@@ -817,7 +841,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     // 章节树交互（改名 / 增删 / 拖拽重排）；setExpanded 已是持久化包装（签名兼容 Dispatch）
     expanded, setExpanded: setExpandedPersist, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态，见 savedFlash 附近的说明）
-    draftContent, aiSpans: aiOrigin.aiSpans, clearAiSpans, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load,
+    draftContent, aiSpans: aiOrigin.aiSpans, clearAiSpans, commitContent, onContentChange, onComposeStateChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load,
     // 挂载捕获的存储归属：全文替换等编辑器内手动落库共用，迟到回执不得写进切换后的账号/存储
     storageOwner,
     // 引用名高亮（Worker 扫描输出区间直接喂给 CM6 DecorationSet）

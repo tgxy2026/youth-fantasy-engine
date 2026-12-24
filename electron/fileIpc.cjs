@@ -4,6 +4,7 @@
 const path = require('path')
 const fs = require('fs')
 const fsp = require('fs/promises')
+const { verifyManifestSignature } = require('./updateDownload.cjs')
 
 function registerFileIpc({ ipcMain, app, dialog, shell, BrowserWindow, dataFile, downloadInstaller, cancelActiveDownload }) {
   // 导出全部数据为便携版数据文件（保存到 U 盘等任意位置）
@@ -95,13 +96,18 @@ function registerFileIpc({ ipcMain, app, dialog, shell, BrowserWindow, dataFile,
    *      传入为空就等于"不校验"，结果里 `verified:false` 如实告诉界面。
    *      不符时内核删 `.part` 并返回失败 ⇒ 后面的 `launch-installer` 不会被调到。
    */
-  ipcMain.handle('update:download', async (e, url, fileName, expectedSha256) => {
+  ipcMain.handle('update:verifyManifest', (_e, manifest) => {
+    return verifyManifestSignature(manifest)
+  })
+
+  ipcMain.handle('update:download', async (e, url, fileName, expectedSha256, manifest) => {
     const wc = e.sender
     return downloadInstaller({
       url,
       dir: app.getPath('downloads'),
       fileName,
       expectedSha256,
+      manifest,
       // 进度节流在主进程内核里（≥200ms 一次），这里只负责转发给**发起下载的那个窗口**
       onProgress: (p) => {
         try {

@@ -86,6 +86,12 @@ export interface StyleProfile {
   donts: string[]
   /** 作者补充（优先级最高，注入时钉在最后） */
   note?: string
+  /** 4.0.6 · T2.3：使用模式——'always' 随书默认启用 / 'on-demand' 按需在改写中调用（旧档缺省按 'always' 处理） */
+  applyMode?: 'always' | 'on-demand'
+  /** 4.0.6 · T2.3：写作技能的改写指令摘要（用于颉文姬「按技能改写」一键注入） */
+  instruction?: string
+  /** 4.0.6 · T2.3：来源书名（从拆书/作品分析沉淀而来时记录） */
+  originBook?: string
 }
 
 const K_LIST = 'styleFingerprints'

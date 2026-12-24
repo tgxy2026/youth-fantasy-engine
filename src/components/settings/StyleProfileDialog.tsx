@@ -49,6 +49,7 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
   const [sample, setSample] = useState('')
   const [name, setName] = useState('')
   const [noteDraft, setNoteDraft] = useState('')
+  const [instructionDraft, setInstructionDraft] = useState('')
   const [chapters, setChapters] = useState<{ id: string; title: string; content: string }[]>([])
   const [chapterPick, setChapterPick] = useState('')
   const [busy, setBusy] = useState(false)
@@ -80,9 +81,12 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
     return () => { cancelled = true }
   }, [open, reload])
 
-  // 选中的档变化 → 同步 note 草稿
+  // 选中的档变化 → 同步 note / 改写指令草稿
   const cur = list.find(x => x.id === picked) ?? null
-  useEffect(() => { setNoteDraft(cur?.note ?? '') }, [cur?.id, cur?.note])
+  useEffect(() => {
+    setNoteDraft(cur?.note ?? '')
+    setInstructionDraft(cur?.instruction ?? '')
+  }, [cur?.id, cur?.note, cur?.instruction])
 
   // 提炼完成 → 落库 + 选中新档（🔴 不自动启用）
   useEffect(() => {
@@ -192,14 +196,29 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
 
   const saveNote = async () => {
     if (!cur || busy) return
-    const next = { ...cur, note: noteDraft }
-    if ((cur.note ?? '') === noteDraft) return
+    const next = { ...cur, note: noteDraft, instruction: instructionDraft.trim() || undefined }
+    if ((cur.note ?? '') === noteDraft && (cur.instruction ?? '') === instructionDraft.trim()) return
     setBusy(true)
     try {
       setList(await upsertFingerprint(next))
       onChanged?.()
+      showToast('已保存补充与改写指令', 'success')
     } catch (e) {
-      showToast(`保存备注失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+      showToast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toggleApplyMode = async (p: StyleProfile) => {
+    if (busy) return
+    const nextMode: 'always' | 'on-demand' = (p.applyMode ?? 'always') === 'always' ? 'on-demand' : 'always'
+    setBusy(true)
+    try {
+      setList(await upsertFingerprint({ ...p, applyMode: nextMode }))
+      onChanged?.()
+    } catch (e) {
+      showToast(`切换模式失败：${e instanceof Error ? e.message : String(e)}`, 'error')
     } finally {
       setBusy(false)
     }
@@ -299,6 +318,15 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
                     >
                       {p.name}
                     </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void toggleApplyMode(p)}
+                      className="text-10 px-1.5 py-0.5 rounded border border-ink-700 text-ink-400 hover:border-amber/40 hover:text-amber shrink-0"
+                      title="点击切换使用模式：随书启用 / 按需调用"
+                    >
+                      {(p.applyMode ?? 'always') === 'on-demand' ? '按需调用' : '随书启用'}
+                    </button>
                     <span className="text-ink-500 text-10 shrink-0">
                       {p.sampleChars ? `${p.sampleChars} 字样本` : '手动档'}
                     </span>
@@ -346,9 +374,26 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
                 placeholder="例如：对白要短、少用书面连接词"
                 className="!px-3 !py-2 bg-ink-800 border border-ink-700 rounded-lg text-ink-100 focus:border-amber/40 outline-none placeholder:text-ink-600 w-full"
               />
+              <div className="flex items-baseline gap-1.5 pt-1">
+                <span className="text-ink-200 text-12">按技能改写指令（可选）</span>
+                <span className="text-ink-500 text-10">在颉文姬选区改写中点击本技能时自动填入</span>
+              </div>
+              <AutoTextarea
+                value={instructionDraft}
+                onChange={setInstructionDraft}
+                minHeight={44}
+                maxHeight={120}
+                placeholder="例如：缩短句长、删去多余形容词，用动作推进对话"
+                className="!px-3 !py-2 bg-ink-800 border border-ink-700 rounded-lg text-ink-100 focus:border-amber/40 outline-none placeholder:text-ink-600 w-full"
+              />
               <div className="flex justify-end">
-                <Button variant="secondary" size="xs" disabled={noteDraft === (cur.note ?? '')} onClick={() => void saveNote()}>
-                  保存补充
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  disabled={noteDraft === (cur.note ?? '') && instructionDraft.trim() === (cur.instruction ?? '')}
+                  onClick={() => void saveNote()}
+                >
+                  保存补充与指令
                 </Button>
               </div>
             </div>

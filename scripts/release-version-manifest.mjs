@@ -52,6 +52,33 @@ const ARTIFACTS = [
 
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 
+/** 规范化待签载荷（与 src/lib/app/versionManifest.ts / electron/updateDownload.cjs 严格一致） */
+function canonicalManifestPayload(m) {
+  return JSON.stringify({
+    schema: m.schema,
+    version: m.version,
+    releasedAt: m.releasedAt,
+    channel: m.channel,
+    minSupported: m.minSupported,
+    webBuildId: m.webBuildId,
+    assets: m.assets.map((a) => ({
+      kind: a.kind,
+      name: a.name,
+      size: a.size,
+      sha256: a.sha256,
+      url: a.url,
+    })),
+  })
+}
+
+function readPublicKeyMeta() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(ROOT, 'electron', 'manifestPublicKey.json'), 'utf8'))
+  } catch {
+    return { keyId: 'yfe-2026-12' }
+  }
+}
+
 /** 读取对应版本的归档更新说明 Markdown（用于内嵌进 version.json，缺省为空串不阻塞生成） */
 function readReleaseNotes(ver) {
   const parts = String(ver || '').split('.')
@@ -132,6 +159,24 @@ function main() {
     ...(notes ? { notes } : {}),
     webBuildId,
     assets,
+  }
+
+  // 4.0.6 · T1.1：若设置了 YFE_MANIFEST_KEY_FILE，则用本机 Ed25519 私钥签名（绝不打印私钥）
+  const keyFile = process.env.YFE_MANIFEST_KEY_FILE || ''
+  if (keyFile) {
+    if (!fs.existsSync(keyFile)) {
+      console.error(`FAIL YFE_MANIFEST_KEY_FILE 指向的文件不存在：${keyFile}`)
+      process.exit(1)
+    }
+    const privPem = fs.readFileSync(keyFile, 'utf8')
+    const privKey = crypto.createPrivateKey(privPem)
+    const meta = readPublicKeyMeta()
+    const payload = Buffer.from(canonicalManifestPayload(manifest), 'utf8')
+    const sig = crypto.sign(null, payload, privKey).toString('base64')
+    manifest.signature = { alg: 'ed25519', keyId: meta.keyId || 'yfe-2026-12', sig }
+    console.log(`  · 已使用 Ed25519 私钥完成清单签名（keyId=${manifest.signature.keyId}）`)
+  } else {
+    console.warn('  WARN 未设置 YFE_MANIFEST_KEY_FILE：本次生成的是【未签名】清单（正式发版请注入本机私钥路径）')
   }
 
   fs.mkdirSync(path.dirname(outFile), { recursive: true })

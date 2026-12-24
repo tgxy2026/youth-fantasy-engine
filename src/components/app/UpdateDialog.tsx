@@ -102,8 +102,8 @@ export default function UpdateDialog({
     // 进度订阅与下载同生命周期：先订、拿到结果后立刻退订，避免残留监听
     const off = onUpdateDownloadProgress((p) => safeSet({ kind: 'downloading', ...p }))
     try {
-      // 第三个参数是清单里的摘要；没有摘要（Gitee 兜底）就传空串 ⇒ 下载器只比大小，结果 verified:false
-      const r = await downloadInstallerPackage(latest.downloadUrl, installerFileName(latest), latest.sha256)
+      // 第三个参数是清单里的摘要；第四个参数是清单对象（主进程侧复核 Ed25519 签名，失败硬拒绝）
+      const r = await downloadInstallerPackage(latest.downloadUrl, installerFileName(latest), latest.sha256, latest.manifest)
       if (!r.ok) {
         if (r.cancelled) {
           safeSet({ kind: 'idle' })
@@ -391,15 +391,28 @@ export default function UpdateDialog({
 
         {(phase.kind === 'idle' || phase.kind === 'error') && selfInstall && latest && (
           /**
-           * 完整性一行（3.6.2 W1）：**点下载之前**就告诉作者这次会不会真校验，避免事后才发现"只比了大小"。
-           * 摘要来自自建清单；Gitee 兜底通道没有摘要，这里必须写"未校验"，不能显示假的"已校验"。
+           * 完整性与清单签名状态（3.6.2 W1 / 4.0.6 T1.1）：**点下载之前**如实告知。
            */
-          <p className="text-11 text-ink-500">
-            安装包完整性：
-            {latest.sha256
-              ? `已校验（sha256 ${latest.sha256.slice(0, 10)}…）`
-              : '未校验（清单未提供摘要，只比对文件大小）'}
-          </p>
+          <div className="space-y-0.5 text-11 text-ink-500">
+            {latest.manifestSignatureStatus === 'invalid' ? (
+              <p className="text-danger">
+                更新清单签名校验未通过，已禁用应用内下载（清单可能已被篡改，请改用夸克网盘或稍后重试）。
+              </p>
+            ) : (
+              <p>
+                清单签名：
+                {latest.manifestSignatureStatus === 'verified'
+                  ? '已验签（Ed25519）'
+                  : '未签名（旧版清单或当前环境无验签桥）'}
+              </p>
+            )}
+            <p>
+              安装包完整性：
+              {latest.sha256
+                ? `已校验（sha256 ${latest.sha256.slice(0, 10)}…）`
+                : '未校验（清单未提供摘要，只比对文件大小）'}
+            </p>
+          </div>
         )}
 
         {(phase.kind === 'idle' || phase.kind === 'error') && (

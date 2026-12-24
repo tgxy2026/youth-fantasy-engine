@@ -33,7 +33,7 @@ export {
 export { HAS_WINDOW_BRIDGE, toggleFullscreen, installFullscreenShortcuts } from './desktopWindow'
 export { HAS_NET_BRIDGE, netFetch, openExternalUrl, setNetProxy } from './desktopNet'
 export {
-  HAS_UPDATE_BRIDGE, downloadInstallerPackage, cancelInstallerDownload, launchInstallerPackage,
+  HAS_UPDATE_BRIDGE, verifyManifestSignature, downloadInstallerPackage, cancelInstallerDownload, launchInstallerPackage,
   revealInstallerFile, quitAppForInstall, onUpdateDownloadProgress,
 } from './desktopUpdate'
 export { decideDataFileLoad } from './desktopDataFile'

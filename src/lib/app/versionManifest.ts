@@ -53,6 +53,14 @@ export interface ManifestAsset {
   url: string
 }
 
+export interface ManifestSignature {
+  alg: 'ed25519'
+  keyId: string
+  sig: string
+}
+
+export type ManifestVerifyStatus = 'verified' | 'unverified' | 'invalid'
+
 export interface VersionManifest {
   /** 清单格式版本（必填正整数） */
   schema: number
@@ -75,6 +83,29 @@ export interface VersionManifest {
   webBuildId: string
   /** 已知产物；可为空数组（此时只能给下载页） */
   assets: ManifestAsset[]
+  /** 可选 Ed25519 非对称签名（4.0.6 · T1.1）；缺失表示旧版未签名清单 */
+  signature?: ManifestSignature
+  /** 解析时若存在非法 signature 结构，标记为 true，供验签层硬拒绝 */
+  signatureMalformed?: boolean
+}
+
+/** 规范化待签载荷（与 electron/updateDownload.cjs、scripts/release-version-manifest.mjs 严格一致） */
+export function canonicalManifestPayload(m: Pick<VersionManifest, 'schema' | 'version' | 'releasedAt' | 'channel' | 'minSupported' | 'webBuildId' | 'assets'>): string {
+  return JSON.stringify({
+    schema: m.schema,
+    version: m.version,
+    releasedAt: m.releasedAt,
+    channel: m.channel,
+    minSupported: m.minSupported,
+    webBuildId: m.webBuildId,
+    assets: m.assets.map(a => ({
+      kind: a.kind,
+      name: a.name,
+      size: a.size,
+      sha256: a.sha256,
+      url: a.url,
+    })),
+  })
 }
 
 /* ---------------- 小工具 ---------------- */
@@ -143,6 +174,23 @@ export function parseVersionManifest(raw: unknown): VersionManifest | null {
     })
   }
 
+  let signature: ManifestSignature | undefined
+  let signatureMalformed = false
+  if (o.signature !== undefined && o.signature !== null) {
+    const s = o.signature as Record<string, unknown>
+    if (
+      typeof s === 'object' &&
+      !Array.isArray(s) &&
+      s.alg === 'ed25519' &&
+      typeof s.keyId === 'string' && s.keyId.trim() &&
+      typeof s.sig === 'string' && s.sig.trim()
+    ) {
+      signature = { alg: 'ed25519', keyId: clip(s.keyId.trim(), 64), sig: clip(s.sig.trim(), 256) }
+    } else {
+      signatureMalformed = true
+    }
+  }
+
   return {
     schema,
     version,
@@ -154,6 +202,8 @@ export function parseVersionManifest(raw: unknown): VersionManifest | null {
     notes: clip((asString(o.notes) || asString(o.body)).trim(), MAX_NOTES),
     webBuildId: clip(asString(o.webBuildId).trim(), 128),
     assets,
+    ...(signature ? { signature } : {}),
+    ...(signatureMalformed ? { signatureMalformed: true } : {}),
   }
 }
 
@@ -172,16 +222,23 @@ export function pickAsset(m: VersionManifest, kind: ManifestAssetKind): Manifest
  * - `downloadUrl` 只取 `win-setup`：桌面版能自己安装的只有安装包，
  *   便携包要作者自己解压，不能塞进"自动下载"按钮。
  */
-export function manifestToLatestRelease(m: VersionManifest): LatestRelease {
+export function manifestToLatestRelease(
+  m: VersionManifest,
+  signatureStatus: ManifestVerifyStatus = m.signatureMalformed ? 'invalid' : 'unverified',
+): LatestRelease {
   const setup = pickAsset(m, 'win-setup')
+  const blocked = signatureStatus === 'invalid'
   return {
     version: m.version,
     name: `v${m.version}`,
     body: m.notes || '',
-    downloadUrl: setup?.url ?? '',
+    // 验签明确失败时硬阻断应用内下载直链（防被篡改清单诱骗下载）
+    downloadUrl: blocked ? '' : (setup?.url ?? ''),
     releaseUrl: m.notesUrl || GITEE_RELEASES_URL,
     // 摘要缺失就是空串（未校验）；这里不做任何"猜一个"的补救
-    sha256: setup?.sha256 ?? '',
+    sha256: blocked ? '' : (setup?.sha256 ?? ''),
     assetName: setup?.name ?? '',
+    manifestSignatureStatus: signatureStatus,
+    manifest: m,
   }
 }

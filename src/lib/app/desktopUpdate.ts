@@ -5,7 +5,7 @@
  * 🔴 全部**永不抛**：无桥或主进程失败都返回 ok:false，界面据此给出可照做的提示。
  * 🔴 文件名清洗与目标目录都在主进程；渲染层只给文件名，不给路径。
  */
-import type { ElectronUpdateAPI, UpdateDownloadProgress, UpdateDownloadResult } from './desktopBridges'
+import type { ElectronUpdateAPI, ManifestSignatureStatus, UpdateDownloadProgress, UpdateDownloadResult } from './desktopBridges'
 
 /** 是否有「应用内下载安装包」桥（桌面版才有；便携版 / 纯浏览器 dev 没有） */
 export const HAS_UPDATE_BRIDGE: boolean =
@@ -17,16 +17,36 @@ function updateApi(): ElectronUpdateAPI | null {
   return window.electronUpdate ?? null
 }
 
+/** 校验更新清单 Ed25519 签名（4.0.6 · T1.1）。无桥或无方法时按存在签名否降级为 unverified/invalid。 */
+export async function verifyManifestSignature(manifest: unknown): Promise<ManifestSignatureStatus> {
+  const api = updateApi()
+  if (!api?.verifyManifest) {
+    return 'unverified'
+  }
+  try {
+    const r = await api.verifyManifest(manifest)
+    if (r === 'verified' || r === 'unverified' || r === 'invalid') return r
+    return 'invalid'
+  } catch {
+    return 'invalid'
+  }
+}
+
 /**
- * 下载安装包到系统「下载」文件夹（2.9.0；3.6.2 加摘要校验）。**永不抛**，失败走 ok:false。
+ * 下载安装包到系统「下载」文件夹（2.9.0；3.6.2 加摘要校验；4.0.6 支持透传清单做主进程签名复核）。**永不抛**，失败走 ok:false。
  * 传 `expectedSha256`（清单摘要）才真校验；Gitee 兜底没有摘要 ⇒ 传空串，结果 `verified:false`。
  */
-export async function downloadInstallerPackage(url: string, fileName: string, expectedSha256?: string): Promise<UpdateDownloadResult> {
+export async function downloadInstallerPackage(
+  url: string,
+  fileName: string,
+  expectedSha256?: string,
+  manifest?: unknown,
+): Promise<UpdateDownloadResult> {
   const api = updateApi()
   if (!api) return { ok: false, error: '当前版本没有「应用内下载」能力（便携版 / 浏览器里请用夸克网盘）' }
   if (!/^https?:\/\//i.test(url)) return { ok: false, error: '只允许 http / https 链接' }
   try {
-    return await api.download(url, fileName, expectedSha256 ?? '')
+    return await api.download(url, fileName, expectedSha256 ?? '', manifest)
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }

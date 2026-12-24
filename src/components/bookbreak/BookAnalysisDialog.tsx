@@ -9,10 +9,10 @@
  * 中止走任务中心（这个按钮也是同一个动作）。
  */
 import { useMemo, useState } from 'react'
-import { BookOpenCheck, Layers, Loader2, Save, Square } from 'lucide-react'
+import { BookOpenCheck, Layers, Loader2, Save, Sparkles, Square } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
-import { showToast } from '@/components/dialogs/dialogs'
+import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { abortTask, startTask, useAiTask } from '@/lib/ai/aiTaskCenter'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import {
@@ -22,6 +22,8 @@ import {
 } from '@/lib/bookbreak/analysis'
 import { loadArtefacts, saveArtefacts, withUpserted } from '@/lib/artefacts/store'
 import { getCurrentProjectId } from '@/lib/db/core'
+import { analyzeStyleMetrics, upsertFingerprint } from '@/lib/ai/styleFingerprint'
+import { uid } from '@/lib/app/id'
 
 const OWNER_TAB = 'bookbreak'
 const KIND_ANALYSIS = 'book-analysis'
@@ -134,6 +136,47 @@ export default function BookAnalysisDialog({ onClose }: { onClose: () => void })
     }
   }
 
+  /** 4.0.6 · T2.3：把作品分析提炼的写作方法存为按需调用的「写作技能」（文风档） */
+  const saveAsWritingSkill = async () => {
+    if (!result || !result.cards.length) return
+    const ok = await confirmDialog({
+      title: '存为写作技能',
+      message: '将本次分析卡的写作方法存为本项目的「按需写作技能」（写入文风档列表，不会自动随书启用，可在颉文姬选区改写中按需点击调用）。确认保存？',
+      confirmText: '保存为技能',
+    })
+    if (!ok) return
+    const topCards = result.cards.slice(0, 6)
+    const traits = topCards.map(c => `${c.title}：${c.content.replace(/\s+/g, ' ').slice(0, 48)}`)
+    const summaryLines = aggregate?.cards?.slice(0, 3).map(c => c.title) ?? []
+    const instruction = [
+      ...topCards.slice(0, 4).map(c => `${c.title}：${c.content.replace(/\s+/g, ' ').slice(0, 80)}`),
+    ].join('\n')
+    const sampleName = `拆书技能 · ${new Date().toLocaleDateString()}`
+    setSaving(true)
+    try {
+      await upsertFingerprint({
+        id: uid(),
+        name: sampleName,
+        createdAt: Date.now(),
+        source: 'manual',
+        sampleChars: result.coverage.processedChars,
+        metrics: await analyzeStyleMetrics([raw.slice(0, 4000)]),
+        aiSummary: summaryLines.length ? `提炼自作品分析（${summaryLines.join('、')}）` : `提炼自作品分析（共 ${result.cards.length} 张卡）`,
+        traits,
+        dos: topCards.slice(0, 4).map(c => c.title),
+        donts: [],
+        applyMode: 'on-demand',
+        instruction,
+        originBook: '作品分析',
+      })
+      showToast(`已存为写作技能「${sampleName}」（按需调用），可在「文风档」或颉文姬选区改写中使用`, 'success', 6000)
+    } catch (e) {
+      showToast(`保存写作技能失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const groups = useMemo(() => {
     const map = new Map<AnalysisDimension, NonNullable<AnalysisResult['cards']>>()
     for (const c of result?.cards ?? []) {
@@ -222,6 +265,9 @@ export default function BookAnalysisDialog({ onClose }: { onClose: () => void })
             <>
               <Button variant="secondary" size="md" disabled={saving} onClick={() => void saveAsArtefact()}>
                 {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} 保存为成果（草稿）
+              </Button>
+              <Button variant="secondary" size="md" disabled={saving} onClick={() => void saveAsWritingSkill()}>
+                <Sparkles size={12} /> 存为写作技能
               </Button>
               <Button variant="secondary" size="md" disabled={aggRunning} onClick={runAggregate}>
                 {aggRunning ? <Loader2 size={12} className="animate-spin" /> : <Layers size={12} />} 跨章归纳

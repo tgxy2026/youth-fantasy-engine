@@ -1,0 +1,5 @@
+{
+  "keyId": "yfe-2026-12",
+  "alg": "ed25519",
+  "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAd9jlIFao1GyXhh00fggafQbY+5SjY1doqoTfnWc7uHo=\n-----END PUBLIC KEY-----\n"
+}

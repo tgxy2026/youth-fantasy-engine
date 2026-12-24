@@ -203,8 +203,12 @@ export type UpdateDownloadResult =
   | { ok: true; path: string; size: number; verified: boolean }
   | { ok: false; cancelled?: true; reason?: string; error: string }
 
+export type ManifestSignatureStatus = 'verified' | 'unverified' | 'invalid'
+
 export interface ElectronUpdateAPI {
-  download(url: string, fileName: string, expectedSha256?: string): Promise<UpdateDownloadResult>
+  /** 校验更新清单 Ed25519 签名（4.0.6 · T1.1） */
+  verifyManifest?(manifest: unknown): Promise<ManifestSignatureStatus>
+  download(url: string, fileName: string, expectedSha256?: string, manifest?: unknown): Promise<UpdateDownloadResult>
   /** 取消进行中的下载（没有在下载时返回 ok:false） */
   cancel(): Promise<{ ok: boolean }>
   /** 拉起刚下好的安装器；closeApp=true 则随后退出本程序（覆盖更新须旧文件不被占用） */

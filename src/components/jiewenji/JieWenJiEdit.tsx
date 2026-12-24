@@ -5,8 +5,9 @@
  * 2.9.2 起：改稿下方新增「续写」折叠区块（②的额外要求 + 期望字数落在改稿区）。
  * ⚠️ 五个动作名（`INSTRUCTIONS`）会**直接进提示词**，改名须同步 `jieWenJi.ts` 的定义段。
  */
-import { useState } from 'react'
-import { PenLine, Wand2, Loader2, AlertTriangle, CheckCircle2, Trash2, Feather, ChevronDown, ChevronUp } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { PenLine, Wand2, Loader2, AlertTriangle, CheckCircle2, Trash2, Feather, ChevronDown, ChevronUp, Sparkles } from 'lucide-react'
+import { loadFingerprints, type StyleProfile } from '@/lib/ai/styleFingerprint'
 import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
 import { Button } from '@/components/common/Button'
 import AutoTextarea from '@/components/common/AutoTextarea'
@@ -26,6 +27,23 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
     contPreview, cont, runContinuation, applyContinuation,
   } = m
   const [showManifest, setShowManifest] = useState(false)
+  const [skills, setSkills] = useState<StyleProfile[]>([])
+  useEffect(() => {
+    let alive = true
+    void loadFingerprints().then(ls => { if (alive) setSkills(ls) }).catch(() => { /* 无档静默 */ })
+    return () => { alive = false }
+  }, [])
+  const applySkill = (skill: StyleProfile) => {
+    const parts: string[] = []
+    if (skill.instruction?.trim()) parts.push(skill.instruction.trim())
+    else if (skill.aiSummary?.trim()) parts.push(`参考「${skill.name}」文风：${skill.aiSummary.trim()}`)
+    if (skill.dos.length > 0 && !skill.instruction?.trim()) parts.push(`宜：${skill.dos.slice(0, 3).join('；')}`)
+    if (skill.donts.length > 0 && !skill.instruction?.trim()) parts.push(`忌：${skill.donts.slice(0, 3).join('；')}`)
+    if (skill.note?.trim()) parts.push(skill.note.trim())
+    const text = parts.join('\n')
+    if (!text) return
+    setDetail(prev => prev.trim() ? `${prev.trim()}\n${text}` : text)
+  }
   // 三类「本次未带入」并成一行（设定段被预算丢 / 前几章正文没带上 / 摘要有章没填）—— 绝不静默丢
   const contMissed = [
     ...contPreview.dropped,
@@ -67,6 +85,24 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
                 </Button>
               ))}
             </div>
+
+            {skills.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="flex items-center gap-1 text-10 text-ink-500"><Sparkles size={10} /> 按技能改写：</span>
+                {skills.map(sk => (
+                  <Button
+                    key={sk.id}
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => applySkill(sk)}
+                    title={sk.instruction?.trim() || sk.aiSummary || sk.name}
+                    className="rounded-full text-10"
+                  >
+                    {sk.name}{sk.applyMode === 'on-demand' ? ' · 按需' : ''}
+                  </Button>
+                ))}
+              </div>
+            )}
 
             {/* 2.9.2 · ②：额外要求 + 期望字数。
                 「动作 + 额外要求」是**并存**：动作决定纪律（扩写不得造专名等），额外要求是对它的细化。

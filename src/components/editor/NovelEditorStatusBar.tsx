@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 import type { EditorSurface } from '@/lib/editor/editorSurface'
-import { Activity, AlignCenter, Eye, Flame, Gauge, Hash, Headphones, PanelsTopLeft, Save, Target } from 'lucide-react'
+import { Activity, AlignCenter, CheckSquare, Eye, Flame, Gauge, Hash, Headphones, PanelsTopLeft, Save, Target } from 'lucide-react'
 import HelpPopover from '@/components/common/HelpPopover'
 import { Button } from '@/components/common/Button'
 import { countWords } from '@/lib/editor/textStats'
@@ -47,6 +47,8 @@ interface Props {
   styleWarnOn: boolean
   setStyleWarnOn: (v: boolean) => void
   onLocateRange?: (start: number, end: number) => void
+  /** 4.0.6 · T2.2：「完成本章」收尾清单入口 */
+  onOpenFinishCheck?: () => void
 }
 
 /** 编辑器底部状态栏：字数/目标进度/选中字数、时速、今日码字、保存状态、听书、遥测、段落聚焦、铺满/限宽、打字机、字号 */
@@ -55,7 +57,7 @@ export function NovelEditorStatusBar({
   showPageWide, pageWide, setPageWide, typewriter, setTypewriter, fontSize, changeFontSize,
   chapterId, taRef, ttsOpen, setTtsOpen, ttsPlayRequest, manualScrollPaused, onActiveSegmentChange,
   selectedWords = 0, chapterGoal, onSetChapterGoal, wordsPerHour, sessionNetWords,
-  focusDim, setFocusDim, telemetry, styleWarnOn, setStyleWarnOn, onLocateRange,
+  focusDim, setFocusDim, telemetry, styleWarnOn, setStyleWarnOn, onLocateRange, onOpenFinishCheck,
 }: Props) {
   const mode = wordCountModeOf(withPunct)
   const chapterWords = countWords(draftContent, mode)
@@ -282,6 +284,16 @@ export function NovelEditorStatusBar({
         </HelpPopover>
       )}
 
+      {onOpenFinishCheck && (
+        <Button
+          variant="bare"
+          onClick={onOpenFinishCheck}
+          className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber/35 bg-amber/10 text-amber hover:bg-amber/20 transition-colors whitespace-nowrap"
+          title="完成本章：一键核对保存、篇幅、批注、校对与章后整理五项收尾"
+        >
+          <CheckSquare size={11} /> 完成本章
+        </Button>
+      )}
       <Button variant="bare" aria-pressed={ttsOpen}
         onClick={() => setTtsOpen(!ttsOpen)}
         className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap

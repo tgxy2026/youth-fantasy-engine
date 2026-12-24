@@ -17,10 +17,14 @@ import {
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
+import { Modal } from '@/components/dialogs/Modal'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { useTaskRunner } from '@/lib/ai/aiTaskCenter'
 import * as db from '@/lib/db'
 import { readDocxText, isDocxFileName, isLegacyDocFileName } from '@/lib/storage/docxImport'
+import { readEpubText, isEpubFileName } from '@/lib/storage/epubImport'
+import { htmlToMarkdown, isHtmlFileName, isRichHtmlFragment } from '@/lib/storage/htmlToMarkdown'
+import { splitByHeadings, type KbSplitChunk } from '@/lib/search/kbSplit'
 import { embeddingStatus, resolveEmbedConfig } from '@/lib/semantic/settings'
 import type { RecallHit } from '@/lib/semantic/recall'
 import KnowledgeDocList from '@/components/library/KnowledgeDocList'
@@ -59,6 +63,16 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<RecallHit[] | null>(null)
   const [probing, setProbing] = useState(false)
+  /** 4.0.6 · T1.2：导入前拆分预览（单文件或粘贴检测到 >= 2 个标题时弹出） */
+  const [importPreview, setImportPreview] = useState<{
+    title: string
+    text: string
+    sourceType: KbSourceType
+    source: string
+    tags?: string
+    chunks: KbSplitChunk[]
+    mode: 'whole' | 'split'
+  } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const runner = useTaskRunner<ReindexResult, ReindexProgress>({
@@ -87,33 +101,57 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
 
   const currentProject = () => db.getCurrentProjectId()
 
-  /** 选文件导入（txt / md / docx；.doc 旧格式明确劝退） */
+  /** 选文件导入（txt / md / docx / epub / html；.doc 旧格式明确劝退） */
   const onFiles = async (files: FileList | null) => {
     const pid = currentProject()
     if (!files || files.length === 0) return
     if (!pid) { showToast('请先打开一个项目', 'error'); return }
+    const list = Array.from(files)
     setBusy(true)
     let added = 0
     let truncated = 0
     const failed: string[] = []
     try {
-      for (const f of Array.from(files)) {
+      // 单文件导入且检测到多个标题时，弹出「整份导入 / 按标题拆分」预览弹窗
+      if (list.length === 1) {
+        const f = list[0]
         try {
           let text = ''
           let sourceType: KbSourceType = 'txt'
+          let title = f.name.replace(/\.[^.]+$/, '')
           if (isLegacyDocFileName(f.name)) {
-            failed.push(`${f.name}（.doc 是旧版格式，请先另存为 .docx 或 .txt）`)
-            continue
+            showToast(`${f.name}：.doc 是旧版格式，请先另存为 .docx 或 .txt`, 'error')
+            return
           } else if (isDocxFileName(f.name)) {
             text = (await readDocxText(await f.arrayBuffer())).text
             sourceType = 'docx'
+          } else if (isEpubFileName(f.name)) {
+            const epub = await readEpubText(await f.arrayBuffer())
+            text = epub.text
+            if (epub.title) title = epub.title
+            sourceType = 'epub'
+          } else if (isHtmlFileName(f.name)) {
+            text = htmlToMarkdown(await f.text())
+            sourceType = 'html'
           } else {
             text = await f.text()
             sourceType = /\.md$/i.test(f.name) ? 'md' : 'txt'
           }
+          const chunks = splitByHeadings(text, title)
+          if (chunks.length >= 2) {
+            setImportPreview({
+              title,
+              text,
+              sourceType,
+              source: `${sourceType}:${f.name}`,
+              chunks,
+              mode: 'split',
+            })
+            return
+          }
           const r = await importDoc({
             projectId: pid,
-            title: f.name.replace(/\.[^.]+$/, ''),
+            title,
             text,
             sourceType,
             source: `${sourceType}:${f.name}`,
@@ -126,6 +164,47 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
           }
         } catch (e) {
           failed.push(`${f.name}（${e instanceof Error ? e.message : String(e)}）`)
+        }
+      } else {
+        for (const f of list) {
+          try {
+            let text = ''
+            let sourceType: KbSourceType = 'txt'
+            let title = f.name.replace(/\.[^.]+$/, '')
+            if (isLegacyDocFileName(f.name)) {
+              failed.push(`${f.name}（.doc 是旧版格式，请先另存为 .docx 或 .txt）`)
+              continue
+            } else if (isDocxFileName(f.name)) {
+              text = (await readDocxText(await f.arrayBuffer())).text
+              sourceType = 'docx'
+            } else if (isEpubFileName(f.name)) {
+              const epub = await readEpubText(await f.arrayBuffer())
+              text = epub.text
+              if (epub.title) title = epub.title
+              sourceType = 'epub'
+            } else if (isHtmlFileName(f.name)) {
+              text = htmlToMarkdown(await f.text())
+              sourceType = 'html'
+            } else {
+              text = await f.text()
+              sourceType = /\.md$/i.test(f.name) ? 'md' : 'txt'
+            }
+            const r = await importDoc({
+              projectId: pid,
+              title,
+              text,
+              sourceType,
+              source: `${sourceType}:${f.name}`,
+            })
+            if (r.ok) {
+              added++
+              if (r.truncated) truncated++
+            } else {
+              failed.push(`${f.name}（${r.error ?? '未知原因'}）`)
+            }
+          } catch (e) {
+            failed.push(`${f.name}（${e instanceof Error ? e.message : String(e)}）`)
+          }
         }
       }
     } finally {
@@ -144,17 +223,87 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
     }
   }
 
-  /** 粘贴文本导入 */
+  /** 执行预览弹窗确认后的导入（整份或按标题拆分） */
+  const commitImportPreview = async () => {
+    const pid = currentProject()
+    const pv = importPreview
+    if (!pv || !pid) return
+    setBusy(true)
+    let added = 0
+    let truncated = 0
+    let firstErr = ''
+    try {
+      if (pv.mode === 'whole') {
+        const r = await importDoc({
+          projectId: pid,
+          title: pv.title,
+          text: pv.text,
+          sourceType: pv.sourceType,
+          source: pv.source,
+          tags: pv.tags,
+        })
+        if (r.ok) {
+          added++
+          if (r.truncated) truncated++
+        } else {
+          firstErr = r.error ?? '导入失败'
+        }
+      } else {
+        for (const chunk of pv.chunks) {
+          const r = await importDoc({
+            projectId: pid,
+            title: `${pv.title} · ${chunk.title}`.slice(0, 80),
+            text: chunk.text,
+            sourceType: pv.sourceType,
+            source: pv.source,
+            tags: pv.tags,
+          })
+          if (r.ok) {
+            added++
+            if (r.truncated) truncated++
+          } else if (!firstErr) {
+            firstErr = r.error ?? '导入失败'
+          }
+        }
+      }
+      setImportPreview(null)
+      setPasteTitle('')
+      setPasteText('')
+      setPasteSource('')
+      setPasteTags('')
+      setPasteOpen(false)
+      if (added > 0) {
+        setVer(v => v + 1)
+        showToast(truncated > 0
+          ? `已导入 ${added} 篇（其中 ${truncated} 篇超长已截到 ${KB_MAX_CHARS} 字）`
+          : `已导入 ${added} 篇。默认未启用 —— 勾选「启用」后才会参与召回`)
+      } else {
+        showToast(`导入失败：${firstErr || '未知原因'}`, 'error')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 粘贴文本导入（检测到 >= 2 个标题时弹拆分预览） */
   const onPasteAdd = async () => {
     const pid = currentProject()
     if (!pid) { showToast('请先打开一个项目', 'error'); return }
+    const title = pasteTitle.trim() || '粘贴的参考资料'
+    const source = pasteSource.trim() || '粘贴'
+    const tags = pasteTags.trim() || undefined
+    const chunks = splitByHeadings(pasteText, title)
+    if (chunks.length >= 2) {
+      setImportPreview({ title, text: pasteText, sourceType: 'paste', source, tags, chunks, mode: 'split' })
+      return
+    }
     const r = await importDoc({
       projectId: pid,
-      title: pasteTitle.trim() || '粘贴的参考资料',
+      title,
       text: pasteText,
       sourceType: 'paste',
-      source: pasteSource.trim() || '粘贴',
-      tags: pasteTags.trim() || undefined,
+      source,
+      tags,
     })
     if (!r.ok) { showToast(r.error ?? '导入失败', 'error'); return }
     setPasteTitle('')
@@ -166,6 +315,21 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
     showToast(r.truncated
       ? `已导入（内容超长，已截到 ${KB_MAX_CHARS} 字）`
       : '已导入。默认未启用 —— 勾选「启用」后才会参与召回')
+  }
+
+  /** 粘贴区监听富文本 HTML：自动转为安全 Markdown（保留标题 / 列表 / 表格） */
+  const onRichPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const html = e.clipboardData.getData('text/html')
+    if (!html || !isRichHtmlFragment(html)) return
+    const md = htmlToMarkdown(html)
+    if (!md) return
+    e.preventDefault()
+    const el = e.currentTarget
+    const start = el.selectionStart ?? pasteText.length
+    const end = el.selectionEnd ?? pasteText.length
+    const next = pasteText.slice(0, start) + md + pasteText.slice(end)
+    setPasteText(next)
+    showToast('已将网页富文本转为 Markdown（已剥离脚本与无关导航）', 'info')
   }
 
   /**
@@ -312,7 +476,7 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
         </HelpPopover>
       </div>
       <p className="mt-1 mb-3 text-13 text-ink-300">
-        支持 .txt / .md / .docx（或直接粘贴）。长文档只按片段召回，不会整篇塞进上下文。
+        支持 .txt / .md / .docx / .epub / .html（或直接粘贴网页富文本，自动转为 Markdown）。长文档只按片段召回，不会整篇塞进上下文。
       </p>
 
       <div className={docs.length === 0 && !pasteOpen ? 'hidden' : 'space-y-2'}>
@@ -321,7 +485,7 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
           <input
             ref={fileRef}
             type="file"
-            accept=".txt,.md,.docx,text/plain"
+            accept=".txt,.md,.docx,.epub,.html,.htm,text/plain,text/html"
             multiple
             className="hidden"
             onChange={e => void onFiles(e.target.files)}
@@ -406,7 +570,8 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
               className="w-full h-32 bg-ink-950 border border-ink-700 rounded-lg text-ink-100 text-12 px-3 py-2 outline-none focus:border-amber/40 placeholder:text-ink-600 resize-y"
               value={pasteText}
               onChange={e => setPasteText(e.target.value)}
-              placeholder="把资料粘贴到这里…"
+              onPaste={onRichPaste}
+              placeholder="把资料或网页富文本粘贴到这里（自动保留标题/列表/表格）…"
             />
             <div className="flex items-center gap-2">
               <Button variant="primary" size="sm" disabled={!pasteText.trim() || busy}
@@ -564,6 +729,60 @@ export default function KnowledgeBasePanel({ flat = false }: { flat?: boolean } 
           </div>
         </div>
       )}
+
+      {/* 4.0.6 · T1.2：导入前「整份导入 / 按标题拆分」预览弹窗 */}
+      <Modal
+        open={importPreview !== null}
+        onClose={() => { if (!busy) setImportPreview(null) }}
+        title={`导入预览：${importPreview?.title ?? ''}`}
+        width="md"
+        footer={
+          <div className="flex items-center gap-2">
+            <span className="text-11 text-ink-500 mr-auto">
+              导入后默认未启用，勾选「启用」才参与召回
+            </span>
+            <Button variant="secondary" size="sm" disabled={busy} onClick={() => setImportPreview(null)}>取消</Button>
+            <Button variant="primary" size="sm" disabled={busy} onClick={() => void commitImportPreview()}>
+              {importPreview?.mode === 'split' ? `按标题拆分导入（${importPreview.chunks.length} 篇）` : '整份导入（1 篇）'}
+            </Button>
+          </div>
+        }
+      >
+        {importPreview && (
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Button
+                variant={importPreview.mode === 'split' ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => setImportPreview(p => (p ? { ...p, mode: 'split' } : p))}
+              >
+                按标题拆分（{importPreview.chunks.length} 篇）
+              </Button>
+              <Button
+                variant={importPreview.mode === 'whole' ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => setImportPreview(p => (p ? { ...p, mode: 'whole' } : p))}
+              >
+                整份导入（{importPreview.text.length.toLocaleString()} 字）
+              </Button>
+            </div>
+            {importPreview.mode === 'split' ? (
+              <div className="max-h-64 overflow-y-auto space-y-1.5 rounded-lg border border-ink-700 bg-ink-950 p-2.5">
+                {importPreview.chunks.map((c, idx) => (
+                  <div key={`${idx}-${c.title}`} className="flex items-center justify-between gap-2 rounded bg-ink-900 px-2.5 py-1.5 text-11">
+                    <span className="truncate text-ink-100">{idx + 1}. {c.title}</span>
+                    <span className="shrink-0 text-ink-500">{c.chars.toLocaleString()} 字</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-ink-700 bg-ink-950 p-3 text-11 text-ink-400">
+                将作为单篇参考资料「{importPreview.title}」导入（共 {importPreview.text.length.toLocaleString()} 字）。
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }

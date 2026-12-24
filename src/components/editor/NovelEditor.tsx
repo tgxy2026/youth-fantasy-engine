@@ -45,6 +45,7 @@ import { AiOriginSummaryPill } from '@/components/common/AiOriginBadge'
 import { totalAiSpanChars } from '@/lib/ai/aiOrigin'
 import { ChapterBeatsBar } from '@/components/editor/ChapterBeatsBar'
 import { EditorSplitReferencePane } from '@/components/editor/EditorSplitReferencePane'
+import { ChapterFinishModal } from '@/components/editor/ChapterFinishModal'
 
 interface Props {
   onStatsChange?: () => void
@@ -78,6 +79,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
   const model = useNovelEditorModel({ projectName, ctx, openChapterId, openRequestId, onStatsChange })
   /** 纯黑白主题：正文缩进导向线要去掉 alpha（半透明黑=灰，违背严格二值） */
   const mono = useMonoTheme()
+  const [finishOpen, setFinishOpen] = useState(false)
 
   const {
     // 结构数据（卷 / 章 / 当前章 / 序号）
@@ -85,7 +87,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     // 章节树交互（改名 / 增删 / 拖拽重排）
     expanded, setExpanded, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态）
-    draftContent, aiSpans: draftAiSpans, clearAiSpans, commitContent, onContentChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
+    draftContent, aiSpans: draftAiSpans, clearAiSpans, commitContent, onContentChange, onComposeStateChange, updateContent, updateMeta, saving, savedFlash, diskError, diskPending, todayWords, load, storageOwner,
     // 引用名高亮区间（Worker 扫描后直传 CM6）
     refRanges, referenced, refNames,
     // 编辑区 refs 与光标同步
@@ -604,6 +606,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
                   onCtrlClickCaret={offset => { enhancements.openEntityPeekAt(offset) }}
                   onPlainClick={() => { if (enhancements.entityPeek) enhancements.closeEntityPeek() }}
                   onAfterInputOrCompose={composing => {
+                    onComposeStateChange(composing)
                     mention.onInput(composing)
                     enhancements.slash.onInput(composing)
                     if (enhancements.entityPeek) enhancements.closeEntityPeek()
@@ -654,7 +657,30 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               focusDim={enhancements.focusDim} setFocusDim={enhancements.setFocusDim}
               telemetry={enhancements.telemetry} styleWarnOn={enhancements.styleWarnOn}
               setStyleWarnOn={enhancements.setStyleWarnOn} onLocateRange={enhancements.locateRange}
+              onOpenFinishCheck={() => setFinishOpen(true)}
             />
+
+            {finishOpen && (
+              <ChapterFinishModal
+                open={finishOpen}
+                onClose={() => setFinishOpen(false)}
+                chapterTitle={active.title}
+                chapterStatus={active.status}
+                isSaved={draftContent === active.content && !diskPending}
+                saving={saving}
+                diskError={diskError}
+                wordCount={draftContent.replace(/\s+/g, '').length}
+                chapterGoal={enhancements.chapterGoal}
+                openNotesCount={enhancements.notesCtrl.notes.filter(n => !n.resolved).length}
+                proofChecked={false}
+                postProcessDone={false}
+                onSaveNow={() => void commitContent(draftContent)}
+                onOpenNotes={() => { enhancements.openContextTab('notes') }}
+                onOpenProof={() => setModal('typo')}
+                onOpenPostProcess={() => setJieWenJiOpen(true)}
+                onMarkDone={() => updateMeta({ status: '完稿' })}
+              />
+            )}
 
             {enhancements.splitOpen && active && (
               <EditorSplitReferencePane

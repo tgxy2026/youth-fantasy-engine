@@ -68,9 +68,9 @@ async function main() {
 
   /* ---------- ② 落盘目录由主进程钉死 ---------- */
   ok('② main.cjs 下载目录取 app.getPath(\'downloads\')', /dir:\s*app\.getPath\('downloads'\)/.test(main))
-  // 3.6.2 起签名多了第三个可选参数（期望摘要），但仍**没有目录参数** —— 钉住这一点，别让"顺手加个 dir"溜进来
-  ok('② 渲染层拿不到「目标目录」参数（download 只收 url + fileName + 可选摘要）',
-    /download\(url: string, fileName: string, expectedSha256\?: string\)/.test(desktop)
+  // 3.6.2 起签名多了第三个可选参数（期望摘要），4.0.6 多了第四个可选参数（清单验签），但仍**没有目录参数** —— 钉住这一点，别让"顺手加个 dir"溜进来
+  ok('② 渲染层拿不到「目标目录」参数（download 只收 url + fileName + 可选摘要 + 可选清单）',
+    /download\(url: string, fileName: string, expectedSha256\?: string, manifest\?: unknown\)/.test(desktop)
     && !/download\([^)]*dir\s*:/.test(desktop))
 
   /* ---------- ③ 文件名清洗 + ④ .part 暂存 ---------- */
@@ -149,9 +149,9 @@ async function main() {
     /reason: 'sha256-mismatch'/.test(core) && (core.match(/fs\.unlinkSync\(part\)/g) || []).length >= 4)
   ok('⑦ 未提供摘要时结果标 verified:false（不假装校验过）',
     core.includes('let verified = false') && /return \{ ok: true, path: dest, size: counted, verified \}/.test(core))
-  ok('⑦ main.cjs 透传 expectedSha256', /update:download', async \(e, url, fileName, expectedSha256\)/.test(main))
-  ok('⑦ preload 桥三参数透传', /download: \(url, fileName, expectedSha256\)/.test(preload))
-  ok('⑦ desktop 封装透传（空串表示不校验）', desktop.includes("api.download(url, fileName, expectedSha256 ?? '')"))
+  ok('⑦ main.cjs 透传 expectedSha256 与 manifest', /update:download', async \(e, url, fileName, expectedSha256, manifest\)/.test(main))
+  ok('⑦ preload 桥四参数透传', /download: \(url, fileName, expectedSha256, manifest\)/.test(preload))
+  ok('⑦ desktop 封装透传（空串表示不校验，透传 manifest 做二次验签）', desktop.includes("api.download(url, fileName, expectedSha256 ?? '', manifest)"))
   ok('⑦ 弹窗点下载前就写清「已校验 / 未校验」', dialog.includes('安装包完整性：') && dialog.includes('未校验（清单未提供摘要'))
   ok('⑦ 弹窗下载完成态也标明是否校验过', dialog.includes('已校验（sha256 与清单一致）'))
   ok('⑦ 失败给三条出路：重试 / 换网盘 / 复制下载页',

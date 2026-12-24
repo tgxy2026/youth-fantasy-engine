@@ -616,6 +616,9 @@ export function CodeMirrorProseEditor({
           const v = viewRef.current
           return v ? v.hasFocus : false
         },
+        isComposing() {
+          return isComposingRef.current || Boolean(viewRef.current?.composing)
+        },
         addEventListener(type, listener, options) {
           if (type === 'select') {
             selectListenersRef.current.add(listener)

@@ -16,9 +16,9 @@
 //    浏览器 dev 环境没有桥 → 降级 window.fetch（Gitee 响应头带 Access-Control-Allow-Origin: *）。
 import { APP_VERSION_LABEL } from '@/lib/app/env'
 import { GITEE_RELEASES_URL } from '@/lib/app/downloadLinks'
-import { HAS_NET_BRIDGE, netFetch } from '@/lib/app/desktop'
+import { HAS_NET_BRIDGE, netFetch, verifyManifestSignature } from '@/lib/app/desktop'
 import { VERSION_MANIFEST_URL, manifestToLatestRelease, parseVersionManifest } from '@/lib/app/versionManifest'
-import type { VersionManifest } from '@/lib/app/versionManifest'
+import type { ManifestVerifyStatus, VersionManifest } from '@/lib/app/versionManifest'
 import { readBoolPref, readStringPref, writeBoolPref, writeStringPref } from '@/lib/settings/uiPrefs'
 
 /** Gitee 最新 Release 查询（公开仓库，匿名可用） */
@@ -42,6 +42,10 @@ export interface LatestRelease {
   sha256?: string
   /** 安装包原始文件名（清单里有就用它，省得从 URL 尾巴上猜） */
   assetName?: string
+  /** 更新清单签名校验状态（4.0.6 · T1.1） */
+  manifestSignatureStatus?: ManifestVerifyStatus
+  /** 原始解析后的清单对象（用于主进程二次验签） */
+  manifest?: VersionManifest
 }
 
 /* ---------------- 版本解析与比较 ---------------- */
@@ -192,7 +196,12 @@ export async function fetchVersionManifest(): Promise<VersionManifest | null> {
  */
 async function fetchManifest(): Promise<LatestRelease | null> {
   const manifest = await fetchVersionManifest()
-  return manifest ? manifestToLatestRelease(manifest) : null
+  if (!manifest) return null
+  let status: ManifestVerifyStatus = manifest.signatureMalformed ? 'invalid' : 'unverified'
+  if (!manifest.signatureMalformed && manifest.signature) {
+    status = await verifyManifestSignature(manifest)
+  }
+  return manifestToLatestRelease(manifest, status)
 }
 
 /**

@@ -42,6 +42,8 @@ export interface EditorSurface {
   scrollToOffset(offset: number, align?: 'center' | 'nearest' | 'start'): void;
   containerSize(): { width: number; height: number };
   isFocused(): boolean;
+  /** 是否处于输入法（IME）组合态（4.0.6 · T0.2） */
+  isComposing?(): boolean;
   addEventListener(
     type: string,
     listener: EventListenerOrEventListenerObject,

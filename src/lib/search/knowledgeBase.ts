@@ -32,7 +32,7 @@ import type { EmbedConfig } from '@/lib/semantic/embed'
 import { recallRelevant, type RecallHit } from '@/lib/semantic/recall'
 import { removeByRef } from '@/lib/semantic/store'
 
-export type KbSourceType = 'txt' | 'md' | 'docx' | 'paste'
+export type KbSourceType = 'txt' | 'md' | 'docx' | 'epub' | 'html' | 'paste'
 
 export interface KbDoc {
   id: string

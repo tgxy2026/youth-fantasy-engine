@@ -51,6 +51,45 @@ const notes = []
 
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 
+function canonicalManifestPayload(m) {
+  return JSON.stringify({
+    schema: m.schema,
+    version: String(m.version ?? ''),
+    releasedAt: String(m.releasedAt ?? ''),
+    channel: String(m.channel ?? ''),
+    minSupported: String(m.minSupported ?? ''),
+    webBuildId: String(m.webBuildId ?? ''),
+    assets: m.assets.map((a) => ({
+      kind: a.kind,
+      name: a.name,
+      size: a.size,
+      sha256: a.sha256,
+      url: a.url,
+    })),
+  })
+}
+
+function verifyManifestSig(raw, m) {
+  if (raw.signature === undefined || raw.signature === null) return 'unverified'
+  const sig = raw.signature
+  if (typeof sig !== 'object' || Array.isArray(sig) || sig.alg !== 'ed25519' || typeof sig.keyId !== 'string' || typeof sig.sig !== 'string') {
+    return 'invalid'
+  }
+  const pubFile = path.join(ROOT, 'electron', 'manifestPublicKey.json')
+  if (!fs.existsSync(pubFile)) return 'invalid'
+  const pubMeta = JSON.parse(fs.readFileSync(pubFile, 'utf8'))
+  if (sig.keyId !== pubMeta.keyId) return 'invalid'
+  try {
+    const pubKey = crypto.createPublicKey(pubMeta.publicKeyPem)
+    const sigBuf = Buffer.from(sig.sig.trim(), 'base64')
+    if (sigBuf.length !== 64) return 'invalid'
+    const payload = Buffer.from(canonicalManifestPayload(m), 'utf8')
+    return crypto.verify(null, payload, pubKey, sigBuf) ? 'verified' : 'invalid'
+  } catch {
+    return 'invalid'
+  }
+}
+
 /** 最小结构检查（见文件顶部说明：严格解析不在这里） */
 function parseManifestShape(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
@@ -62,6 +101,9 @@ function parseManifestShape(raw) {
   return {
     schema,
     version: `${version[1]}.${version[2]}.${version[3]}`,
+    releasedAt: String(raw.releasedAt ?? ''),
+    channel: String(raw.channel ?? ''),
+    minSupported: String(raw.minSupported ?? ''),
     webBuildId: String(raw.webBuildId ?? ''),
     assets: raw.assets
       .filter((a) => a && typeof a === 'object')
@@ -135,6 +177,16 @@ function main() {
   // ④ 版本一致性
   if (m.version !== pkg.version) {
     problems.push(`清单 version=${m.version} 与 package.json=${pkg.version} 不一致（改号后忘了重新生成清单？）`)
+  }
+
+  // ⑤ Ed25519 签名校验（存在签名时必须通过；未签名给醒目提示）
+  const sigStatus = verifyManifestSig(raw, m)
+  if (sigStatus === 'invalid') {
+    problems.push('清单 Ed25519 签名校验未通过（可能被篡改、keyId 不符或签名损坏）')
+  } else if (sigStatus === 'verified') {
+    console.log(`  OK Ed25519 签名校验通过（keyId=${raw.signature.keyId}）`)
+  } else {
+    notes.push('清单未带 Ed25519 签名（正式发版建议传 YFE_MANIFEST_KEY_FILE 生成签名）')
   }
 
   if (m.assets.length === 0) {

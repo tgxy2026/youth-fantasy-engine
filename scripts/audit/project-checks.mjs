@@ -274,5 +274,53 @@ export function scanProjectChecks(root, opts = {}) {
     })
   }
 
+  // ── 第八轮（4.0.6）：回收站无损恢复 / IME 自动保存守卫 / 清单验签硬拒绝 / HTML 转 MD 无执行脚本 ──
+  const chSrc = read('src/lib/db/chapters.ts')
+  checked++
+  if (!chSrc || !/masterRowData\?:/.test(chSrc) || !/originalOrder\?:/.test(chSrc) || !/snapshots\?:/.test(chSrc)
+    || !/selectKeptSnapshots\s*\(/.test(chSrc)) {
+    findings.push({
+      rule: 'trash.restore-integrity',
+      file: 'src/lib/db/chapters.ts',
+      line: 1,
+      message: 'deleteChapter / TrashItem 须留存 masterRowData、originalOrder 与 snapshots，防止删除中间章后丢失台账与快照',
+    })
+  }
+
+  const editorModelSrc = read('src/components/editor/useNovelEditorModel.ts')
+  checked++
+  if (!editorModelSrc || !/isComposing\?\.\(\)/.test(stripComments(editorModelSrc))) {
+    findings.push({
+      rule: 'editor.ime-autosave-guard',
+      file: 'src/components/editor/useNovelEditorModel.ts',
+      line: 1,
+      message: 'useNovelEditorModel 自动保存须守卫 taRef.current?.isComposing?.()，防止输入法长时间选词误存拼音',
+    })
+  }
+
+  const updSrc = read('electron/updateDownload.cjs')
+  checked++
+  if (!updSrc || !/verifyManifestSignature/.test(stripComments(updSrc))
+    || !/manifest-signature-invalid/.test(stripComments(updSrc))
+    || /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/.test(updSrc)) {
+    findings.push({
+      rule: 'update.manifest-signature-guard',
+      file: 'electron/updateDownload.cjs',
+      line: 1,
+      message: 'updateDownload.cjs 须校验更新清单 Ed25519 签名并在失败时硬拒绝，且严禁硬编码私钥',
+    })
+  }
+
+  const h2mSrc = read('src/lib/storage/htmlToMarkdown.ts')
+  checked++
+  if (!h2mSrc || /dangerouslySetInnerHTML|\.innerHTML\s*=/.test(stripComments(h2mSrc))) {
+    findings.push({
+      rule: 'kb.html-to-md-safe',
+      file: 'src/lib/storage/htmlToMarkdown.ts',
+      line: 1,
+      message: 'htmlToMarkdown.ts 须使用离线 DOMParser 且严禁 dangerouslySetInnerHTML 或 innerHTML 赋值',
+    })
+  }
+
   return { checks: checked, findings }
 }

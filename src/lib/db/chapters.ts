@@ -163,11 +163,39 @@ async function afterChapterWrite(old: Chapter | undefined, next: Chapter, owner?
   void touchProject(next.projectId || currentProjectId, store)
 }
 
-/** 删除章节 → 移入回收站（可恢复），并级联删除总表联动行 */
+/** 按 pruneSnapshots 优先级挑选要保留的快照（非自动来源优先，上限 MAX_SNAPSHOTS_PER_CHAPTER） */
+function selectKeptSnapshots(all: Snapshot[]): Snapshot[] {
+  if (all.length <= MAX_SNAPSHOTS_PER_CHAPTER) return all
+  const byOldest = [...all].sort((a, b) => a.createdAt - b.createdAt)
+  const excess = all.length - MAX_SNAPSHOTS_PER_CHAPTER
+  const dropped = new Set(byOldest.filter(s => snapshotSourceOf(s) === 'auto').slice(0, excess).map(s => s.id))
+  if (dropped.size < excess) {
+    for (const s of byOldest) {
+      if (dropped.size >= excess) break
+      dropped.add(s.id)
+    }
+  }
+  return all.filter(s => !dropped.has(s.id))
+}
+
+/** 删除章节 → 移入回收站（可恢复，留存台账关联字段、原顺序与快照），并级联删除总表联动行 */
 export async function deleteChapter(id: string) {
   const ch = await ops.get<Chapter>('chapters', id)
+  const chRow = await ops.get<TableRow>('tableRows', `ch-${id}`)
+  const chSnaps = await ops.getAllByIndex<Snapshot>('snapshots', 'chapterId', id)
   if (ch) {
-    await ops.put('trash', { ...ch, deletedAt: Date.now(), kind: 'chapter' })
+    const vol = await ops.get<Volume>('volumes', ch.volumeId)
+    const keptSnaps = selectKeptSnapshots(chSnaps)
+    const item: TrashItem = {
+      ...ch,
+      deletedAt: Date.now(),
+      kind: 'chapter',
+      ...(vol ? { volumeTitle: vol.title } : {}),
+      ...(chRow?.data ? { masterRowData: { ...chRow.data } } : {}),
+      originalOrder: ch.order,
+      ...(keptSnaps.length ? { snapshots: keptSnaps } : {}),
+    }
+    await ops.put('trash', item)
   }
   await ops.del('chapters', id)
   /**
@@ -179,7 +207,6 @@ export async function deleteChapter(id: string) {
   if (ch) void recordChapterDeleted(ch.projectId || currentProjectId, ch.content).catch(() => undefined)
   await ops.del('tableRows', `ch-${id}`)
   // 级联清理该章的「时光机」快照
-  const chSnaps = await ops.getAllByIndex<Snapshot>('snapshots', 'chapterId', id)
   if (chSnaps.length) await ops.bulkDel('snapshots', chSnaps.map(s => s.id))
 }
 
@@ -294,16 +321,26 @@ export interface TrashItem extends Chapter {
   kind: 'chapter'
   deletedAt: number
   volumeTitle?: string // 删除时记录所属卷名（恢复时提示用）
+  /** 删除前「章节台账」ch-<id> 行的完整 data，恢复时无损还原（4.0.6 · T0.1） */
+  masterRowData?: Record<string, string>
+  /** 删除前在卷内的顺序位置，原卷仍在时优先插回原位（4.0.6 · T0.1） */
+  originalOrder?: number
+  /** 删除前该章的快照集合（上限 MAX_SNAPSHOTS_PER_CHAPTER，4.0.6 · T0.1） */
+  snapshots?: Snapshot[]
 }
 export async function listTrash(): Promise<TrashItem[]> {
   const all = await ops.getAll<TrashItem>('trash')
   return all.filter(t => t.projectId === currentProjectId).sort((a, b) => b.deletedAt - a.deletedAt)
 }
-/** 恢复章节：原卷还在则放回原卷末尾，否则放入「已恢复章节」卷 */
+/** 恢复章节：原卷还在且记录了原位置则插回原位并重排，否则放回末尾/「已恢复章节」卷；同步还原台账字段与快照 */
 export async function restoreFromTrash(id: string): Promise<Chapter | null> {
   const item = await ops.get<TrashItem>('trash', id)
   if (!item) return null
-  const { kind: _k, deletedAt: _d, ...ch } = item
+  const {
+    kind: _k, deletedAt: _d, volumeTitle: _vt,
+    masterRowData, originalOrder, snapshots: savedSnapshots,
+    ...ch
+  } = item
   let volumeId = ch.volumeId
   const volExists = await ops.get<Volume>('volumes', volumeId)
   if (!volExists) {
@@ -318,8 +355,33 @@ export async function restoreFromTrash(id: string): Promise<Chapter | null> {
     }
     volumeId = vol.id
   }
-  const sib = (await ops.getAll<Chapter>('chapters')).filter(c => c.projectId === currentProjectId && c.volumeId === volumeId)
-  const restored: Chapter = { ...ch, volumeId, order: sib.length, updatedAt: Date.now() }
+  const sib = (await ops.getAll<Chapter>('chapters'))
+    .filter(c => c.projectId === currentProjectId && c.volumeId === volumeId && c.id !== ch.id)
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+  const hasOriginalOrder = Boolean(volExists && typeof originalOrder === 'number' && Number.isFinite(originalOrder))
+  let restored: Chapter
+  const reorderedSibs = new Map<string, number>()
+  if (hasOriginalOrder) {
+    const targetOrder = originalOrder as number
+    const before = sib.filter(c => (c.order ?? 0) < targetOrder)
+    const after = sib.filter(c => (c.order ?? 0) >= targetOrder)
+    const ordered: Chapter[] = []
+    restored = { ...ch, volumeId, order: before.length, updatedAt: Date.now() }
+    for (const c of before) ordered.push(c)
+    ordered.push(restored)
+    for (const c of after) ordered.push(c)
+    for (let i = 0; i < ordered.length; i++) {
+      const c = ordered[i]
+      if (c.id === restored.id) {
+        restored = { ...restored, order: i }
+      } else if (c.order !== i) {
+        reorderedSibs.set(c.id, i)
+        await ops.put('chapters', { ...c, order: i })
+      }
+    }
+  } else {
+    restored = { ...ch, volumeId, order: sib.length, updatedAt: Date.now() }
+  }
   await ops.put('chapters', restored)
   /**
    * 3.5.0 · 恢复与删除**对冲**：删除时记了负增量，恢复必须记回正增量，
@@ -328,24 +390,54 @@ export async function restoreFromTrash(id: string): Promise<Chapter | null> {
    */
   const restoredWords = countWordsWithPunct(restored.content || '')
   if (restoredWords) void recordRankDelta(currentProjectId, restoredWords).catch(() => undefined)
-  // 删除章节时会一并删除「章节台账」中的 ch-<id> 联动行；恢复时必须重建到对应卷台账表，
-  // 否则该章在台账中消失，直到再次编辑触发 syncChapterMaster 才回来。
+  // 删除章节时会一并删除「章节台账」中的 ch-<id> 联动行；恢复时重建并还原全部历史台账字段，
+  // 仅覆盖动态同步列（标题 / 一句话事件 / 字数），兼容无 masterRowData 的旧回收站记录。
   const masterRows = (await ops.getAll<TableRow>('tableRows')).filter(
     r => r.tabId === `chapter-vol-${volumeId}` && r.projectId === currentProjectId,
   )
+  if (hasOriginalOrder && reorderedSibs.size > 0) {
+    for (const r of masterRows) {
+      if (!r.id.startsWith('ch-')) continue
+      const newOrder = reorderedSibs.get(r.id.slice(3))
+      if (typeof newOrder === 'number' && r.order !== newOrder + 1) {
+        await ops.put('tableRows', { ...r, order: newOrder + 1 })
+      }
+    }
+  }
   const maxOrder = masterRows.reduce((mx, r) => Math.max(mx, r.order ?? 0), 0)
+  const restoredData: Record<string, string> = masterRowData
+    ? { ...masterRowData }
+    : {
+        '章节号': '', '章节标题': restored.title,
+        '一句话事件': restored.summary, '出场人物': '', '埋设伏笔编号': '',
+        '回收伏笔编号': '', '细纲状态': '无', '字数': String(restored.wordCount),
+        '发布日期': '', '备注': '',
+      }
+  restoredData['章节标题'] = restored.title
+  restoredData['一句话事件'] = restored.summary
+  restoredData['字数'] = String(restored.wordCount)
   await ops.put('tableRows', {
     id: `ch-${restored.id}`,
     projectId: currentProjectId,
     tabId: `chapter-vol-${volumeId}`,
-    data: {
-      '章节号': '', '章节标题': restored.title,
-      '一句话事件': restored.summary, '出场人物': '', '埋设伏笔编号': '',
-      '回收伏笔编号': '', '细纲状态': '无', '字数': String(restored.wordCount),
-      '发布日期': '', '备注': '',
-    },
-    order: maxOrder + 1,
+    data: restoredData,
+    order: hasOriginalOrder ? restored.order + 1 : maxOrder + 1,
   })
+  // 还原被级联清理的「时光机」快照（跳过已存在的 id，避免重复覆盖）
+  if (savedSnapshots?.length) {
+    const existingSnaps = await ops.getAllByIndex<Snapshot>('snapshots', 'chapterId', restored.id)
+    const existingIds = new Set(existingSnaps.map(s => s.id))
+    for (const s of savedSnapshots) {
+      if (!s?.id || existingIds.has(s.id)) continue
+      await ops.put('snapshots', {
+        ...s,
+        projectId: restored.projectId || currentProjectId,
+        chapterId: restored.id,
+      })
+      existingIds.add(s.id)
+    }
+    await pruneSnapshots(restored.id)
+  }
   await ops.del('trash', id)
   return restored
 }

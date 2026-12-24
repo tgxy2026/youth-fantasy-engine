@@ -26,6 +26,74 @@ const { Transform } = require('stream')
 const { pipeline } = require('stream/promises')
 const { Readable } = require('stream')
 
+let cachedPubKey = undefined
+function loadManifestPublicKey() {
+  if (cachedPubKey !== undefined) return cachedPubKey
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'manifestPublicKey.json'), 'utf8'))
+    if (raw && raw.alg === 'ed25519' && typeof raw.keyId === 'string' && typeof raw.publicKeyPem === 'string') {
+      cachedPubKey = { keyId: raw.keyId, publicKey: crypto.createPublicKey(raw.publicKeyPem) }
+      return cachedPubKey
+    }
+  } catch {
+    /* 未配置公钥时视作不可验签 */
+  }
+  cachedPubKey = null
+  return null
+}
+
+/**
+ * 规范化更新清单待签载荷（与 src/lib/app/versionManifest.ts / scripts/release-version-manifest.mjs 同契约）。
+ * 固定键序覆盖 schema / version / releasedAt / channel / minSupported / webBuildId / assets。
+ */
+function canonicalManifestPayload(m) {
+  const assets = Array.isArray(m && m.assets)
+    ? m.assets.map((a) => ({
+        kind: String((a && a.kind) || ''),
+        name: String((a && a.name) || ''),
+        size: typeof (a && a.size) === 'number' && Number.isFinite(a.size) && a.size >= 0 ? Math.floor(a.size) : 0,
+        sha256: String((a && a.sha256) || '').trim().toLowerCase(),
+        url: String((a && a.url) || ''),
+      }))
+    : []
+  return JSON.stringify({
+    schema: m && m.schema,
+    version: String((m && m.version) || ''),
+    releasedAt: String((m && m.releasedAt) || ''),
+    channel: String((m && m.channel) || ''),
+    minSupported: String((m && m.minSupported) || ''),
+    webBuildId: String((m && m.webBuildId) || ''),
+    assets,
+  })
+}
+
+/**
+ * 校验更新清单 Ed25519 签名（4.0.6 · T1.1）。
+ * 返回：
+ *   - 'verified'：存在合法 signature 且通过内置公钥验签
+ *   - 'unverified'：清单无 signature 字段（旧版清单过渡期，如实降级）
+ *   - 'invalid'：清单带 signature 但格式/alg/keyId/签名字节任一不符 → 必须硬拒绝
+ */
+function verifyManifestSignature(manifest) {
+  if (!manifest || typeof manifest !== 'object') return 'invalid'
+  const sig = manifest.signature
+  if (sig === undefined || sig === null) return 'unverified'
+  if (typeof sig !== 'object' || Array.isArray(sig)) return 'invalid'
+  if (sig.alg !== 'ed25519' || typeof sig.keyId !== 'string' || typeof sig.sig !== 'string' || !sig.sig.trim()) {
+    return 'invalid'
+  }
+  const pub = loadManifestPublicKey()
+  if (!pub || sig.keyId !== pub.keyId) return 'invalid'
+  try {
+    const payload = Buffer.from(canonicalManifestPayload(manifest), 'utf8')
+    const sigBuf = Buffer.from(sig.sig.trim(), 'base64')
+    if (sigBuf.length !== 64) return 'invalid'
+    return crypto.verify(null, payload, pub.publicKey, sigBuf) ? 'verified' : 'invalid'
+  } catch {
+    return 'invalid'
+  }
+}
+
 /** 单次下载的总超时：113MB 在慢网下也要给足（30 分钟） */
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000
 /** 进度推送节流：至少间隔 200ms 才发一次 IPC（避免刷爆渲染层） */
@@ -114,7 +182,18 @@ function looksLikeExe(file) {
  *   {ok:false,cancelled?:true,reason?:string,error:string}
  * >}
  */
-async function downloadInstaller({ url, dir, fileName, expectedSha256, onProgress }) {
+async function downloadInstaller({ url, dir, fileName, expectedSha256, manifest, onProgress }) {
+  // 4.0.6 · T1.1：若传入了更新清单，带签名但验签未通过时硬拒绝下载（防被篡改清单）
+  if (manifest !== undefined && manifest !== null) {
+    const sigStatus = verifyManifestSignature(manifest)
+    if (sigStatus === 'invalid') {
+      return {
+        ok: false,
+        reason: 'manifest-signature-invalid',
+        error: '更新清单签名校验未通过，已拒绝下载（清单可能已被篡改）',
+      }
+    }
+  }
   let target
   try {
     target = new URL(String(url))
@@ -269,4 +348,4 @@ async function downloadInstaller({ url, dir, fileName, expectedSha256, onProgres
   }
 }
 
-module.exports = { downloadInstaller, cancelActiveDownload, sanitizeInstallerName }
+module.exports = { downloadInstaller, cancelActiveDownload, sanitizeInstallerName, canonicalManifestPayload, verifyManifestSignature }

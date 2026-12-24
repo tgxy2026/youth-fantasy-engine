@@ -21,6 +21,12 @@
  *   `　　`，与导出侧「禁行首 trim」的 A5 口径对称。
  */
 
+import {
+  listZipEntries,
+  readZipEntryText,
+  type ZipEntry,
+} from '@/lib/storage/zipReader'
+
 /** 段落之间与段内软换行都用 `\n`（与编辑器正文一致） */
 export interface DocxText {
   /** 纯文本 */
@@ -31,102 +37,12 @@ export interface DocxText {
   skipped: string[]
 }
 
-const dec = new TextDecoder('utf-8')
-
 /** 首行缩进补的字符 —— 与编辑器正文口径一致（两个全角空格） */
 const INDENT = '\u3000\u3000'
 
-const EOCD_SIG = 0x06054b50
-const CEN_SIG = 0x02014b50
-const LOC_SIG = 0x04034b50
-
-interface ZipEntry {
-  name: string
-  method: number
-  compSize: number
-  localOffset: number
-}
-
-/** 从尾部往前找 EOCD（结尾可能带最长 64KB 的 zip 注释） */
-function findEocd(dv: DataView): number {
-  const min = Math.max(0, dv.byteLength - 22 - 65535)
-  for (let i = dv.byteLength - 22; i >= min; i--) {
-    if (dv.getUint32(i, true) === EOCD_SIG) return i
-  }
-  return -1
-}
-
-/**
- * 列 zip 条目。优先走**中央目录**（信息最全：压缩方式 / 压缩后大小 / 本地头偏移都在这里）；
- * 中央目录缺失时才退到顺序扫本地头（极少数流式产物）。
- */
-function listEntries(buf: Uint8Array): ZipEntry[] {
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
-  const entries: ZipEntry[] = []
-  const eocd = findEocd(dv)
-  if (eocd >= 0) {
-    const count = dv.getUint16(eocd + 10, true)
-    let p = dv.getUint32(eocd + 16, true)
-    for (let i = 0; i < count; i++) {
-      if (p + 46 > dv.byteLength || dv.getUint32(p, true) !== CEN_SIG) break
-      const method = dv.getUint16(p + 10, true)
-      const compSize = dv.getUint32(p + 20, true)
-      const nameLen = dv.getUint16(p + 28, true)
-      const extraLen = dv.getUint16(p + 30, true)
-      const commentLen = dv.getUint16(p + 32, true)
-      const localOffset = dv.getUint32(p + 42, true)
-      const name = dec.decode(buf.subarray(p + 46, p + 46 + nameLen))
-      entries.push({ name, method, compSize, localOffset })
-      p += 46 + nameLen + extraLen + commentLen
-    }
-    if (entries.length > 0) return entries
-  }
-  // 兜底：顺序扫本地头
-  let p = 0
-  while (p + 30 <= dv.byteLength) {
-    if (dv.getUint32(p, true) !== LOC_SIG) break
-    const method = dv.getUint16(p + 8, true)
-    const compSize = dv.getUint32(p + 18, true)
-    const nameLen = dv.getUint16(p + 26, true)
-    const extraLen = dv.getUint16(p + 28, true)
-    const name = dec.decode(buf.subarray(p + 30, p + 30 + nameLen))
-    const dataStart = p + 30 + nameLen + extraLen
-    entries.push({ name, method, compSize, localOffset: p })
-    if (compSize === 0) break   // 流式产物：本地头里没写大小，停在这里
-    p = dataStart + compSize
-  }
-  return entries
-}
-
-/** 取某个条目的**原始（可能已压缩）**字节 */
-function readRaw(buf: Uint8Array, e: ZipEntry): Uint8Array {
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
-  const p = e.localOffset
-  if (p + 30 > dv.byteLength || dv.getUint32(p, true) !== LOC_SIG) {
-    throw new Error('docx 结构异常：本地文件头签名不符')
-  }
-  const nameLen = dv.getUint16(p + 26, true)
-  const extraLen = dv.getUint16(p + 28, true)
-  const start = p + 30 + nameLen + extraLen
-  return buf.subarray(start, start + e.compSize)
-}
-
-/** raw deflate 解压（zip 的 method 8 用的是 raw deflate，**不是** zlib 包裹的 deflate） */
-async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
-  const ds = new DecompressionStream('deflate-raw')
-  const writer = ds.writable.getWriter()
-  void writer.write(data as unknown as BufferSource)
-  void writer.close()
-  const ab = await new Response(ds.readable).arrayBuffer()
-  return new Uint8Array(ab)
-}
-
-/** 条目内容 → 字符串（method 0 直接读，method 8 解压） */
+/** 条目内容 → 字符串（复用共享 zipReader，method 0 直接读，method 8 解压） */
 async function readEntryText(buf: Uint8Array, e: ZipEntry): Promise<string> {
-  const raw = readRaw(buf, e)
-  if (e.method === 0) return dec.decode(raw)
-  if (e.method === 8) return dec.decode(await inflateRaw(raw))
-  throw new Error(`docx 里的压缩方式不支持（method ${e.method}）`)
+  return readZipEntryText(buf, e, { formatLabel: 'docx' })
 }
 
 // ============ XML → 纯文本 ============
@@ -230,7 +146,7 @@ export async function readDocxText(data: ArrayBuffer | Uint8Array): Promise<Docx
     throw new Error('这不是 .docx 文件（它是个 zip 包，应为 PK 开头）')
   }
 
-  const entries = listEntries(buf)
+  const entries = listZipEntries(buf)
   const doc = entries.find(e => e.name === 'word/document.xml')
   if (!doc) {
     const looksLikeEpub = entries.some(e => /\.xhtml$|\.opf$/.test(e.name))
