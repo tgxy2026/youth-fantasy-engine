@@ -371,6 +371,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
       setExportFormatTab={setExportFormatTab} setImportOpen={setImportOpen}
       hideNumbers={isStoryCollection}
       pieceMode={isStoryCollection}
+      onProfileSaved={load}
       onBatchMutated={async () => { await load(); onStatsChange?.() }}
     />
   )
@@ -406,6 +407,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
       onRenamePiece={vol => setNamePrompt({ kind: 'renPiece', title: '重命名篇目', def: vol.title, payload: vol })}
       onDeletePiece={vol => treeRemoveVolume(vol)}
       onMovePiece={(vol, dir) => { void movePiece(vol, dir) }}
+      onProfileSaved={load}
       onExport={() => setExportFormatTab('platform')}
     />
   ) : chapterTree
@@ -824,7 +826,10 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               <NovelEditorEmptyState
                 volumes={volumes}
                 nextChapterNo={nextChapterNo}
-                onAddVolume={def => setNamePrompt({ kind: 'addVol', title: '新建卷', def })}
+                pieceMode={isStoryCollection}
+                onAddVolume={def => isStoryCollection
+                  ? setNamePrompt({ kind: 'addPiece', title: '新建篇目', def })
+                  : setNamePrompt({ kind: 'addVol', title: '新建卷', def })}
                 onAddFreeChapter={def => setNamePrompt({ kind: 'addFreeCh', title: '新建自由章节', def })}
               />
             )}

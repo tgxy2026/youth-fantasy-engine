@@ -516,8 +516,9 @@ export function renderBookToMarkdown(
   projectName: string,
   volumes: Volume[],
   chapters: Chapter[],
-  opts: { headingOffset?: 0 | 1 | 2 | 3 } = {},
+  opts: { headingOffset?: 0 | 1 | 2 | 3; dedupeTitleAcrossVolume?: boolean } = {},
 ): string {
+  const dedupe = opts.dedupeTitleAcrossVolume === true
   const off = Math.min(3, Math.max(0, opts.headingOffset ?? 0))
   const h = (level: number) => '#'.repeat(level + off)
   let converted = false
@@ -538,7 +539,12 @@ export function renderBookToMarkdown(
     const chs = byVol.get(vol.id)
     if (!chs || chs.length === 0) continue
     parts.push(`${h(2)} ${vol.title}`, '')
-    for (const ch of chs) parts.push(`${h(3)} ${ch.title}`, '', mdBody(ch.content), '')
+    for (const ch of chs) {
+      // 4.1.0 合集：篇目与唯一小节同名时只保留篇目标题，避免导出标题重复
+      const dup = dedupe && (vol.title ?? '').trim() !== '' && (ch.title ?? '').trim() === (vol.title ?? '').trim()
+      if (!dup) parts.push(`${h(3)} ${ch.title}`, '')
+      parts.push(mdBody(ch.content), '')
+    }
   }
   const orphan = orphanChapters(volumes, chapters)
   if (orphan.length) {
@@ -565,11 +571,12 @@ export function splitExportParagraphs(text: string): string[] {
 export function renderBookToPlatformText(
   volumes: Volume[],
   chapters: Chapter[],
-  opts: { chapterTitle?: 'as-is' | 'numbered' | 'none'; paragraphGap?: 'blank' | 'compact'; includeVolumeTitle?: boolean } = {},
+  opts: { chapterTitle?: 'as-is' | 'numbered' | 'none'; paragraphGap?: 'blank' | 'compact'; includeVolumeTitle?: boolean; dedupeTitleAcrossVolume?: boolean } = {},
 ): string {
   const title = opts.chapterTitle ?? 'as-is'
   const gap = opts.paragraphGap ?? 'blank'
   const withVolTitle = opts.includeVolumeTitle ?? true
+  const dedupe = opts.dedupeTitleAcrossVolume === true
   const seqMap = title === 'numbered' ? chapterSeqMap(volumes, chapters) : null
   const titleLine = (ch: Chapter): string | null => {
     if (title === 'none') return null
@@ -579,8 +586,8 @@ export function renderBookToPlatformText(
     }
     return ch.title
   }
-  const emitChapter = (parts: string[], ch: Chapter) => {
-    const t = titleLine(ch)
+  const emitChapter = (parts: string[], ch: Chapter, skipTitle = false) => {
+    const t = skipTitle ? null : titleLine(ch)
     if (t) parts.push(t, '')
     parts.push(splitExportParagraphs(ch.content).join(gap === 'compact' ? '\n' : '\n\n'), '')
   }
@@ -590,7 +597,10 @@ export function renderBookToPlatformText(
     const chs = byVol.get(vol.id)
     if (!chs || chs.length === 0) continue
     if (withVolTitle) parts.push(vol.title, '')
-    for (const ch of chs) emitChapter(parts, ch)
+    for (const ch of chs) {
+      const dup = dedupe && withVolTitle && (vol.title ?? '').trim() !== '' && (ch.title ?? '').trim() === (vol.title ?? '').trim()
+      emitChapter(parts, ch, dup)
+    }
   }
   const orphan = orphanChapters(volumes, chapters)
   if (orphan.length) {
@@ -627,7 +637,8 @@ export interface ComputeTaskPayloads {
     volumes: Volume[]
     chapters: Chapter[]
     headingOffset?: 0 | 1 | 2 | 3
-    platformOpts?: { chapterTitle?: 'as-is' | 'numbered' | 'none'; paragraphGap?: 'blank' | 'compact'; includeVolumeTitle?: boolean }
+    platformOpts?: { chapterTitle?: 'as-is' | 'numbered' | 'none'; paragraphGap?: 'blank' | 'compact'; includeVolumeTitle?: boolean; dedupeTitleAcrossVolume?: boolean }
+    dedupeTitleAcrossVolume?: boolean
   }
   'world:fingerprint': { tables: unknown[]; activeSubs: Record<string, string[]> }
   'bookbreak:previewSplit': { raw: string; maxChunks?: number }
@@ -686,7 +697,7 @@ export function createComputeDispatcher() {
       case 'export:renderBook': {
         const p = payload as ComputeTaskPayloads['export:renderBook']
         if (p.format === 'txt') return renderChaptersToTxt(p.chapters, p.volumes) as ComputeTaskResults[K]
-        if (p.format === 'md') return renderBookToMarkdown(p.projectName, p.volumes, p.chapters, { headingOffset: p.headingOffset }) as ComputeTaskResults[K]
+        if (p.format === 'md') return renderBookToMarkdown(p.projectName, p.volumes, p.chapters, { headingOffset: p.headingOffset, dedupeTitleAcrossVolume: p.dedupeTitleAcrossVolume }) as ComputeTaskResults[K]
         return renderBookToPlatformText(p.volumes, p.chapters, p.platformOpts) as ComputeTaskResults[K]
       }
       case 'world:fingerprint':

@@ -17,6 +17,9 @@ import {
   PIECE_SCOPE_KEY, pieceScopeOf, rowInPiece, withPieceScope, stripPieceScope, filterRowsInPiece,
   classifyRowScope, hasPieceScope, scopeForCollection,
 } from '../src/lib/collection/scope'
+import {
+  PIECE_STATUSES, applyProfileToVolume, parseTagInput, parseTargetWords, profileFormOf, profileSummaryOf,
+} from '../src/lib/collection/pieceProfile'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, extra = '') {
@@ -107,6 +110,23 @@ function ok(name: string, cond: boolean, extra = '') {
   ok('短篇预设 features 含角色/设定页签', ['char-main', 'relations', 'nations'].every(id => story.features.includes(id)))
   ok('散文预设 features 不含设定页签', !essay.features.some(id => COLLECTION_STORY_TABS.includes(id)))
   ok('collectionMetaOf 版本为 1', collectionMetaOf('essay').version === 1 && collectionMetaOf('short-story').kind === 'short-story')
+}
+
+// ---------- 5. 篇目档案纯函数 ----------
+{
+  const base = { id: 'v1', projectId: 'p1', order: 0, title: '春夜', description: '', createdAt: 1 }
+  const form = { status: '草稿', targetWords: '3000', tags: '童年，江南、 童年; 成长', notes: '  投稿散文选  ' }
+  const next = applyProfileToVolume(base, form)
+  ok('篇目档案保存状态/目标/标签/备注', next.pieceStatus === '草稿' && next.targetWords === 3000 && JSON.stringify(next.tags) === JSON.stringify(['童年', '江南', '成长']) && next.pieceNotes === '投稿散文选')
+  ok('篇目档案不改原对象', !('pieceStatus' in base))
+  const cleared = applyProfileToVolume(next, { status: '', targetWords: '', tags: '', notes: '  ' })
+  ok('篇目档案清空后不保留空壳键', !('pieceStatus' in cleared) && !('targetWords' in cleared) && !('tags' in cleared) && !('pieceNotes' in cleared))
+  ok('篇目档案拒绝非法状态/目标字数', !('pieceStatus' in applyProfileToVolume(base, { ...form, status: '乱填' })) && !('targetWords' in applyProfileToVolume(base, { ...form, targetWords: '-5' })))
+  ok('标签分隔与去重', JSON.stringify(parseTagInput('a,b，a、c')) === JSON.stringify(['a', 'b', 'c']))
+  ok('目标字数解析', parseTargetWords('') === undefined && parseTargetWords('0') === undefined && parseTargetWords('1200') === 1200)
+  ok('档案表单回填', profileFormOf(next).status === '草稿' && profileFormOf(next).targetWords === '3000' && profileFormOf(next).tags.includes('童年'))
+  ok('档案摘要只含已填字段', profileSummaryOf(next, 1200).includes('状态：草稿') && profileSummaryOf(next, 1200).includes('1,200 / 目标 3,000') && profileSummaryOf(next, 1200).includes('标签：童年、江南、成长'))
+  ok('状态枚举完整', JSON.stringify(PIECE_STATUSES) === JSON.stringify(['构思', '草稿', '修改', '完稿', '已发布']))
 }
 
 console.log(`\n—— collectionRules 用例结束：${pass} 通过 / ${fail} 失败`)

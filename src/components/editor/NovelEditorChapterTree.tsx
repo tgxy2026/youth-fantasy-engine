@@ -2,9 +2,10 @@ import ResizeHandle, { type ResizablePane } from '@/components/common/ResizeHand
 import { Z } from '@/lib/app/zLayer'
 import { Button } from '@/components/common/Button'
 import ReaderLaunchButton from '@/components/reader/ReaderLaunchButton'
+import PieceProfileDialog from '@/components/collection/PieceProfileDialog'
 import HelpPopover from '@/components/common/HelpPopover'
 import type { Volume, Chapter, ChapterStatus } from '@/lib/types'
-import { BookMarked, Upload, FileDown, FolderPlus, GripVertical, ChevronDown, ChevronRight, FilePlus, FilePlus2, Trash2, Hash, Inbox } from 'lucide-react'
+import { BookMarked, Upload, FileDown, FolderPlus, GripVertical, ChevronDown, ChevronRight, FilePlus, FilePlus2, FileText, Trash2, Hash, Inbox } from 'lucide-react'
 import type { Dispatch, SetStateAction } from 'react'
 import { isFreeVolume, realVolumes, nextVolumeNo } from '@/lib/outline/freeVolume'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
@@ -85,6 +86,8 @@ interface Props {
   hideNumbers?: boolean
   /** 4.1.0 短篇小说合集：把「卷」按篇目文案显示，新建即建篇目 + 首节 */
   pieceMode?: boolean
+  /** 篇目档案保存后的刷新（父组件 reload 卷章） */
+  onProfileSaved?: () => Promise<void> | void
 }
 
 /**
@@ -100,9 +103,12 @@ function NovelEditorChapterTree({
   setNamePrompt, nextChapterNo, latestTarget, activeId, openChapter, chapterSeqs,
   removeVolume, removeChapter, toggleExcludeNumbering, runExport,
   exportOpen, setExportOpen, setExportFormatTab, setImportOpen, onBatchMutated, hideNumbers = false, pieceMode = false,
+  onProfileSaved,
 }: Props) {
   /** 新建章节菜单开合（提示词弹窗由父组件管，这里只管这一小块 UI） */
   const [addOpen, setAddOpen] = useState(false)
+  /** 篇目档案编辑目标（仅短篇合集篇目模式） */
+  const [profileVol, setProfileVol] = useState<Volume | null>(null)
   /**
    * 3.6.0 · E：哪些章「正文已保存、整理没做完」。
    *
@@ -204,6 +210,10 @@ function NovelEditorChapterTree({
     visibleChapterIds: openChapterIds,
     onReload: onBatchMutated,
   })
+  const unit = pieceMode ? '节' : '章'
+  const pieceHelp = pieceMode
+    ? '篇目 / 小节结构树：一个合集项目装多篇短篇，每篇一个篇目，篇下可建多个小节。\n\n· 右上「新建篇目」建篇目并自动建首节；篇名右侧悬停「＋」在该篇目下新建小节；\n· 顶部「新建章节」菜单：给最后一篇追加小节，或新建「自由章节」（暂不归篇）；\n· 悬停「⋮⋮」可拖动篇目排序、把小节拖到其他篇目；\n· 单击篇名打开该篇，双击小节名可改名；悬停篇名行的「档案」可填状态 / 目标字数 / 标签 / 备注；\n· 删除篇目不会删除其专属设定：设定保留为「未归属」，可在侧栏「未归属设定」改配或删除；\n· 合集内不显示全书连续章号；新增设定自动归属当前篇目（侧栏可切换当前篇目）。'
+    : '全书的卷 / 章结构树，也是章节间切换的入口。\n\n· 右上「新建卷」建卷，卷名右侧悬停出现「＋」新建该卷下的章；\n· 右上「新建章节」是二选一：「最新章节」自动挂到**最后一卷的末尾**、正文序号接着上一章往下排；「自由章节」不归入任何卷、收进「自由章节」托管卷（排全书最前、不占正文序号），随时可拖进任意卷；\n· 悬停出现「⋮⋮」拖把，按住可拖动分卷/章节重排，章节可拖到其他卷（拖到空卷的「+ 新建第一章」处可加入该卷）；\n· 单击章节打开正文；双击章名可改名；单击卷名可改卷名；\n· 章前小圆点是状态色：灰=构思、蓝=细纲、黄=草稿、橙=修改、绿=完稿/已发布；\n· 圆点右侧的小数字是「正文序号」：由卷序与章序自动生成，跨卷连续，改名不会影响它，拖拽重排后会自动重算；\n· 悬停出现「＃」可把某章设为「不计入序号」（序章 / 番外 / 后记不占号），设后该图标变琥珀色常驻，再点一次恢复；\n· 悬停出现垃圾桶可删除，删除的卷章进回收站，可在工具栏「回收站」里恢复；\n· 右上「导出」图标是全书导出的唯一入口：本章 / 全本 TXT / Markdown / EPUB / Word（可排版、可导投稿稿）/ 平台粘贴版 / 按卷 / 按章节逐一导出。\n· 右上「导入」图标（导出左侧）可批量导入正文：选文件（.txt / .md / .docx / .json，可多选）或粘贴原文，自动切成卷章，预览里可改卷名/章名、逐章勾选，确认后追加到当前项目（纯本地、不接 AI）。\n\n新建章节会自动登记进该卷的「章节台账」，字数与摘要保存时同步。'
   return (
       <div
         data-guide="chapter-tree"
@@ -212,11 +222,11 @@ function NovelEditorChapterTree({
       >
         {/* 拖拽调整章节树宽度 */}
         <ResizeHandle pane={pane} label="章节栏宽度" layer={Z.pageHandle} />
-        <div className="flex items-center justify-between gap-1 px-2.5 h-12 border-b border-ink-700/70 shrink-0" data-chapter-toolbar>
+        <div className={`flex items-center justify-between gap-1 px-2.5 ${pieceMode ? 'min-h-12 flex-wrap gap-y-1 py-1.5' : 'h-12'} border-b border-ink-700/70 shrink-0`} data-chapter-toolbar>
           <span className="shrink-0 whitespace-nowrap text-12 font-semibold text-ink-200 flex items-center gap-1">
             <BookMarked size={13} className="text-amber" /> {pieceMode ? '篇目 / 小节' : '章节'}
-            <HelpPopover title="卷章目录怎么用" width="22rem" side="right">
-              {'全书的卷 / 章结构树，也是章节间切换的入口。\n\n· 右上「新建卷」建卷，卷名右侧悬停出现「＋」新建该卷下的章；\n· 右上「新建章节」是二选一：「最新章节」自动挂到**最后一卷的末尾**、正文序号接着上一章往下排；「自由章节」不归入任何卷、收进「自由章节」托管卷（排全书最前、不占正文序号），随时可拖进任意卷；\n· 悬停出现「⋮⋮」拖把，按住可拖动分卷/章节重排，章节可拖到其他卷（拖到空卷的「+ 新建第一章」处可加入该卷）；\n· 单击章节打开正文；双击章名可改名；单击卷名可改卷名；\n· 章前小圆点是状态色：灰=构思、蓝=细纲、黄=草稿、橙=修改、绿=完稿/已发布；\n· 圆点右侧的小数字是「正文序号」：由卷序与章序自动生成，跨卷连续，改名不会影响它，拖拽重排后会自动重算；\n· 悬停出现「＃」可把某章设为「不计入序号」（序章 / 番外 / 后记不占号），设后该图标变琥珀色常驻，再点一次恢复；\n· 悬停出现垃圾桶可删除，删除的卷章进回收站，可在工具栏「回收站」里恢复；\n· 右上「导出」图标是全书导出的唯一入口：本章 / 全本 TXT / Markdown / EPUB / Word（可排版、可导投稿稿）/ 平台粘贴版 / 按卷 / 按章节逐一导出。\n· 右上「导入」图标（导出左侧）可批量导入正文：选文件（.txt / .md / .docx / .json，可多选）或粘贴原文，自动切成卷章，预览里可改卷名/章名、逐章勾选，确认后追加到当前项目（纯本地、不接 AI）。\n\n新建章节会自动登记进该卷的「章节台账」，字数与摘要保存时同步。'}
+            <HelpPopover title={pieceMode ? '篇目 / 小节怎么用' : '卷章目录怎么用'} width="22rem" side="right">
+              {pieceHelp}
             </HelpPopover>
           </span>
           <div className="flex items-center gap-0.5 shrink-0">
@@ -225,7 +235,7 @@ function NovelEditorChapterTree({
             <Button variant="icon-amber" size="xs"
               onClick={() => setImportOpen(true)}
               className="shrink-0"
-              title="批量导入正文：从文件或粘贴导入（.txt / .md / .docx / .json），自动切成卷章，预览确认后写入">
+              title={pieceMode ? '批量导入正文：自动切成篇目 / 小节，预览确认后写入' : '批量导入正文：从文件或粘贴导入（.txt / .md / .docx / .json），自动切成卷章，预览确认后写入'}>
               <FileDown size={13} />
             </Button>
             {/* 导出：本章 / 全本 / 多格式 / 按卷 / 按章节 —— 全书导出的**唯一入口**。
@@ -237,7 +247,7 @@ function NovelEditorChapterTree({
               <Button variant="bare"
                 onClick={() => setExportOpen(o => !o)}
                 className={`flex items-center px-1 h-6 shrink-0 rounded-lg transition-colors ${exportOpen ? 'text-amber bg-amber/15' : 'text-ink-400 hover:text-amber'}`}
-                title="导出全书：本章 / 全本 TXT / Markdown / EPUB / 整书 PDF / Word（可排版·投稿稿）/ 平台粘贴版 / 按卷 / 按章节"
+                title={pieceMode ? '导出全书：本篇 / 全书 / Markdown / PDF / Word / 平台粘贴版 / 按篇目 / 按小节' : '导出全书：本章 / 全本 TXT / Markdown / EPUB / 整书 PDF / Word（可排版·投稿稿）/ 平台粘贴版 / 按卷 / 按章节'}
               >
                 <Upload size={13} />
                 <ChevronDown size={9} className="ml-0.5 opacity-70" />
@@ -262,7 +272,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       onClick={() => runExport(m => m.exportWholeBook(projectName, volumes, chapters))}
                       className="w-full text-left !justify-start px-3 py-1.5 text-12 text-ink-100 hover:bg-ink-700 flex items-center gap-2"
                     >
-                      <Upload size={11} className="text-amber" /> 导出全本（一卷一章）
+                      <Upload size={11} className="text-amber" /> {pieceMode ? '导出全书（合集）' : '导出全本（一卷一章）'}
                     </Button>
                     <div className="my-1 mx-2 border-t border-ink-700" />
                     <div className="px-3 py-1 text-10 text-ink-500">导出全文（多格式）</div>
@@ -281,7 +291,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                     <Button variant="bare"
                       onClick={() => { setExportOpen(false); setExportFormatTab('pdf') }}
                       className="w-full text-left !justify-start px-3 py-1.5 text-12 text-ink-100 hover:bg-ink-700 flex items-center gap-2"
-                      title="整书 PDF：含封面、目录与分卷分页；桌面版直出中文 PDF，网页/便携版唤起打印预览另存为 PDF"
+                      title={pieceMode ? '整书 PDF：含封面、目录与分篇目分页；桌面版直出中文 PDF，网页/便携版唤起打印预览另存为 PDF' : '整书 PDF：含封面、目录与分卷分页；桌面版直出中文 PDF，网页/便携版唤起打印预览另存为 PDF'}
                     >
                       <Upload size={11} className="text-amber" /> 导出全书（PDF）
                     </Button>
@@ -295,14 +305,14 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                     <Button variant="bare"
                       onClick={() => { setExportOpen(false); setExportFormatTab('platform') }}
                       className="w-full text-left !justify-start px-3 py-1.5 text-12 text-ink-100 hover:bg-ink-700 flex items-center gap-2"
-                      title="干净纯文本，可配章节标题样式 / 段落间距 / 卷标题 / 附设定集"
+                      title={pieceMode ? '干净纯文本，可配小节标题样式 / 段落间距 / 篇目标题 / 附设定集' : '干净纯文本，可配章节标题样式 / 段落间距 / 卷标题 / 附设定集'}
                     >
                       <Upload size={11} className="text-amber" /> 导出全书（平台粘贴版）
                     </Button>
                     <div className="my-1 mx-2 border-t border-ink-700" />
-                    <div className="px-3 py-1 text-10 text-ink-500">按卷导出</div>
+                    <div className="px-3 py-1 text-10 text-ink-500">{pieceMode ? '按篇目导出' : '按卷导出'}</div>
                     {volumes.length === 0 ? (
-                      <div className="px-3 py-1.5 text-11 text-ink-500">暂无分卷</div>
+                      <div className="px-3 py-1.5 text-11 text-ink-500">{pieceMode ? '暂无篇目' : '暂无分卷'}</div>
                     ) : volumes.map(vol => (
                       <Button variant="bare"
                         key={vol.id}
@@ -312,11 +322,11 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       >
                         {/* 口径统一到上面已算好的 chaptersByVolume（原处是 O(卷×章) 的全表扫描，
                             且与第 88 行的分组算法各自为政，改一处容易漏另一处） */}
-                        {vol.title}（{chaptersByVolume.get(vol.id)?.length ?? 0} 章）
+                        {vol.title}（{chaptersByVolume.get(vol.id)?.length ?? 0} {unit}）
                       </Button>
                     ))}
                     <div className="my-1 mx-2 border-t border-ink-700" />
-                    <div className="px-3 py-1 text-10 text-ink-500">按章节导出</div>
+                    <div className="px-3 py-1 text-10 text-ink-500">{pieceMode ? '按小节导出' : '按章节导出'}</div>
                     <Button variant="bare"
                       disabled={allChapters.length === 0}
                       onClick={async () => {
@@ -335,7 +345,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       }}
                       className="w-full text-left !justify-start px-3 py-1.5 text-12 text-ink-200 hover:bg-ink-700 flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                      <Upload size={11} /> 全部章节逐一导出（{chapters.length} 个文件）
+                      <Upload size={11} /> {pieceMode ? '全部小节逐一导出' : '全部章节逐一导出'}（{chapters.length} 个文件）
                     </Button>
                     <div className="max-h-40 overflow-y-auto">
                       {allChapters.map(ch => (
@@ -358,13 +368,14 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
               active={batch.batchMode}
               onClick={batch.toggleBatchMode}
               disabled={chapters.length === 0}
-              title="批量管理章节：批量改状态 / 移卷 / 移入回收站"
+              title={pieceMode ? '批量管理小节：批量改状态 / 移篇目 / 移入回收站' : '批量管理章节：批量改状态 / 移卷 / 移入回收站'}
               compact
             />
             <ReaderLaunchButton
               projectId={activeChapter?.projectId ?? volumes[0]?.projectId ?? ''}
               projectName={projectName}
               initialChapterId={activeChapter?.id ?? null}
+              collectionKind={pieceMode ? 'short-story' : null}
               mode="icon"
               variant="bare"
               size="xs"
@@ -386,7 +397,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
               <Button variant="bare"
                 onClick={() => setAddOpen(o => !o)}
                 className={`flex items-center px-1 h-6 shrink-0 rounded-lg transition-colors ${addOpen ? 'text-amber bg-amber/15' : 'text-ink-400 hover:text-amber'}`}
-                title="新建章节：可选择「最新章节」（追加到最后一卷末尾）或「自由章节」（不归卷）"
+                title={pieceMode ? '新建小节：可追加到最后一个篇目，或新建自由章节' : '新建章节：可选择「最新章节」（追加到最后一卷末尾）或「自由章节」（不归卷）'}
                 aria-haspopup="menu"
                 aria-expanded={addOpen}
               >
@@ -409,24 +420,24 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       disabled={!latestTarget}
                       onClick={() => { setAddOpen(false); setNamePrompt({ kind: 'addLastCh', title: '新建最新章节', def: `第${nextChapterNo}章` }) }}
                       className="w-full !justify-start px-3 py-1.5 text-12 text-ink-100 hover:bg-ink-700 flex items-center gap-2 disabled:opacity-45"
-                      title={latestTarget ? `追加到「${latestTarget.volumeTitle}」末尾，序号接着往下排` : '还没有分卷，请先「新建卷」'}
+                      title={latestTarget ? `追加到「${latestTarget.volumeTitle}」末尾，序号接着往下排` : (pieceMode ? '还没有篇目，请先「新建篇目」' : '还没有分卷，请先「新建卷」')}
                     >
                       <FilePlus size={11} className="text-amber" />
                       <span className="flex-1 min-w-0 text-left whitespace-nowrap">新建最新章节</span>
                       {/* 卷名可能很长（作者会写「第一卷 · 少年出山」这种）：截断而不是把菜单撑破 */}
                       <span className="shrink min-w-0 max-w-[92px] truncate text-10 text-ink-500">
-                        {latestTarget ? latestTarget.volumeTitle : '暂无分卷'}
+                        {latestTarget ? latestTarget.volumeTitle : (pieceMode ? '暂无篇目' : '暂无分卷')}
                       </span>
                     </Button>
                     <Button variant="bare"
                       role="menuitem"
                       onClick={() => { setAddOpen(false); setNamePrompt({ kind: 'addFreeCh', title: '新建自由章节', def: `第${nextChapterNo}章` }) }}
                       className="w-full !justify-start px-3 py-1.5 text-12 text-ink-100 hover:bg-ink-700 flex items-center gap-2"
-                      title="不归入任何卷，收进「自由章节」托管卷（排全书最前、不占正文序号）"
+                      title={pieceMode ? '不归入任何篇目，收进「自由章节」托管卷（排全书最前、不占正文序号）' : '不归入任何卷，收进「自由章节」托管卷（排全书最前、不占正文序号）'}
                     >
                       <FilePlus2 size={11} className="text-amber" />
                       <span className="flex-1 min-w-0 text-left whitespace-nowrap">新建自由章节</span>
-                      <span className="shrink-0 text-10 text-ink-500">不归卷</span>
+                      <span className="shrink-0 text-10 text-ink-500">{pieceMode ? '不归篇' : '不归卷'}</span>
                     </Button>
                   </div>
                 </>
@@ -445,10 +456,10 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
               allVisibleSelected={batch.allVisibleSelected}
               onSelectAll={batch.selectAllVisible}
               onClear={batch.exitBatch}
-              unit="章"
+              unit={unit}
             >
               <select
-                aria-label="批量修改章节状态"
+                aria-label={pieceMode ? '批量修改小节状态' : '批量修改章节状态'}
                 defaultValue=""
                 disabled={batch.busy}
                 onChange={e => {
@@ -465,7 +476,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
               </select>
               {volumes.length > 1 && (
                 <select
-                  aria-label="批量移动章节到分卷"
+                  aria-label={pieceMode ? '批量移动小节到篇目' : '批量移动章节到分卷'}
                   defaultValue=""
                   disabled={batch.busy}
                   onChange={e => {
@@ -475,7 +486,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                   }}
                   className="h-6 max-w-[96px] rounded-lg border border-ink-700 bg-ink-800 px-1 text-10 text-ink-200 outline-none focus:border-amber/50"
                 >
-                  <option value="">移卷…</option>
+                  <option value="">{pieceMode ? '移篇目…' : '移卷…'}</option>
                   {volumes.map(v => (
                     <option key={v.id} value={v.id}>{v.title}</option>
                   ))}
@@ -496,14 +507,14 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
           {realVolumes(volumes).length === 0 && (
             <div className="text-center py-14 text-ink-500 text-12 border border-dashed border-ink-700 rounded-lg mx-1">
               <FolderPlus size={18} className="mx-auto mb-2 text-ink-600" />
-              点击右上角「新建卷」开始，或直接用「新建章节」写第一章
+              {pieceMode ? '点击右上角「新建篇目」开始，或直接用「新建章节」写第一节' : '点击右上角「新建卷」开始，或直接用「新建章节」写第一章'}
             </div>
           )}
           {visibleChapterIds && hiddenBefore > 0 && (
             <Button variant="bare" onClick={() => setWindowExtra(n => n + 1)}
               className="w-full mb-1 px-2 py-1.5 rounded-md text-10 text-ink-500 hover:text-amber transition-colors"
-              title="展开卷后同时渲染的行数有上限；点这里向上放出一屏">
-              上方还有 {hiddenBefore} 章 · 显示更多
+              title={pieceMode ? '展开篇目后同时渲染的行数有上限；点这里向上放出一屏' : '展开卷后同时渲染的行数有上限；点这里向上放出一屏'}>
+              上方还有 {hiddenBefore} {unit} · 显示更多
             </Button>
           )}
           {volumes.map(vol => {
@@ -534,7 +545,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                     // 🔴 键盘替代入口（UX12）：把手可聚焦，Alt+↑/↓ 等价于拖到上一/下一个真卷
                     tabIndex={free ? undefined : 0}
                     role={free ? undefined : 'button'}
-                    aria-label={free ? undefined : `移动卷「${vol.title}」：Alt 加向上/向下方向键`}
+                    aria-label={free ? undefined : `移动${pieceMode ? '篇目' : '卷'}「${vol.title}」：Alt 加向上/向下方向键`}
                     onKeyDown={free ? undefined : e => {
                       if (!e.altKey) return
                       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
@@ -542,13 +553,13 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       moveByKeyboard('vol', vol.id, e.key === 'ArrowUp' ? -1 : 1)
                     }}
                     className={free ? 'opacity-25 shrink-0 text-ink-600' : 'opacity-40 group-hover:opacity-100 cursor-grab active:cursor-grabbing text-ink-500 hover:text-amber transition-opacity shrink-0 focus-visible:opacity-100'}
-                    title={free ? '「自由章节」卷固定在全书最前，不参与重排' : '拖动重排分卷；键盘：Alt+↑/↓'}
+                    title={free ? '「自由章节」固定在全书最前，不参与重排' : (pieceMode ? '拖动重排篇目；键盘：Alt+↑/↓' : '拖动重排分卷；键盘：Alt+↑/↓')}
                   >
                     <GripVertical size={12} />
                   </span>
                   <Button variant="icon-muted"
-                    title={open ? '收起本卷章节' : '展开本卷章节'}
-                    aria-label={open ? '收起本卷章节' : '展开本卷章节'}
+                    title={open ? (pieceMode ? '收起本篇小节' : '收起本卷章节') : (pieceMode ? '展开本篇小节' : '展开本卷章节')}
+                    aria-label={open ? (pieceMode ? '收起本篇小节' : '收起本卷章节') : (pieceMode ? '展开本篇小节' : '展开本卷章节')}
                     onClick={() => {
                       const next = new Set(expanded)
                       if (next.has(vol.id)) next.delete(vol.id); else next.add(vol.id)
@@ -558,24 +569,37 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                   </Button>
                   {free && <Inbox size={11} className="text-ink-500 shrink-0" />}
                   <span
-                    onClick={() => setNamePrompt({ kind: 'renVol', title: '修改卷名', def: vol.title, payload: vol })}
+                    onClick={() => setNamePrompt({ kind: 'renVol', title: pieceMode ? '修改篇目名' : '修改卷名', def: vol.title, payload: vol })}
                     className={`text-12 font-semibold cursor-pointer hover:text-amber transition-colors flex-1 truncate ${free ? 'text-ink-400' : 'text-ink-100'}`}
-                    title={free ? '「自由章节」：托管未归类章节的系统保留卷（可改名，不可删除）' : '点击改卷名'}
+                    title={free ? '「自由章节」：托管未归类章节的系统保留卷（可改名，不可删除）' : (pieceMode ? '点击改篇目名' : '点击改卷名')}
                   >
                     {vol.title}
                   </span>
-                  <span className="text-9 text-ink-600">{chs.length}章·{(volWords / 10000).toFixed(1)}万</span>
+                  {pieceMode && vol.pieceStatus && (
+                    <span className="shrink-0 rounded px-1 text-9 text-amber bg-amber/10" title="篇目状态">{vol.pieceStatus}</span>
+                  )}
+                  <span className="text-9 text-ink-600">{chs.length}{pieceMode ? '节' : '章'}·{(volWords / 10000).toFixed(1)}万</span>
+                  {pieceMode && !free && (
+                    <Button variant="bare" iconOnly size="sm"
+                      onClick={() => setProfileVol(vol)}
+                      className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
+                      title="篇目档案（状态 / 目标字数 / 标签 / 备注）"
+                      aria-label="篇目档案"
+                    >
+                      <FileText size={12} />
+                    </Button>
+                  )}
                   <Button variant="bare" iconOnly size="sm"
-                    onClick={() => setNamePrompt({ kind: 'addCh', title: '新建章节', def: `第${nextChapterNo}章`, payload: vol.id })}
+                    onClick={() => setNamePrompt({ kind: 'addCh', title: pieceMode ? '新建小节' : '新建章节', def: pieceMode ? `第${nextChapterNo}节` : `第${nextChapterNo}章`, payload: vol.id })}
                     className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
-                    title="新建章"
+                    title={pieceMode ? '新建小节' : '新建章'}
                   >
                     <FilePlus2 size={12} />
                   </Button>
                   {!free && (
                     <Button variant="icon-danger"
-                      title="删除该卷"
-                      aria-label="删除该卷"
+                      title={pieceMode ? '删除该篇目' : '删除该卷'}
+                      aria-label={pieceMode ? '删除该篇目' : '删除该卷'}
                       onClick={() => removeVolume(vol)}
                       className="opacity-40 group-hover:opacity-100 p-0.5 transition-all">
                       <Trash2 size={12} />
@@ -611,7 +635,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                             // 🔴 键盘替代入口（UX12）：章只能在自己卷内换位，跨卷仍走拖拽或「移到其他卷」
                             tabIndex={0}
                             role="button"
-                            aria-label={`移动章节「${ch.title}」：Alt 加向上/向下方向键（仅在本卷内）`}
+                            aria-label={`移动${pieceMode ? '小节' : '章节'}「${ch.title}」：Alt 加向上/向下方向键（仅在本${pieceMode ? '篇' : '卷'}内）`}
                             onKeyDown={e => {
                               if (!e.altKey) return
                               if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
@@ -619,7 +643,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                               moveByKeyboard('ch', ch.id, e.key === 'ArrowUp' ? -1 : 1)
                             }}
                             className="opacity-0 group-hover:opacity-100 cursor-grab active:cursor-grabbing text-ink-500 hover:text-amber transition-opacity shrink-0 focus-visible:opacity-100"
-                            title="拖动重排 / 移到其他卷；键盘：Alt+↑/↓"
+                            title={pieceMode ? '拖动重排 / 移到其他篇目；键盘：Alt+↑/↓' : '拖动重排 / 移到其他卷；键盘：Alt+↑/↓'}
                           >
                             <GripVertical size={12} />
                           </span>
@@ -648,7 +672,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                             {!hideNumbers && (
                             <span
                               className="text-9 text-ink-600 shrink-0 tabular-nums w-4 text-right"
-                              title={ch.excludeFromNumbering ? '不计入序号（序章 / 番外 / 后记）' : '正文序号（由卷序与章序派生）'}
+                              title={ch.excludeFromNumbering ? '不计入序号（序章 / 番外 / 后记）' : (pieceMode ? '正文序号' : '正文序号（由卷序与章序派生）')}
                             >
                               {chapterSeqs.get(ch.id) || ''}
                             </span>
@@ -692,18 +716,18 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                     })}
                     {chs.length === 0 && (
                       <Button variant="bare"
-                        onClick={() => setNamePrompt({ kind: 'addCh', title: '新建章节', def: `第${nextChapterNo}章`, payload: vol.id })}
+                        onClick={() => setNamePrompt({ kind: 'addCh', title: pieceMode ? '新建小节' : '新建章节', def: pieceMode ? `第${nextChapterNo}节` : `第${nextChapterNo}章`, payload: vol.id })}
                         onDragOver={e => { if (dragKind !== 'ch') return; e.preventDefault(); e.stopPropagation(); setOverKey({ kind: 'vol', id: vol.id, pos: 'after' }) }}
                         onDrop={e => { e.preventDefault(); e.stopPropagation(); handleDrop() }}
                         className={`w-full text-left px-2 py-1.5 text-11 transition-colors ${overKey?.kind === 'vol' && overKey.id === vol.id ? 'text-amber bg-amber/5 ring-1 ring-amber/70' : 'text-ink-500 hover:text-amber'}`}
-                        title="拖动章节到此可加入本卷"
+                        title={pieceMode ? '拖动小节到此可加入本篇' : '拖动章节到此可加入本卷'}
                       >
-                        + 新建第一章
+                        {pieceMode ? '+ 新建第一小节' : '+ 新建第一章'}
                       </Button>
                     )}
                     {chs.length > 0 && visibleChs.length === 0 && (
                       <div className="px-2 py-1 text-10 text-ink-500">
-                        本卷 {chs.length} 章在当前窗口外，可点上/下方「显示更多」
+                        {pieceMode ? '本篇' : '本卷'} {chs.length} {unit}在当前窗口外，可点上/下方「显示更多」
                       </div>
                     )}
                   </div>
@@ -714,11 +738,17 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
           {visibleChapterIds && hiddenAfter > 0 && (
             <Button variant="bare" onClick={() => setWindowExtra(n => n + 1)}
               className="w-full mt-1 px-2 py-1.5 rounded-md text-10 text-ink-500 hover:text-amber transition-colors"
-              title="展开卷后同时渲染的行数有上限；点这里向下放出一屏">
-              下方还有 {hiddenAfter} 章 · 显示更多
+              title={pieceMode ? '展开篇目后同时渲染的行数有上限；点这里向下放出一屏' : '展开卷后同时渲染的行数有上限；点这里向下放出一屏'}>
+              下方还有 {hiddenAfter} {unit} · 显示更多
             </Button>
           )}
         </div>
+        <PieceProfileDialog
+          open={!!profileVol}
+          vol={profileVol}
+          onClose={() => setProfileVol(null)}
+          onSaved={async () => { await onProfileSaved?.() }}
+        />
       </div>
   )
 }

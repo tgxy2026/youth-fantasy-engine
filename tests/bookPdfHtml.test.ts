@@ -51,3 +51,19 @@ test('buildBookPdfHtml 严格转义 XSS、跳过空章、保留全角缩进与�
   assert.doesNotMatch(htmlWithOrphan, /NaN/)
   assert.match(htmlWithOrphan, /<div class="toc-vol">未分卷章节<\/div>/)
 })
+
+test('buildBookPdfHtml 合集同题去重：篇目与唯一小节同名时目录/正文只留篇目标题', () => {
+  const vEssay: Volume[] = [{ id: 'p-a', projectId: 'p1', order: 0, title: '秋日', description: '', createdAt: 1 }]
+  const cEssay: Chapter[] = [
+    { id: 'c-a', projectId: 'p1', volumeId: 'p-a', order: 0, title: '秋日', content: '　　秋天正文。', wordCount: 5, summary: '', status: '完稿', createdAt: 1, updatedAt: 1 },
+  ]
+  const plain = buildBookPdfHtml(vEssay, cEssay, { bookTitle: '散文集', includeToc: true, includeVolumeTitle: true })
+  const dedup = buildBookPdfHtml(vEssay, cEssay, { bookTitle: '散文集', includeToc: true, includeVolumeTitle: true, dedupeTitleAcrossVolume: true })
+  assert.equal((plain.match(/class="ch-title"/g) || []).length, 1)
+  assert.equal((plain.match(/<div class="toc-ch">/g) || []).length, 1)
+  assert.equal((dedup.match(/class="ch-title"/g) || []).length, 0)
+  assert.equal((dedup.match(/<div class="toc-ch">/g) || []).length, 0)
+  assert.match(dedup, /<div class="toc-vol">秋日<\/div>/)
+  assert.match(dedup, /<div class="vol-title">秋日<\/div>/)
+  assert.match(dedup, /秋天正文。/)
+})

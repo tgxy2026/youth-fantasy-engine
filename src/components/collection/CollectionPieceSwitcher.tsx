@@ -6,6 +6,8 @@
  * 🔴 普通项目与散文·诗歌合集不渲染（散文没有设定，不需要篇目作用域概念）。
  */
 import { useEffect, useState } from 'react'
+import UnassignedSettingsDialog from '@/components/collection/UnassignedSettingsDialog'
+import { Button } from '@/components/common/Button'
 import * as db from '@/lib/db'
 import type { Volume } from '@/lib/types'
 import { realVolumes } from '@/lib/outline/freeVolume'
@@ -17,6 +19,7 @@ export default function CollectionPieceSwitcher({ ctx }: { ctx: VisCtx }) {
   const projectId = db.getCurrentProjectId()
   const [volumes, setVolumes] = useState<Volume[]>([])
   const [loaded, setLoaded] = useState(false)
+  const [unassignedOpen, setUnassignedOpen] = useState(false)
   const activePieceId = (ctx.collectionPieceId ?? '').trim()
 
   useEffect(() => {
@@ -58,7 +61,7 @@ export default function CollectionPieceSwitcher({ ctx }: { ctx: VisCtx }) {
     <div className="px-3 py-2 border-b border-ink-700/60 shrink-0" data-collection-piece-switcher>
       <label htmlFor="collection-piece-select" className="text-10 text-ink-500 mb-1 block">当前篇目（设定与 AI 仅作用于本篇）</label>
       {volumes.length === 0 ? (
-        <p className="text-11 text-ink-400 leading-snug">还没有篇目：请到「正文编辑」新建一个篇目。</p>
+        <p className="text-11 text-ink-400 leading-snug">还没有篇目：请先到「正文编辑」新建一个篇目。</p>
       ) : (
         <select
           id="collection-piece-select"
@@ -73,6 +76,19 @@ export default function CollectionPieceSwitcher({ ctx }: { ctx: VisCtx }) {
           ))}
         </select>
       )}
+      <div className="mt-1.5 flex items-center justify-between gap-2">
+        <span className="text-10 leading-snug text-ink-600">设定、检索与 AI 只读当前篇目</span>
+        <Button
+          variant="bare"
+          size="xs"
+          className="!px-1.5 !h-5 shrink-0 text-ink-400 hover:text-amber"
+          onClick={() => setUnassignedOpen(true)}
+          title="查看并处理不属于任何现存篇目的设定（改绑或删除）"
+        >
+          未归属设定…
+        </Button>
+      </div>
+      <UnassignedSettingsDialog open={unassignedOpen} projectId={projectId} onClose={() => setUnassignedOpen(false)} />
     </div>
   )
 }

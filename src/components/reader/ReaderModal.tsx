@@ -116,7 +116,7 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
     const out: VolumeGroup[] = []
     for (const v of volumes) {
       const list = (byVolume.get(v.id) ?? []).sort((a, b) => a.order - b.order)
-      if (list.length) out.push({ id: v.id, title: v.title || '未命名卷', chapters: list })
+      if (list.length) out.push({ id: v.id, title: v.title || (collectionKind ? '未命名篇目' : '未命名卷'), chapters: list })
       byVolume.delete(v.id)
     }
     const orphans = chapters
@@ -124,7 +124,7 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
       .sort((a, b) => a.order - b.order)
     if (orphans.length) out.push({ id: '__free__', title: '自由章节', chapters: orphans })
     return out
-  }, [volumes, chapters])
+  }, [volumes, chapters, collectionKind])
 
   const flat = useMemo(() => groups.flatMap(g => g.chapters), [groups])
   const trimmedQuery = query.trim().toLowerCase()
@@ -216,6 +216,8 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
   useEffect(() => () => { if (dwellRef.current) window.clearTimeout(dwellRef.current) }, [])
 
   const progressText = flat.length ? `${index + 1} / ${flat.length}` : ''
+  const isCollection = !!collectionKind
+  const pieceWord = collectionKind === 'essay' ? '篇' : '节'
   const paragraphs = current ? toParagraphs(current.content) : []
 
   return (
@@ -251,8 +253,8 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
                 type="text"
                 value={query}
                 onChange={e => setQuery(e.target.value)}
-                placeholder="搜索章节或卷名…"
-                aria-label="搜索章节"
+                placeholder={collectionKind === 'essay' ? '搜索篇名…' : collectionKind === 'short-story' ? '搜索篇目或小节名…' : '搜索章节或卷名…'}
+                aria-label={isCollection ? '搜索篇目或小节' : '搜索章节'}
                 className="w-full h-7 pl-7 pr-6 rounded-md border border-ink-700/70 bg-ink-850/75 text-11 text-ink-100 placeholder:text-ink-500 outline-none focus:border-amber/60 transition-colors"
               />
               {query && (
@@ -268,10 +270,10 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
             </div>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto py-1.5">
-            {!loaded && <div className="px-3 py-3 text-11 text-ink-500">正在读取章节…</div>}
-            {loaded && flat.length === 0 && <div className="px-3 py-3 text-11 text-ink-500">这本书还没有章节。</div>}
+            {!loaded && <div className="px-3 py-3 text-11 text-ink-500">{isCollection ? '正在读取篇目…' : '正在读取章节…'}</div>}
+            {loaded && flat.length === 0 && <div className="px-3 py-3 text-11 text-ink-500">{isCollection ? '还没有篇目。' : '这本书还没有章节。'}</div>}
             {loaded && flat.length > 0 && filteredGroups.length === 0 && (
-              <div className="px-3 py-3 text-11 text-ink-500">没有匹配的章节</div>
+              <div className="px-3 py-3 text-11 text-ink-500">{isCollection ? '没有匹配的篇目或小节' : '没有匹配的章节'}</div>
             )}
             {filteredGroups.map(group => {
               // 散文·诗歌合集：一篇一节，目录只列篇名（不把同名小节再嵌一层）
@@ -319,11 +321,11 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
             })}
           </div>
           <div className="shrink-0 border-t border-ink-700/60 px-2 py-2 flex items-center gap-1.5">
-            <Button variant="secondary" size="sm" onClick={() => go(prev)} disabled={!prev} className="flex-1 justify-center" title="上一章">
-              <ChevronLeft size={13} /> 上一章
+            <Button variant="secondary" size="sm" onClick={() => go(prev)} disabled={!prev} className="flex-1 justify-center" title={`上一${pieceWord}`}>
+              <ChevronLeft size={13} /> 上一{pieceWord}
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => go(next)} disabled={!next} className="flex-1 justify-center" title="下一章">
-              下一章 <ChevronRight size={13} />
+            <Button variant="secondary" size="sm" onClick={() => go(next)} disabled={!next} className="flex-1 justify-center" title={`下一${pieceWord}`}>
+              下一{pieceWord} <ChevronRight size={13} />
             </Button>
           </div>
         </aside>
@@ -332,7 +334,7 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
         <section className="flex-1 min-w-0 min-h-0 flex flex-col">
           <div className="h-11 shrink-0 border-b border-ink-700/60 flex items-center gap-2 px-4">
             <span className="text-12 text-ink-200 truncate">{current?.title || '—'}</span>
-            <span className="ml-auto text-10 text-ink-500 shrink-0">只读 · 滚轮向下阅读，本章读完自动接下一章</span>
+            <span className="ml-auto text-10 text-ink-500 shrink-0">只读 · 滚轮向下阅读，本{pieceWord}读完自动接下一{pieceWord}</span>
             <Button variant="secondary" size="sm" onClick={onClose} className="shrink-0">关闭</Button>
           </div>
           <div
@@ -344,14 +346,14 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
             <article className="mx-auto w-full max-w-[44rem]">
               <h1 className="text-18 font-semibold text-ink-50 mb-6">{current?.title || ''}</h1>
               {paragraphs.length === 0 && (
-                <p className="text-13 text-ink-500">这一章还没有正文。</p>
+                <p className="text-13 text-ink-500">这一{pieceWord}还没有正文。</p>
               )}
               {paragraphs.map((p, i) => (
                 <p key={i} className="mb-4 text-14 leading-[2] text-ink-200 whitespace-pre-line">{p}</p>
               ))}
               {current && (
                 <div className="mt-10 pt-4 border-t border-ink-700/50 text-11 text-ink-500">
-                  {next ? '本章读完会自动翻到下一章；也可以点右下「下一章」。' : (atEnd ? '已经是最后一章了。' : '这是最后一章。')}
+                  {next ? `本${pieceWord}读完会自动翻到下一${pieceWord}；也可以点右下「下一${pieceWord}」。` : (atEnd ? `已经是最后一${pieceWord}了。` : `这是最后一${pieceWord}。`)}
                 </div>
               )}
             </article>

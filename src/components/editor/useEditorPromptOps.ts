@@ -46,6 +46,7 @@ export function useEditorPromptOps({
     doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doAddPiece, doRenameVolume, doRenameChapter, doRenamePiece,
   } = useChapterCrud({
     volumes, chapters, saveChapterWithAi, owner: storageOwner, setExpandedPersist, setChapters, setActiveId, load, locate,
+    collectionKind,
   })
 
   const submitNamePrompt = async (v: string) => {
@@ -67,7 +68,7 @@ export function useEditorPromptOps({
   }
 
   const removeVolume = async (vol: Volume) => {
-    if (isFreeVolume(vol)) { showToast('「自由章节」是托管未归类章节的系统保留卷，不能删除', 'error'); return }
+    if (isFreeVolume(vol)) { showToast(collectionKind ? '「自由章节」是托管未归类小节的系统保留项，不能删除' : '「自由章节」是托管未归类章节的系统保留卷，不能删除', 'error'); return }
     const count = chapters.filter(c => c.volumeId === vol.id).length
     const isCollection = !!collectionKind
     const ok = isCollection

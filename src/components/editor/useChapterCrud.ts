@@ -38,12 +38,15 @@ export interface ChapterCrudDeps {
   /** 重新载入卷/章（模型层持有，含 AI 索引与幽灵清理等副作用） */
   load: () => Promise<void>
   locate: (ch: Chapter) => { volTitle: string; no: number }
+  /** 4.1.0 合集：提示文案按篇目 / 小节口径 */
+  collectionKind?: import('@/lib/types').CollectionKind
 }
 
 export function useChapterCrud(deps: ChapterCrudDeps) {
   const {
-    volumes, chapters, saveChapterWithAi, owner, setExpandedPersist, setChapters, setActiveId, load, locate,
+    volumes, chapters, saveChapterWithAi, owner, setExpandedPersist, setChapters, setActiveId, load, locate, collectionKind,
   } = deps
+  const isCollection = !!collectionKind
 
   const doAddVolume = useCallback(async (title: string) => {
     if (!title) return
@@ -99,11 +102,11 @@ export function useChapterCrud(deps: ChapterCrudDeps) {
     if (!title) return
     const target = latestChapterTarget(volumes, chapters)
     if (!target) {
-      showToast('还没有分卷。请先「新建卷」，或改用「新建自由章节」。', 'error')
+      showToast(isCollection ? '还没有篇目。请先「新建篇目」，或改用「新建自由章节」。' : '还没有分卷。请先「新建卷」，或改用「新建自由章节」。', 'error')
       return
     }
     await doAddChapter(target.volumeId, title)
-  }, [volumes, chapters, doAddChapter])
+  }, [volumes, chapters, doAddChapter, isCollection])
 
   /**
    * 4.1.0 · 合集「新建篇目」：一次建 1 个篇目卷 + 1 个同名小节并打开它。

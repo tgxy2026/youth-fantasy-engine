@@ -260,11 +260,14 @@ export default function ExportFormatDialog({
   const patchLayout = (p: Partial<DocxLayout>) =>
     patch({ docxPreset: 'custom', docxLayout: { ...prefs.docxLayout, ...p } })
 
+  // 4.1.0 散文·诗歌合集：篇名与小节同名时导出只保留一个标题
+  const isEssayCollection = collectionKind === 'essay'
   const platformOpts: PlatformTextOptions = useMemo(() => ({
     chapterTitle: prefs.platform.chapterTitle,
     paragraphGap: prefs.platform.paragraphGap,
     includeVolumeTitle: prefs.platform.includeVolumeTitle,
-  }), [prefs.platform])
+    dedupeTitleAcrossVolume: isEssayCollection,
+  }), [prefs.platform, isEssayCollection])
 
   // 4.1.0 合集篇目范围：'' = 全部篇目；仅合集项目生效
   const pieceVolumes = useMemo(
@@ -417,7 +420,7 @@ export default function ExportFormatDialog({
         await mod.exportBookPlatformText(projectName, pieceVolumes, exportChapters, platformOpts, prefs.platform.includeAppendix)
         showToast(`已导出 ${projectName}-粘贴版.txt`)
       } else if (prefs.tab === 'markdown' && mod) {
-        await mod.exportBookMDAsync(projectName, pieceVolumes, exportChapters, { headingOffset: prefs.headingOffset })
+        await mod.exportBookMDAsync(projectName, pieceVolumes, exportChapters, { headingOffset: prefs.headingOffset, dedupeTitleAcrossVolume: isEssayCollection })
         showToast(`已导出 ${projectName}-全书.md`)
       } else if (prefs.tab === 'pdf') {
         const html = buildBookPdfHtml(pieceVolumes, exportChapters, {
@@ -425,6 +428,7 @@ export default function ExportFormatDialog({
           intro,
           includeToc: true,
           includeVolumeTitle: prefs.pdfIncludeVolumeTitle !== false,
+          dedupeTitleAcrossVolume: isEssayCollection,
         })
         const safeName = `${projectName.replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名作品'}.pdf`
         if (DESKTOP && typeof window !== 'undefined' && window.electronStore?.exportPdf) {
@@ -454,7 +458,7 @@ export default function ExportFormatDialog({
           )
           showToast(`已导出 ${projectName}-投稿稿.docx`)
         } else {
-          mod.exportDOCX(projectName, pieceVolumes, exportChapters, layout)
+          mod.exportDOCX(projectName, pieceVolumes, exportChapters, layout, { dedupeTitleAcrossVolume: isEssayCollection })
           showToast(`已导出 ${projectName}.docx`)
         }
       }
@@ -616,10 +620,10 @@ export default function ExportFormatDialog({
                 ]} />
               </div>
               <div className="flex items-center justify-between gap-3">
-                <span className="text-ink-200 text-12">卷标题行</span>
+                <span className="text-ink-200 text-12">{collectionKind ? '篇目标题行' : '卷标题行'}</span>
                 <SegGroup value={prefs.platform.includeVolumeTitle} onChange={v => patchPlatform({ includeVolumeTitle: v })} options={[
                   { label: '显示', value: true as const },
-                  { label: '隐藏', value: false as const, title: '平台按章发布时通常用不到卷标题' },
+                  { label: '隐藏', value: false as const, title: collectionKind ? '平台按篇发布时通常用不到篇目标题' : '平台按章发布时通常用不到卷标题' },
                 ]} />
               </div>
               <div className="flex items-center justify-between gap-3">
@@ -697,7 +701,7 @@ export default function ExportFormatDialog({
         ) : prefs.tab === 'docx' ? (
           <>
             <SegGroup value={prefs.docxKind} onChange={v => patch({ docxKind: v })} options={[
-              { label: '全书导出', value: 'book' as const, title: '书名 → 各卷 → 各章，全部内容' },
+              { label: '全书导出', value: 'book' as const, title: collectionKind ? '书名 → 各篇目 → 各小节，全部内容' : '书名 → 各卷 → 各章，全部内容' },
               { label: '投稿稿件', value: 'submission' as const, title: '书名大号居中、简介、选定章节按全书顺序输出' },
             ]} />
 
@@ -753,7 +757,7 @@ export default function ExportFormatDialog({
                       { label: '黑体', value: '黑体' },
                     ]} />
                   </div>
-                  <p className="text-10 leading-relaxed text-ink-500">标题不随以上选项变化：书名黑体大号居中，卷 / 章标题黑体加粗左对齐。</p>
+                  <p className="text-10 leading-relaxed text-ink-500">标题不随以上选项变化：书名黑体大号居中，{collectionKind ? '篇目 / 小节' : '卷 / 章'}标题黑体加粗左对齐。</p>
                 </>
               )}
             </div>
@@ -803,10 +807,10 @@ export default function ExportFormatDialog({
           <>
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-ink-200 text-12">卷标题与分页</span>
+                <span className="text-ink-200 text-12">{collectionKind ? '篇目标题与分页' : '卷标题与分页'}</span>
                 <SegGroup value={prefs.pdfIncludeVolumeTitle !== false} onChange={v => patch({ pdfIncludeVolumeTitle: v })} options={[
-                  { label: '显示并分卷分页', value: true as const },
-                  { label: '隐藏卷页', value: false as const },
+                  { label: collectionKind ? '显示并分篇目分页' : '显示并分卷分页', value: true as const },
+                  { label: collectionKind ? '隐藏篇目页' : '隐藏卷页', value: false as const },
                 ]} />
               </div>
               <div>
@@ -857,7 +861,7 @@ export default function ExportFormatDialog({
             </div>
             <p className="text-10 leading-relaxed text-ink-500">
               {DESKTOP
-                ? '桌面版直接调用系统 Chromium 打印引擎生成 PDF（使用本机中文字体，避免乱码），含封面、目录与分卷分页，保留段首全角缩进。'
+                ? `桌面版直接调用系统 Chromium 打印引擎生成 PDF（使用本机中文字体，避免乱码），含封面、目录与${collectionKind ? '篇目' : '分卷'}分页，保留段首全角缩进。`
                 : '当前为网页版 / 便携版，没有直存 PDF 通道：点击后将打开打印预览窗口，在打印机下拉框选择「另存为 PDF」即可。'}
             </p>
           </>

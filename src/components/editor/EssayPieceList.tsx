@@ -8,12 +8,14 @@
  * 🔴 复用：不改正文编辑与保存链路；篇目操作走 `useChapterCrud` 的 doAddPiece / doRenamePiece
  *    / doRenameVolume / removeVolume，排序只改该卷 order 后重载。
  */
+import { useState } from 'react'
 import ResizeHandle, { type ResizablePane } from '@/components/common/ResizeHandle'
+import PieceProfileDialog from '@/components/collection/PieceProfileDialog'
 import { Z } from '@/lib/app/zLayer'
 import { Button } from '@/components/common/Button'
 import ReaderLaunchButton from '@/components/reader/ReaderLaunchButton'
 import type { Chapter, Volume } from '@/lib/types'
-import { BookMarked, ChevronDown, ChevronUp, FilePlus2, Pencil, Trash2, Upload } from 'lucide-react'
+import { BookMarked, ChevronDown, ChevronUp, FilePlus2, FileText, Pencil, Trash2, Upload } from 'lucide-react'
 import { realVolumes } from '@/lib/outline/freeVolume'
 
 interface Props {
@@ -29,6 +31,8 @@ interface Props {
   onDeletePiece: (vol: Volume) => void
   onMovePiece: (vol: Volume, dir: -1 | 1) => void
   onExport: () => void
+  /** 篇目档案保存后的刷新（父组件 reload 卷章） */
+  onProfileSaved?: () => Promise<void> | void
 }
 
 function wordCountOf(chapters: Chapter[], volumeId: string): number {
@@ -43,8 +47,9 @@ function singleChapterOf(chapters: Chapter[], volumeId: string): Chapter | undef
 
 export default function EssayPieceList({
   pane, projectId, projectName, volumes, chapters, activeChapterId,
-  onOpenChapter, onNewPiece, onRenamePiece, onDeletePiece, onMovePiece, onExport,
+  onOpenChapter, onNewPiece, onRenamePiece, onDeletePiece, onMovePiece, onExport, onProfileSaved,
 }: Props) {
+  const [profileVol, setProfileVol] = useState<Volume | null>(null)
   const pieces = realVolumes(volumes).sort((a, b) => a.order - b.order)
   return (
     <div
@@ -102,6 +107,7 @@ export default function EssayPieceList({
                 </button>
               </div>
               <div className="flex items-center gap-1 mt-0.5">
+                {vol.pieceStatus && <span className="shrink-0 rounded px-1 text-9 text-amber bg-amber/10">{vol.pieceStatus}</span>}
                 <span className="text-10 text-ink-500 ws-num">{wc.toLocaleString()} 字</span>
                 <span className="ml-auto flex items-center gap-0.5 opacity-70 group-hover:opacity-100">
                   <Button variant="bare" size="xs" className="!h-5 !px-1" disabled={index === 0}
@@ -111,6 +117,9 @@ export default function EssayPieceList({
                   <Button variant="bare" size="xs" className="!h-5 !px-1" disabled={index === pieces.length - 1}
                     onClick={() => onMovePiece(vol, 1)} title="下移篇目" aria-label="下移篇目">
                     <ChevronDown size={11} />
+                  </Button>
+                  <Button variant="bare" size="xs" className="!h-5 !px-1" onClick={() => setProfileVol(vol)} title="篇目档案（状态 / 目标字数 / 标签 / 备注）" aria-label="篇目档案">
+                    <FileText size={11} />
                   </Button>
                   <Button variant="bare" size="xs" className="!h-5 !px-1" onClick={() => onRenamePiece(vol)} title="重命名篇目" aria-label="重命名篇目">
                     <Pencil size={11} />
@@ -127,6 +136,12 @@ export default function EssayPieceList({
       <div className="shrink-0 border-t border-ink-700/60 px-2.5 py-2 text-10 text-ink-500 leading-relaxed">
         共 {pieces.length} 篇 · {chapters.reduce((n, c) => n + (c.wordCount || 0), 0).toLocaleString()} 字
       </div>
+      <PieceProfileDialog
+        open={!!profileVol}
+        vol={profileVol}
+        onClose={() => setProfileVol(null)}
+        onSaved={async () => { await onProfileSaved?.() }}
+      />
     </div>
   )
 }

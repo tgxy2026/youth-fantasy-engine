@@ -136,21 +136,23 @@ export function NovelEditorPrimaryBar({
 }
 
 export function NovelEditorEmptyState({
-  volumes, nextChapterNo, onAddVolume, onAddFreeChapter,
+  volumes, nextChapterNo, onAddVolume, onAddFreeChapter, pieceMode = false,
 }: {
   volumes: Volume[]
   nextChapterNo: number
   onAddVolume: (def: string) => void
   onAddFreeChapter: (def: string) => void
+  /** 4.1.0 短篇小说合集：按「篇目 / 小节」口径展示空态 */
+  pieceMode?: boolean
 }) {
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-4 text-ink-500">
       <PenLine size={32} className="text-ink-700" />
-      <div className="text-sm">选择左侧章节，或新建一卷开始创作</div>
+      <div className="text-sm">{pieceMode ? '选择左侧篇目，或新建篇目开始创作' : '选择左侧章节，或新建一卷开始创作'}</div>
       {volumes.length === 0 && (
         <div className="flex items-center gap-2">
-          <Button variant="primary" onClick={() => onAddVolume(`第${nextVolumeNo(volumes)}卷`)} className="transition-colors">
-            <FolderPlus size={14} className="inline mr-1.5" />新建第一卷
+          <Button variant="primary" onClick={() => onAddVolume(pieceMode ? `第${nextVolumeNo(volumes)}篇` : `第${nextVolumeNo(volumes)}卷`)} className="transition-colors">
+            <FolderPlus size={14} className="inline mr-1.5" />{pieceMode ? '新建第一篇目' : '新建第一卷'}
           </Button>
           <Button variant="secondary" onClick={() => onAddFreeChapter(`第${nextChapterNo}章`)} className="transition-colors">
             <FilePlus2 size={14} className="inline mr-1.5" />新建自由章节

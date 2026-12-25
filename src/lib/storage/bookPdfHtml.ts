@@ -18,6 +18,8 @@ export interface BookPdfOptions {
   includeVolumeTitle?: boolean
   fontSizePt?: number
   lineHeight?: number
+  /** 4.1.0 合集：小节标题与所属篇目同名时，目录与正文不再重复显示小节标题 */
+  dedupeTitleAcrossVolume?: boolean
 }
 
 function escapeHtml(s: string): string {
@@ -54,6 +56,7 @@ export function buildBookPdfHtml(
   const intro = (options.intro ?? '').trim()
   const includeToc = options.includeToc !== false
   const includeVolumeTitle = options.includeVolumeTitle !== false
+  const dedupeTitle = options.dedupeTitleAcrossVolume === true
   const fontSizePt = Math.max(9, Math.min(18, Number.isFinite(options.fontSizePt) ? (options.fontSizePt as number) : 12))
   const lineHeight = Math.max(1.2, Math.min(2.4, Number.isFinite(options.lineHeight) ? (options.lineHeight as number) : 1.85))
 
@@ -86,9 +89,12 @@ export function buildBookPdfHtml(
       <div class="toc-list">
         ${validGroups.map(g => {
           const volLabel = g.volume ? (g.volume.title || `第 ${g.volIndex} 卷`) : '未分卷章节'
+          const tocChs = dedupeTitle && g.volume
+            ? g.chapters.filter(c => (c.title ?? '').trim() !== (g.volume?.title ?? '').trim())
+            : g.chapters
           return `
           ${includeVolumeTitle ? `<div class="toc-vol">${escapeHtml(volLabel)}</div>` : ''}
-          ${g.chapters.map(c => `<div class="toc-ch"><span>${escapeHtml(c.title || '未命名章节')}</span><span class="toc-meta">${countWords(c.content ?? '').toLocaleString()} 字</span></div>`).join('\n')}
+          ${tocChs.map(c => `<div class="toc-ch"><span>${escapeHtml(c.title || '未命名章节')}</span><span class="toc-meta">${countWords(c.content ?? '').toLocaleString()} 字</span></div>`).join('\n')}
         `
         }).join('\n')}
       </div>
@@ -100,14 +106,17 @@ export function buildBookPdfHtml(
     const volHeader = includeVolumeTitle
       ? `<div class="vol-page page-break"><div class="vol-title">${escapeHtml(volTitle)}</div>${g.volume?.description ? `<p class="vol-desc">${escapeHtml(g.volume.description)}</p>` : ''}</div>`
       : ''
-    const chHtml = g.chapters.map((c, ci) => `
+    const chHtml = g.chapters.map((c, ci) => {
+      const dup = dedupeTitle && !!g.volume && (g.volume.title ?? '').trim() !== '' && (c.title ?? '').trim() === (g.volume.title ?? '').trim()
+      return `
       <article class="chapter${ci > 0 || !includeVolumeTitle ? ' chapter-next' : ''}">
-        <h3 class="ch-title">${escapeHtml(c.title || '未命名章节')}</h3>
+        ${dup ? '' : `<h3 class="ch-title">${escapeHtml(c.title || '未命名章节')}</h3>`}
         <div class="ch-body">
           ${renderParagraphsHtml(c.content ?? '')}
         </div>
       </article>
-    `).join('\n')
+    `
+    }).join('\n')
     return `<section class="volume">${volHeader}${chHtml}</section>`
   }).join('\n')
 

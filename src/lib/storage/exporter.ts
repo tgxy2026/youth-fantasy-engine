@@ -61,6 +61,8 @@ export function exportChapter(projectName: string, ch: Chapter) {
 export interface MarkdownOptions {
   /** 标题层级整体下移：0（默认）= # 书 / ## 卷 / ### 章；1 = ## 书 / ### 卷 / #### 章，上限 3。用于把导出稿并进别的文档时避免层级冲突 */
   headingOffset?: 0 | 1 | 2 | 3
+  /** 4.1.0 合集：小节标题与所属篇目同名时省去重复的小节标题（默认 false，普通项目零变化） */
+  dedupeTitleAcrossVolume?: boolean
 }
 
 export function bookToMarkdown(projectName: string, volumes: Volume[], chapters: Chapter[], opts: MarkdownOptions = {}): string {
@@ -74,6 +76,7 @@ export async function exportBookMDAsync(projectName: string, volumes: Volume[], 
     volumes,
     chapters,
     headingOffset: opts.headingOffset,
+    dedupeTitleAcrossVolume: opts.dedupeTitleAcrossVolume,
   })
   downloadFile(sanitize(`${projectName}-全书.md`), md)
 }
@@ -105,6 +108,8 @@ export interface PlatformTextOptions {
   chapterTitle?: 'as-is' | 'numbered' | 'none'
   paragraphGap?: 'blank' | 'compact'
   includeVolumeTitle?: boolean
+  /** 4.1.0 合集：小节标题与所属篇目同名时省去重复标题（需同时保留篇目标题；默认 false） */
+  dedupeTitleAcrossVolume?: boolean
 }
 
 /** 平台粘贴版正文（纯计算、不触发下载 —— 同样为了可单测） */
@@ -204,6 +209,12 @@ export function exportEPUB(projectName: string, volumes: Volume[], chapters: Cha
  *    （标题只有加粗、正文无任何 rPr / pPr）——这是结构性保证（空 opts 不生成节点），
  *    不是「默认值恰好等于现状」。传了 layout 才开始附加样式。
  */
+/** 4.1.0 合集：DOCX 导出附加选项（不影响默认排版行为） */
+export interface DocxExportOptions {
+  /** 小节标题与所属篇目同名时省去重复的小节标题 */
+  dedupeTitleAcrossVolume?: boolean
+}
+
 export interface DocxLayoutOptions {
   /** 正文字号（pt）：12 = 小四（投稿默认），10.5 = 五号，14 = 四号 */
   fontSizePt: number
@@ -293,7 +304,8 @@ function saveDocx(zip: ZipBuilder, body: string[], filename: string) {
  * 全书 DOCX 正文段组装（纯函数，测试直接断言产物；exportDOCX 负责打包下载）。
  * 有 layout 时：书名黑体 18pt 加粗居中，卷 / 章标题黑体 14pt 加粗左对齐，正文按选项。
  */
-export function buildDocxBody(projectName: string, volumes: Volume[], chapters: Chapter[], layout?: DocxLayoutOptions): string[] {
+export function buildDocxBody(projectName: string, volumes: Volume[], chapters: Chapter[], layout?: DocxLayoutOptions, opts?: DocxExportOptions): string[] {
+  const dedupe = opts?.dedupeTitleAcrossVolume === true
   const L = layout
   // 🔴 零变化红线：L 为 undefined 时三个样式对象全空 —— 生成的 XML 与旧版逐字节一致
   const bookRun: DocxRunOpts = L ? { bold: true, halfPt: 36, font: '黑体' } : { bold: true }   // 书名 18pt
@@ -311,7 +323,8 @@ export function buildDocxBody(projectName: string, volumes: Volume[], chapters: 
     if (chs.length === 0) continue
     body.push(docxPara(docxRun(vol.title, headRun)))
     for (const ch of chs) {
-      body.push(docxPara(docxRun(ch.title, headRun)))
+      const dup = dedupe && (vol.title ?? '').trim() !== '' && (ch.title ?? '').trim() === (vol.title ?? '').trim()
+      if (!dup) body.push(docxPara(docxRun(ch.title, headRun)))
       // 与 TXT / 平台粘贴版同一口径：保留行首缩进（2.4.0 · A5）
       const paras = splitParagraphs(ch.content)
       for (const p of paras) body.push(docxPara(docxRun(p, bodyRun), bodyPara))
@@ -320,8 +333,8 @@ export function buildDocxBody(projectName: string, volumes: Volume[], chapters: 
   return body
 }
 
-export function exportDOCX(projectName: string, volumes: Volume[], chapters: Chapter[], layout?: DocxLayoutOptions) {
-  saveDocx(newDocxZip(), buildDocxBody(projectName, volumes, chapters, layout), sanitize(`${projectName}.docx`))
+export function exportDOCX(projectName: string, volumes: Volume[], chapters: Chapter[], layout?: DocxLayoutOptions, opts?: DocxExportOptions) {
+  saveDocx(newDocxZip(), buildDocxBody(projectName, volumes, chapters, layout, opts), sanitize(`${projectName}.docx`))
 }
 
 /** 投稿稿件输入（E2 · 2.6.2） */

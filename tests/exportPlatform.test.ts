@@ -70,5 +70,19 @@ const chs = [c2, c1, c3] // 故意乱序传入，靠 order 排
   ok('正文缩进约定不受 offset 影响', md1.includes('　　第一段。'))
 }
 
+// ---------- ⑤ 4.1.0 合集同题去重（平台粘贴版 / Markdown） ----------
+{
+  const vEssay = { id: 've', projectId: 'p1', title: '秋日', order: 1 } as unknown as Volume
+  const cEssay = [{ ...mkCh('ce', '秋日', '　　秋天正文。'), volumeId: 've' }]
+  const pt = bookToPlatformText([vEssay], cEssay, { dedupeTitleAcrossVolume: true })
+  ok('平台粘贴版合集同题只保留篇目标题', (pt.match(/秋日/g) || []).length === 1 && pt.includes('秋天正文。'), JSON.stringify(pt))
+  ok('平台粘贴版不传选项时保持原样（标题出现两次）', (bookToPlatformText([vEssay], cEssay).match(/秋日/g) || []).length === 2)
+  const md = bookToMarkdown('散文集', [vEssay], cEssay, { dedupeTitleAcrossVolume: true })
+  ok('Markdown 合集同题保留篇目 ## 标题且无重复 ### 小节标题', md.includes('## 秋日') && !md.includes('### 秋日') && md.includes('秋天正文。'), JSON.stringify(md))
+  ok('Markdown 不传选项时保留两处标题', bookToMarkdown('散文集', [vEssay], cEssay).includes('### 秋日'))
+  const noVol = bookToPlatformText([vEssay], cEssay, { dedupeTitleAcrossVolume: true, includeVolumeTitle: false })
+  ok('平台粘贴版隐藏篇目标题时仍保留小节标题（不丢标题）', noVol.includes('秋日') && noVol.includes('秋天正文。'))
+}
+
 console.log(`\n  ${pass} passed, ${fail} failed`)
 if (fail > 0) process.exit(1)

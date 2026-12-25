@@ -141,5 +141,17 @@ const SUBMISSION: DocxLayoutOptions = { fontSizePt: 12, align: 'left', firstLine
     `零@${idx('外传零')} 一@${idx('外传一')} 二@${idx('外传二')}`)
 }
 
+// ---------- ⑫ 4.1.0 合集同题去重（DOCX） ----------
+{
+  const vEssay = { id: 've', projectId: 'p1', title: '秋日', order: 1 } as unknown as Volume
+  const cEssay = [mkCh('ce', 've', 1, '秋日', '秋天正文。')]
+  const countTitle = (body: string[], t: string) => body.filter(s => s.includes(`>${t}</w:t>`)).length
+  const plain = buildDocxBody('散文集', [vEssay], cEssay)
+  const dedup = buildDocxBody('散文集', [vEssay], cEssay, undefined, { dedupeTitleAcrossVolume: true })
+  ok('合集 DOCX 默认保留篇目 + 同名小节两处标题', countTitle(plain, '秋日') === 2, String(countTitle(plain, '秋日')))
+  ok('合集 DOCX 同题去重后只留篇目标题', countTitle(dedup, '秋日') === 1 && dedup[1].includes('>秋日</w:t>'), String(countTitle(dedup, '秋日')))
+  ok('合集 DOCX 去重不影响正文', dedup.some(s => s.includes('秋天正文。')))
+}
+
 console.log(`\n${pass} passed, ${fail} failed`)
 if (fail > 0) process.exit(1)

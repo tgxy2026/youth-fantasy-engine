@@ -12,7 +12,7 @@ import * as db from '../src/lib/db'
 import { __resetMockStores } from './mock-memory'
 import { collectionProjectSpec } from '../src/lib/app/projectPresets'
 import { tabVisible } from '../src/lib/schema'
-import { filterRowsInPiece, classifyRowScope, rowInPiece } from '../src/lib/collection/scope'
+import { filterRowsInPiece, classifyRowScope, rowInPiece, withPieceScope } from '../src/lib/collection/scope'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, extra = '') {
@@ -87,6 +87,14 @@ async function main() {
   ok('未归属设定不会出现在乙篇', filterRowsInPiece(rawCards, 'vol-b').every(r => r.name !== '角色A'))
   ok('未归属设定不会被当作乙篇资料', filterRowsInPiece(rawRows, 'vol-b').every(r => r.data['名称'] !== '甲国'))
   ok('章节随篇目删除进入回收站（非残留）', (await db.getChaptersFor(pid)).every(c => c.volumeId !== 'vol-a'))
+  // ---------- ③b 未归属设定：可显式改绑 / 删除 ----------
+  await db.saveCardRecord({ ...aCardAfter!, data: withPieceScope(aCardAfter!.data, 'vol-b') })
+  ok('未归属角色可改绑到现存篇目', filterRowsInPiece(await db.getCardRecordsFor(pid, 'char-main'), 'vol-b').some(r => r.id === 'card-a'))
+  await db.deleteTableRow('row-x')
+  await db.deleteCardRecord('card-x')
+  ok('未归属设定行/卡可删除',
+    !(await db.getTableRowsFor(pid, 'nations')).some(r => r.id === 'row-x')
+    && !(await db.getCardRecordsFor(pid, 'char-main')).some(r => r.id === 'card-x'))
 
   // ---------- ④ 形态可见性 ----------
   const storyCtx = { type: 'custom' as const, features: spec.features, collection: 'short-story' as const }
@@ -122,6 +130,18 @@ async function main() {
   ok('混合召回支持 allowRefIds 白名单', hybrid.includes('allowRefIds'))
   const scopeModule = read('src/lib/collection/scope.ts')
   ok('归属判据集中在单一模块（无公共层函数）', scopeModule.includes('PIECE_SCOPE_KEY') && !/export function .*[Ss]hared/.test(scopeModule) && !/export function .*[Pp]ublic/.test(scopeModule))
+  const essayList = read('src/components/editor/EssayPieceList.tsx')
+  ok('散文篇目列表接入篇目档案弹窗', essayList.includes('PieceProfileDialog') && essayList.includes('篇目档案'))
+  const treeSrc = read('src/components/editor/NovelEditorChapterTree.tsx')
+  ok('短篇章节树篇目模式接入档案与篇目/小节文案',
+    treeSrc.includes('PieceProfileDialog') && treeSrc.includes("pieceMode ? '篇目 / 小节'")
+    && treeSrc.includes('新建篇目') && !treeSrc.includes('title="新建卷"'))
+  const switcherSrc = read('src/components/collection/CollectionPieceSwitcher.tsx')
+  ok('侧栏接入未归属设定入口', switcherSrc.includes('UnassignedSettingsDialog') && switcherSrc.includes('未归属设定'))
+  const unassignedSrc = read('src/components/collection/UnassignedSettingsDialog.tsx')
+  ok('未归属弹窗支持改绑与删除', unassignedSrc.includes('withPieceScope') && unassignedSrc.includes('deleteTableRow') && unassignedSrc.includes('deleteCardRecord'))
+  const exportDlg = read('src/components/dialogs/ExportFormatDialog.tsx')
+  ok('散文导出启用同题去重', exportDlg.includes('dedupeTitleAcrossVolume') && exportDlg.includes("collectionKind === 'essay'"))
 
   console.log(`\n—— collectionPieces 用例结束：${pass} 通过 / ${fail} 失败`)
   if (fail > 0) process.exit(1)
