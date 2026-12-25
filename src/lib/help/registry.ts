@@ -67,8 +67,9 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 66（2026-12-24 · 4.0.6）：新增 whats-new-406 更新说明接入 version-index，发版口径同步至 4.0.6。
 // 67（2026-12-25 · 4.1.0）：新增 whats-new-410 合集项目模式（短篇小说合集 / 散文·诗歌合集）说明接入 version-index，并同步快速开始；
 //   68（同日补全）：篇目档案（状态/目标/标签/备注）与未归属设定改绑/删除入口写入说明；
-//   69（同日再补）：正文定位高亮（搜索 / 校对定位 / 批注 / 提及）与跳转选中条目写入说明。
-export const CONTENT_VERSION = 69
+//   69（同日再补）：正文定位高亮（搜索 / 校对定位 / 批注 / 提及）与跳转选中条目写入说明；
+//   70（同日审计零散项）：搜索替换「.* 正则」按钮文案补齐为「.* 正则匹配」，帮助同步。
+export const CONTENT_VERSION = 70
 
 /** 这套内容核对时对应的软件版本 */
 export const SUPPORTED_APP_VERSION = '4.1.0'

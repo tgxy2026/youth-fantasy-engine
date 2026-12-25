@@ -162,9 +162,12 @@ const hasCJK = s => /[\u4e00-\u9fa5]/.test(s)
 // 已声明的门面（原巨石按域拆进同级目录后，只剩「再导出」的入口文件）：
 //   src/lib/db.ts      —— 2026-09-19 D2：存储层（实体在 ./db/，10 个域模块）
 //   src/lib/ai/aiTasks.ts —— 门面（3.0 G3 移入 lib/ai/；实体仍在 ./aiTasks/）
+//   src/components/world/GeoMapParts.tsx —— 4.0 Phase B 地图 Parts 拆分后的对外门面
+//     （实体在 GeoMapSidebar / GeoMapDialogs / GeoMapDetailPanel；与 structure-checks.mjs
+//      的 DECLARED_FACADES 保持同一名单，2026-12-25 补齐防 A3 误报）
 // 🔴 新增门面必须登记在这里，否则 A3 会把它当成「待清理的冗余转发层」误报。
 // ⚠️ 判「文件是否存在」禁用 Glob 塞绝对路径（返空→误判）；用 test -f / Read。
-const INTENTIONAL_FACADES = ['src/lib/db.ts', 'src/lib/ai/aiTasks.ts']
+const INTENTIONAL_FACADES = ['src/lib/db.ts', 'src/lib/ai/aiTasks.ts', 'src/components/world/GeoMapParts.tsx']
 {
   const fwdOf = (f) => {
     const ls = masked.get(f).split(/\r?\n/).map(normLine).filter(Boolean)

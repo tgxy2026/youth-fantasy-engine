@@ -361,7 +361,7 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
         <Button variant="toggle" size="xs" selected={regexMode}
           title={`按正则表达式匹配（Alt+R，自动加全局 g；不区分大小写时加 i；默认关 = 字面匹配）。${REGEX_REPLACEMENT_HELP}`}
           onClick={() => setRegexMode(v => !v)}>
-          .* 正则
+          .* 正则匹配
         </Button>
         <span className="text-10 text-ink-500">
           {regexMode
