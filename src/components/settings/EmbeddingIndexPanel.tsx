@@ -333,7 +333,7 @@ export default function EmbeddingIndexPanel({ providers }: Props) {
           {!running && stats && stats.chunks > 0 && (
             <Button variant="secondary" size="sm" disabled={bundleBusy || !projectId} onClick={() => void doExportVecBundle()}
               title="将本项目的已建语义向量打包为独立 .yfevec 文件，换机后可直接导入免重嵌">
-              <Download size={12} /> 导出向量包
+              <Upload size={12} /> 导出向量包
             </Button>
           )}
           {!running && projectId && (
@@ -348,7 +348,7 @@ export default function EmbeddingIndexPanel({ providers }: Props) {
               />
               <Button variant="secondary" size="sm" disabled={bundleBusy} onClick={() => vecImportRef.current?.click()}
                 title="导入之前导出的 .yfevec 向量包">
-                <Upload size={12} /> 导入向量包
+                <Download size={12} /> 导入向量包
               </Button>
             </>
           )}

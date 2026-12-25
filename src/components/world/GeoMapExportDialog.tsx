@@ -5,7 +5,7 @@
  * 附带（比例尺 / 指北针 / 标题）。确认后调用导出回调；回调返回 false 时保留弹窗便于重试。
  */
 import { useEffect, useState } from 'react'
-import { Download, Image as ImageIcon } from 'lucide-react'
+import { FileUp, Image as ImageIcon } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import {
@@ -128,7 +128,7 @@ export default function GeoMapExportDialog({
         <div className="flex justify-end gap-2 pt-1">
           <Button onClick={onClose} variant="secondary" size="md" disabled={busy}>取消</Button>
           <Button onClick={() => void run()} variant="primary" size="md" disabled={busy || (isImageMode && !hasImage)}>
-            {busy ? '正在导出…' : <><Download size={12} /> 导出 PNG</>}
+            {busy ? '正在导出…' : <><FileUp size={12} /> 导出 PNG</>}
           </Button>
         </div>
         <p className="text-10 text-ink-500 leading-relaxed">

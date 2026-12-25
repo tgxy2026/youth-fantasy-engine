@@ -5,7 +5,7 @@
  * 纯图片模式下仅保留切回与换图；所有文案与 aria/title 与拆分前逐字一致。
  */
 import {
-  MapPin, SlidersHorizontal, Palette, ChevronDown, Check, Pencil, ImagePlus, X, Ruler, Download, Eye,
+  MapPin, SlidersHorizontal, Palette, ChevronDown, Check, Pencil, ImagePlus, X, Ruler, FileUp, Eye,
 } from 'lucide-react'
 import { Z } from '@/lib/app/zLayer'
 import HelpPopover from '@/components/common/HelpPopover'
@@ -241,7 +241,7 @@ export default function GeoMapTopbar({
             <Button variant="bare" onClick={onOpenExport}
               className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-ink-700 text-11 text-ink-300 hover:text-amber hover:border-amber/40 transition-colors"
               title="导出当前地图为 PNG 图片（支持当前视口 / 全图，白底打印可选）">
-              <Download size={11} /> 导出图片
+              <FileUp size={11} /> 导出图片
             </Button>
           </div>
 

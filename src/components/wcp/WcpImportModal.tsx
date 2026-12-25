@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { WCP_INBOX_EVENT } from '@/components/wcp/useWcpInboxWatch'
 import {
-  AlertTriangle, Copy, FileText, Replace, Save, SlidersHorizontal, Upload,
+  AlertTriangle, Copy, FileDown, FileText, Replace, Save, SlidersHorizontal,
 } from 'lucide-react'
 import DiffView from '@/components/editor/DiffView'
 import { applySelectedHunks, buildDiffHunks } from '@/lib/editor/textDiffHunks'
@@ -502,7 +502,7 @@ export default function WcpImportModal({
 
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => fileInputRef.current?.click()}>
-              <Upload size={12} /> 选择本地文件（.wcp.json / .md）
+              <FileDown size={12} /> 选择本地文件（.wcp.json / .md）
             </Button>
             <span className="text-11 text-ink-500">桌面 / 便携 / 网页都可用；选中 .wcp.json 会先做契约与跨书校验。</span>
             <input ref={fileInputRef} type="file" accept=".json,.md,.markdown,application/json,text/markdown" className="hidden"
