@@ -22,7 +22,38 @@ import { sortChapters, flattenChapters, flattenAll, orphanChapters, chapterSeqMa
 import { pickContinuationSources, type ContinuationPickOpts } from '@/lib/editor/continuationPick'
 import { tabVisible, type VisCtx, TABS } from '@/lib/schema'
 import { isPrunedForAI } from '@/lib/ai/secrecy'
+import { filterRowsInPiece } from '@/lib/collection/scope'
 import type { Chapter, Volume } from '@/lib/types'
+
+/** 4.1.0 合集：章节类素材只用指定篇目（空 pieceId = 不带任何章节） */
+export interface PieceChapterScope { pieceId: string }
+
+function restrictToPiece(vols: Volume[], chs: Chapter[], scope?: PieceChapterScope): [Volume[], Chapter[]] {
+  if (!scope) return [vols, chs]
+  const target = (scope.pieceId ?? '').trim()
+  if (!target) return [[], []]
+  const kept = vols.filter(v => v.id === target)
+  const ids = new Set(kept.map(v => v.id))
+  return [kept, chs.filter(c => ids.has(c.volumeId))]
+}
+
+/**
+ * 4.1.0：未显式传 scope 时，短篇小说合集按焦点章所在卷自动派生（有焦点章派生、无焦点不带章节）。
+ * 普通项目 / 散文合集返回 undefined，保持改造前口径。
+ */
+async function autoPieceScope(projectId: string, focusChapterId?: string, explicit?: PieceChapterScope): Promise<PieceChapterScope | undefined> {
+  if (explicit) return explicit
+  try {
+    const proj = await db.getProject(projectId)
+    const kind = proj?.collection?.kind
+    if (kind !== 'short-story' && kind !== 'essay') return undefined
+    if (!focusChapterId) return { pieceId: '' }
+    const chs = await db.getChaptersFor(projectId)
+    return { pieceId: chs.find(c => c.id === focusChapterId)?.volumeId ?? '' }
+  } catch {
+    return undefined
+  }
+}
 
 function clip(s: string, n: number): string {
   return clipText(s, n, true) // 压空白再截断 —— 见 lib/textClip.ts
@@ -54,11 +85,12 @@ export async function idsUpToAnchor(anchorId: string): Promise<Set<string> | nul
 }
 
 /** 章节清单：卷 → 章（标题 / 字数 / 摘要），不含正文 */
-export async function buildChapterDigest(maxChapters = 200, anchorChapterId?: string): Promise<string> {
+export async function buildChapterDigest(maxChapters = 200, anchorChapterId?: string, scope?: PieceChapterScope): Promise<string> {
   let vols: Volume[] = []
   let chs: Chapter[] = []
   try {
     ;[vols, chs] = await Promise.all([db.getAllVolumes(), db.getAllChapters()])
+    if (scope) { [vols, chs] = restrictToPiece(vols, chs, scope) }
   } catch {
     return ''
   }
@@ -98,15 +130,18 @@ export async function buildChapterDigest(maxChapters = 200, anchorChapterId?: st
  * 已建档的角色姓名清单。
  * 用途：告诉模型「人物列只能填这些名字」，避免整理出「黑衣男子」「那个少年」这类无主人物。
  */
-export async function loadCharacterNames(ctx: VisCtx = { type: 'full', features: [] }): Promise<string[]> {
+export async function loadCharacterNames(ctx: VisCtx = { type: 'full', features: [] }, scope?: PieceChapterScope): Promise<string[]> {
   const npcDef = TABS.find(t => t.id === 'char-npc')
   // NPC 页签「可见」才纳入：此处不可写成 !tabVisible —— 那会让完整项目反而丢掉全部 NPC 姓名
   const showNpc = npcDef ? tabVisible(npcDef.id, ctx) : false
   const ids = ['char-main', 'char-secondary', ...(showNpc ? ['char-npc'] : [])]
+  // 短篇小说合集：按调用方传入的篇目范围过滤（未传时按 ctx 的当前篇目；普通项目 scope 为 undefined，行为不变）
+  const effScope = scope ?? (ctx.collection === 'short-story' ? { pieceId: ctx.collectionPieceId ?? '' } : undefined)
   const out = new Set<string>()
   for (const id of ids) {
     try {
-      for (const r of await db.getCardRecords(id)) {
+      const allRows = await db.getCardRecords(id)
+      for (const r of (effScope ? filterRowsInPiece(allRows, effScope.pieceId) : allRows)) {
         // 🔴 D 级（终结 / 弃用）不进名单：这份名单是喂给 AI 的候选值 / 判重依据，
         //    带上它就等于告诉模型"这个已弃用的人物还在用"（连带别称也一并跳过）。
         if (isPrunedForAI(r.data)) continue
@@ -120,12 +155,13 @@ export async function loadCharacterNames(ctx: VisCtx = { type: 'full', features:
 }
 
 /** 取指定章节的完整正文（AI 整理 / 校对用），带总字符上限 */
-export async function getChapterTexts(ids: string[], charCap = 20000): Promise<string> {
+export async function getChapterTexts(ids: string[], charCap = 20000, scope?: PieceChapterScope): Promise<string> {
   if (ids.length === 0) return ''
   let chs: Chapter[] = []
   let vols: Volume[] = []
   try {
     ;[chs, vols] = await Promise.all([db.getAllChapters(), db.getAllVolumes()])
+    if (scope) { [vols, chs] = restrictToPiece(vols, chs, scope) }
   } catch {
     return ''
   }
@@ -156,11 +192,12 @@ export async function getChapterTexts(ids: string[], charCap = 20000): Promise<s
 }
 
 /** 取最近 n 章有正文的章节（按真实叙事序），供「AI 深度审计」等全书级检查喂正文 */
-export async function getRecentChapterTexts(n = 6, charCap = 16000): Promise<string> {
+export async function getRecentChapterTexts(n = 6, charCap = 16000, scope?: PieceChapterScope): Promise<string> {
   try {
-    const [vols, chs] = await Promise.all([db.getAllVolumes(), db.getAllChapters()])
+    const [allVols, allChs] = await Promise.all([db.getAllVolumes(), db.getAllChapters()])
+    const [vols, chs] = restrictToPiece(allVols, allChs, scope)
     const ids = flattenChapters(vols, chs).filter(c => c.content.trim()).slice(-n).map(c => c.id)
-    return getChapterTexts(ids, charCap)
+    return getChapterTexts(ids, charCap, scope)
   } catch {
     return ''
   }
@@ -200,9 +237,12 @@ const EMPTY_CONTINUATION_SOURCES: ContinuationSources = {
 export async function getContinuationSources(
   focusChapterId: string,
   opts: ContinuationPickOpts = {},
+  scope?: PieceChapterScope,
 ): Promise<ContinuationSources> {
   try {
-    const [vols, chs] = await Promise.all([db.getAllVolumes(), db.getAllChapters()])
+    const [allVols, allChs] = await Promise.all([db.getAllVolumes(), db.getAllChapters()])
+    const effScope = scope ?? await autoPieceScope(db.getCurrentProjectId(), focusChapterId)
+    const [vols, chs] = restrictToPiece(allVols, allChs, effScope)
     const flat = flattenAll(vols, chs)
     const pick = pickContinuationSources(
       flat.map(c => ({ id: c.id, title: c.title, summary: c.summary ?? '', content: c.content ?? '' })),
@@ -234,11 +274,13 @@ export async function getContinuationSources(
  *   · 叙事邻接加成 —— 紧邻的前后章 +2，隔一章 +1（连续性校验最吃这一档）
  * 台账未登记时退化为「正文中出现过的角色名」共现，仍好过纯截断。
  */
-export async function findRelatedChapters(focusChapterId: string, limit = 8): Promise<Chapter[]> {
+export async function findRelatedChapters(focusChapterId: string, limit = 8, scope?: PieceChapterScope): Promise<Chapter[]> {
   let vols: Volume[] = []
   let chs: Chapter[] = []
   try {
     ;[vols, chs] = await Promise.all([db.getAllVolumes(), db.getAllChapters()])
+    const effScope = scope ?? await autoPieceScope(db.getCurrentProjectId(), focusChapterId)
+    if (effScope) { [vols, chs] = restrictToPiece(vols, chs, effScope) }
   } catch {
     return []
   }
@@ -264,7 +306,7 @@ export async function findRelatedChapters(focusChapterId: string, limit = 8): Pr
   // 台账没登记 → 退化为焦点章正文里出现过的角色名
   if (focusEntities.size === 0) {
     try {
-      const names = await loadCharacterNames()
+      const names = await loadCharacterNames(undefined, scope)
       const text = `${flat[idx].title} ${flat[idx].summary ?? ''} ${flat[idx].content ?? ''}`
       for (const n of names) if (n.length >= 2 && text.includes(n)) focusEntities.add(n)
     } catch {

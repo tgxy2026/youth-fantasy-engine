@@ -1,6 +1,6 @@
 // ============ 存储层 · 项目（CRUD / 统计 / 导出导入 / 全量装载）============
 // 2026-09-19 结构优化 D2：自 db.ts 拆出。
-import type { Project, Volume, Chapter, FormData, TableRow, CardRecord } from '@/lib/types'
+import type { Project, Volume, Chapter, FormData, TableRow, CardRecord, CollectionMeta } from '@/lib/types'
 import { notifyProjectDeleted } from '@/lib/storage/contextEpoch'
 import { uid } from '@/lib/app/id'
 import type { TavernReport } from '@/lib/tavern/types'
@@ -176,9 +176,12 @@ export async function migrateLockedFeatures(lockedIds: string[]): Promise<number
   return changed
 }
 
-export async function createProject(name: string, genre = '', intro = '', cover = '', projectType: 'full' | 'custom' = 'full', features?: string[]): Promise<Project> {
+export async function createProject(name: string, genre = '', intro = '', cover = '', projectType: 'full' | 'custom' = 'full', features?: string[], collection?: CollectionMeta): Promise<Project> {
   const now = Date.now()
-  const p: Project = { id: uid(), name, genre, intro, ...(cover ? { cover } : {}), projectType, ...(features ? { features } : {}), createdAt: now, updatedAt: now }
+  const p: Project = {
+    id: uid(), name, genre, intro, ...(cover ? { cover } : {}), projectType,
+    ...(features ? { features } : {}), ...(collection ? { collection } : {}), createdAt: now, updatedAt: now,
+  }
   await ops.put('projects', p)
   return p
 }

@@ -8,7 +8,9 @@ import {
   useSelectPopup,
 } from '@/components/common/useDropdownReposition'
 import { createPortal } from 'react-dom'
-import { getTableRows } from '@/lib/db'
+import { loadScopedTableRows } from '@/lib/collection/currentScope'
+import { ACTIVE_PIECE_EVENT } from '@/lib/collection/activePiece'
+import { getCurrentProjectId } from '@/lib/db'
 import { ChevronDown, Check, Plus } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -51,21 +53,27 @@ export default function TableRefSelect({ value, onChange, refTabId, refCol, plac
   const close = () => { setOpen(false); setQ('') }
   const { wrapRef, btnRef, dropRef, pos, portalHost } = useSelectPopup(open, close)
 
+  const [scopeTick, setScopeTick] = useState(0)
+  useEffect(() => {
+    const onChange = () => setScopeTick(v => v + 1)
+    window.addEventListener(ACTIVE_PIECE_EVENT, onChange)
+    return () => window.removeEventListener(ACTIVE_PIECE_EVENT, onChange)
+  }, [])
   useEffect(() => {
     // 外部给了候选值就直接用：大表里每行都读一次整表 = 行数×整表放大的根因（见 useTableSheetModel.refOptions）
     if (options) { setNames(options); return }
     let alive = true
-    getTableRows(refTabId).then(rows => {
+    loadScopedTableRows(refTabId, getCurrentProjectId()).then(rows => {
       if (!alive) return
       const s = new Set<string>()
       rows.forEach(r => {
-        const v = (r.data[refCol] || '').trim()
+        const v = (r.data?.[refCol] || '').trim()
         if (v) s.add(v)
       })
       setNames([...s].sort((a, b) => a.localeCompare(b, 'zh')))
-    })
+    }).catch(() => { /* 读不到保持空候选，控件允许手动输入 */ })
     return () => { alive = false }
-  }, [refTabId, refCol, options])
+  }, [refTabId, refCol, options, scopeTick])
 
   const selectedNames = multi
     ? (value || '').split(/[，,]/).map(x => x.trim()).filter(Boolean)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { getCardRecords, getTableRows } from '@/lib/db'
+import { loadScopedCardRecords, loadScopedTableRows } from '@/lib/collection/currentScope'
 import type { TableRow } from '@/lib/types'
 import { Network, Users, X, ArrowUpRight } from 'lucide-react'
 import { Button } from '@/components/common/Button'
@@ -54,7 +54,7 @@ export default function FactionGraph({ rows, onNavigate }: Props) {
   const [nationMeta, setNationMeta] = useState<Map<string, { category: string; parent: string }>>(new Map())
   useEffect(() => {
     let alive = true
-    getTableRows('nations').then(list => {
+    loadScopedTableRows('nations').then(list => {
       if (!alive) return
       const m = new Map<string, { category: string; parent: string }>()
       for (const r of list) {
@@ -208,7 +208,7 @@ export default function FactionGraph({ rows, onNavigate }: Props) {
       { id: 'char-secondary', label: '次要角色' },
       { id: 'char-npc', label: 'NPC角色' },
     ]
-    Promise.all(tabs.map(t => getCardRecords(t.id))).then(lists => {
+    Promise.all(tabs.map(t => loadScopedCardRecords(t.id))).then(lists => {
       if (!alive) return
       const out: { name: string; type: string; role: string }[] = []
       lists.forEach((recs, i) => {

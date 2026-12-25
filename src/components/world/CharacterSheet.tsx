@@ -4,6 +4,7 @@ import { Z } from '@/lib/app/zLayer'
 import type { TabDef, CardRecord } from '@/lib/types'
 import { type VisCtx } from '@/lib/schema'
 import { getCardRecords, getCardRecordsFor, saveCardRecord, deleteCardRecord, getCurrentProjectId } from '@/lib/db'
+import { filterRowsInPiece, withPieceScope, PIECE_SCOPE_KEY } from '@/lib/collection/scope'
 import { clearFreeDraft } from '@/lib/editor/freeDraft'
 import { uid } from '@/lib/app/id'
 import { candidateApplyContext, captureCandidateOwner } from '@/lib/ai/candidateContext'
@@ -83,6 +84,9 @@ export default function CharacterSheet(props: Props) {
 }
 
 function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate, onNavigateReference, ctx = { type: 'full', features: [] } }: Props) {
+  // 4.1.0 短篇小说合集：角色卡严格按当前篇目过滤（无公共层；未选篇目为空）
+  const pieceScoped = ctx.collection === 'short-story'
+  const scopePiece = (ctx.collectionPieceId ?? '').trim()
   const [draftStorageOwner] = useState(() => {
     const projectId = getCurrentProjectId()
     return { projectId, ...captureStorageWriteOwner(projectId) }
@@ -238,8 +242,10 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
     // 🔴 补 alive 守卫（2026-10-10 六维审计）：读写途中卸载会往已卸载组件 setState。
     //    同文件其它 effect、TavernScript 的同类 effect 都已有守卫，只有这里漏了。
     let alive = true
-    void waitForAgentForm(draftStorageOwner.projectId, cardLeaseKey(tab.id)).then(() => getCardRecordsFor(draftStorageOwner.projectId, tab.id)).then(r => {
+    void waitForAgentForm(draftStorageOwner.projectId, cardLeaseKey(tab.id)).then(() => getCardRecordsFor(draftStorageOwner.projectId, tab.id)).then(all => {
       if (!alive) return
+      // 4.1.0 短篇小说合集：只读取当前篇目的角色卡（无公共层）
+      const r = pieceScoped ? filterRowsInPiece(all, scopePiece) : all
       setRecords(r)
       if (r.length > 0) {
         setActiveId(r[0].id)
@@ -251,7 +257,7 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
       setLoaded(true)
     })
     return () => { alive = false }
-  }, [tab.id, saveDraftIfAllowed, draftStorageOwner])
+  }, [tab.id, saveDraftIfAllowed, draftStorageOwner, pieceScoped, scopePiece])
 
   // 外部 Agent 创建设定卡后的界面同步（3.4.3）：只刷新本栏目、且不覆盖正在编辑的草稿。
   // 执行器写入前已拒绝未保存草稿；这里仍再判一次 dirtyRef，避免任何窗口期把编辑中的卡换掉。
@@ -269,14 +275,14 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
         owner.assertCurrent()
         setRecords(previous => {
           try { owner.assertCurrent() } catch { return previous }
-          return alive && !dirtyRef.current ? list : previous
+          return alive && !dirtyRef.current ? (pieceScoped ? filterRowsInPiece(list, scopePiece) : list) : previous
         })
       })
         .catch(() => { /* 读取失败不打断编辑，手动切页签即可刷新 */ })
     }
     window.addEventListener('yfe:agent-write', onAgentWrite)
     return () => { alive = false; window.removeEventListener('yfe:agent-write', onAgentWrite) }
-  }, [tab.id])
+  }, [tab.id, pieceScoped, scopePiece])
 
   // 切换 active（同一页签内不同卡片）时刷新 draft；切换前先落盘上一卡未保存的修改，避免静默丢稿
   useEffect(() => {
@@ -340,6 +346,7 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
 
   // AI 新增：草图 → 模型补全全部字段 → 直接建卡（key 即 `模块::字段`，与渲染一致）
   const handleFill = async (values: Record<string, string>, mode: AiModeTag = 'api') => {
+    if (pieceScoped && !scopePiece) { showToast('请先新建或选择一个篇目，再添加本篇角色', 'error'); return false }
     const owner = captureCandidateOwner()
     // R8：建卡后会自动切到新卡，先把当前卡的脏草稿落库（失败则中止）
     if (await blockedByMigration('ai-writeback')) return false
@@ -350,12 +357,14 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
     if (!owner.current()) return false
     const name = (nameStorageKey ? values[nameStorageKey] : '')?.trim() || `未命名${noun}`
     const producedKeys = Object.entries(accepted).filter(([, v]) => String(v ?? '').trim()).map(([k]) => k)
+    const recData = producedKeys.length ? markAiRecord({ ...accepted }, mode, producedKeys) : { ...accepted }
+    if (pieceScoped) recData[PIECE_SCOPE_KEY] = scopePiece
     const rec: CardRecord = {
       id: uid(),
       projectId: owner.projectId,
       tabId: tab.id,
       name,
-      data: producedKeys.length ? markAiRecord({ ...accepted }, mode, producedKeys) : { ...accepted },
+      data: recData,
       order: records.length,
     }
     await saveCardRecord(rec)
@@ -394,9 +403,14 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
     setNamePrompt(null)
     if (!v || !p) return
     if (p.kind === 'add') {
+      if (pieceScoped && !scopePiece) { showToast('请先新建或选择一个篇目，再添加本篇角色', 'error'); return }
       // R8：新建后会自动切到新卡，先把当前卡的脏草稿落库（失败则中止，不建新卡）
       if (!await flushCurrentDraft()) return
-      const rec: CardRecord = { id: uid(), projectId: getCurrentProjectId(), tabId: tab.id, name: v, data: {}, order: records.length }
+      const rec: CardRecord = {
+        id: uid(), projectId: getCurrentProjectId(), tabId: tab.id, name: v,
+        data: pieceScoped ? withPieceScope({}, scopePiece) : {},
+        order: records.length,
+      }
       await saveCardRecord(rec)
       setRecords(list => [...list, rec])
       setActiveId(rec.id)
@@ -433,7 +447,8 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
         },
         onAfterSync: async touched => {
           if (touched.includes(tab.id)) {
-            const refreshed = await getCardRecords(tab.id)
+            const refreshedAll = await getCardRecords(tab.id)
+            const refreshed = pieceScoped ? filterRowsInPiece(refreshedAll, scopePiece) : refreshedAll
             setRecords(refreshed)
             const latest = refreshed.find(r => r.id === targetId)
             if (latest) setDraft(latest)
@@ -514,7 +529,9 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
     if (!await flushCurrentDraft()) {
       throw new Error('当前角色卡未能保存，导入已取消 —— 请先手动保存后重试')
     }
+    if (pieceScoped && !scopePiece) throw new Error('请先新建或选择一个篇目，再导入本篇角色')
     const created = buildCardRecords(picked, tab, records, getCurrentProjectId(), uid, exportTemplate)
+    if (pieceScoped) for (const rec of created) rec.data = { ...rec.data, [PIECE_SCOPE_KEY]: scopePiece }
     const okOnes: CardRecord[] = []
     let failed = 0
     let firstErr = ''

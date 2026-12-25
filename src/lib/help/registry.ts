@@ -65,7 +65,8 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 // 64（2026-12-22 · 4.0.4）：新增 whats-new-404 热修说明接入 version-index，发版口径同步至 4.0.4。
 // 65（2026-12-24 · 4.0.5）：新增 whats-new-405 热修说明接入 version-index，发版口径同步至 4.0.5。
 // 66（2026-12-24 · 4.0.6）：新增 whats-new-406 更新说明接入 version-index，发版口径同步至 4.0.6。
-export const CONTENT_VERSION = 66
+// 67（2026-12-25 · 4.1.0）：新增 whats-new-410 合集项目模式（短篇小说合集 / 散文·诗歌合集）说明接入 version-index，并同步快速开始。
+export const CONTENT_VERSION = 67
 
 /** 这套内容核对时对应的软件版本 */
 export const SUPPORTED_APP_VERSION = '4.1.0'

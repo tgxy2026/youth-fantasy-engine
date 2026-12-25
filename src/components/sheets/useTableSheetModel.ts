@@ -63,13 +63,20 @@ type Args = {
   focusRowId?: string | null
   /** 高亮消费后回调（清除上层 focusRowId 以便重复跳转） */
   onFocusConsumed?: () => void
+  /** 4.1.0 合集：短篇小说合集按当前篇目过滤（散文/普通项目不传） */
+  collectionKind?: import('@/lib/types').CollectionKind
+  pieceId?: string
 }
 
-export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
+export function useTableSheetModel({ tab, focusRowId, onFocusConsumed, collectionKind, pieceId }: Args) {
   const validateBeforeSave = useRef<() => string | null>(() => null)
+  const scopedPiece = (pieceId ?? '').trim()
+  const isPieceScoped = collectionKind === 'short-story'
+  const scopeRef = useRef({ isPieceScoped, piece: scopedPiece })
+  scopeRef.current = { isPieceScoped, piece: scopedPiece }
   const { rows, setRows, rowsRef, drafts, setDrafts, draftsRef, loaded, loadError, retry,
     saving, flushRecords, saveState, ownerKey: recordOwnerKey, projectId: recordProjectId, isCurrent: isRecordCurrent,
-    beginOperation } = useTableRecordWorkspace(tab.id, () => validateBeforeSave.current())
+    beginOperation } = useTableRecordWorkspace(tab.id, () => validateBeforeSave.current(), { collectionKind, pieceId })
   /** 4.0.2：AI 来源标识 —— 手动改带标识的单元格时确认移除；AI 写回草稿后补记来源 */
   const { guardManualEdit, markDraftFields } = useTableAiOrigin({ tabId: tab.id, rowsRef, draftsRef, setDrafts })
   // 数据体检 / 跨组件跳转：聚焦并高亮目标行
@@ -393,8 +400,11 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
   useSaveHotkey(() => void saveAll(), dirtyKeys.length > 0)
 
   const addRow = async () => {
+    if (isPieceScoped && !scopedPiece) { showToast('请先新建或选择一个篇目，再添加本篇设定', 'error'); return '' }
     const data: Record<string, string> = {}
     tab.columns!.forEach(col => { data[col.name] = '' })
+    // 4.1.0 短篇小说合集：新行必归属当前篇目（无公共层）
+    if (isPieceScoped) data.__workId = scopedPiece
     // 自动编号：世界构建 / 创作管理 / 运营维护 分组下带「编号」列的表，新增行自动续号（4 位补零，从 0001 起）
     if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
       data[codeCol] = nextAutoCodeForTab(tab, rows, data, drafts, codeCol)
@@ -450,6 +460,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     tab, codeCol, rows, rowsRef, drafts, setRows, setCellDraft, markDraftFields, setShowFill, setFillRow,
     atlasFieldOf, beginOperation, aiWriteTemplate,
     writeOpen: showFill || !!fillRow || showOrganize,
+    pieceScoped: isPieceScoped, pieceId: scopedPiece,
     // 关系网分组视图：把新整理出的关系所属分组展开，作者一眼能看到成果
     onOrganizeCreated: created => {
       if (tab.id !== 'relations') return
@@ -516,6 +527,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
         if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
           data[codeCol] = nextAutoCodeForTab(tab, [...rowsRef.current, ...created], data, {}, codeCol)
         }
+        if (isPieceScoped) data.__workId = scopedPiece
         const row: TableRow = {
           // 🔴 稳定 id（3.1.3 · R11）：同一份包重导得到同一批 id ⇒ **重试是幂等的**，
           //    不会把上次已成功的行再写一遍变成重复条目（修复前用的是 uid()，重试即翻倍）。
@@ -553,7 +565,7 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
       failed,
       failure,
     }
-  }, [atlasConfig, atlasImageLimit, atlasImageUsage, codeCol, tab, saveAtlasConfig, rowsRef, setRows, beginOperation])
+  }, [atlasConfig, atlasImageLimit, atlasImageUsage, codeCol, tab, saveAtlasConfig, rowsRef, setRows, beginOperation, isPieceScoped, scopedPiece])
 
   /**
    * 批量导入落盘（2.6.4）：与 handleOrganize 同口径 —— 直接写库、不进 drafts；
@@ -565,7 +577,9 @@ export function useTableSheetModel({ tab, focusRowId, onFocusConsumed }: Args) {
     const conflict = await guardTabWrite(owner.projectId, tab.id, 'import')
     owner.assertCurrent()
     if (conflict) throw new Error(`${conflict.message}${conflict.hint}`)
+    if (isPieceScoped && !scopedPiece) throw new Error('请先新建或选择一个篇目，再导入本篇设定')
     const created = buildImportRows(picked, tab, rows, owner.projectId, uid, drafts)
+    if (isPieceScoped) for (const r of created) r.data = { ...r.data, __workId: scopedPiece }
     // 中途失败也须把已写进库的行并入内存再抛错，防止界面漏显及重试产生重复条目
     const saved: TableRow[] = []
     try {

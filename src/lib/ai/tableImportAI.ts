@@ -11,7 +11,7 @@
  *
  * ⚠️ 本文件住在 lib，**不得 import components**（分层红线，见 tests/importCycles.test.ts）。
  */
-import { buildProjectContext } from '@/lib/ai/aiContext'
+import { buildUiProjectContext as buildProjectContext } from '@/lib/ai/aiContextUi'
 import { aiSplitTableRows, type ImportSplitColumn } from '@/lib/ai/aiTasks'
 import { writerBudgetFor } from '@/lib/ai/aiWriterBudget'
 import { organizeHint } from '@/lib/ai/aiScope'

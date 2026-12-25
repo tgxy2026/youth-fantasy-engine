@@ -40,6 +40,7 @@ import { isDemoProjectName } from '@/lib/constants'
 // 3.9.1 · 投稿广场未读角标（模块级 badgeStore，只有新稿才算数字；侧栏只要"有无"）
 import NavBadge from '@/components/common/NavBadge'
 import { useCommunityBadge } from '@/components/community/useCommunityBadge'
+import CollectionPieceSwitcher from '@/components/collection/CollectionPieceSwitcher'
 
 const GROUP_ICONS: Record<string, React.ReactNode> = {
   '工作面板': <LayoutDashboard size={15} />,
@@ -365,6 +366,8 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
           </Button>
         </div>
       </div>
+      {/* 4.1.0 短篇小说合集：当前篇目选择器（其他形态不渲染） */}
+      <CollectionPieceSwitcher ctx={ctx} />
       {returnSource && (
         <div className="px-3 py-1.5 border-b border-ink-700/60 shrink-0">
           <BackToSource {...returnSource} />

@@ -8,6 +8,8 @@
  */
 import { c, cH } from '@/lib/schemaShared'
 import type { TabDef } from '@/lib/types'
+import { collectionAllowsTab } from '@/lib/collection/rules'
+import type { CollectionKind } from '@/lib/types'
 import {
   SABC, SABC_DESC, SABC_LABELS, CARD_TABLE_REF_FIELDS, CHAPTER_LEDGER_COLUMNS, getVolumeLedgerTabId, isVolumeLedgerTab, getVolumeIdFromLedgerTab, setVolumeTabs, getVolumeTabs, refreshVolumeTabs,
 } from '@/lib/schemaShared'
@@ -163,6 +165,13 @@ export interface VisCtx {
   type: ProjectType
   features: string[]
   pack?: GenrePack
+  /**
+   * 4.1.0 合集形态：缺省 = 普通单部长篇，可见性依旧走下面的既有判定；
+   * 传入后由 `lib/collection/rules.ts` 统一决定页签（基础功能页签恒保留 + 短篇按篇设定页）。
+   */
+  collection?: CollectionKind
+  /** 4.1.0 当前篇目 id（合集项目）；普通项目不使用 */
+  collectionPieceId?: string
 }
 
 /** 编辑器页签（正文编辑）id */
@@ -319,6 +328,10 @@ export function forcedByDeps(enabled: Set<string>): Set<string> {
 export function tabVisible(tabId: string, ctx: VisCtx): boolean {
   // 卷台账（chapter-vol-*）跟随「章节总表」的可见性：自定义项目里启用了章节总表即显示各卷子表
   if (isVolumeLedgerTab(tabId)) tabId = 'chapter-master'
+  // 合集项目（4.1.0）：集合形态优先于通用 locked / features 判定 —— 基础功能页签恒保留，
+  // 散文·诗歌合集不显示任何设定/关系/大纲页签，短篇小说合集只多出按篇绑定的设定页签。
+  // 普通项目 collection 缺省，继续走下面的既有逻辑，一字不改。
+  if (ctx.collection) return collectionAllowsTab(tabId, ctx.collection)
   // 🔴 完整项目：**全部页签一律显示**（2.7.2 主人定案）。
   //    原先这里叠了一层题材矩阵（`packShowsTab`）—— 按题材把「政治 / 经济 / 宗教 / 司法」
   //    藏起来，导致同一套开书定位在不同题材下少几页、作者还得去《世界设定》页里手动补开。

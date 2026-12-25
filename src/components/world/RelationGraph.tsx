@@ -5,7 +5,7 @@ import { Button } from '@/components/common/Button'
 import { useSvgPanZoom } from '@/lib/app/useSvgPanZoom'
 import { foldVh } from '@/lib/settings/theme'
 import { REL_PRESET_COLORS } from '@/lib/settings/palette'
-import { getCardRecords } from '@/lib/db'
+import { loadScopedCardRecords } from '@/lib/collection/currentScope'
 import { forceLayout } from '@/lib/world/forceLayout'
 import { convexHull, hullPath, curvedEdge, curveMidpoint, groupColor, groupBy, pairKey, edgeCurveRatios, curveArrow } from '@/lib/world/graphGrouping'
 import { buildTypeColors, makeColorLookup } from '@/lib/world/relationColors'
@@ -76,7 +76,7 @@ export default function RelationGraph({ rows }: Props) {
   const [chars, setChars] = useState<Map<string, CharMeta>>(new Map())
   useEffect(() => {
     let alive = true
-    Promise.all(CHAR_TABS.map(t => getCardRecords(t))).then(lists => {
+    Promise.all(CHAR_TABS.map(t => loadScopedCardRecords(t))).then(lists => {
       if (!alive) return
       const m = new Map<string, CharMeta>()
       for (const recs of lists) {

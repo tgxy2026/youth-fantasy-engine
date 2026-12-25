@@ -10,7 +10,8 @@
  *
  * ⚠️ 本文件住在 lib，**不得 import components**（分层红线，见 tests/importCycles.test.ts）。
  */
-import { buildProjectContext, isPrunedForAI, loadCharacterNames } from '@/lib/ai/aiContext'
+import { isPrunedForAI, loadCharacterNames } from '@/lib/ai/aiContext'
+import { buildUiProjectContext as buildProjectContext } from '@/lib/ai/aiContextUi'
 import { aiOrganizeRows, keyRowToLine, type OrganizeColumn, type OrganizeResult } from '@/lib/ai/aiTasks'
 import type { TaskRole } from '@/lib/ai/aiRouting'
 import { writerBudgetFor } from '@/lib/ai/aiWriterBudget'

@@ -45,6 +45,8 @@ export interface SemanticInjectOptions {
   hideSecretRows?: boolean
   /** 叙事锚点白名单（只对章节类命中生效） */
   allowChapterIds?: Set<string> | null
+  /** 4.1.0 合集篇目隔离：非章节命中只保留这些设定行/卡片 id（无公共层；不传 = 不限制） */
+  allowRefIds?: Set<string> | null
   /**
    * 角色视角：从 FTS5 路剔除的作者侧页签（伏笔 / 爽点等未来向资料）。
    * 向量/关键词路的页签隔离在索引阶段已完成，这里只补 FTS 这一路。
@@ -182,6 +184,7 @@ export async function buildSemanticRecallBlock(opts: SemanticInjectOptions): Pro
       topK: opts.limit,
       hideSecretRows: opts.hideSecretRows === true,
       allowChapterIds: opts.allowChapterIds ?? null,
+      allowRefIds: opts.allowRefIds ?? null,
       // 🔴 焦点章自己不进召回：它的正文此刻正在提示里。
       excludeRefIds: new Set([opts.focusChapterId]),
       mode: cap.mode,
@@ -197,6 +200,7 @@ export async function buildSemanticRecallBlock(opts: SemanticInjectOptions): Pro
       chapterIds: new Set(chapters.map(c => c.id)),
     }
 
+    const inPiece = (h: RecallHit) => !opts.allowRefIds || h.kind === 'chapter' || opts.allowRefIds.has(h.refId)
     // 有 FTS 命中：向量 / 关键词块仍需过权限闸；FTS 命中已在实时校验中复核（无需再 gate）
     if (hybrid.ftsHits.length > 0) {
       const gatedBase = await filterHits(hybrid.baseHits, gateOpts)
@@ -204,14 +208,14 @@ export async function buildSemanticRecallBlock(opts: SemanticInjectOptions): Pro
         ...hybrid.ftsHits.map(hitKey),
         ...gatedBase.map(hitKey),
       ])
-      const finalHits = hybrid.hits.filter(h => allowed.has(hitKey(h)))
+      const finalHits = hybrid.hits.filter(h => allowed.has(hitKey(h)) && inPiece(h))
       if (finalHits.length === 0) return ''
       if (hybrid.usedVector) return renderRecallHits(finalHits, HYBRID_HEADER, '综合相关度')
       return renderRecallHits(finalHits, FTS_HEADER, '全文匹配')
     }
 
     // 无 FTS：原有两路（语义 / 关键词降级），权限闸与渲染口径保持一字不差
-    const allowed = await filterHits(hybrid.baseHits, gateOpts)
+    const allowed = (await filterHits(hybrid.baseHits, gateOpts)).filter(inPiece)
     return byKeyword
       ? renderRecallHits(allowed, KEYWORD_RECALL_HEADER, '匹配度')
       : renderRecallHits(allowed)

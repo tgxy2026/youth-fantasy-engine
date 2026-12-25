@@ -8,9 +8,9 @@ import type { HelpArticle } from '@/lib/help/types'
 export const START_ARTICLES: HelpArticle[] = [
   {
     id: 'start-first-project',
-    revision: 2,
+    revision: 3,
     title: '第一次打开：新建、示范还是导入',
-    summary: '选择新建、示范或导入；新建时可用轻量 / 标准 / 完整三档预设，之后仍可调整题材与功能。',
+    summary: '选择新建、示范或导入；新建时可选择长篇小说、短篇小说合集或散文·诗歌合集，长篇可用轻量 / 标准 / 完整三档预设。',
     aliases: ['新建项目', '怎么开始', '示范项目', '导入项目', '导入项目包', '选题材'],
     keywords: ['新建', '项目', '示范', '导入', '题材', '功能清单', '首启'],
     group: '快速开始',
@@ -25,6 +25,7 @@ export const START_ARTICLES: HelpArticle[] = [
           '· 新建小说项目：只需要书名就能开工；先选「轻量码字 / 标准网文连载 / 完整世界引擎」三档预设，封面与其他信息随时可补。轻量 / 标准项目写到约 1 万字或 3 章后，写作面板会提示按需开启伏笔、时间脉络与人物关系。',
           '· 创建示范项目：确认后新建一份带卷章正文、设定、角色和伏笔的示例作品。体验完可在项目中心删除。',
           '· 导入项目包：选择之前导出的 .json 项目包（支持加密包），还原或合并更新全书内容。',
+          '· 合集形态（4.1.0）：新建项目时「作品形态」可选「短篇小说合集」或「散文·诗歌合集」——一个项目里写多篇；散文·诗歌合集只保留写作、阅读与基础功能页签，短篇小说合集的角色 / 世界观设定按篇绑定，详见「4.1.0：合集项目模式」。',
         ],
       },
       {
@@ -39,8 +40,8 @@ export const START_ARTICLES: HelpArticle[] = [
     ],
     related: ['start-first-chapter', 'start-import-project'],
     actions: [{ label: '打开写作面板', tabId: 'dashboard' }],
-    verifiedAgainst: '3.9.0',
-    reviewedAt: '2026-12-09',
+    verifiedAgainst: '4.1.0',
+    reviewedAt: '2026-12-25',
   },
   {
     id: 'start-first-chapter',

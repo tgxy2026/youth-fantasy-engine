@@ -18,7 +18,7 @@ import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import { getChaptersFor, getVolumesFor } from '@/lib/db'
 import { readTextPref, writeTextPref } from '@/lib/settings/uiPrefs'
-import type { Chapter, Volume } from '@/lib/types'
+import type { Chapter, CollectionKind, Volume } from '@/lib/types'
 
 interface Props {
   open: boolean
@@ -27,6 +27,10 @@ interface Props {
   projectName: string
   /** 从正文页进来时，直接落在当前这一章 */
   initialChapterId?: string | null
+  /** 4.1.0 合集：只读指定篇目（空=全部篇目） */
+  pieceId?: string | null
+  /** 4.1.0 合集形态：散文·诗歌形态下一篇一项、不展开同名小节 */
+  collectionKind?: CollectionKind | null
 }
 
 interface VolumeGroup {
@@ -68,7 +72,7 @@ export function toParagraphs(content: string): string[] {
     .filter(Boolean)
 }
 
-export default function ReaderModal({ open, onClose, projectId, projectName, initialChapterId }: Props) {
+export default function ReaderModal({ open, onClose, projectId, projectName, initialChapterId, pieceId, collectionKind }: Props) {
   const [volumes, setVolumes] = useState<Volume[]>([])
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [activeId, setActiveId] = useState<string>('')
@@ -89,13 +93,17 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
     void Promise.all([getVolumesFor(projectId), getChaptersFor(projectId)])
       .then(([vs, cs]) => {
         if (cancelled) return
-        setVolumes(vs)
-        setChapters(cs)
+        const target = (pieceId ?? '').trim()
+        const keptVs = target ? vs.filter(v => v.id === target) : vs
+        const keptIds = new Set(keptVs.map(v => v.id))
+        // 指定篇目时只保留该篇目的章节；未指定（整本）照常全读
+        setVolumes(keptVs)
+        setChapters(target ? cs.filter(c => keptIds.has(c.volumeId)) : cs)
         setLoaded(true)
       })
       .catch(() => { if (!cancelled) setLoaded(true) })
     return () => { cancelled = true }
-  }, [open, projectId])
+  }, [open, projectId, pieceId])
 
   /** 卷 → 章分组（未归卷的章节归到「自由章节」，排最后） */
   const groups = useMemo<VolumeGroup[]>(() => {
@@ -266,6 +274,22 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
               <div className="px-3 py-3 text-11 text-ink-500">没有匹配的章节</div>
             )}
             {filteredGroups.map(group => {
+              // 散文·诗歌合集：一篇一节，目录只列篇名（不把同名小节再嵌一层）
+              if (collectionKind === 'essay' && group.chapters.length === 1) {
+                const only = group.chapters[0]
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    onClick={() => go(only)}
+                    aria-current={only.id === activeId ? 'page' : undefined}
+                    className={`w-full text-left px-3 py-2 text-12 truncate transition-colors ${only.id === activeId ? 'bg-amber/15 text-amber' : 'text-ink-300 hover:bg-ink-800/60 hover:text-ink-100'}`}
+                    title={group.title}
+                  >
+                    {group.title}
+                  </button>
+                )
+              }
               const isCollapsed = !trimmedQuery && collapsedVols.has(group.id)
               return (
                 <div key={group.id} className="mb-1">

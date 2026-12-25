@@ -58,7 +58,7 @@ interface Props {
   handleDrop: () => void
   /** UX12 键盘替代入口：Alt+↑/↓ 在同卷内移动章节 / 在真卷之间移动分卷 */
   moveByKeyboard: (kind: 'vol' | 'ch', id: string, dir: -1 | 1) => void
-  setNamePrompt: Dispatch<SetStateAction<null | { kind: 'addVol' | 'addCh' | 'addFreeCh' | 'addLastCh' | 'renVol' | 'renCh'; title: string; def: string; payload?: unknown }>>
+  setNamePrompt: Dispatch<SetStateAction<null | { kind: 'addVol' | 'addCh' | 'addFreeCh' | 'addLastCh' | 'addPiece' | 'renVol' | 'renCh' | 'renPiece'; title: string; def: string; payload?: unknown }>>
   nextChapterNo: number
   /**
    * 「新建最新章节」的落点：最新真卷 + 卷内下一序号；没有真卷时为 null（按钮禁用）。
@@ -81,6 +81,10 @@ interface Props {
   setImportOpen: Dispatch<SetStateAction<boolean>>
   /** 批量章节操作完成后的回调 */
   onBatchMutated?: () => Promise<void> | void
+  /** 4.1.0 合集：不显示全书连续章号与「不计入序号」控件（篇目内标题优先） */
+  hideNumbers?: boolean
+  /** 4.1.0 短篇小说合集：把「卷」按篇目文案显示，新建即建篇目 + 首节 */
+  pieceMode?: boolean
 }
 
 /**
@@ -95,7 +99,7 @@ function NovelEditorChapterTree({
   overKey, setOverKey, dragKind, setDragKind, setDragId, resetDrag, handleDrop, moveByKeyboard,
   setNamePrompt, nextChapterNo, latestTarget, activeId, openChapter, chapterSeqs,
   removeVolume, removeChapter, toggleExcludeNumbering, runExport,
-  exportOpen, setExportOpen, setExportFormatTab, setImportOpen, onBatchMutated,
+  exportOpen, setExportOpen, setExportFormatTab, setImportOpen, onBatchMutated, hideNumbers = false, pieceMode = false,
 }: Props) {
   /** 新建章节菜单开合（提示词弹窗由父组件管，这里只管这一小块 UI） */
   const [addOpen, setAddOpen] = useState(false)
@@ -210,7 +214,7 @@ function NovelEditorChapterTree({
         <ResizeHandle pane={pane} label="章节栏宽度" layer={Z.pageHandle} />
         <div className="flex items-center justify-between gap-1 px-2.5 h-12 border-b border-ink-700/70 shrink-0" data-chapter-toolbar>
           <span className="shrink-0 whitespace-nowrap text-12 font-semibold text-ink-200 flex items-center gap-1">
-            <BookMarked size={13} className="text-amber" /> 章节
+            <BookMarked size={13} className="text-amber" /> {pieceMode ? '篇目 / 小节' : '章节'}
             <HelpPopover title="卷章目录怎么用" width="22rem" side="right">
               {'全书的卷 / 章结构树，也是章节间切换的入口。\n\n· 右上「新建卷」建卷，卷名右侧悬停出现「＋」新建该卷下的章；\n· 右上「新建章节」是二选一：「最新章节」自动挂到**最后一卷的末尾**、正文序号接着上一章往下排；「自由章节」不归入任何卷、收进「自由章节」托管卷（排全书最前、不占正文序号），随时可拖进任意卷；\n· 悬停出现「⋮⋮」拖把，按住可拖动分卷/章节重排，章节可拖到其他卷（拖到空卷的「+ 新建第一章」处可加入该卷）；\n· 单击章节打开正文；双击章名可改名；单击卷名可改卷名；\n· 章前小圆点是状态色：灰=构思、蓝=细纲、黄=草稿、橙=修改、绿=完稿/已发布；\n· 圆点右侧的小数字是「正文序号」：由卷序与章序自动生成，跨卷连续，改名不会影响它，拖拽重排后会自动重算；\n· 悬停出现「＃」可把某章设为「不计入序号」（序章 / 番外 / 后记不占号），设后该图标变琥珀色常驻，再点一次恢复；\n· 悬停出现垃圾桶可删除，删除的卷章进回收站，可在工具栏「回收站」里恢复；\n· 右上「导出」图标是全书导出的唯一入口：本章 / 全本 TXT / Markdown / EPUB / Word（可排版、可导投稿稿）/ 平台粘贴版 / 按卷 / 按章节逐一导出。\n· 右上「导入」图标（导出左侧）可批量导入正文：选文件（.txt / .md / .docx / .json，可多选）或粘贴原文，自动切成卷章，预览里可改卷名/章名、逐章勾选，确认后追加到当前项目（纯本地、不接 AI）。\n\n新建章节会自动登记进该卷的「章节台账」，字数与摘要保存时同步。'}
             </HelpPopover>
@@ -366,7 +370,11 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
               size="xs"
               className="px-1 h-6 shrink-0 text-ink-400 hover:text-amber rounded-lg transition-colors"
             />
-            <Button variant="icon-amber" size="xs" onClick={() => setNamePrompt({ kind: 'addVol', title: '新建卷', def: `第${nextVolumeNo(volumes)}卷` })} title="新建卷" className="shrink-0">
+            <Button variant="icon-amber" size="xs"
+              onClick={() => pieceMode
+                ? setNamePrompt({ kind: 'addPiece', title: '新建篇目', def: `第${nextVolumeNo(volumes)}篇` })
+                : setNamePrompt({ kind: 'addVol', title: '新建卷', def: `第${nextVolumeNo(volumes)}卷` })}
+              title={pieceMode ? '新建篇目（同时创建首节正文）' : '新建卷'} className="shrink-0">
               <FolderPlus size={13} />
             </Button>
             {/* 新建章节：一个入口、二选一（2026-10-30 主人要求，原「新建自由章节」的功能保留）。
@@ -636,13 +644,15 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                                 ●
                               </span>
                             ) : null}
-                            {/* 系统派生的正文序号：与章名无关，改名字它也不会变 */}
+                            {/* 系统派生的正文序号：与章名无关，改名字它也不会变（合集内不显示全书连号） */}
+                            {!hideNumbers && (
                             <span
                               className="text-9 text-ink-600 shrink-0 tabular-nums w-4 text-right"
                               title={ch.excludeFromNumbering ? '不计入序号（序章 / 番外 / 后记）' : '正文序号（由卷序与章序派生）'}
                             >
                               {chapterSeqs.get(ch.id) || ''}
                             </span>
+                            )}
                             <span className="text-12 truncate flex-1" onDoubleClick={() => setNamePrompt({ kind: 'renCh', title: '修改章名', def: ch.title, payload: ch })} title={`双击改章名 · 状态：${ch.status}${ch.wordCount > 0 ? ` · ${ch.wordCount}字` : ''}`}>
                               {ch.title}
                             </span>
@@ -650,7 +660,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                                 🔴 悬停组必须用普通 span 包裹再 hidden —— Button 基类是 inline-flex，
                                 直接给 Button 加 hidden 会被顶掉、永不隐藏（实测章名被挤成「第…」的根因）。
                                 「不计入序号」的琥珀＃是持久状态，单独常驻，不受悬停组隐藏影响。 */}
-                            {ch.excludeFromNumbering && (
+                            {!hideNumbers && ch.excludeFromNumbering && (
                               <Button variant="bare"
                                 onClick={e => { e.stopPropagation(); toggleExcludeNumbering(ch) }}
                                 className="p-0.5 shrink-0 text-amber transition-colors"
@@ -660,7 +670,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                               </Button>
                             )}
                             <span className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
-                              {!ch.excludeFromNumbering && (
+                              {!hideNumbers && !ch.excludeFromNumbering && (
                                 <Button variant="bare"
                                   onClick={e => { e.stopPropagation(); toggleExcludeNumbering(ch) }}
                                   className="p-0.5 text-ink-500 hover:text-amber transition-colors"

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import { getAllChapterLedgerRows, getCurrentProjectId, getTableRowsFor } from '@/lib/db'
-import type { TableRow } from '@/lib/types'
+import type { CollectionKind, TableRow } from '@/lib/types'
+import { filterRowsInPiece } from '@/lib/collection/scope'
 import { candidateApplyContext } from '@/lib/ai/candidateContext'
 import { beginRecordOperation } from '@/lib/storage/recordOperation'
 import { captureStorageWriteOwner } from '@/lib/storage/writeOwner'
@@ -11,7 +12,14 @@ import { showToast } from '@/components/dialogs/dialogs'
 import { commitTableDrafts, flushDrafts, type DraftMap } from './tableSheetDraftOps'
 import { registerFormEditor, tableLeaseKey, waitForAgentForm } from '@/lib/agentHost/formLease'
 
-export function useTableRecordWorkspace(tabId: string, validate: () => string | null) {
+export interface TableRecordScope {
+  collectionKind?: CollectionKind
+  pieceId?: string
+}
+
+export function useTableRecordWorkspace(tabId: string, validate: () => string | null, scope?: TableRecordScope) {
+  const scopeKind = scope?.collectionKind
+  const scopePiece = (scope?.pieceId ?? '').trim()
   const view = useListWorkspaceView(getCurrentProjectId(), 'table-records:' + tabId)
   const context = candidateApplyContext(), ownerKey = view.ownerKey + context
   const currentView = view.isCurrent
@@ -44,12 +52,19 @@ export function useTableRecordWorkspace(tabId: string, validate: () => string | 
     const pid = source.current.pid
     const loading = waitForAgentForm(pid, tableLeaseKey(tabId)).then(() =>
       tabId === 'chapter-master' ? getAllChapterLedgerRows() : getTableRowsFor(pid, tabId))
-    void loading.then(value => {
+    void loading.then(raw => {
       if (cancelled || !current()) return
+      // 4.1.0 短篇小说合集：只加载当前篇目的行（严格相等，无公共层；未选篇目为空）
+      // 章节目录/卷台账（chapter-vol-*）天然按卷，不在此过滤（合集可见性已限定到 chapter-master）。
+      const value = scopeKind === 'short-story'
+        ? (tabId === 'chapter-master'
+          ? raw.filter(r => r.tabId === `chapter-vol-${scopePiece}`)
+          : (tabId.startsWith('chapter-vol-') ? raw : filterRowsInPiece(raw, scopePiece)))
+        : raw
       rowsRef.current = value; storeRows(value); setLoadedOwner(ownerKey)
     }).catch(() => { if (!cancelled && current()) setErrorOwner(ownerKey) })
     return () => { cancelled = true }
-  }, [ownerKey, tabId, current, revision])
+  }, [ownerKey, tabId, current, revision, scopeKind, scopePiece])
   const flush = useMemo(() => createRecordDraftFlusher<{ rows: TableRow[]; drafts: DraftMap }>({
     current: () => current() && source.current.key === ownerKey,
     read: () => ({ record: { rows: rowsRef.current, drafts: draftsRef.current }, dirty: Object.keys(draftsRef.current).length > 0 }),

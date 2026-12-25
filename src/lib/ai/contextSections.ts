@@ -21,6 +21,15 @@ import {
   renderTable, AUTHOR_SIDE_FIELDS, DEFAULT_ROW_CAP, ROW_CAP, SYSTEM_META_FIELDS, type RenderOpts,
 } from '@/lib/ai/tableRender'
 import { isPrunedForAI, isSecretRow, sortBySecrecy } from '@/lib/ai/secrecy'
+import { filterRowsInPiece } from '@/lib/collection/scope'
+
+/** 4.1.0 合集篇目作用域：pieceScoped 时只渲染属于 pieceId 的行/卡/子项（无公共层） */
+export interface SectionScope { pieceScoped: boolean; pieceId: string }
+
+function applyRowScope<T extends { data?: Record<string, string> }>(rows: T[], scope?: SectionScope): T[] {
+  if (!scope?.pieceScoped) return rows
+  return filterRowsInPiece(rows, scope.pieceId)
+}
 import {
   composeSubSetsBlock, composeParallelSetBlock, isInternalFieldKey, isParallelSetTab, isWorldSetTab, splitActive,
 } from '@/lib/world/worldSets'
@@ -86,11 +95,12 @@ function renderForm(tab: TabDef, data: Record<string, string>, o: RenderOpts = {
  * 🔴 子项正文复用 `renderForm`：字段键格式与母级完全相同（都是 `模块名::字段名`），
  *    所以口径天然一致，不会出现「母级按模块顺序、子级按字典序」这种偏差。
  */
-async function renderActiveSubSets(tab: TabDef, o: RenderOpts = {}, pid?: string): Promise<string | null> {
+async function renderActiveSubSets(tab: TabDef, o: RenderOpts = {}, pid?: string, scope?: SectionScope): Promise<string | null> {
   try {
     const projectId = pid ?? db.getCurrentProjectId()
-    const subs = projectId ? await db.getSubSetsFor(projectId, tab.id) : await db.getSubSets(tab.id)
-    if (subs.length === 0) return null
+    const allSubs = projectId ? await db.getSubSetsFor(projectId, tab.id) : await db.getSubSets(tab.id)
+    if (allSubs.length === 0) return null
+    const subs = applyRowScope(allSubs, scope)
     const { active, closed } = splitActive(subs, projectId ? await db.getActiveSubIdsFor(projectId, tab.id) : await db.getActiveSubIds(tab.id))
     // 角色视角：标了 S 的条目整段剔除；D 级任何视角都不带（与 renderCards / renderTable 同口径）
     // 🔴 2026-10-02 六维审计 P1：这里原来只判 S 不判 D —— 同一份过滤逻辑复制四遍时漏了一处。
@@ -118,11 +128,12 @@ async function renderActiveSubSets(tab: TabDef, o: RenderOpts = {}, pid?: string
  * 返回 `''`（空串）表示「一个条目都没建」⇒ 调用方整段不带，
  * 于是**没建条目的用户上下文与改动前一字不差**（与母子版同一条回归保护）。
  */
-async function renderActiveParallelSets(tab: TabDef, o: RenderOpts = {}, pid?: string): Promise<string | null> {
+async function renderActiveParallelSets(tab: TabDef, o: RenderOpts = {}, pid?: string, scope?: SectionScope): Promise<string | null> {
   try {
     const projectId = pid ?? db.getCurrentProjectId()
-    const subs = projectId ? await db.getSubSetsFor(projectId, tab.id) : await db.getSubSets(tab.id)
-    if (subs.length === 0) return null
+    const allSubs = projectId ? await db.getSubSetsFor(projectId, tab.id) : await db.getSubSets(tab.id)
+    if (allSubs.length === 0) return null
+    const subs = applyRowScope(allSubs, scope)
     const { active, closed } = splitActive(subs, projectId ? await db.getActiveSubIdsFor(projectId, tab.id) : await db.getActiveSubIds(tab.id))
     const label = subItemLabel(tab.id, getActivePack())
     // 角色视角：标了 S 的条目整段剔除；D 级任何视角都不带（与 renderCards/renderTable 同口径）
@@ -157,8 +168,10 @@ function renderCards(tab: TabDef, recs: { name: string; data: Record<string, str
 }
 
 /** 单个页签的资料段（空数据返回空串） */
-export async function sectionOf(tab: TabDef, knowerName?: string, o: RenderOpts = {}): Promise<string> {
+export async function sectionOf(tab: TabDef, knowerName?: string, o: RenderOpts = {}, scope?: SectionScope): Promise<string> {
   const pid = db.getCurrentProjectId()
+  // 合集不设公共表单设定：表单类页签本就不进合集可见清单，这里再兜底挡一次
+  if (scope?.pieceScoped && tab.type === 'form') return ''
   try {
     const [{ labels, pending }, customMeta] = await Promise.all([
       loadFieldGating(tab),
@@ -173,20 +186,24 @@ export async function sectionOf(tab: TabDef, knowerName?: string, o: RenderOpts 
     }
     if (tab.type === 'form') {
       if (isParallelSetTab(tab.id)) {
-        return (await renderActiveParallelSets(tab, ro, pid)) ?? ''
+        return (await renderActiveParallelSets(tab, ro, pid, scope)) ?? ''
       }
       const formData = pid ? await db.getFormDataFor(pid, tab.id) : await db.getFormData(tab.id)
       if (isPrunedForAI(formData)) return ''
       if (ro.hideSecretRows && isSecretRow(formData)) return ''
       const main = renderForm(tab, formData, ro)
       if (!isWorldSetTab(tab.id)) return main
-      const sub = await renderActiveSubSets(tab, ro, pid)
+      const sub = await renderActiveSubSets(tab, ro, pid, scope)
       if (sub === null) return main
       return [`〖全书统一〗${main ? '\n' + main : '\n（尚未填写）'}`, sub].join('\n\n')
     }
-    if (tab.type === 'card') return renderCards(tab, pid ? await db.getCardRecordsFor(pid, tab.id) : await db.getCardRecords(tab.id), ro)
+    if (tab.type === 'card') {
+      const allCards = pid ? await db.getCardRecordsFor(pid, tab.id) : await db.getCardRecords(tab.id)
+      return renderCards(tab, applyRowScope(allCards, scope), ro)
+    }
     if (tab.type === 'table') {
-      const rows = pid ? await db.getTableRowsFor(pid, tab.id) : await db.getTableRows(tab.id)
+      const allRows = pid ? await db.getTableRowsFor(pid, tab.id) : await db.getTableRows(tab.id)
+      const rows = applyRowScope(allRows, scope)
       const atlasFields = isAtlasTab(tab.id) ? await loadAtlasFieldsForAI(tab, pid) : null
       // 酒馆模式：知情权限只带「该角色是知情者」的条目（方案 §6.5 事实边界的自动推断）
       // 4.0 · 可选：本次不带「未用」状态的灵感素材（只过滤 状态=未用；其余照常）

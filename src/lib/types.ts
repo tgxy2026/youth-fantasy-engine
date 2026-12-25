@@ -145,7 +145,16 @@ export interface TabDef {
 
 // ============ 数据模型 ============
 
-/** 小说项目（一本书 = 一个项目） */
+/** 合集形态（4.1.0）：'short-story' 短篇小说合集 / 'essay' 散文·诗歌合集；缺省 = 普通单部长篇 */
+export type CollectionKind = 'short-story' | 'essay'
+
+/** 合集项目标记（4.1.0）：存项目级可选字段，老项目缺省即单部长篇，零迁移 */
+export interface CollectionMeta {
+  version: 1
+  kind: CollectionKind
+}
+
+/** 小说项目（普通项目 = 一本书；合集项目在一个项目内分若干篇目，篇目 = Volume） */
 export interface Project {
   id: string
   name: string
@@ -160,6 +169,8 @@ export interface Project {
   features?: string[]
   /** 4.0.5：跨设备导出/导入同源标识（首次导出或导入时固化，后续往返始终保留；另存副本时重置以保持独立） */
   lineageId?: string
+  /** 4.1.0：合集形态标记。缺省 = 普通单部长篇；写入后走合集可见性规则、设定严格绑定篇目（无公共层） */
+  collection?: CollectionMeta
 }
 
 export interface Volume {
@@ -171,6 +182,11 @@ export interface Volume {
   createdAt: number
   /** 2.6.4：系统保留的「自由卷」标记 —— 托管未归类的自由章节，不参与卷计数、不可删除。判定只认本字段、不认标题（见 `lib/freeVolume.ts`） */
   isFree?: boolean
+  /** 4.1.0：合集项目的篇目档案（可选，老数据缺省；标题/简介复用 title/description） */
+  pieceStatus?: '构思' | '草稿' | '修改' | '完稿' | '已发布'
+  targetWords?: number
+  tags?: string[]
+  pieceNotes?: string
 }
 
 export type ChapterStatus = '构思' | '细纲' | '草稿' | '修改' | '完稿' | '已发布'

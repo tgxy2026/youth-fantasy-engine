@@ -14,7 +14,9 @@
  *    与原先逐行读取一致（原先读的也是库，不是草稿），不引入新的陈旧窗口。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { getTableRows } from '@/lib/db'
+import { loadScopedTableRows } from '@/lib/collection/currentScope'
+import { getCurrentProjectId } from '@/lib/db'
+import { useActivePieceId } from '@/lib/collection/activePiece'
 
 /** 只声明用得到的字段，避免把整个列类型耦合进来 */
 export interface RefColumnLike {
@@ -31,6 +33,8 @@ export function useTableRefOptions(columns: RefColumnLike[]): Record<string, str
   )
   const [options, setOptions] = useState<Record<string, string[]>>({})
   const seqRef = useRef(0)
+  // 短篇小说合集：切换当前篇目后重新读候选（其他形态此值变化不影响结果）
+  const activePieceId = useActivePieceId(getCurrentProjectId())
 
   useEffect(() => {
     if (refCols.length === 0) { setOptions({}); return }
@@ -38,7 +42,7 @@ export function useTableRefOptions(columns: RefColumnLike[]): Record<string, str
     void (async () => {
       const entries = await Promise.all(refCols.map(async c => {
         try {
-          const rows = await getTableRows(c.refTab!)
+          const rows = await loadScopedTableRows(c.refTab!, getCurrentProjectId())
           const set = new Set<string>()
           for (const r of rows) {
             const v = (r.data?.[c.refCol!] || '').trim()
@@ -53,7 +57,7 @@ export function useTableRefOptions(columns: RefColumnLike[]): Record<string, str
       // 期间列变了（换页签/换项目）就丢弃这批结果，别把上一次的候选值盖上去
       if (seq === seqRef.current) setOptions(Object.fromEntries(entries))
     })()
-  }, [refCols])
+  }, [refCols, activePieceId])
 
   return options
 }

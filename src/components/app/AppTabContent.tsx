@@ -107,7 +107,7 @@ export function AppTabContent({
         : <TableSheet key={tab.id} tab={tab} onNavigate={navigate} ctx={visCtx} focusRowId={focusRowId} onFocusConsumed={clearFocusRow} />
     case 'card':
       return tab.group === '大纲规划'
-        ? <OutlineSheet key={tab.id} tab={tab} focusRowId={focusRowId} focusRequestId={editorRequestId} onFocusConsumed={clearFocusRow} />
+        ? <OutlineSheet key={tab.id} tab={tab} focusRowId={focusRowId} focusRequestId={editorRequestId} onFocusConsumed={clearFocusRow} ctx={visCtx} />
         : <CharacterSheet key={tab.id} tab={tab} focusRowId={focusRowId} onFocusConsumed={clearFocusRow} onNavigate={navigate} onNavigateReference={navigateToReference} ctx={visCtx} />
     case 'about':
       return <AboutPage />

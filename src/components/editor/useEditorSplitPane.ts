@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import * as db from '@/lib/db'
+import { loadScopedCardRecords } from '@/lib/collection/currentScope'
 import type { Chapter, Volume } from '@/lib/types'
 import { getTab } from '@/lib/schema'
 import { orderedChapters } from '@/components/editor/novelEditorHelpers'
@@ -112,8 +113,8 @@ export function useEditorSplitPane({ open, projectId, activeId, volumes, chapter
     if (!open || source !== 'character-bio') return
     let alive = true
     void Promise.all([
-      db.getCardRecordsFor(projectId, 'char-main'),
-      db.getCardRecordsFor(projectId, 'char-secondary'),
+      loadScopedCardRecords('char-main', projectId),
+      loadScopedCardRecords('char-secondary', projectId),
     ]).then(([main, sec]) => {
       if (!alive) return
       const list: SplitCharOption[] = [

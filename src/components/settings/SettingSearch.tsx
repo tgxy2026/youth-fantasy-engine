@@ -20,6 +20,7 @@ import { useAliasRevision, sanitizeAliases, defaultLabelOf, type AliasMap } from
 import { isInternalFieldKey } from '@/lib/world/worldSets'
 import { loadFieldLabels } from '@/lib/templates/labels'
 import { loadEffectiveSearchMeta, type EffectiveSearchMeta } from '@/lib/templates/effectiveSearchMeta'
+import { filterRowsInPiece } from '@/lib/collection/scope'
 import { useFieldDefinitionRevision } from '@/lib/templates/useFieldRenames'
 // 卡片页签的字段键与「字段名」按钮**同源**（moduleAliasTargets）—— 各算一份必然漂移
 import { moduleAliasTargets } from '@/components/sheets/FieldAliasButton'
@@ -81,6 +82,9 @@ const TOP_GROUPS = ['角色管理', '世界构建', '创作管理'] as const
 
 export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }: Props) {
   const projectId = db.getCurrentProjectId(), context = candidateApplyContext()
+  // 4.1.0 合集：短篇小说合集下按当前篇目过滤索引（普通项目 / 散文合集不启用）
+  const collectionKind = ctx.collection
+  const collectionPieceId = ctx.collectionPieceId
   const workspace = useListWorkspaceView(projectId, 'setting-search')
   const isViewCurrent = workspace.isCurrent
   const current = useMemo(() => () => isViewCurrent() && context === candidateApplyContext(), [isViewCurrent, context])
@@ -177,11 +181,16 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
     setLoadedContext('')
     setIndexError('')
     ;(async () => {
-      const [tableRows, cardRecords] = await Promise.all([
+      const [allTableRows, allCardRecords] = await Promise.all([
         db.getAllProjectTableRows(),
         db.getAllProjectCards(),
       ])
       if (cancelled || !current()) return
+      // 4.1.0 短篇小说合集：设定检索只读当前篇目（无公共层；未选篇目为空）
+      const pieceScoped = collectionKind === 'short-story'
+      const pieceId = (collectionPieceId ?? '').trim()
+      const tableRows = pieceScoped ? filterRowsInPiece(allTableRows, pieceId) : allTableRows
+      const cardRecords = pieceScoped ? filterRowsInPiece(allCardRecords, pieceId) : allCardRecords
       // 显示名：与 AI 上下文同一口径（采用模板 > 轻量定义 > 别名 > 原名），
       // 一次并发读齐本页用得到的页签，供下面逐字段取名字。
       const aliasOf = new Map<string, AliasMap>()
@@ -355,7 +364,7 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
     // hiddenTabs 的内容变化由 hiddenTabsKey 等价代表（见其定义处说明）；
     // 直接依赖 hiddenTabs 这个 Set 会因引用每次重建把 effect 拖进循环，故刻意不加。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reloadKey, hiddenTabsKey, aliasRev, defRev, context, current, editing])
+  }, [reloadKey, hiddenTabsKey, aliasRev, defRev, context, current, editing, collectionKind, collectionPieceId])
 
   useEffect(() => {
     const onAgentWrite = (event: Event) => {

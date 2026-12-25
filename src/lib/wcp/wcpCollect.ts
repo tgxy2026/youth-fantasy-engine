@@ -13,7 +13,8 @@
 // 🔴 所有读取都有 try/catch 兜底：缺一项只往 `notes` 里记一句，绝不中断整包导出。
 // 🔴 不读取、不修改任何项目数据；本层只做「读 → 拼文本」。
 import * as db from '@/lib/db'
-import { buildProjectContext, getContinuationSources } from '@/lib/ai/aiContext'
+import { getContinuationSources } from '@/lib/ai/aiContext'
+import { buildUiProjectContext as buildProjectContext } from '@/lib/ai/aiContextUi'
 import { loadChapterOutlines } from '@/lib/ai/aiWorkflow'
 import { activeFingerprintNote } from '@/lib/ai/styleFingerprint'
 import { deAiGenerateRule } from '@/lib/ai/deAiStyle'

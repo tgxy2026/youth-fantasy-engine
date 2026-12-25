@@ -20,7 +20,10 @@ import { createContextAssembler } from '@/lib/ai/contextAssembler'
 import { manifestFromAssembled, type MaterialManifest } from '@/lib/ai/requestBudget'
 import { loadProjectIntroTexts } from '@/lib/app/projectIntroForm'
 import { sectionOf } from '@/lib/ai/contextSections'
-import { buildChapterDigest, findRelatedChapters, idsUpToAnchor } from '@/lib/ai/chapterContext'
+import { buildChapterDigest, findRelatedChapters, idsUpToAnchor, type PieceChapterScope } from '@/lib/ai/chapterContext'
+import { resolveAiPieceScope, type AiPieceScope } from '@/lib/ai/pieceScope'
+import { collectionAllowsTab } from '@/lib/collection/rules'
+import { filterRowsInPiece } from '@/lib/collection/scope'
 import type { AiContextSnapshot } from '@/lib/ai/aiRunTypes'
 import type { KbReceiptHit } from '@/lib/search/knowledgeBase'
 
@@ -48,6 +51,11 @@ export interface ProjectContextOptions {
   skeletonOnly?: boolean
   /** 焦点章节 id：优先召回人物共现与叙事邻接的相关章节 */
   focusChapterId?: string
+  /**
+   * 4.1.0 合集项目（短篇小说合集）：无焦点章时由调用方**显式**传入当前篇目 id。
+   * 有焦点章时以焦点章所在篇目为准（忽略冲突值）；解析不到篇目时不带任何设定与章节素材。
+   */
+  pieceId?: string
   /** 相关章节召回条数上限，默认 8 */
   relatedChapterLimit?: number
   /** 焦点章关联实体图谱子图（默认有焦点章且非 skeletonOnly 时开启；封顶 ≤ 预算 14%） */
@@ -309,12 +317,49 @@ function windowInfoOf(p: Awaited<ReturnType<typeof getActiveProvider>>): { windo
 export async function buildProjectContext(opts: ProjectContextOptions = {}): Promise<ProjectContextResult> {
   const t0 = Date.now()
   const pid = db.getCurrentProjectId()
-  // 合并顶部独立读库：项目统计、活动模型与锚点白名单并行一次取回（避免首尾重复读取）
-  const [projStats, activeProvider, anchorAllow] = await Promise.all([
+  // 合并顶部独立读库：项目统计、活动模型、锚点白名单与项目记录并行一次取回（避免首尾重复读取）
+  const [projStats, activeProvider, anchorAllow, projectRecord] = await Promise.all([
     db.getProjectStats(pid).catch(() => ({ chapters: 0, words: 0, volumes: 0 })),
     readActiveProviderSafe(),
     opts.anchorChapterId ? idsUpToAnchor(opts.anchorChapterId) : Promise.resolve(null),
+    db.getProject(pid).catch(() => undefined),
   ])
+  /**
+   * 4.1.0 合集篇目范围：短篇小说合集严格按篇（有焦点章→所在篇目；无焦点章→显式 pieceId；
+   * 解析不到→空，不得读全项目/其他篇目）；普通项目与散文合集 `pieceScoped=false`，行为不变。
+   */
+  const pieceScope: AiPieceScope = await resolveAiPieceScope(
+    pid, { focusChapterId: opts.focusChapterId, pieceId: opts.pieceId }, {}, { project: projectRecord },
+  )
+  const collectionKind = pieceScope.collectionKind
+  const isCollection = collectionKind === 'short-story' || collectionKind === 'essay'
+  const pieceScoped = pieceScope.pieceScoped
+  const pieceId = pieceScope.pieceId
+  // 合集（含散文·诗歌）：无有效篇目时不带任何设定/章节素材；普通项目 hasPiece 恒真
+  const hasPiece = !isCollection || !!pieceId
+  // 篇目范围对两种合集都生效（散文合集虽无设定，但章节摘要/续写/相关章节也不能跨篇）
+  const chapterScope: PieceChapterScope | undefined = isCollection ? { pieceId } : undefined
+  const sectionScope = pieceScoped ? { pieceScoped: true, pieceId } : undefined
+  let pieceInfo: { title: string; desc: string } | null = null
+  // 4.1.0 合集：本篇章节 id 与设定行 id 白名单（供语义召回 / 实体图谱严格按篇过滤）
+  let pieceChapterIds: Set<string> | null = null
+  let pieceRefIds: Set<string> = new Set()
+  if (isCollection && pieceId) {
+    try {
+      const [vols, chs] = await Promise.all([db.getVolumesFor(pid), db.getChaptersFor(pid)])
+      const v = vols.find(x => x.id === pieceId)
+      if (v) pieceInfo = { title: v.title || '未命名篇目', desc: v.description || '' }
+      pieceChapterIds = new Set(chs.filter(c => c.volumeId === pieceId).map(c => c.id))
+      if (pieceScoped) {
+        const [allCards, allRows] = await Promise.all([db.getAllProjectCards(), db.getAllProjectTableRows()])
+        pieceRefIds = new Set([
+          ...filterRowsInPiece(allCards, pieceId).map(r => r.id),
+          ...filterRowsInPiece(allRows, pieceId).map(r => r.id),
+        ])
+      }
+    } catch { /* 读取失败按空白名单处理：宁可少带，不带其他篇目 */ }
+  }
+  const pieceFilter = isCollection && pieceId ? { chapterIds: pieceChapterIds ?? new Set<string>(), refIds: pieceRefIds } : null
   const resolveContextBudget = (fallback: number) => resolveContextBudgetFromProvider(fallback, activeProvider)
   // 3.0 · W1-2 规模门（§10.3 #2）：预算与召回数**按项目体量**取档，不再写死 12000 ——
   //    长篇（百万字）时那点预算只够塞开头几章，模型看到的「前文」永远是第 1 章。
@@ -340,9 +385,9 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
    *   · 只抬预算不预留 ⇒ 贪心装载照样把空间吃光，清单位次太靠后，实测 32000 时仍进不来；
    *   · 只预留不抬预算 ⇒ 得从设定段里硬扣，人物关系被裁、丢弃反而变多（实测净损）。
    */
-  const chapterDigest = opts.includeChapterList === false
+  const chapterDigest = (opts.includeChapterList === false || !hasPiece)
     ? ''
-    : await buildChapterDigest(plan.digestChapters, opts.anchorChapterId).catch(() => '')
+    : await buildChapterDigest(plan.digestChapters, opts.anchorChapterId, chapterScope).catch(() => '')
 
   /**
    * 预留 = 清单实际长度（上限 `CHAPTER_RESERVE_CHARS`）。
@@ -378,7 +423,7 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
   // 高频随保存变化的「体量」与「写作节奏」统一下沉到动态尾部（ordered 设定块之后）。
   let dynamicVolumeLine = ''
   try {
-    const proj = await db.getProject(pid)
+    const proj = projectRecord
     if (proj) {
       const introText = await loadProjectIntroTexts([{ id: pid, intro: proj.intro }])
         .then(map => map[pid] ?? '')
@@ -387,19 +432,29 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
         genreLineForAI(proj.genre),
         buildProjectLevelHint(),
       ])
-      const head = [
-        `书名：${proj.name}`,
-        genreLine,
-        introText ? `简介：${clip(introText, 200)}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n')
+      // 4.1.0 合集：概览写明合集名 + 当前篇目 + 资料范围；未指定篇目时明确声明不提供任何设定资料
+      const head = isCollection
+        ? [
+          `合集：${proj.name}`,
+          genreLine,
+          introText ? `合集简介：${clip(introText, 200)}` : '',
+          pieceInfo ? `当前篇目：${pieceInfo.title}${pieceInfo.desc ? `（${clip(pieceInfo.desc, 120)}）` : ''}` : '当前篇目：（未指定）',
+          pieceId
+            ? '资料范围：仅当前篇目自己的设定与正文，不含合集内其他篇目，也没有公共设定'
+            : '资料范围：未指定当前篇目，本次不提供任何设定与章节资料',
+        ].filter(Boolean).join('\n')
+        : [
+          `书名：${proj.name}`,
+          genreLine,
+          introText ? `简介：${clip(introText, 200)}` : '',
+        ].filter(Boolean).join('\n')
       push('作品概览', head)
-      if (opts.includeWriterStats !== false) {
+      if (opts.includeWriterStats !== false && !isCollection) {
         dynamicVolumeLine = `体量：${projStats.volumes} 卷 / ${projStats.chapters} 章 / ${projStats.words} 字`
       }
       projectLevelQuery = [
-        proj.name,
+        isCollection && pieceInfo ? pieceInfo.title : proj.name,
+        ...(isCollection ? [pieceInfo?.desc ? clip(pieceInfo.desc, 200) : ''] : []),
         introText ? clip(introText, 200) : '',
       ]
         .filter(Boolean)
@@ -441,11 +496,14 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
    * 单遍装载（3.1.3 定稿）：先并发读取各页签内容，再严格按 PRIORITY 顺序写入装配器，
    * 确保输出逐字节稳定且大幅缩短多表 IDB/IPC 串行等待。
    */
-  const activeTabIds = ordered.filter(id => (!only || only.has(id)) && !exclude.has(id))
-  const wantEntitySubgraph = opts.entitySubgraph ?? (!!opts.focusChapterId && !opts.skeletonOnly)
-  const wantRelated = !!opts.focusChapterId && !opts.skeletonOnly
-  const wantSemantic = Boolean(opts.semantic !== false && opts.focusChapterId && !opts.skeletonOnly)
-  const wantKb = opts.kb !== false && !opts.skeletonOnly
+  const activeTabIds = !hasPiece ? [] : ordered.filter(id =>
+    (!only || only.has(id)) && !exclude.has(id)
+    && (!isCollection || collectionAllowsTab(id, collectionKind as 'short-story' | 'essay')),
+  )
+  const wantEntitySubgraph = hasPiece && pieceScoped && (opts.entitySubgraph ?? (!!opts.focusChapterId && !opts.skeletonOnly))
+  const wantRelated = hasPiece && !!opts.focusChapterId && !opts.skeletonOnly
+  const wantSemantic = hasPiece && Boolean(opts.semantic !== false && opts.focusChapterId && !opts.skeletonOnly)
+  const wantKb = hasPiece && opts.kb !== false && !opts.skeletonOnly
 
   let kbRecall: KbReceiptHit[] | undefined
   // 页签加载与五路后置召回全部并行触发，随后严格按原先后顺序 push
@@ -453,12 +511,19 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
     Promise.all(activeTabIds.map(async id => {
       const tab = byId.get(id)!
       // 章节总表按卷建表后，行分散在 chapter-vol-* 各表，需合并所有卷台账再渲染
+      // 4.1.0 合集：只取当前篇目的卷台账（篇目台账）
       const body = id === 'chapter-master'
-        ? renderTable(tab, await db.getAllChapterLedgerRows(), renderOpts)
-        : await sectionOf(tab, opts.knowerName, renderOpts)
+        ? renderTable(
+          tab,
+          pieceScoped
+            ? (await db.getAllChapterLedgerRows()).filter(r => r.tabId === `chapter-vol-${pieceId}`)
+            : await db.getAllChapterLedgerRows(),
+          renderOpts,
+        )
+        : await sectionOf(tab, opts.knowerName, renderOpts, sectionScope)
       return { name: tab.name, body }
     })),
-    opts.includeWriterStats !== false
+    opts.includeWriterStats !== false && !isCollection
       ? buildPaceDigest().catch(() => '')
       : Promise.resolve(''),
     wantEntitySubgraph && opts.focusChapterId
@@ -469,17 +534,30 @@ export async function buildProjectContext(opts: ProjectContextOptions = {}): Pro
         viewMode: opts.viewMode,
         knowerName: opts.knowerName,
         allowChapterIds: anchorAllow,
+        // 4.1.0 合集：实体图谱只读本篇章节 / 卡片 / 设定行 / 台账
+        ...(pieceFilter ? {
+          deps: {
+            loadChapters: async (p: string) => (await db.getChaptersFor(p)).filter(c => pieceFilter.chapterIds.has(c.id)),
+            loadCards: async (p: string, tabId: string) => filterRowsInPiece(await db.getCardRecordsFor(p, tabId), pieceId),
+            loadTableRows: async (p: string, tabId: string) => filterRowsInPiece(await db.getTableRowsFor(p, tabId), pieceId),
+            loadLedgerRows: async (p: string) => (await db.getAllChapterLedgerRowsFor(p)).filter(r => r.tabId === `chapter-vol-${pieceId}`),
+          },
+        } : {}),
       }).catch(() => '')
       : Promise.resolve(''),
     wantRelated && opts.focusChapterId
-      ? findRelatedChapters(opts.focusChapterId, opts.relatedChapterLimit ?? plan.relatedChapters).catch(() => [])
+      ? findRelatedChapters(opts.focusChapterId, opts.relatedChapterLimit ?? plan.relatedChapters, chapterScope).catch(() => [])
       : Promise.resolve([]),
     wantSemantic && opts.focusChapterId
       ? buildSemanticRecallBlock({
         projectId: pid,
         focusChapterId: opts.focusChapterId,
         hideSecretRows: opts.viewMode === 'character-view',
-        allowChapterIds: anchorAllow,
+        // 合集：章节白名单 = 本篇章节 ∩ 锚点白名单；普通项目原样传锚点白名单
+        allowChapterIds: pieceFilter
+          ? new Set([...pieceFilter.chapterIds].filter(id => !anchorAllow || anchorAllow.has(id)))
+          : anchorAllow,
+        ...(pieceFilter ? { allowRefIds: pieceFilter.refIds } : {}),
         // 角色视角：FTS5 路同样要剔除作者侧未来向页签（与 sectionOf 的页签排除同口径）
         denyTabIds: opts.viewMode === 'character-view' ? new Set(AUTHOR_SIDE_TABS) : null,
         limit: opts.semanticLimit,

@@ -30,6 +30,8 @@ interface Opts {
   namePrompt: { kind: string; title: string; def: string; payload?: unknown } | null
   setNamePrompt: (v: null) => void
   onStatsChange?: () => void
+  /** 4.1.0 合集文案：删除篇目（而非分卷）；专属设定保留为未归属、不转公共 */
+  collectionKind?: import('@/lib/types').CollectionKind
   /** 外部整段替换当前章正文（如全局搜索替换）时同步正文 AI 片段标识 */
   onExternalReplace?: (chapterId: string, oldText: string, nextText: string) => void
 }
@@ -38,10 +40,10 @@ interface Opts {
 export function useEditorPromptOps({
   volumes, chapters, active, activeId, chaptersRef, draftRef, skipFlushRef,
   saveChapterWithAi, storageOwner, setExpandedPersist, setChapters, setActiveId,
-  setDraftContent, setDeferredContent, load, locate, namePrompt, setNamePrompt, onStatsChange, onExternalReplace,
+  setDraftContent, setDeferredContent, load, locate, namePrompt, setNamePrompt, onStatsChange, collectionKind, onExternalReplace,
 }: Opts) {
   const {
-    doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doRenameVolume, doRenameChapter,
+    doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doAddPiece, doRenameVolume, doRenameChapter, doRenamePiece,
   } = useChapterCrud({
     volumes, chapters, saveChapterWithAi, owner: storageOwner, setExpandedPersist, setChapters, setActiveId, load, locate,
   })
@@ -55,8 +57,10 @@ export function useEditorPromptOps({
       else if (p.kind === 'addCh') await doAddChapter(p.payload as string, v)
       else if (p.kind === 'addFreeCh') await doAddFreeChapter(v)
       else if (p.kind === 'addLastCh') await doAddLatestChapter(v)
+      else if (p.kind === 'addPiece') await doAddPiece(v)
       else if (p.kind === 'renVol') await doRenameVolume(p.payload as Volume, v)
       else if (p.kind === 'renCh') await doRenameChapter(p.payload as Chapter, v)
+      else if (p.kind === 'renPiece') await doRenamePiece(p.payload as Volume, v)
     } catch (e) {
       showToast(saveFailureMessage('保存失败：', e), 'error')
     }
@@ -65,7 +69,15 @@ export function useEditorPromptOps({
   const removeVolume = async (vol: Volume) => {
     if (isFreeVolume(vol)) { showToast('「自由章节」是托管未归类章节的系统保留卷，不能删除', 'error'); return }
     const count = chapters.filter(c => c.volumeId === vol.id).length
-    if (!await confirmDialog({ title: '删除分卷', message: `此操作会同时删除【正文编辑 · 章节目录】与【章节总表】两处的分卷「${vol.title}」及其全部 ${count} 章，数据将移入回收站（可恢复）。确定要删除吗？`, danger: true })) return
+    const isCollection = !!collectionKind
+    const ok = isCollection
+      ? await confirmDialog({
+        title: '删除篇目',
+        message: `删除篇目「${vol.title}」及其全部 ${count} 个小节？正文与章节台账将移入回收站（可恢复）。该篇目的专属设定不会删除、也不会变成公共设定，而是保留为「未归属」（不在任何篇目与 AI 资料中出现）。`,
+        danger: true,
+      })
+      : await confirmDialog({ title: '删除分卷', message: `此操作会同时删除【正文编辑 · 章节目录】与【章节总表】两处的分卷「${vol.title}」及其全部 ${count} 章，数据将移入回收站（可恢复）。确定要删除吗？`, danger: true })
+    if (!ok) return
     await db.deleteVolume(vol.id)
     if (active && active.volumeId === vol.id) setActiveId(null)
     await load()

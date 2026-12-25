@@ -23,14 +23,25 @@ interface Props {
   searchVisible: boolean
   searchPaneW: number
   searchPane: ReturnType<typeof useResizable>
+  /** 4.1.0 散文·诗歌合集：不显示设定检索栏 / 抽屉 */
+  disableSearch?: boolean
 }
 
 /** 编辑器左侧抽屉（章节目录 / 设定检索）与内联设定检索栏 */
 export function NovelEditorSidePanes({
   chapterCompact, chapterDrawer, setChapterDrawer, chapterTree,
   searchFits, searchDrawer, dirtySearch, afterSearchSubmit, setSearchDrawer,
-  onNavigate, ctx, searchDraftPending, searchVisible, searchPaneW, searchPane,
+  onNavigate, ctx, searchDraftPending, searchVisible, searchPaneW, searchPane, disableSearch = false,
 }: Props) {
+  if (disableSearch) {
+    return (
+      <Modal open={chapterCompact && chapterDrawer} onClose={() => setChapterDrawer(false)}
+        title="篇目" align="left" width={280} maxHeight="100vh"
+        className="!rounded-none" bodyClassName="!p-0 min-h-0 !overflow-hidden flex [&>div]:flex-1">
+        {chapterTree}
+      </Modal>
+    )
+  }
   return (
     <>
       <Modal open={chapterCompact && chapterDrawer} onClose={() => setChapterDrawer(false)}

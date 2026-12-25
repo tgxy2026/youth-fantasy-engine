@@ -8,7 +8,7 @@ import {
   selectMenuStyle,
   useSelectPopup,
 } from '@/components/common/useDropdownReposition'
-import { getCardRecords } from '@/lib/db'
+import { loadScopedCardRecords } from '@/lib/collection/currentScope'
 import type { CardRecord } from '@/lib/types'
 import { tabVisible, type VisCtx, TABS } from '@/lib/schema'
 import { ChevronDown, Check } from 'lucide-react'
@@ -44,10 +44,10 @@ export default function CharacterSelect({ value, onChange, multi = false, placeh
     // NPC 页签「可见」才纳入：此处不可写成 !tabVisible —— 那会让完整项目的下拉里反而没有 NPC
     const showNpc = npcDef ? tabVisible(npcDef.id, ctx) : false
     const reads: Promise<CardRecord[]>[] = [
-      getCardRecords('char-main'),
-      getCardRecords('char-secondary'),
+      loadScopedCardRecords('char-main'),
+      loadScopedCardRecords('char-secondary'),
     ]
-    if (showNpc) reads.push(getCardRecords('char-npc'))
+    if (showNpc) reads.push(loadScopedCardRecords('char-npc'))
     Promise.all(reads).then(lists => {
       if (!alive) return
       const s = new Set<string>()

@@ -18,7 +18,7 @@ import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
 import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
 import { aiSuggestNames } from '@/lib/ai/aiTasks'
-import { buildProjectContext } from '@/lib/ai/aiContext'
+import { buildUiProjectContext as buildProjectContext } from '@/lib/ai/aiContextUi'
 import { Button } from '@/components/common/Button'
 
 

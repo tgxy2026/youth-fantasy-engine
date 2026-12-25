@@ -7,6 +7,9 @@
  */
 import { LOCKED_IDS, resolveFeatures, type VisCtx } from '@/lib/schema'
 
+import { collectionTabsFor } from '@/lib/collection/rules'
+import type { CollectionKind, CollectionMeta } from '@/lib/types'
+
 export type PresetId = 'lightweight' | 'standard' | 'full'
 
 export interface ProjectPreset {
@@ -75,7 +78,25 @@ export function presetProjectSpec(id: PresetId): { projectType: 'full' | 'custom
     : { projectType: 'full' }
 }
 
-/** 仅用于测试 / 诊断：预设解析结果必须覆盖全部必选模块 */
+/** 4.1.0 · 项目形态三选一：普通单部长篇 / 短篇小说合集 / 散文·诗歌合集 */
+export type ProjectShape = 'novel' | CollectionKind
+
+export function collectionMetaOf(kind: CollectionKind): CollectionMeta {
+  return { version: 1, kind }
+}
+
+/**
+ * 合集项目传给 `db.createProject` 的形态：
+ *   · `projectType` 记 `'custom'`（沿用既有项目中心分组与自定义字段，不引入第三态）；
+ *   · `features` 写入合集默认可用的页签清单（可见性仍以 `tabVisible` 的合集规则为准）；
+ *   · `collection` 标识合集形态与子类型。
+ * 🔴 不进入 `PROJECT_PRESETS`（三档开书预设的口径与测试保持原样）。
+ */
+export function collectionProjectSpec(kind: CollectionKind): { projectType: 'custom'; features: string[]; collection: CollectionMeta } {
+  return { projectType: 'custom', features: collectionTabsFor(kind), collection: collectionMetaOf(kind) }
+}
+
+/** 仅用于测试 / 诊断：合集预设解析结果必须覆盖全部必选模块 */
 export function missingLockedOf(preset: ProjectPreset): string[] {
   if (preset.projectType !== 'custom') return []
   return LOCKED_IDS.filter(id => !preset.features.includes(id))

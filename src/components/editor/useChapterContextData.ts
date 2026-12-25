@@ -17,6 +17,7 @@ import {
   type ChapterContextBinding,
 } from '@/lib/revision/chapterContext'
 import { bindingWriteGate, pinnedUnavailableLabel } from '@/lib/revision/chapterContextSafety'
+import { filterRowsInPiece } from '@/lib/collection/scope'
 
 export interface ChapterContextCatalogItem {
   ref: RecordRef
@@ -46,6 +47,9 @@ function matchTerms(name: string, tabId: string, data: Record<string, string>): 
 interface Args { projectId: string; chapterId: string; ctx: VisCtx }
 
 export function useChapterContextData({ projectId, chapterId, ctx }: Args) {
+  // 4.1.0 短篇小说合集：章节资料（细纲卡 / 关联资料目录）只读当前篇目
+  const pieceScoped = ctx.collection === 'short-story'
+  const pieceId = (ctx.collectionPieceId ?? '').trim()
   /**
    * 绑定读取的三种状态（3.4.0 · B）。
    *
@@ -112,7 +116,7 @@ export function useChapterContextData({ projectId, chapterId, ctx }: Args) {
       loadFieldDefinitions(projectId, outlineTab.id),
     ]).then(([cards, def, fieldDefinitions]) => {
       if (!alive) return
-      setOutlineCards(cards)
+      setOutlineCards(pieceScoped ? filterRowsInPiece(cards, pieceId) : cards)
       setOutlineTemplate(resolveTemplateForTab(outlineTab, {
         ...(def ? { def } : {}),
         ...(fieldDefinitions ? { fieldDefinitions } : {}),
@@ -123,7 +127,7 @@ export function useChapterContextData({ projectId, chapterId, ctx }: Args) {
       setLoadingError('细纲资料加载失败')
     })
     return () => { alive = false }
-  }, [projectId, outlineTab])
+  }, [projectId, outlineTab, pieceScoped, pieceId])
 
   useEffect(() => {
     let alive = true
@@ -136,7 +140,8 @@ export function useChapterContextData({ projectId, chapterId, ctx }: Args) {
     )
     void Promise.all(sourceTabs.map(async tab => {
       if (tab.type === 'card') {
-        const records = await db.getCardRecordsFor(projectId, tab.id)
+        const allRecords = await db.getCardRecordsFor(projectId, tab.id)
+        const records = pieceScoped ? filterRowsInPiece(allRecords, pieceId) : allRecords
         return records.map(record => {
           const value = valueSummary(record.data)
           const terms = matchTerms(record.name, tab.id, record.data)
@@ -148,7 +153,8 @@ export function useChapterContextData({ projectId, chapterId, ctx }: Args) {
           }
         })
       }
-      const rows = await db.getTableRowsFor(projectId, tab.id)
+      const allRows = await db.getTableRowsFor(projectId, tab.id)
+      const rows = pieceScoped ? filterRowsInPiece(allRows, pieceId) : allRows
       return rows.map(row => {
         const name = rowName(tab, row)
         const value = valueSummary(row.data)
@@ -175,7 +181,7 @@ export function useChapterContextData({ projectId, chapterId, ctx }: Args) {
       }
     })
     return () => { alive = false }
-  }, [projectId, ctx])
+  }, [projectId, ctx, pieceScoped, pieceId])
 
   const saveBinding = (update: (previous: ChapterContextBinding) => ChapterContextBinding) => {
     const gate = bindingWriteGate(statusRef.current)

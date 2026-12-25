@@ -244,6 +244,8 @@ export interface HybridRecallInput {
   topK?: number
   hideSecretRows?: boolean
   allowChapterIds?: Set<string> | null
+  /** 4.1.0 合集篇目隔离：只保留这些设定行 / 卡片 id（无公共层；不传 = 不限制） */
+  allowRefIds?: Set<string> | null
   excludeRefIds?: Set<string> | null
   perRefCap?: number
   signal?: AbortSignal
@@ -340,6 +342,7 @@ async function validateFtsHit(
     if (!rows) { rows = deps.getTableRows(pid, tabId).catch((): TableRow[] => []); cache.tables.set(tabId, rows) }
     const row = (await rows).find(r => r.id === hit.pk)
     if (!row) return null
+    if (input.allowRefIds && !input.allowRefIds.has(hit.pk)) return null
     if (isPrunedForAI(row.data)) return null
     if (input.hideSecretRows && isSecretRow(row.data)) return null
     const tab = TABS.find(t => t.id === tabId)
@@ -364,6 +367,7 @@ async function validateFtsHit(
     if (!cards) { cards = deps.getCardRecords(pid, tabId).catch((): CardRecord[] => []); cache.cards.set(tabId, cards) }
     const row = (await cards).find(r => r.id === hit.pk)
     if (!row) return null
+    if (input.allowRefIds && !input.allowRefIds.has(hit.pk)) return null
     if (isPrunedForAI(row.data)) return null
     if (input.hideSecretRows && isSecretRow(row.data)) return null
     const tab = TABS.find(t => t.id === tabId)
@@ -435,6 +439,7 @@ export async function hybridRecallRelevant(
     topK,
     hideSecretRows: input.hideSecretRows === true,
     allowChapterIds: input.allowChapterIds ?? null,
+    ...(input.allowRefIds ? { allowRefIds: input.allowRefIds } : {}),
     excludeRefIds: input.excludeRefIds ?? null,
     signal: input.signal,
     perRefCap,

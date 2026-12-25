@@ -40,6 +40,7 @@ import ProjectHubDetail, { type ProjectHubRow } from '@/components/app/ProjectHu
 import ProjectCatalogRow from '@/components/app/ProjectCatalogRow'
 import ProjectCatalogFilters, { type ProjectFilterType, type ProjectSortKey } from '@/components/app/ProjectCatalogFilters'
 import ProjectCreateForm, { type CreateFormValue } from '@/components/app/ProjectCreateForm'
+import { collectionProjectSpec } from '@/lib/app/projectPresets'
 import ProjectEditDialog, { type EditFormValue } from '@/components/app/ProjectEditDialog'
 import { ProjectHubNoProjects, ProjectHubNoSelection } from '@/components/app/ProjectHubEmptyStates'
 
@@ -69,7 +70,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   const communityBadge = useCommunityBadge()
   const [loaded, setLoaded] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [form, setForm] = useState<CreateFormValue>({ name: '', cover: '', projectType: 'full', features: [], genre: DEFAULT_PACK })
+  const [form, setForm] = useState<CreateFormValue>({ name: '', cover: '', projectType: 'full', features: [], genre: DEFAULT_PACK, shape: 'novel' })
   const [busy, setBusy] = useState(false)
   /** 3.3.1 · P4：未打开项目也能读手册（规划 §4.3「项目管理页也提供手册入口」） */
   const [helpOpen, setHelpOpen] = useState(false)
@@ -247,18 +248,23 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   }
 
   const create = async () => {
-    if (!form.name.trim()) { showToast('请输入书名', 'error'); return }
-    if (form.projectType === 'custom' && form.features.length === 0) { showToast('请先选择要启用的功能模块', 'error'); return }
+    if (!form.name.trim()) { showToast(form.shape === 'novel' ? '请输入书名' : '请输入合集名称', 'error'); return }
+    const isCollection = form.shape !== 'novel'
+    if (!isCollection && form.projectType === 'custom' && form.features.length === 0) { showToast('请先选择要启用的功能模块', 'error'); return }
     setBusy(true)
     try {
       // 题材（2.7.1）：写进 Project.genre ⇒ 决定「世界设定 / 力量体系 / 制度页签」用哪套模板。
       // 值就是四字包名（见 lib/schemaTemplates），故 AI 注入「类型：东方修真」天然可读。
+      // 4.1.0：合集形态走 collectionProjectSpec（projectType=custom + 合集 features + collection 标记）
+      const spec = isCollection ? collectionProjectSpec(form.shape as 'short-story' | 'essay') : null
       const p = await db.createProject(
-        form.name.trim(), form.genre, '', form.cover, form.projectType,
-        form.projectType === 'custom' ? form.features : undefined,
+        form.name.trim(), form.genre, '', form.cover,
+        spec?.projectType ?? form.projectType,
+        spec?.features ?? (form.projectType === 'custom' ? form.features : undefined),
+        spec?.collection,
       )
       setCreating(false)
-      setForm({ name: '', cover: '', projectType: 'full', features: [], genre: DEFAULT_PACK })
+      setForm({ name: '', cover: '', projectType: 'full', features: [], genre: DEFAULT_PACK, shape: 'novel' })
       onOpen(p.id)
     } catch (e) {
       showToast('创建失败：' + (e instanceof Error ? e.message : String(e)), 'error')
@@ -629,6 +635,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
         <ProjectEditDialog
           form={editForm}
           setForm={setEditForm}
+          collectionKind={editingProject?.collection?.kind ?? null}
           projectName={editingProject?.name ?? null}
           busy={busy}
           onCancel={closeEdit}

@@ -9,6 +9,7 @@
  */
 import * as db from '@/lib/db'
 import { TABS, tabVisible, type VisCtx } from '@/lib/schema'
+import { filterRowsInPiece } from '@/lib/collection/scope'
 import { tokenize } from '@/lib/editor/tokenize'
 import { contentRevision } from '@/lib/editor/editorViewMath'
 import { ATLAS_TABS, atlasFieldsForCategory, isAtlasTab, resolveAtlasFields, atlasSearchText } from '@/lib/atlas/schema'
@@ -86,20 +87,25 @@ export function chapterHitOffsets(doc: SearchDoc, query: string): number[] {
 async function buildDocs(ctx: VisCtx = { type: 'full', features: [] }): Promise<SearchDoc[]> {
   const pid = db.getCurrentProjectId()
   const docs: SearchDoc[] = []
+  // 4.1.0 短篇小说合集：全文检索只覆盖当前篇目（章节 + 本篇设定；无公共层）
+  const pieceScoped = ctx.collection === 'short-story'
+  const pieceId = (ctx.collectionPieceId ?? '').trim()
+  const scoped = <T extends { data?: Record<string, string> }>(rows: T[]): T[] =>
+    (pieceScoped ? filterRowsInPiece(rows, pieceId) : rows)
   const charTabDefs = ['char-main', 'char-secondary', 'char-npc']
     .map(tabId => TABS.find(t => t.id === tabId))
     .filter((tab): tab is NonNullable<typeof tab> => !!tab && tabVisible(tab.id, ctx))
   const tableTabs = TABS.filter(tab => tab.type === 'table' && tabVisible(tab.id, ctx))
 
   // 并行拉取章节、角色卡、图鉴 schema、表格型设定与卷清单（后续按原顺序装入 docs，输出顺序完全一致）
-  const [chapters, charBundles, atlasCfgsEntries, tableBundles, vols] = await Promise.all([
+  const [allChapters, charBundles, atlasCfgsEntries, tableBundles, allVols] = await Promise.all([
     pid ? db.getChaptersFor(pid) : db.getAllChapters(),
     Promise.all(charTabDefs.map(async tab => {
       const [recs, def] = await Promise.all([
         pid ? db.getCardRecordsFor(pid, tab.id) : db.getCardRecords(tab.id),
         pid ? loadTemplateDef(pid, tab.id).catch(() => null) : Promise.resolve(null),
       ])
-      return { tab, recs, def }
+      return { tab, recs: scoped(recs), def }
     })),
     pid
       ? Promise.all(ATLAS_TABS.map(async id => {
@@ -112,12 +118,14 @@ async function buildDocs(ctx: VisCtx = { type: 'full', features: [] }): Promise<
         pid ? db.getTableRowsFor(pid, tab.id) : db.getTableRows(tab.id),
         pid && isTemplateTab(tab.id) ? loadTemplateDef(pid, tab.id).catch(() => null) : Promise.resolve(null),
       ])
-      return { tab, rows, def }
+      return { tab, rows: scoped(rows), def }
     })),
     tabVisible('chapter-master', ctx)
       ? (pid ? db.getVolumesFor(pid) : db.getAllVolumes())
       : Promise.resolve([] as Volume[]),
   ])
+  const chapters = pieceScoped ? allChapters.filter(c => c.volumeId === pieceId) : allChapters
+  const vols = pieceScoped ? allVols.filter(v => v.id === pieceId) : allVols
 
   for (const c of chapters) {
     docs.push({
@@ -273,7 +281,8 @@ let sharedSearch: SharedSearchEntry | null = null
 
 function searchCacheKey(pid: string, ctx: VisCtx): string {
   const features = [...(ctx.features ?? [])].sort().join(',')
-  return `${pid}\x00${ctx.type}\x00${features}`
+  const piece = ctx.collection === 'short-story' ? (ctx.collectionPieceId ?? '') : ''
+  return `${pid}\x00${ctx.type}\x00${features}\x00${ctx.collection ?? ''}\x00${piece}`
 }
 
 function retireSharedEntry(entry: SharedSearchEntry): void {

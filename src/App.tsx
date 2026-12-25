@@ -15,6 +15,7 @@ import WebUpdateBanner from '@/components/app/WebUpdateBanner'
 import { checkUpdate, isAutoCheckOn, type LatestRelease } from '@/lib/app/versionCheck'
 import { abortRunIfProjectChanged } from '@/lib/creative/creativeSession'
 import { getTab, tabVisible, refreshVolumeTabs, LOCKED_IDS, type VisCtx } from '@/lib/schema'
+import { readActivePieceId, useActivePieceId } from '@/lib/collection/activePiece'
 import { migrateAliasesToFieldDefinitions } from '@/lib/templates/fieldDefinition'
 import { DEFAULT_PACK, normalizeGenrePack, setActivePack } from '@/lib/schemaTemplates/index'
 import * as db from '@/lib/db'
@@ -85,6 +86,13 @@ export default function App() {
   const [bgHidden] = usePersistedBool('workbench-bg-hidden', false)
   const [projectName, setProjectName] = useState('')
   const [visCtx, setVisCtx] = useState<VisCtx>({ type: 'full', features: [], pack: DEFAULT_PACK })
+  // 4.1.0 合集项目：当前篇目（本机偏好；切换时同步进 visCtx 供各页签过滤）
+  const collectionPieceId = useActivePieceId(projectId)
+  useEffect(() => {
+    setVisCtx(c => (c.collection && c.collectionPieceId !== collectionPieceId)
+      ? { ...c, collectionPieceId }
+      : c)
+  }, [collectionPieceId])
   const [activeTab, setActiveTab] = useState('dashboard')
   const [refreshKey, setRefreshKey] = useState(0)
   // 3.7.4 · WCP-Local：打开提醒 / 定时静默刷新（只在已启用的书上工作）
@@ -418,11 +426,12 @@ export default function App() {
     db.setMeta('lastProject', id)
     setProjectId(id)
     setProjectName(p.name)
-    setVisCtx({ type: p.projectType ?? 'full', features: p.features ?? [], pack })
+    setVisCtx({ type: p.projectType ?? 'full', features: p.features ?? [], pack, ...(p.collection ? { collection: p.collection.kind } : {}) })
     // 3.5.1 · A1：卡片「继续写作」可直达正文。🔴 必须先清掉上一本书留下的章节定位，
     // 否则 NovelEditor 会拿着别的项目的 chapterId 去开，落到「章节不存在」的空态。
+    // 4.1.0 合集项目：默认落在正文编辑（散文·诗歌尤其只需写与读）
     if (tab) setEditorTarget(null)
-    setActiveTab(tab ?? 'dashboard')
+    setActiveTab(tab ?? (p.collection ? 'editor' : 'dashboard'))
     setRefreshKey(k => k + 1)
     // 备份策略加固：每天首次打开自动备一份；打开期间每 5 分钟滚动备一份
     void ensureDailyBackup(id)
@@ -442,7 +451,10 @@ export default function App() {
     if (!id) return
     const project = await db.getProject(id)
     if (!project) return
-    setVisCtx({ type: project.projectType ?? 'full', features: project.features ?? [], pack: normalizeGenrePack(project.genre) })
+    setVisCtx({
+      type: project.projectType ?? 'full', features: project.features ?? [], pack: normalizeGenrePack(project.genre),
+      ...(project.collection ? { collection: project.collection.kind, collectionPieceId: readActivePieceId(id) } : {}),
+    })
     setRefreshKey(k => k + 1)
   }, [])
 
@@ -461,7 +473,7 @@ export default function App() {
     // 题材包归位（2.7.1）：退回项目管理首页后，TABS 的 getter 应回到默认包，
     // 免得「上个项目的题材」还挂在模块级状态上（首页若渲染任何页签名会露馅）。
     setActivePack(DEFAULT_PACK)
-    setVisCtx(c => ({ ...c, pack: DEFAULT_PACK }))
+    setVisCtx(c => ({ ...c, pack: DEFAULT_PACK, collection: undefined, collectionPieceId: undefined }))
     setSearchOpen(false)
     setProjectId(null)
     setProjectName('')

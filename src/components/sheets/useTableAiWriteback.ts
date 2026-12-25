@@ -52,11 +52,14 @@ type Args = {
   writeOpen: boolean
   /** 整理完成后的页面级联动（人物关系分组展开等），由视图侧决定 */
   onOrganizeCreated?: (created: TableRow[]) => void
+  /** 4.1.0 短篇小说合集：AI 新建的行必须归属当前篇目（无公共层）；未选篇目时拒绝写入 */
+  pieceScoped?: boolean
+  pieceId?: string
 }
 
 export function useTableAiWriteback({
   tab, codeCol, rows, rowsRef, drafts, setRows, setCellDraft, markDraftFields, setShowFill, setFillRow,
-  atlasFieldOf, beginOperation, aiWriteTemplate, writeOpen, onOrganizeCreated,
+  atlasFieldOf, beginOperation, aiWriteTemplate, writeOpen, onOrganizeCreated, pieceScoped = false, pieceId = '',
 }: Args) {
   /**
    * 🔴 AI 的**输出目标**按 `purpose:'aiWrite'` 独立解析（3.1.3 · R12）：只看 `aiWritable`、
@@ -115,6 +118,7 @@ export function useTableAiWriteback({
 
   // AI 补全：建行（自动编号）+ 用模型补全的单元格值填充各列（编号列 locked，不覆盖）
   const handleFill = async (values: Record<string, string>, mode: AiModeTag = 'api') => {
+    if (pieceScoped && !String(pieceId ?? '').trim()) { showToast('请先选择或新建一个篇目，再使用 AI 写入本篇设定', 'error'); return false }
     const owner = captureCandidateOwner()
     // 🔴 R12：先核基准 —— 生成期间字段定义若变过，旧结果一律作废（不拿旧清单写新库）
     const base = await verifyAiWriteBase()
@@ -143,6 +147,7 @@ export function useTableAiWriteback({
       data[codeCol] = nextAutoCodeForTab(tab, rows, data, drafts, codeCol)
     }
     const produced = Object.keys(accepted)
+    if (pieceScoped) { data.__workId = pieceId.trim() }
     const row: TableRow = {
       id: uid(), projectId: owner.projectId, tabId: tab.id,
       data: produced.length ? markAiRecord(data, mode, produced) : data,
@@ -217,6 +222,7 @@ export function useTableAiWriteback({
    * 编号在循环内累加计算，避免多行拿到同一个编号。
    */
   const handleOrganize = async (newRows: Record<string, string>[], mode: AiModeTag = 'api') => {
+    if (pieceScoped && !String(pieceId ?? '').trim()) { showToast('请先选择或新建一个篇目，再使用 AI 整理本篇设定', 'error'); return }
     const owner = beginOperation()
     // 🔴 R12：整理也是 AI 写入 —— 同样要核基准（字段定义在生成期间改过就作废）
     const base = await verifyAiWriteBase()
@@ -240,7 +246,8 @@ export function useTableAiWriteback({
         if (codeCol && AUTONUM_GROUPS.has(tab.group)) {
           data[codeCol] = nextAutoCodeForTab(tab, [...rows, ...created], data, drafts, codeCol)
         }
-        const producedKeys = Object.keys(data).filter(k => k !== codeCol && String(data[k] ?? '').trim().length > 0)
+        if (pieceScoped) { data.__workId = pieceId.trim() }
+        const producedKeys = Object.keys(data).filter(k => k !== codeCol && k !== '__workId' && String(data[k] ?? '').trim().length > 0)
         const row: TableRow = {
           id: uid(),
           projectId: owner.projectId,

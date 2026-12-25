@@ -105,6 +105,47 @@ export function useChapterCrud(deps: ChapterCrudDeps) {
     await doAddChapter(target.volumeId, title)
   }, [volumes, chapters, doAddChapter])
 
+  /**
+   * 4.1.0 · 合集「新建篇目」：一次建 1 个篇目卷 + 1 个同名小节并打开它。
+   * 🔴 篇目必须是真卷（不能用自由卷）；小节 order 0，正文空；台账登记与普通新章同链路。
+   */
+  const doAddPiece = useCallback(async (title: string) => {
+    if (!title) return
+    const pid = db.getCurrentProjectId()
+    const now = Date.now()
+    const vol: Volume = {
+      id: uid(), projectId: pid, order: nextVolumeOrder(volumes),
+      title, description: '', createdAt: now,
+    }
+    await db.saveVolume(vol, owner)
+    const ch: Chapter = {
+      id: uid(), projectId: pid, volumeId: vol.id, order: 0, title, content: '', summary: '',
+      status: '构思', wordCount: 0, createdAt: now, updatedAt: now,
+    }
+    await db.createChapterForOwner(ch, owner)
+    await load()
+    setActiveId(ch.id)
+    window.dispatchEvent(new Event('yfe:volumes-changed'))
+    const [lv, lc] = await Promise.all([db.getAllVolumes(), db.getAllChapters()])
+    await syncChapterMaster(ch, chapterSeqOf(lv, lc, ch.id), undefined, owner)
+  }, [volumes, owner, load, setActiveId])
+
+  /** 4.1.0 · 合集重命名篇目：改名卷；其单章标题与旧篇名一致时同步改名（散文/诗歌形态 1 篇 1 节） */
+  const doRenamePiece = useCallback(async (vol: Volume, title: string) => {
+    if (!title || title === vol.title) return
+    await db.saveVolume({ ...vol, title }, owner)
+    const sole = chapters.find(c => c.volumeId === vol.id && c.title === vol.title)
+      ?? (chapters.filter(c => c.volumeId === vol.id).length === 1 ? chapters.find(c => c.volumeId === vol.id) : undefined)
+    if (sole) {
+      const next = { ...sole, title }
+      const { no } = locate(next)
+      await Promise.all([saveChapterWithAi(next), syncChapterMaster(next, no, undefined, owner)])
+      setChapters(prev => prev.map(x => (x.id === sole.id ? next : x)))
+    }
+    await load()
+    window.dispatchEvent(new Event('yfe:volumes-changed'))
+  }, [chapters, owner, locate, saveChapterWithAi, setChapters, load])
+
   const doRenameVolume = useCallback(async (vol: Volume, title: string) => {
     if (!title || title === vol.title) return
     await db.saveVolume({ ...vol, title }, owner)
@@ -123,6 +164,6 @@ export function useChapterCrud(deps: ChapterCrudDeps) {
   }, [setChapters, locate, saveChapterWithAi, owner])
 
   return {
-    doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doRenameVolume, doRenameChapter,
+    doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doAddPiece, doRenameVolume, doRenameChapter, doRenamePiece,
   }
 }

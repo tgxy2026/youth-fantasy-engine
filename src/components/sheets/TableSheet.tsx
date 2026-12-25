@@ -75,7 +75,7 @@ interface Props {
 const ROW_WINDOW_THRESHOLD = 80
 
 export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', features: [] }, focusRowId, onFocusConsumed }: Props) {
-  const model = useTableSheetModel({ tab, focusRowId, onFocusConsumed })
+  const model = useTableSheetModel({ tab, focusRowId, onFocusConsumed, collectionKind: ctx.collection, pieceId: ctx.collectionPieceId })
   /** 「历法规则」弹窗（历法清单 + 一年几个月 / 每月几天） */
   const [showCalRule, setShowCalRule] = useState(false)
   /** 「资料提及」面板（3.1 P1）：行内放大镜按钮打开，纯读不落库 */

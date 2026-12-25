@@ -13,7 +13,8 @@ import { DropOverlay, type ImageDropApi } from '@/components/common/ImageDropZon
 import { GenrePackSelect } from '@/components/creative/GenrePackSelect'
 import { DEFAULT_IDS, LOCKED_IDS } from '@/lib/schema'
 import type { GenrePack } from '@/lib/schemaTemplates/index'
-import { PROJECT_PRESETS } from '@/lib/app/projectPresets'
+import { PROJECT_PRESETS, collectionProjectSpec, type ProjectShape } from '@/lib/app/projectPresets'
+import type { CollectionKind } from '@/lib/types'
 import CoverAiButton from '@/components/illustration/CoverAiButton'
 
 export type ProjectKind = 'full' | 'custom'
@@ -24,6 +25,19 @@ export interface CreateFormValue {
   projectType: ProjectKind
   features: string[]
   genre: GenrePack
+  /** 4.1.0 作品形态：novel=普通单部长篇；short-story / essay=合集（不走完整/自定义选择） */
+  shape: ProjectShape
+}
+
+/** 作品形态选项（新建表单第一选择；合集与普通项目互斥） */
+const SHAPES: { value: ProjectShape; label: string; desc: string }[] = [
+  { value: 'novel', label: '长篇小说', desc: '一本书一个项目 · 完整 / 自定义功能' },
+  { value: 'short-story', label: '短篇小说合集', desc: '一个项目多篇 · 每篇独立角色与世界观设定' },
+  { value: 'essay', label: '散文·诗歌合集', desc: '一个项目多篇 · 只写作与阅读' },
+]
+
+function collectionOfShape(shape: ProjectShape): CollectionKind | null {
+  return shape === 'novel' ? null : shape
 }
 
 export default function ProjectCreateForm({
@@ -50,7 +64,7 @@ export default function ProjectCreateForm({
   return (
     <div className="mb-6 rounded-2xl border border-amber/30 bg-ink-850/92 backdrop-blur-md p-6 ws-surface page-enter">
       <div className="flex items-center justify-between mb-4">
-        <h3 className="text-14 font-semibold text-ink-100">新建小说项目</h3>
+        <h3 className="text-14 font-semibold text-ink-100">新建项目</h3>
         <Button variant="icon-muted" onClick={onClose} title="关闭" aria-label="关闭"><X size={16} /></Button>
       </div>
       <div className="flex flex-col sm:flex-row gap-5">
@@ -95,7 +109,46 @@ export default function ProjectCreateForm({
         </div>
         {/* 书名 + 创建 */}
         <div className="flex-1 flex flex-col gap-3 min-w-0">
-          {/* 项目形态：完整 / 自定义 */}
+          {/* 作品形态（4.1.0）：普通长篇小说 / 短篇小说合集 / 散文·诗歌合集 */}
+          <div>
+            <label className="text-11 text-ink-400 mb-1 block">作品形态</label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              {SHAPES.map(opt => {
+                const active = form.shape === opt.value
+                return (
+                  <Button
+                    variant="toggle"
+                    selected={active}
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      const kind = collectionOfShape(opt.value)
+                      if (kind) {
+                        const spec = collectionProjectSpec(kind)
+                        setForm(f => ({ ...f, shape: opt.value, projectType: 'custom', features: [...spec.features] }))
+                      } else {
+                        setForm(f => ({ ...f, shape: 'novel', projectType: f.shape === 'novel' ? f.projectType : 'full', features: f.shape === 'novel' ? f.features : [] }))
+                      }
+                    }}
+                    className="flex-1 text-left px-3 py-2 rounded-lg border hover:border-ink-500"
+                    title={opt.desc}
+                  >
+                    <div className="text-12 font-medium">{opt.label}</div>
+                    <div className="text-10 text-ink-500 mt-0.5">{opt.desc}</div>
+                  </Button>
+                )
+              })}
+            </div>
+            {form.shape !== 'novel' && (
+              <p className="mt-2 text-10 text-ink-500 leading-relaxed">
+                {form.shape === 'short-story'
+                  ? '短篇小说合集：一个项目里建多个篇目；角色卡、人物关系、世界观等设定只属于当前篇目，篇目之间互不可见，AI 也只读取当前篇目。'
+                  : '散文·诗歌合集：一个项目里建多个篇目，只保留写作、阅读与既有基础功能页签，不提供角色 / 关系 / 世界观等设定页签。'}
+              </p>
+            )}
+          </div>
+          {/* 项目形态：完整 / 自定义（仅普通长篇小说；合集形态走独立的可见性规则） */}
+          {form.shape === 'novel' && (
           <div>
             <label className="text-11 text-ink-400 mb-1 block flex items-center gap-1">项目形态
               <HelpPopover title="项目形态怎么选" width="23rem" size={11}>
@@ -156,6 +209,7 @@ export default function ProjectCreateForm({
               </div>
             )}
           </div>
+          )}
           {/* 作品题材（2.7.1 建 · 2.7.2 改口径）：只决定各页签里的字段名与示例怎么写。
               🔴 2.7.2 主人定案：题材**不再决定页签显隐**（完整项目全部显示、自定义项目按勾选），
                  也不在页签里提供切换（改题材回项目管理页「编辑项目」）。 */}
@@ -176,13 +230,13 @@ export default function ProjectCreateForm({
             <GenrePackSelect value={form.genre} onChange={g => setForm(f => ({ ...f, genre: g }))} className="w-full" />
           </div>
           <div className="flex-1">
-            <label htmlFor="create-project-name" className="text-11 text-ink-400 mb-1 block">书名 *</label>
+            <label htmlFor="create-project-name" className="text-11 text-ink-400 mb-1 block">{form.shape === 'novel' ? '书名' : '合集名称'} *</label>
             <input
               id="create-project-name"
               value={form.name}
               onChange={e => setForm({ ...form, name: e.target.value })}
               onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) onCreate() }}
-              placeholder="给这本书起个名字，其他信息之后随时可以补"
+              placeholder={form.shape === 'novel' ? '给这本书起个名字，其他信息之后随时可以补' : form.shape === 'short-story' ? '给这本短篇合集起个名字，创建后再逐篇新建篇目' : '给这本散文·诗歌合集起个名字'}
               autoFocus
               className="w-full text-13"
             />

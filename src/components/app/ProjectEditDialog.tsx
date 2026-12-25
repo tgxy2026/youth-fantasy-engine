@@ -14,6 +14,7 @@ import { DropOverlay, type ImageDropApi } from '@/components/common/ImageDropZon
 import { GenrePackSelect } from '@/components/creative/GenrePackSelect'
 import { LOCKED_IDS } from '@/lib/schema'
 import type { GenrePack } from '@/lib/schemaTemplates/index'
+import type { CollectionKind } from '@/lib/types'
 import type { ProjectKind } from '@/components/app/ProjectCreateForm'
 import CoverAiButton from '@/components/illustration/CoverAiButton'
 
@@ -37,8 +38,10 @@ export default function ProjectEditDialog({
   dropCover,
   coverInputRef,
   onPickCover,
+  collectionKind = null,
 }: {
   form: EditFormValue
+  collectionKind?: CollectionKind | null
   setForm: Dispatch<SetStateAction<EditFormValue>>
   projectName: string | null
   busy: boolean
@@ -106,7 +109,7 @@ export default function ProjectEditDialog({
         />
         <div className="min-w-0 flex-1 w-full">
           {/* 🔴 3.2.2（审计 U2）：看得见 ≠ 有名称 —— label 必须用 htmlFor 真正关联到输入框 */}
-          <label htmlFor="edit-project-name" className="text-11 text-ink-400 mb-1 block">书名 *</label>
+          <label htmlFor="edit-project-name" className="text-11 text-ink-400 mb-1 block">{collectionKind ? '合集名称 *' : '书名 *'}</label>
           <input
             id="edit-project-name"
             value={form.name}
@@ -148,7 +151,7 @@ export default function ProjectEditDialog({
           </label>
         </div>
       </div>
-      {form.projectType === 'custom' && (
+      {form.projectType === 'custom' && !collectionKind && (
         <div className="mt-4 pt-3.5 border-t border-ink-700/60">
           <div className="text-11 text-ink-400 mb-1.5 flex items-center gap-1">功能模块
             <HelpPopover title="自定义项目功能" width="20rem" size={11}>

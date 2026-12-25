@@ -1,5 +1,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import type { TabDef, CardRecord } from '@/lib/types'
+import type { VisCtx } from '@/lib/schema'
+import { filterRowsInPiece } from '@/lib/collection/scope'
 import { getCardRecordsFor, saveCardRecord, deleteCardRecord, getCurrentProjectId } from '@/lib/db'
 import { uid } from '@/lib/app/id'
 import { captureCandidateOwner } from '@/lib/ai/candidateContext'
@@ -40,6 +42,7 @@ interface Props {
   focusRowId?: string | null
   focusRequestId?: number
   onFocusConsumed?: () => void
+  ctx?: VisCtx
 }
 
 /** 浅层比对 CardRecord 与源记录，避免每次按键对大字段与立绘做 JSON.stringify */
@@ -68,7 +71,10 @@ function isCardRecordModified(draft: CardRecord | null, source: CardRecord | und
  * 左侧目录列表：新增 / 改名 / 删除 / 复制 / 上移下移排序
  * 右侧编辑区：全宽双栏模块表单，编辑"卷名/章节号"字段时自动同步目录名
  */
-export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusConsumed }: Props) {
+export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusConsumed, ctx }: Props) {
+  // 4.1.0 短篇小说合集：章节细纲卡片按当前篇目严格过滤（无公共层）
+  const pieceScoped = ctx?.collection === 'short-story'
+  const scopePiece = (ctx?.collectionPieceId ?? '').trim()
   const isVolume = tab.id === 'volume-outline'
   const noun = isVolume ? '分卷' : '章节'
   // 编辑该字段时自动同步目录列表名
@@ -162,8 +168,9 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
       recordsOwner.current = ownerKey
     }
     setLoadError(null)
-    getCardRecordsFor(getCurrentProjectId(), tab.id).then(r => {
+    getCardRecordsFor(getCurrentProjectId(), tab.id).then(all => {
       if (cancelled || !isCurrent()) return
+      const r = pieceScoped ? filterRowsInPiece(all, scopePiece) : all
       const selected = chooseRecord(r, explicitTarget.current)
       if (explicitTarget.current && r.some(record => record.id === explicitTarget.current)) setListQuery('')
       setRecords(r)
@@ -174,7 +181,7 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
       if (!cancelled && isCurrent()) setLoadError(ownerKey)
     })
     return () => { cancelled = true }
-  }, [tab.id, reloadKey, ownerKey, chooseRecord, isCurrent, setListQuery])
+  }, [tab.id, reloadKey, ownerKey, chooseRecord, isCurrent, setListQuery, pieceScoped, scopePiece])
 
   useEffect(() => { if (loaded) rememberList(activeId) }, [loaded, activeId, rememberList])
 
@@ -220,11 +227,14 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
     setNamePrompt(null)
     if (!v || !p) return
     if (p.kind === 'add') {
+      if (pieceScoped && !scopePiece) { showToast('请先新建或选择一个篇目，再添加本篇细纲', 'error'); return }
       // 倒序：新建卡片 order 取当前最小 order −1，使其始终排在最上方（创建时间倒序）
       const newOrder = records.length ? Math.min(...records.map(r => r.order)) - 1 : 0
       const rec: CardRecord = {
         id: uid(), projectId: getCurrentProjectId(), tabId: tab.id,
-        name: v.trim(), data: { [nameKey]: v.trim() }, order: newOrder,
+        name: v.trim(),
+        data: { [nameKey]: v.trim(), ...(pieceScoped ? { __workId: scopePiece } : {}) },
+        order: newOrder,
       }
       // 🔴 写库失败就**不切换选择、不替换草稿**：否则界面上多出一条库里根本没有的卡
       //    （刷新即消失），而作者此刻的原编辑还挂在旧草稿上（运行契约 draft.failure）。
@@ -258,7 +268,8 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
         },
         onAfterSync: async touched => {
           if (touched.includes(tab.id)) {
-            const refreshed = await getCardRecordsFor(getCurrentProjectId(), tab.id)
+            const refreshedAll = await getCardRecordsFor(getCurrentProjectId(), tab.id)
+            const refreshed = pieceScoped ? filterRowsInPiece(refreshedAll, scopePiece) : refreshedAll
             setRecords(refreshed)
             const latest = refreshed.find(r => r.id === targetId)
             if (latest) setDraft(latest)
@@ -274,12 +285,13 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
 
   const duplicateRecord = async () => {
     if (!draft) return
+    if (pieceScoped && !scopePiece) { showToast('请先新建或选择一个篇目', 'error'); return }
     const name = `${draft.name}（副本）`
     // 复制的卡片同样排在最上方（倒序）
     const newOrder = records.length ? Math.min(...records.map(r => r.order)) - 1 : 0
     const rec: CardRecord = {
       id: uid(), projectId: getCurrentProjectId(), tabId: tab.id,
-      name, data: { ...draft.data, [nameKey]: name }, order: newOrder,
+      name, data: { ...draft.data, [nameKey]: name, ...(pieceScoped ? { __workId: scopePiece } : {}) }, order: newOrder,
     }
     // 与「新建」同口径：落库失败不切换选择，避免界面出现一条刷新即消失的幽灵卡
     try {

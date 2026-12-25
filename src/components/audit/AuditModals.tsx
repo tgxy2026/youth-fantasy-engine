@@ -22,6 +22,8 @@ import { showToast } from '@/components/dialogs/dialogs'
 /** AI 深度分析返回的条目形状（伏笔 / 连续性两个弹窗共用） */
 type AiFinding = { level: string; title: string; detail: string; where: string }
 import { buildProjectContext, getRecentChapterTexts } from '@/lib/ai/aiContext'
+import { buildUiProjectContext } from '@/lib/ai/aiContextUi'
+import { readUiCollectionScope } from '@/lib/collection/currentScope'
 import { aiForeshadowReviewWithStatus, aiContinuityAuditWithStatus, aiStyleCheck } from '@/lib/ai/aiTasks'
 import { Button } from '@/components/common/Button'
 import TempAttachmentPicker from '@/components/ai/TempAttachmentPicker'
@@ -44,7 +46,7 @@ export function ForeshadowBoard({ onNavigateTab, onClose }: { onNavigateTab: (ta
 
   const runAiReview = () => {
     t.run(async () => {
-      const ctx = await buildProjectContext({ budget: await writerBudgetFor('foreshadow-review'), onlyTabIds: ['foreshadow', 'chapter-master', 'timeline'] })
+      const ctx = await buildUiProjectContext({ budget: await writerBudgetFor('foreshadow-review'), onlyTabIds: ['foreshadow', 'chapter-master', 'timeline'] })
       // WQ1-3：未完整完成（含解析失败 / 截断 / 取消）一律抛出，让任务中心的
       // 错误位显示原因 —— 不再把失败或半成品假装成"审查完、没问题"。
       // 有部分产物时在错误信息里说明"仅供参考"，作者可重试。
@@ -211,9 +213,15 @@ export function ContinuityCheck({ onNavigateTab, onOpenChapter, onClose }: {
 
   const runAiAudit = () => {
     t.run(async () => {
-      const ctx = await buildProjectContext({ budget: await writerBudgetFor('continuity-audit') })
+      // 4.1.0 短篇小说合集：按界面当前篇目严格取材（普通项目/散文不传，口径不变）
+      const uiScope = await readUiCollectionScope()
+      const pieceId = uiScope.pieceScoped ? uiScope.pieceId : undefined
+      const ctx = await buildProjectContext({
+        budget: await writerBudgetFor('continuity-audit'),
+        ...(pieceId !== undefined ? { pieceId } : {}),
+      })
       // 喂最近 6 章正文：一致性冲突最常出现在临近章节；空串时 prompt 会自动退化为仅查设定内部矛盾
-      const texts = await getRecentChapterTexts(6).catch(() => '')
+      const texts = await getRecentChapterTexts(6, 16000, pieceId !== undefined ? { pieceId } : undefined).catch(() => '')
       // WQ1-3：未完整完成一律抛出（同伏笔看板），错误信息带部分产物计数
       const r = await aiContinuityAuditWithStatus(ctx.text, texts)
       if (r.state !== 'completed') {

@@ -7,25 +7,30 @@
  *
  * 🔴 阅读器**只读**，这里不加任何写操作；弹窗打开前不预读正文，减少无谓 IO。
  */
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { BookOpen } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import ReaderModal from '@/components/reader/ReaderModal'
+
+import type { CollectionKind } from '@/lib/types'
 
 interface Props {
   projectId: string
   projectName: string
   /** 从正文页进来时落在当前章；首页入口不传 */
   initialChapterId?: string | null
+  /** 4.1.0 合集：只读指定篇目（空=整本） */
+  pieceId?: string | null
+  collectionKind?: CollectionKind | null
   mode?: 'text' | 'icon'
   label?: string
-  variant?: 'secondary' | 'bare'
+  variant?: ComponentProps<typeof Button>['variant']
   size?: 'xs' | 'sm' | 'md'
   className?: string
 }
 
 export default function ReaderLaunchButton({
-  projectId, projectName, initialChapterId, mode = 'text', label = '阅读模式', variant = 'secondary', size = 'md', className = '',
+  projectId, projectName, initialChapterId, pieceId, collectionKind, mode = 'text', label = '阅读模式', variant = 'secondary', size = 'md', className = '',
 }: Props) {
   const [open, setOpen] = useState(false)
   return (
@@ -48,6 +53,8 @@ export default function ReaderLaunchButton({
           projectId={projectId}
           projectName={projectName}
           initialChapterId={initialChapterId ?? null}
+          pieceId={pieceId ?? null}
+          collectionKind={collectionKind ?? null}
         />
       )}
     </>

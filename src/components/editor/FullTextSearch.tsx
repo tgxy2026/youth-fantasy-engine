@@ -51,8 +51,10 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
 
   useEffect(() => {
     setTimeout(() => inputRef.current?.focus(), 0)
+    // 4.1.0 短篇小说合集：只检索当前篇目 —— 不走全项目 FTS 快查/原生索引（会跨篇命中），走按篇过滤后的 Worker 索引
+    const scopedToPiece = ctx.collection === 'short-story'
     // 桌面/便携有 SQLite FTS5：直接查全表，不建全库倒排（省掉几秒索引与一份 Worker 内存）
-    const canNative = nativeFtsSearchAvailable()
+    const canNative = !scopedToPiece && nativeFtsSearchAvailable()
     setNative(canNative)
     if (canNative) {
       setEngine(null)
@@ -104,6 +106,7 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
     }
     if (!ready || !engine) {
       if (!query.trim()) { setResults([]); setSel(0); return () => { cancelled = true } }
+      if (ctx.collection === 'short-story') { setResults([]); setSel(0); return () => { cancelled = true } }
       void searchChaptersFtsQuick(query).then(res => {
         if (cancelled) return
         setResults(res)

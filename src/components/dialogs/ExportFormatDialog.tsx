@@ -20,7 +20,8 @@ import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import { showToast } from '@/components/dialogs/dialogs'
 import * as db from '@/lib/db'
-import type { Chapter, Volume } from '@/lib/types'
+import type { Chapter, CollectionKind, Volume } from '@/lib/types'
+import { realVolumes } from '@/lib/outline/freeVolume'
 import type { PlatformTextOptions, DocxLayoutOptions } from '@/lib/storage/exporter'
 // 2.9.1 · E 档：导出即预检（能力来自「检查工具 → 分平台投稿预检」的同一套引擎）
 import { scanByPlatform } from '@/lib/audit/platformCheck'
@@ -139,6 +140,9 @@ export default function ExportFormatDialog({
   const [intro, setIntro] = useState('')
   // 选中的章节 id（默认 = 有正文的章）
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
+  // 4.1.0 合集：篇目范围（'' = 全部篇目；否则只导出该篇目）
+  const [collectionKind, setCollectionKind] = useState<CollectionKind | null>(null)
+  const [piecePick, setPiecePick] = useState('')
   // 平台粘贴版/Markdown 是否启用选定章节范围（默认 false = 全书导出）
   const [enableChapterRange, setEnableChapterRange] = useState(false)
   // 方案管理折叠状态
@@ -175,6 +179,18 @@ export default function ExportFormatDialog({
     if (!open) return
     void getCustomSensitiveWords().then(setCustomWords).catch(() => setCustomWords([]))
   }, [open])
+
+  // 4.1.0 合集：打开时读取项目形态，决定是否显示「篇目范围」
+  useEffect(() => {
+    if (!open || !currentPid) return
+    let alive = true
+    setCollectionKind(null)
+    setPiecePick('')
+    void db.getProject(currentPid).then(p => {
+      if (alive) setCollectionKind(p?.collection?.kind ?? null)
+    }).catch(() => { /* 读取失败按普通项目处理 */ })
+    return () => { alive = false }
+  }, [open, currentPid])
 
   // 打开时加载项目导出方案
   useEffect(() => {
@@ -250,8 +266,23 @@ export default function ExportFormatDialog({
     includeVolumeTitle: prefs.platform.includeVolumeTitle,
   }), [prefs.platform])
 
+  // 4.1.0 合集篇目范围：'' = 全部篇目；仅合集项目生效
+  const pieceVolumes = useMemo(
+    () => (collectionKind && piecePick ? volumes.filter(v => v.id === piecePick) : volumes),
+    [collectionKind, piecePick, volumes],
+  )
+  const pieceChapters = useMemo(
+    () => (collectionKind && piecePick ? chapters.filter(c => c.volumeId === piecePick) : chapters),
+    [collectionKind, piecePick, chapters],
+  )
+  useEffect(() => {
+    if (!open || !collectionKind) return
+    const pool = piecePick ? chaptersRef.current.filter(c => c.volumeId === piecePick) : chaptersRef.current
+    setPicked(new Set(pool.filter(c => (c.content || '').trim()).map(c => c.id)))
+  }, [open, collectionKind, piecePick])
+
   // 全书顺序
-  const orderedAll = useMemo(() => flattenAll(volumes, chapters), [volumes, chapters])
+  const orderedAll = useMemo(() => flattenAll(pieceVolumes, pieceChapters), [pieceVolumes, pieceChapters])
 
   // 计算当前选定章节（如果启用了范围选择或在 DOCX 投稿稿模式）
   const activeChapterIds = useMemo(() => {
@@ -262,23 +293,23 @@ export default function ExportFormatDialog({
 
   // 实际导出的章节列表（保持叙事顺序）
   const exportChapters = useMemo(() => {
-    if (!activeChapterIds) return chapters
+    if (!activeChapterIds) return pieceChapters
     return orderedAll.filter(c => activeChapterIds.has(c.id))
-  }, [activeChapterIds, chapters, orderedAll])
+  }, [activeChapterIds, pieceChapters, orderedAll])
 
   // 检查已选章节中是否存在已被删除的失效章节
   const invalidChapterIds = useMemo(() => {
     if (!activeChapterIds) return []
-    const chapterIdSet = new Set(chapters.map(c => c.id))
+    const chapterIdSet = new Set(pieceChapters.map(c => c.id))
     return Array.from(activeChapterIds).filter(id => !chapterIdSet.has(id))
-  }, [activeChapterIds, chapters])
+  }, [activeChapterIds, pieceChapters])
 
   // 预览：取前若干行
   const preview = useMemo(() => {
     if (!open || !mod) return ''
-    const text = mod.bookToPlatformText(volumes, exportChapters, platformOpts)
+    const text = mod.bookToPlatformText(pieceVolumes, exportChapters, platformOpts)
     return text.split('\n').slice(0, 14).join('\n')
-  }, [open, mod, volumes, exportChapters, platformOpts])
+  }, [open, mod, pieceVolumes, exportChapters, platformOpts])
 
   // 全文检测敏感词
   const fullText = useMemo(() => exportChapters.map(c => c.content || '').join('\n'), [exportChapters])
@@ -383,13 +414,13 @@ export default function ExportFormatDialog({
     setBusy(true)
     try {
       if (prefs.tab === 'platform' && mod) {
-        await mod.exportBookPlatformText(projectName, volumes, exportChapters, platformOpts, prefs.platform.includeAppendix)
+        await mod.exportBookPlatformText(projectName, pieceVolumes, exportChapters, platformOpts, prefs.platform.includeAppendix)
         showToast(`已导出 ${projectName}-粘贴版.txt`)
       } else if (prefs.tab === 'markdown' && mod) {
-        await mod.exportBookMDAsync(projectName, volumes, exportChapters, { headingOffset: prefs.headingOffset })
+        await mod.exportBookMDAsync(projectName, pieceVolumes, exportChapters, { headingOffset: prefs.headingOffset })
         showToast(`已导出 ${projectName}-全书.md`)
       } else if (prefs.tab === 'pdf') {
-        const html = buildBookPdfHtml(volumes, exportChapters, {
+        const html = buildBookPdfHtml(pieceVolumes, exportChapters, {
           bookTitle: projectName,
           intro,
           includeToc: true,
@@ -419,11 +450,11 @@ export default function ExportFormatDialog({
           if (picked.size === 0) { showToast('请先选择要放进投稿稿的章节', 'error'); return }
           mod.exportSubmissionDocx(
             { bookTitle: projectName, intro, chapterIds: [...picked], layout: layout ?? DOCX_PRESET_LAYOUTS.submission },
-            volumes, chapters,
+            pieceVolumes, pieceChapters,
           )
           showToast(`已导出 ${projectName}-投稿稿.docx`)
         } else {
-          mod.exportDOCX(projectName, volumes, exportChapters, layout)
+          mod.exportDOCX(projectName, pieceVolumes, exportChapters, layout)
           showToast(`已导出 ${projectName}.docx`)
         }
       }
@@ -533,6 +564,27 @@ export default function ExportFormatDialog({
           { label: '整书 PDF', value: 'pdf', title: DESKTOP ? '使用桌面打印引擎直接导出中文 PDF' : '打开浏览器打印预览并另存为 PDF' },
         ]} />
 
+        {/* 4.1.0 合集：篇目范围（全部篇目 / 指定篇目） */}
+        {collectionKind && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-ink-700 px-3 py-2" data-export-piece-scope>
+            <span className="text-ink-200 text-12">篇目范围</span>
+            <select
+              value={piecePick}
+              onChange={e => setPiecePick(e.target.value)}
+              aria-label="导出篇目范围"
+              className="h-7 rounded-md border border-ink-700/70 bg-ink-850/75 text-11 text-ink-100 px-2 outline-none focus:border-amber/60"
+            >
+              <option value="">全部篇目（{realVolumes(volumes).length} 篇）</option>
+              {realVolumes(volumes).map(v => (
+                <option key={v.id} value={v.id}>{v.title || '未命名篇目'}</option>
+              ))}
+            </select>
+            <span className="text-10 text-ink-500">
+              {collectionKind === 'essay' ? '整本导出按篇目顺序成集；选单篇即只导出这一篇。' : '只导出所选篇目（含其小节）；默认全部篇目。'}
+            </span>
+          </div>
+        )}
+
         {/* 失效章节提示 */}
         {invalidChapterIds.length > 0 && (
           <div className="flex items-start gap-2 p-2.5 rounded-lg bg-danger/10 border border-danger/30 text-11 text-danger">
@@ -590,7 +642,7 @@ export default function ExportFormatDialog({
                 {enableChapterRange && (
                   <div className="mt-2 space-y-1.5">
                     <div className="flex items-center justify-between text-11 text-ink-500">
-                      <span>已选 {picked.size} / {chapters.length} 章</span>
+                      <span>已选 {picked.size} / {pieceChapters.length} 章</span>
                       <span className="flex items-center gap-1">
                         <Button variant="secondary" size="xs" onClick={() => setPicked(new Set(orderedAll.map(c => c.id)))}>全选</Button>
                         <Button variant="secondary" size="xs" onClick={() => setPicked(new Set())}>清空</Button>
@@ -778,7 +830,7 @@ export default function ExportFormatDialog({
                 {enableChapterRange && (
                   <div className="mt-2 space-y-1.5">
                     <div className="flex items-center justify-between text-11 text-ink-500">
-                      <span>已选 {picked.size} / {chapters.length} 章</span>
+                      <span>已选 {picked.size} / {pieceChapters.length} 章</span>
                       <span className="flex items-center gap-1">
                         <Button variant="secondary" size="xs" onClick={() => setPicked(new Set(orderedAll.map(c => c.id)))}>全选</Button>
                         <Button variant="secondary" size="xs" onClick={() => setPicked(new Set())}>清空</Button>
@@ -831,7 +883,7 @@ export default function ExportFormatDialog({
                 {enableChapterRange && (
                   <div className="mt-2 space-y-1.5">
                     <div className="flex items-center justify-between text-11 text-ink-500">
-                      <span>已选 {picked.size} / {chapters.length} 章</span>
+                      <span>已选 {picked.size} / {pieceChapters.length} 章</span>
                       <span className="flex items-center gap-1">
                         <Button variant="secondary" size="xs" onClick={() => setPicked(new Set(orderedAll.map(c => c.id)))}>全选</Button>
                         <Button variant="secondary" size="xs" onClick={() => setPicked(new Set())}>清空</Button>
