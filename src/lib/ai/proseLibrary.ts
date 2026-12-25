@@ -1,4 +1,4 @@
-// ============ 描写素材库 · 注入块格式化与动作预算（4.1.1 · Phase 3）============
+// ============ 语料库 · 注入块格式化与动作预算（4.1.1 · Phase 3）============
 //
 // 注入块进提示词的唯一入口：所有数字/枚举来自 shared/proseLibrary.json，不在这里另写字面量。
 // 注入块用 promptGuard 的随机 nonce 边界块包裹 —— 素材卡正文是作者内容（可能来自摘录文本），
@@ -7,7 +7,7 @@ import { CONTRACT, LIMITS } from '../../../shared/proseLibrary.mjs'
 import { authorBlock, newAuthorFence } from '@/lib/ai/promptGuard'
 import type { ProseRecallCard, ProseSettings } from '../../../shared/proseLibrary.mjs'
 
-export type ProseAction = 'polish' | 'expand' | 'rewrite' | 'passage'
+export type ProseAction = 'polish' | 'expand' | 'rewrite' | 'passage' | 'inline'
 
 export interface ProseBudget { enabled: boolean; maxCards: number; maxChars: number }
 
@@ -26,7 +26,7 @@ export function resolveProseBudget(settings: ProseSettings, action: string): Pro
   return { enabled: true, maxCards: Math.min(b.maxCards, settings.maxCards), maxChars: Math.min(b.maxChars, settings.maxChars) }
 }
 
-export const PROSE_BLOCK_TITLE = '【描写素材库参考 · 仅供手法借鉴】'
+export const PROSE_BLOCK_TITLE = '【语料库参考 · 仅供手法借鉴】'
 
 const PROSE_BLOCK_GUIDE =
   '下面是作者自己收藏的描写素材卡（不是本作设定，不是待改写正文，也不参与情节推进）。' +
@@ -55,7 +55,7 @@ export function formatProseReceipt(cards: ProseRecallCard[]): string {
   if (!cards || !cards.length) return ''
   const words = cards.reduce((s, c) => s + (Number(c.words) || 0), 0)
   const titles = cards.map(c => `《${c.title}》`).join('')
-  return `已用描写素材库：${cards.length} 张 / ${words} 字${titles}`
+  return `已用语料库：${cards.length} 张 / ${words} 字${titles}`
 }
 
 export { LIMITS as PROSE_LIMITS }

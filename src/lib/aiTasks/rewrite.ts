@@ -11,7 +11,7 @@ import { enforceWordRange, WORD_TOLERANCE } from '@/lib/editor/wordRange'
 import { countWords } from '@/lib/editor/textStats'
 import { deAiGenerateRule } from '@/lib/ai/deAiStyle'
 import { activeFingerprintNote } from '@/lib/ai/styleFingerprint'
-// 4.1.1 · 描写素材库：润色 / 扩写 / 改写三档在 fpNote 之后、deAiGenerateRule 之前追加参考块（精简 / 续写不接）
+// 4.1.1 · 语料库：润色 / 扩写 / 改写三档在 fpNote 之后、deAiGenerateRule 之前追加参考块（精简 / 续写不接）
 import { proseRef, EMPTY_PROSE_RECEIPT, type ProseRefReceipt } from '@/lib/ai/proseRef'
 import { proseBudgetFor } from '@/lib/ai/proseLibrary'
 import { isLocalProvider } from '@/lib/ai/modelCapacity'
@@ -137,7 +137,7 @@ export interface ChapterRewriteOpts {
    */
   acpText?: (prompt: string, opts?: { signal?: AbortSignal }) => Promise<string>
   /**
-   * 4.1.1 · 描写素材库回执（可选）。只在本次确实带入素材卡时回调一行回执（结果面板显示用）；
+   * 4.1.1 · 语料库回执（可选）。只在本次确实带入素材卡时回调一行回执（结果面板显示用）；
    * 未开启 / 未命中 / 超时 / 熔断 / 仅本地模式跳过云端 —— 都会回调空回执（text=''）。
    */
   onProseReceipt?: (r: ProseRefReceipt) => void
@@ -166,7 +166,7 @@ export async function aiRewriteChapter(o: ChapterRewriteOpts): Promise<string> {
   // 🔴 文风档（#015）插在去 AI 味纪律**之前**（deAi 必须钉在最末，见上一条注释）。
   //    空档时 `fpNote` 为空串 ⇒ 数组里连这一段都没有，行为与改造前逐字一致。
   const fpNote = await activeFingerprintNote()
-  // 4.1.1 · 描写素材库：只有「润色 / 扩写 / 改写」三档接入（精简 / 续写不接，见规划 §4.6）。
+  // 4.1.1 · 语料库：只有「润色 / 扩写 / 改写」三档接入（精简 / 续写不接，见规划 §4.6）。
   //   本地性：ACP 通道（acpText）一律按非本地处理；API 通道看 provider 是否本地（isLocalProvider）。
   let proseReceipt: ProseRefReceipt = EMPTY_PROSE_RECEIPT
   const proseAction = o.action === 'polish' || o.action === 'expand' || o.action === 'rewrite' ? o.action : null
@@ -179,7 +179,7 @@ export async function aiRewriteChapter(o: ChapterRewriteOpts): Promise<string> {
     })
   }
   o.onProseReceipt?.(proseReceipt)
-  // 🔴 顺序固定：… → 文风档 → 描写素材库参考 → deAiGenerateRule（去 AI 味必须钉最末）
+  // 🔴 顺序固定：… → 文风档 → 语料库参考 → deAiGenerateRule（去 AI 味必须钉最末）
   const sys = [CHAPTER_REWRITE_BASE, CHAPTER_REWRITE_ACTION_RULES[o.action], scopeRule, ...(fpNote ? [fpNote] : []), ...(proseReceipt.block ? [proseReceipt.block] : []), deAiGenerateRule('full')].join('\n\n')
 
   /**

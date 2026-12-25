@@ -144,7 +144,7 @@ export async function startChapterRewrite(p: {
       ...(prevTail ? { contextTail: prevTail } : {}),
       signal: ctl.signal,
       onToken: d => { buf += d; flush() },
-      // 4.1.1 · 描写素材库回执：本次确实带入素材卡时才有一行；重合告警用同一份卡片正文比对
+      // 4.1.1 · 语料库回执：本次确实带入素材卡时才有一行；重合告警用同一份卡片正文比对
       onProseReceipt: r => {
         const cur = H().getSnap().rewrite
         if (cur && (r.text || r.bodies.length)) {

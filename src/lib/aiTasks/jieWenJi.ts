@@ -18,7 +18,7 @@ import type { PromptDef } from '@/lib/ai/promptSettings'
 import { cleanChapterOutput } from '@/lib/aiTasks/rewrite'
 import { deAiGenerateRule } from '@/lib/ai/deAiStyle'
 import { AcpStructuredError, acpField, acpJsonInstruction, acpList, acpNumber, decodeAcpRows } from '@/lib/agentHost/acpStructured'
-// 4.1.1 · 描写素材库：选区改稿（passage）在 P_rewrite_passage 之后追加参考块（常规路径进 system，ACP 分支拼入一次性提示词）
+// 4.1.1 · 语料库：选区改稿（passage）在 P_rewrite_passage 之后追加参考块（常规路径进 system，ACP 分支拼入一次性提示词）
 import { proseRef, EMPTY_PROSE_RECEIPT, type ProseRefReceipt } from '@/lib/ai/proseRef'
 import { isLocalProvider } from '@/lib/ai/modelCapacity'
 
@@ -445,7 +445,7 @@ export interface RewriteResult {
   rewritten: string
   /** 一句话说明改了什么 */
   notes: string
-  /** 4.1.1 · 描写素材库回执（仅本次确实带入素材卡时存在） */
+  /** 4.1.1 · 语料库回执（仅本次确实带入素材卡时存在） */
   proseReceipt?: string
   /** 4.1.1 · 本次带入的素材卡正文（只供重合告警比对） */
   proseBodies?: string[]
@@ -459,9 +459,9 @@ export async function aiRewritePassage(
     signal?: AbortSignal
     onToken?: (delta: string) => void
     acpText?: (prompt: string) => Promise<string>
-    /** 4.1.1 · 是否接入描写素材库（默认接；自审自修等内部修正链路传 false） */
+    /** 4.1.1 · 是否接入语料库（默认接；自审自修等内部修正链路传 false） */
     prose?: boolean
-    /** 4.1.1 · 描写素材库回执（只在确实带入素材卡时 text 非空；其余情况均为空回执） */
+    /** 4.1.1 · 语料库回执（只在确实带入素材卡时 text 非空；其余情况均为空回执） */
     onProseReceipt?: (r: ProseRefReceipt) => void
   },
 ): Promise<RewriteResult> {
@@ -471,7 +471,7 @@ export async function aiRewritePassage(
   //    只有【选中段落】是待改写的原文，需要边界保护。
   // 2.9.2 · ②：三段并存（动作 → 额外要求 → 目标字数），拼装逻辑抽成纯函数便于单测
   const askText = buildRewriteAsk(ask, countWords(passage))
-  // 4.1.1 · 描写素材库（动作 passage，预算 2 张 / 240 字）：常规路径追加在 P_rewrite_passage 之后；
+  // 4.1.1 · 语料库（动作 passage，预算 2 张 / 240 字）：常规路径追加在 P_rewrite_passage 之后；
   //   ACP 一律按非本地处理（localOnly 默认开时不读取素材卡）。失败 / 超时 / 熔断 → 空块，照常改稿。
   const cfg = opts?.acpText ? null : await requireProviderFor('review')
   let proseReceipt: ProseRefReceipt = EMPTY_PROSE_RECEIPT

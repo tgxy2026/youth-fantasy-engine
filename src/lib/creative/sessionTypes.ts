@@ -152,7 +152,7 @@ export interface RewriteState {
    * 🔴 **不影响改写结果**，只是这句提示让作者知道"这次找不回命令行式的候选"。
    */
   candidateError?: string
-  /** 4.1.1 · 描写素材库回执（一行；空 = 本次未带素材卡） */
+  /** 4.1.1 · 语料库回执（一行；空 = 本次未带素材卡） */
   proseReceipt?: string
   /** 4.1.1 · 本次带入的素材卡正文（只供重合告警比对） */
   proseBodies?: string[]

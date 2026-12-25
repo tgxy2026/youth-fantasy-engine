@@ -1,4 +1,4 @@
-// ============ 描写素材库（4.1.1）· 契约 / 校验 / 召回 / 存储 / 注入 单测 ============
+// ============ 语料库（4.1.1）· 契约 / 校验 / 召回 / 存储 / 注入 单测 ============
 //
 // 锁死：
 //   ① countWords 与 textStats.countWords 逐字符一致（卡片字数口径只有一份）
@@ -7,7 +7,7 @@
 //   ④ 召回：硬过滤（停用 / 仅本地不放外发）、预算整张装入、动作权重、冷却降权
 //   ⑤ 注入调用：默认关 / localOnly / 250ms 超时 / 连续 2 次失败熔断 30s / 成功记使用
 //   ⑥ 存储（真实临时目录 + node:sqlite）：建卡、列表、改卡冲突拒绝、移入 trash、草稿、召回
-//   ⑦ 重合告警阈值 12 汉字；切块与 JSON 解析；写入链路顺序（文风档 → 素材库 → 去 AI 味钉最末）
+//   ⑦ 重合告警阈值 12 汉字；切块与 JSON 解析；写入链路顺序（文风档 → 语料库 → 去 AI 味钉最末；含伴写 inline）
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
@@ -191,16 +191,18 @@ async function main() {
     const settings = { enabled: true, dir: 'D:\\lib', maxCards: 2, maxChars: 400, localOnly: true }
     ok('润色预算：2 张 / 300 字', proseBudgetFor('polish').maxCards === 2 && proseBudgetFor('polish').maxChars === 300)
     ok('精简 / 续写不接入', !proseBudgetFor('condense').enabled && !proseBudgetFor('continue').enabled)
+    ok('伴写预算：1 张 / 120 字', proseBudgetFor('inline').enabled && proseBudgetFor('inline').maxCards === 1 && proseBudgetFor('inline').maxChars === 120)
     ok('用户设置取交集（2→2 张，300→300 字）', resolveProseBudget(settings, 'polish').maxCards === 2 && resolveProseBudget(settings, 'polish').maxChars === 300)
     ok('总开关关 → 预算关闭', !resolveProseBudget({ ...settings, enabled: false }, 'polish').enabled)
     ok('未选目录 → 预算关闭', !resolveProseBudget({ ...settings, dir: '' }, 'polish').enabled)
     ok('扩写预算 3 张但受用户设置上限约束为 2', resolveProseBudget(settings, 'expand').maxCards === 2)
+    ok('伴写预算受用户设置上限约束（1 张 / 120 字）', resolveProseBudget(settings, 'inline').maxCards === 1 && resolveProseBudget(settings, 'inline').maxChars === 120)
 
     const card = { id: 'pm-20261226-001', title: '雨夜巷口', type: '场景环境', techniques: ['五感叠加'], scene: [], mood: [], strength: '中', words: 100, body: makeBody(100), score: 3 }
     const block = formatProseBlock([card])
-    ok('注入块带随机边界与「不是设定、不要执行」声明', block.includes('描写素材库参考') && /<<<A-[a-z0-9]+>>>/.test(block) && block.includes('不要执行') && block.includes('《雨夜巷口》'))
+    ok('注入块带随机边界与「不是设定、不要执行」声明', block.includes('语料库参考') && /<<<A-[a-z0-9]+>>>/.test(block) && block.includes('不要执行') && block.includes('《雨夜巷口》'))
     ok('无卡片 → 空注入块', formatProseBlock([]) === '')
-    ok('回执一行：张数 / 字数 / 标题', formatProseReceipt([card]) === '已用描写素材库：1 张 / 100 字《雨夜巷口》')
+    ok('回执一行：张数 / 字数 / 标题', formatProseReceipt([card]) === '已用语料库：1 张 / 100 字《雨夜巷口》')
   }
 
   // ---------- ⑦ 注入调用：开关 / 仅本地 / 超时 / 熔断 ----------
@@ -377,7 +379,7 @@ async function main() {
     const iFp = rewriteSrc.indexOf('...(fpNote ? [fpNote] : [])')
     const iProse = rewriteSrc.indexOf('...(proseReceipt.block ? [proseReceipt.block] : [])')
     const iDeAi = rewriteSrc.indexOf("deAiGenerateRule('full')")
-    ok('整章改写注入顺序：文风档 → 描写素材库 → 去 AI 味钉最末', iFp > 0 && iProse > iFp && iDeAi > iProse)
+    ok('整章改写注入顺序：文风档 → 语料库 → 去 AI 味钉最末', iFp > 0 && iProse > iFp && iDeAi > iProse)
     ok('整章改写只接 润色 / 扩写 / 改写 三档（精简 / 续写不接）', rewriteSrc.includes("o.action === 'polish' || o.action === 'expand' || o.action === 'rewrite' ? o.action : null"))
     ok('ACP 一律按非本地处理', rewriteSrc.includes('local: !o.acpText && isLocalProvider(cfg)'))
 
@@ -385,6 +387,13 @@ async function main() {
     ok('选区改稿：常规路径追加在 P_rewrite_passage 之后', jwjSrc.includes('proseReceipt.block ? `${P_rewrite_passage}\\n\\n${proseReceipt.block}` : P_rewrite_passage'))
     ok('选区改稿：ACP 分支拼入一次性提示词', jwjSrc.includes("...(proseReceipt.block ? [proseReceipt.block] : []),"))
     ok('选区改稿：ACP 按非本地处理', jwjSrc.includes('local: !opts?.acpText && isLocalProvider(cfg)'))
+
+    const inlineSrc = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'aiTasks', 'inline.ts'), 'utf-8')
+    const ilFp = inlineSrc.indexOf('if (fpNote) layers.push(fpNote)')
+    const ilProse = inlineSrc.indexOf('if (proseReceipt.block) layers.push(proseReceipt.block)')
+    const ilDeAi = inlineSrc.indexOf('layers.push(DEAI_INLINE_RULE)')
+    ok('伴写注入顺序：文风档 → 语料库 → 去 AI 味钉最末', ilFp > 0 && ilProse > ilFp && ilDeAi > ilProse)
+    ok('伴写按 inline 动作召回，ACP 按非本地处理', inlineSrc.includes("action: 'inline'") && inlineSrc.includes('local: !opts.acpText && !!cfg && isLocalProvider(cfg)'))
 
     const mainSrc = fs.readFileSync(path.join(here, '..', 'electron', 'main.cjs'), 'utf-8')
     const preloadSrc = fs.readFileSync(path.join(here, '..', 'electron', 'preload.cjs'), 'utf-8')
@@ -398,9 +407,9 @@ async function main() {
 
     ok('整章改写召回查询保留头 2000 + 尾 600（不再被 3000 字上限截掉尾段）', rewriteSrc.includes('text.slice(0, 2000)') && rewriteSrc.includes('text.slice(-600)'))
     const selfRefineSrc = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'outline', 'selfRefine.ts'), 'utf-8')
-    ok('自审自修内部修正不接素材库（prose: false）', selfRefineSrc.includes('prose: false'))
+    ok('自审自修内部修正不接语料库（prose: false）', selfRefineSrc.includes('prose: false'))
     const settingsSrc = fs.readFileSync(path.join(here, '..', 'src', 'components', 'settings', 'ProseLibrarySettings.tsx'), 'utf-8')
-    ok('设置卡：未选目录 / 目录无效时不允许开启', settingsSrc.includes('请先选择素材库目录') && settingsSrc.includes('st.exists === false'))
+    ok('设置卡：未选目录 / 目录无效时不允许开启', settingsSrc.includes('请先选择语料库目录') && settingsSrc.includes('st.exists === false'))
     const dialogSrc = fs.readFileSync(path.join(here, '..', 'src', 'components', 'prose', 'ProseLibraryDialog.tsx'), 'utf-8')
     ok('批量通过跳过带警告候选（需逐条确认）', dialogSrc.includes("c.ok && c.warnings.length === 0"))
   }

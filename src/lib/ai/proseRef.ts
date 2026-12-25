@@ -1,4 +1,4 @@
-// ============ 描写素材库 · 召回调用（默认实例；核心在 proseRefCore.ts）============
+// ============ 语料库 · 召回调用（默认实例；核心在 proseRefCore.ts）============
 //
 // 写作链路（整章改写 rewrite.ts / 选区改稿 jieWenJi.ts）从 `@/lib/ai/proseRef` 取默认实例。
 // 纯核心与传输层分离：单测直接 import `proseRefCore`，不会把 db / preload 桥拉进 Node。

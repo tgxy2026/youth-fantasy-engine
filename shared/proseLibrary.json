@@ -57,13 +57,15 @@
     "rewrite": { "enabled": true, "maxCards": 2, "maxChars": 360 },
     "condense": { "enabled": false },
     "continue": { "enabled": false },
-    "passage": { "enabled": true, "maxCards": 2, "maxChars": 240 }
+    "passage": { "enabled": true, "maxCards": 2, "maxChars": 240 },
+    "inline": { "enabled": true, "maxCards": 1, "maxChars": 120 }
   },
   "actionWeights": {
     "polish": { "techniques": ["短句节奏", "动词推进", "白描", "细节特写", "通感", "对比反衬"], "types": ["修辞句式", "人物描写", "心理描写"] },
     "expand": { "techniques": ["五感叠加", "动作分解", "细节特写", "环境映照", "心理外化", "意象反复"], "types": ["场景环境", "动作战斗", "人物描写"] },
     "rewrite": { "techniques": ["视角限制", "对话潜台词", "方言声口", "侧面烘托", "节奏顿挫", "悬念钩子"], "types": ["对话声口", "转场开头", "场景环境"] },
-    "passage": { "techniques": ["短句节奏", "动词推进", "白描", "五感叠加", "细节特写"], "types": ["人物描写", "心理描写", "修辞句式"] }
+    "passage": { "techniques": ["短句节奏", "动词推进", "白描", "五感叠加", "细节特写"], "types": ["人物描写", "心理描写", "修辞句式"] },
+    "inline": { "techniques": ["短句节奏", "动词推进", "白描", "细节特写", "五感叠加"], "types": ["场景环境", "动作战斗", "人物描写", "心理描写"] }
   },
   "extract": {
     "temperature": 0.25,

@@ -1,6 +1,6 @@
-// ============ 描写素材库 · 全局管理弹窗（4.1.1 · Phase 1/2）============
+// ============ 语料库 · 全局管理弹窗（4.1.1 · Phase 1/2）============
 //
-// 入口挂在「模型设置 → 描写素材库」设置卡上（4.0 起约定：全局弹窗由设置卡自己挂载）。
+// 入口挂在「模型设置 → 语料库」设置卡上（4.0 起约定：全局弹窗由设置卡自己挂载）。
 // 三个页签：卡片（浏览 / 编辑 / 启停 / 删除）｜整理（粘贴或选文件 → 仅本地模型出候选）｜审核（逐张通过 / 修改 / 弃用 → 入库）。
 // 🔴 卡片与草稿都只通过 IPC 读写用户选定目录；本组件不接触 fs，不往引擎数据里写任何素材内容。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -100,7 +100,7 @@ function CardsTab({ dir, onChanged }: { dir: string; onChanged: () => void }) {
     const r = await proseApi.deleteCard(dir, id)
     setConfirmDeleteId(null)
     if (!r.ok) { showToast(r.error || '删除失败', 'error'); return }
-    showToast('已移入素材库的 trash 回收目录', 'success')
+    showToast('已移入语料库的 trash 回收目录', 'success')
     reload()
   }
 
@@ -127,7 +127,7 @@ function CardsTab({ dir, onChanged }: { dir: string; onChanged: () => void }) {
       {error && <div className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-11 text-red-300">{error}</div>}
       {loading && <div className="text-11 text-ink-500 py-3">读取中…</div>}
       {!loading && !error && cards.length === 0 && (
-        <div className="text-12 text-ink-500 py-6 text-center">{appliedQuery || typeFilter ? '没有符合条件的素材卡' : '素材库还是空的 —— 到「整理」页粘贴或选一段文本，让本地模型帮你摘候选'}</div>
+        <div className="text-12 text-ink-500 py-6 text-center">{appliedQuery || typeFilter ? '没有符合条件的素材卡' : '语料库还是空的 —— 到「整理」页粘贴或选一段文本，让本地模型帮你摘候选'}</div>
       )}
 
       <ul className="space-y-1.5">
@@ -608,10 +608,10 @@ export default function ProseLibraryDialog({ open, onClose, dir, settings, onCha
 
   if (!open) return null
   return (
-    <Modal open={open} onClose={onClose} title="描写素材库" width={880} maxHeight="88vh"
+    <Modal open={open} onClose={onClose} title="语料库" width={880} maxHeight="88vh"
       footer={<div className="text-10 text-ink-500">数据只存在你选择的目录（{settings.dir || '未连接'}）；不进作品数据、导出包与云同步 · 总开关为{settings.enabled ? '开启' : '关闭'}</div>}>
       <div className="space-y-3">
-        <div className="flex items-center gap-1 border-b border-ink-700 pb-1" role="tablist" aria-label="描写素材库页签">
+        <div className="flex items-center gap-1 border-b border-ink-700 pb-1" role="tablist" aria-label="语料库页签">
           {tabs.map(t => (
             <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
               className={`px-3 py-1 text-12 rounded-t ${tab === t.key ? 'bg-ink-700/70 text-amber' : 'text-ink-400 hover:text-ink-100'}`}>
@@ -619,7 +619,7 @@ export default function ProseLibraryDialog({ open, onClose, dir, settings, onCha
             </button>
           ))}
         </div>
-        {!dir && <div className="rounded border border-amber/40 bg-amber/5 px-2 py-1 text-11 text-amber">还没有连接素材库目录 —— 请先在「模型设置 → 描写素材库」里点「选择目录」。</div>}
+        {!dir && <div className="rounded border border-amber/40 bg-amber/5 px-2 py-1 text-11 text-amber">还没有连接语料库目录 —— 请先在「模型设置 → 语料库」里点「选择目录」。</div>}
         {dir && (
           <>
             {/* 三个页签保持挂载、只切显隐：切页签不会丢掉正在整理的进度与已粘贴文本 */}

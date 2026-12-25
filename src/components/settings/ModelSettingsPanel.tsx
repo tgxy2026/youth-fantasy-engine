@@ -88,7 +88,7 @@ export default function ModelSettingsPanel() {
         {/* 正文写作链路的额度总闸门 */}
         <AIWriterBudgetPanel refreshKey={cfgVer} />
 
-        {/* 4.1.1 · 描写素材库（全局功能；仅 Electron 桌面版渲染；数据在引擎外用户目录） */}
+        {/* 4.1.1 · 语料库（全局功能；仅 Electron 桌面版渲染；数据在引擎外用户目录） */}
         <ProseLibrarySettings refreshKey={cfgVer} />
 
         {/* 联网检索（低频区默认收起） */}

@@ -366,7 +366,7 @@ function extractTerms(text) {
   return [...terms]
 }
 
-const ACTION_TO_CARD_ACTION = { polish: '润色', expand: '扩写', rewrite: '改写', passage: '润色' }
+const ACTION_TO_CARD_ACTION = { polish: '润色', expand: '扩写', rewrite: '改写', passage: '润色', inline: '续写' }
 
 /**
  * @param {object} p

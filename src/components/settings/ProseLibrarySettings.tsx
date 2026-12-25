@@ -1,8 +1,8 @@
-// ============ 模型设置 → 描写素材库 设置卡（4.1.1 · Phase 1）============
+// ============ 模型设置 → 语料库 设置卡（4.1.1 · Phase 1）============
 //
 // 全局功能，不占项目页签；仅 Electron 桌面版渲染（网页 / 便携版无主进程桥 → 直接不出现）。
-// 设置卡只做四件事：总开关（默认关）｜选素材库目录（引擎外）｜每轮最多卡数 / 字数｜仅本地模型开关；
-// 「打开描写素材库」按钮挂全局管理弹窗（卡片 / 整理 / 审核）。
+// 设置卡只做四件事：总开关（默认关）｜选语料库目录（引擎外）｜每轮最多卡数 / 字数｜仅本地模型开关；
+// 「打开语料库」按钮挂全局管理弹窗（卡片 / 整理 / 审核）。
 import { useCallback, useEffect, useState } from 'react'
 import { BookOpen, FolderOpen, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/common/Button'
@@ -47,16 +47,16 @@ export default function ProseLibrarySettings({ refreshKey = 0 }: Props) {
 
   const toggleEnabled = async (v: boolean) => {
     if (v) {
-      if (!settings?.dir) { showToast('请先选择素材库目录，再开启描写素材库', 'info'); return }
+      if (!settings?.dir) { showToast('请先选择语料库目录，再开启语料库', 'info'); return }
       const st = await proseApi.status(settings.dir)
       if (!st.ok || st.exists === false) {
-        showToast(st.error || '素材库目录不存在或未连接，请重新选择目录后再开启', 'error')
+        showToast(st.error || '语料库目录不存在或未连接，请重新选择目录后再开启', 'error')
         return
       }
     }
     const next = await saveProseSettings({ enabled: v })
     setSettings(next)
-    showToast(v ? '描写素材库已开启：写作时会按动作参考已启用的卡片' : '描写素材库已关闭：写作提示词不再带入任何卡片', 'success')
+    showToast(v ? '语料库已开启：写作时会按动作参考已启用的卡片' : '语料库已关闭：写作提示词不再带入任何卡片', 'success')
   }
 
   const chooseDir = async () => {
@@ -68,7 +68,7 @@ export default function ProseLibrarySettings({ refreshKey = 0 }: Props) {
       const next = await saveProseSettings({ dir: r.dir })
       setSettings(next)
       setStatus(r.status || await proseApi.status(r.dir))
-      showToast(`素材库目录已设为 ${r.dir}`, 'success')
+      showToast(`语料库目录已设为 ${r.dir}`, 'success')
     } finally { setBusy(false) }
   }
 
@@ -104,8 +104,8 @@ export default function ProseLibrarySettings({ refreshKey = 0 }: Props) {
     <section data-guide="settings-prose-library" className="rounded-lg border border-ink-700 bg-ink-800/40 p-4">
       <div className="flex flex-wrap items-center gap-2">
         <BookOpen size={14} className="shrink-0 text-amber" />
-        <h2 className="text-14 font-semibold text-ink-100">描写素材库</h2>
-        <HelpPopover title="描写素材库怎么用" width="24rem" size={12}>
+        <h2 className="text-14 font-semibold text-ink-100">语料库</h2>
+        <HelpPopover title="语料库怎么用" width="24rem" size={12}>
           {`把你自己收藏的描写素材卡（场景 / 人物 / 心理 / 对话 / 动作 / 转场 / 句式）放进来，写作时按动作参考 —— 只借鉴手法与节奏，不照抄原句、不带入素材里的设定。
 
 · 总开关默认关：不打开就不会出现在任何写作提示词里。
@@ -119,7 +119,7 @@ export default function ProseLibrarySettings({ refreshKey = 0 }: Props) {
         {settings && (
           <label className="flex items-center gap-1.5 text-12 text-ink-300 cursor-pointer select-none">
             <input type="checkbox" className="accent-amber" checked={settings.enabled} onChange={e => void toggleEnabled(e.target.checked)} />
-            开启描写素材库
+            开启语料库
           </label>
         )}
       </div>
@@ -131,7 +131,7 @@ export default function ProseLibrarySettings({ refreshKey = 0 }: Props) {
       {settings && (
         <>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="text-12 text-ink-300">素材库目录</span>
+            <span className="text-12 text-ink-300">语料库目录</span>
             <code className="rounded bg-ink-900/70 px-2 py-0.5 text-11 text-ink-200 break-all">{settings.dir || '（未连接）'}</code>
             <Button variant="secondary" size="sm" disabled={busy} onClick={() => void chooseDir()}>
               <FolderOpen size={12} /> {settings.dir ? '更换目录' : '选择目录'}
@@ -142,7 +142,7 @@ export default function ProseLibrarySettings({ refreshKey = 0 }: Props) {
               </Button>
             )}
             <Button variant="primary" size="sm" disabled={!settings.dir} onClick={() => setDialogOpen(true)}>
-              <BookOpen size={12} /> 打开描写素材库
+              <BookOpen size={12} /> 打开语料库
             </Button>
           </div>
 

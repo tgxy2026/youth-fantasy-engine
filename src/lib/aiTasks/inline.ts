@@ -6,6 +6,9 @@ import { deAiGenerateRule } from '@/lib/ai/deAiStyle'
 import { authorBlock, newAuthorFence } from '@/lib/ai/promptGuard'
 import type { PromptDef } from '@/lib/ai/promptSettings'
 import { activeFingerprintNote } from '@/lib/ai/styleFingerprint'
+// 4.1.1 · 语料库：伴写接入（动作 inline，预算 1 张 / ≤120 字）；块在文风档之后、去 AI 味纪律之前
+import { proseRef } from '@/lib/ai/proseRef'
+import { isLocalProvider } from '@/lib/ai/modelCapacity'
 
 // ---------- 颉文姬⑦：AI 伴写（inline ghost 逐句续写 · 2.2.0） ----------
 //
@@ -163,6 +166,16 @@ export async function aiInlineSuggest(contextBefore: string, opts: InlineSuggest
   //    无档时返回空串 ⇒ 整层不注入。位置在去 AI 味规则**之前**（那条必须钉在末尾，见文件头第 1 条依据）。
   const fpNote = await activeFingerprintNote()
   if (fpNote) layers.push(fpNote)
+  // 4.1.1 · 语料库：伴写按需参考（动作 inline，预算 1 张 / ≤120 字）。ACP 一律按非本地处理；
+  //   开关关 / 未选目录 / 服务超时熔断 / 云端模型且仅本地开启时 recall 返回空块，不进入 layers。
+  try {
+    const proseReceipt = await proseRef().recall({
+      action: 'inline',
+      query: body.length > 1200 ? body.slice(-1200) : body,
+      local: !opts.acpText && !!cfg && isLocalProvider(cfg),
+    })
+    if (proseReceipt.block) layers.push(proseReceipt.block)
+  } catch { /* 语料库不可用不打扰伴写 */ }
   // 「换一句」：上一句必须**整段**给出来，模型才认得出要避开什么。
   // ⚠️ 位置在去 AI 味规则**之前** —— 那条纪律必须钉在 system 末尾才有效（见文件头第 1 条依据）。
   if (opts.avoid?.trim()) {

@@ -70,8 +70,9 @@ import { PROSE_LIBRARY_ARTICLES } from '@/lib/help/articles/prose-library'
 //   68（同日补全）：篇目档案（状态/目标/标签/备注）与未归属设定改绑/删除入口写入说明；
 //   69（同日再补）：正文定位高亮（搜索 / 校对定位 / 批注 / 提及）与跳转选中条目写入说明；
 //   70（同日审计零散项）：搜索替换「.* 正则」按钮文案补齐为「.* 正则匹配」，帮助同步。
-// 71（2026-12-26 · 4.1.1）：新增 prose-library（描写素材库使用篇）与 whats-new-411 接入 version-index，发版口径同步至 4.1.1。
-export const CONTENT_VERSION = 71
+// 71（2026-12-26 · 4.1.1）：新增 prose-library（语料库使用篇）与 whats-new-411 接入 version-index，发版口径同步至 4.1.1；
+//   72（同日）：功能定名「语料库」（原规划名与内置设定素材库冲突），并补充 AI 伴写（1 张 / 120 字）接入说明。
+export const CONTENT_VERSION = 72
 
 /** 这套内容核对时对应的软件版本 */
 export const SUPPORTED_APP_VERSION = '4.1.1'
