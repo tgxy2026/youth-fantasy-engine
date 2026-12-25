@@ -163,6 +163,8 @@ async function main() {
     switcherNew.includes('data-collection-piece-trigger') && switcherNew.includes('role="menu"')
     && switcherNew.includes('role="menuitemradio"') && switcherNew.includes('PIECE_STATUS_DOT')
     && switcherNew.includes('在正文编辑中管理篇目'))
+  ok('切换器只在拿到最新篇目列表后校正当前篇目（防旧快照覆盖编辑器刚切换的篇目）',
+    switcherNew.includes('const cur = readActivePieceId(projectId)') && switcherNew.includes('pieces.some(v => v.id === cur)'))
   ok('无篇目空态整块不渲染、未归属仅在有数据时以图标角标出现',
     switcherNew.includes('if (!hasPieces && unassignedCount === 0) return null')
     && switcherNew.includes('{unassignedCount > 0 && (') && switcherNew.includes('countUnassignedSettings'))

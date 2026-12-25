@@ -14,7 +14,7 @@ import { Button } from '@/components/common/Button'
 import * as db from '@/lib/db'
 import type { Chapter, Volume } from '@/lib/types'
 import { realVolumes } from '@/lib/outline/freeVolume'
-import { writeActivePieceId } from '@/lib/collection/activePiece'
+import { readActivePieceId, writeActivePieceId } from '@/lib/collection/activePiece'
 import { countUnassignedSettings } from '@/lib/collection/unassigned'
 import { PIECE_STATUS_DOT } from '@/lib/collection/pieceProfile'
 import { Z } from '@/lib/app/zLayer'
@@ -55,10 +55,19 @@ export default function CollectionPieceSwitcher({
         countUnassignedSettings(projectId).catch(() => 0),
       ])
       if (seqRef.current !== seq) return
-      setVolumes(realVolumes(vs).sort((a, b) => a.order - b.order))
+      const pieces = realVolumes(vs).sort((a, b) => a.order - b.order)
+      setVolumes(pieces)
       setChapters(cs)
       setUnassignedCount(unassigned)
       setLoaded(true)
+      // 首进 / 当前篇目被删时落到第一篇；清空失效值 —— 只在拿到最新篇目列表后判定，
+      // 避免旧快照把编辑器刚切换到的有效篇目又覆盖回第一篇（4.1.0 封版前实测竞态）。
+      const cur = readActivePieceId(projectId)
+      if (pieces.length > 0) {
+        if (!cur || !pieces.some(v => v.id === cur)) writeActivePieceId(projectId, pieces[0].id)
+      } else if (cur) {
+        writeActivePieceId(projectId, '')
+      }
     } catch {
       if (seqRef.current !== seq) return
       setVolumes([])
@@ -79,17 +88,6 @@ export default function CollectionPieceSwitcher({
     window.addEventListener('yfe:volumes-changed', onVolumes)
     return () => window.removeEventListener('yfe:volumes-changed', onVolumes)
   }, [kind, refresh])
-
-  // 当前篇目失效（被删 / 首次进入）时落到第一篇，不保留空作用域（须等卷列表读完再判定，避免误清）
-  useEffect(() => {
-    if (kind !== 'short-story' || !projectId || !loaded) return
-    const stale = !!activePieceId && !volumes.some(v => v.id === activePieceId)
-    if (volumes.length > 0 && (!activePieceId || stale)) {
-      writeActivePieceId(projectId, volumes[0].id)
-    } else if (volumes.length === 0 && activePieceId) {
-      writeActivePieceId(projectId, '')
-    }
-  }, [kind, projectId, loaded, volumes, activePieceId])
 
   // 菜单打开：点外部 / Esc 收起
   useEffect(() => {
