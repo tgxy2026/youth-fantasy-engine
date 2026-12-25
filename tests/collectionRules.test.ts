@@ -8,6 +8,7 @@
 //  ⑤ 合集预设：projectType=custom + collection 标记 + features 覆盖基础页签。
 import {
   PROJECT_PRESETS, collectionProjectSpec, collectionMetaOf,
+  matchesProjectCatalogFilter, projectShapeKeyOf, projectShapeLabelOf, collectionShortLabelOf,
 } from '../src/lib/app/projectPresets'
 import { tabVisible, LOCKED_IDS } from '../src/lib/schema'
 import {
@@ -110,6 +111,31 @@ function ok(name: string, cond: boolean, extra = '') {
   ok('短篇预设 features 含角色/设定页签', ['char-main', 'relations', 'nations'].every(id => story.features.includes(id)))
   ok('散文预设 features 不含设定页签', !essay.features.some(id => COLLECTION_STORY_TABS.includes(id)))
   ok('collectionMetaOf 版本为 1', collectionMetaOf('essay').version === 1 && collectionMetaOf('short-story').kind === 'short-story')
+}
+
+// ---------- 4b. 项目中心四档筛选与形态展示 ----------
+{
+  const projFull = { projectType: 'full' as const }
+  const projCustom = { projectType: 'custom' as const }
+  const projStory = { projectType: 'custom' as const, collection: collectionMetaOf('short-story') }
+  const projEssay = { projectType: 'custom' as const, collection: collectionMetaOf('essay') }
+  ok('形态键：完整 / 自定义 / 短篇合集 / 散文合集',
+    [projFull, projCustom, projStory, projEssay].map(projectShapeKeyOf).join(',') === 'full,custom,short-story,essay')
+  ok('合集筛选独立一档：只匹配带 collection 的项目',
+    matchesProjectCatalogFilter(projStory, 'collection') && matchesProjectCatalogFilter(projEssay, 'collection')
+    && !matchesProjectCatalogFilter(projCustom, 'collection') && !matchesProjectCatalogFilter(projFull, 'collection'))
+  ok('自定义筛选不再混入合集',
+    matchesProjectCatalogFilter(projCustom, 'custom')
+    && !matchesProjectCatalogFilter(projStory, 'custom') && !matchesProjectCatalogFilter(projEssay, 'custom'))
+  ok('完整筛选仍只匹配完整项目',
+    matchesProjectCatalogFilter(projFull, 'full')
+    && !matchesProjectCatalogFilter(projCustom, 'full') && !matchesProjectCatalogFilter(projStory, 'full'))
+  ok('全部筛选放行所有形态', [projFull, projCustom, projStory, projEssay].every(p => matchesProjectCatalogFilter(p, 'all')))
+  ok('详情/分组形态标签',
+    projectShapeLabelOf(projFull) === '完整项目' && projectShapeLabelOf(projCustom) === '自定义项目'
+    && projectShapeLabelOf(projStory) === '短篇小说合集' && projectShapeLabelOf(projEssay) === '散文·诗歌合集')
+  ok('列表行/项目头合集简称',
+    collectionShortLabelOf('short-story') === '短篇合集' && collectionShortLabelOf('essay') === '散文合集' && collectionShortLabelOf(null) === '')
 }
 
 // ---------- 5. 篇目档案纯函数 ----------

@@ -40,7 +40,9 @@ import ProjectHubDetail, { type ProjectHubRow } from '@/components/app/ProjectHu
 import ProjectCatalogRow from '@/components/app/ProjectCatalogRow'
 import ProjectCatalogFilters, { type ProjectFilterType, type ProjectSortKey } from '@/components/app/ProjectCatalogFilters'
 import ProjectCreateForm, { type CreateFormValue } from '@/components/app/ProjectCreateForm'
-import { collectionProjectSpec } from '@/lib/app/projectPresets'
+import {
+  collectionProjectSpec, matchesProjectCatalogFilter, projectShapeKeyOf, PROJECT_SHAPE_LABELS,
+} from '@/lib/app/projectPresets'
 import ProjectEditDialog, { type EditFormValue } from '@/components/app/ProjectEditDialog'
 import { ProjectHubNoProjects, ProjectHubNoSelection } from '@/components/app/ProjectHubEmptyStates'
 
@@ -129,7 +131,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   const filteredProjects = useMemo(() => {
     const kw = query.trim().toLowerCase()
     const base = projects.filter(p => {
-      if (filterType !== 'all' && (p.projectType ?? 'full') !== filterType) return false
+      if (!matchesProjectCatalogFilter(p, filterType)) return false
       if (!kw) return true
       // 3.7.5：搜索也认《作品信息》里的简介（卡片显示的是它，搜不到就成了两套）
       return p.name.toLowerCase().includes(kw)
@@ -380,10 +382,11 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
 
   const listGroups = sortBy === 'recent'
     ? [{ key: 'recent', label: '最近活动', items: filteredProjects }]
-    : [
-        { key: 'full', label: '完整项目', items: filteredProjects.filter(p => (p.projectType ?? 'full') === 'full') },
-        { key: 'custom', label: '自定义项目', items: filteredProjects.filter(p => (p.projectType ?? 'full') === 'custom') },
-      ].filter(g => g.items.length > 0)
+    : (['full', 'custom', 'short-story', 'essay'] as const).map(key => ({
+        key,
+        label: PROJECT_SHAPE_LABELS[key],
+        items: filteredProjects.filter(p => projectShapeKeyOf(p) === key),
+      })).filter(g => g.items.length > 0)
 
   return (
     <div data-project-hub className="min-h-screen lg:h-[calc(100vh/var(--ui-zoom,1))] bg-transparent overflow-y-auto lg:overflow-hidden relative flex flex-col">

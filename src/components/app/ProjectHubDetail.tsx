@@ -5,6 +5,7 @@ import type * as db from '@/lib/db'
 import type { BackupKind, BackupMeta } from '@/lib/db/backups'
 import type { Project } from '@/lib/types'
 import { normalizeGenrePack } from '@/lib/schemaTemplates/index'
+import { projectShapeKeyOf, PROJECT_SHAPE_LABELS } from '@/lib/app/projectPresets'
 import { Button } from '@/components/common/Button'
 import SafeImage from '@/components/common/SafeImage'
 import Tooltip from '@/components/common/Tooltip'
@@ -71,7 +72,10 @@ export default function ProjectHubDetail({
   const auto5minBackups = recentBackups.filter(bk => bk.kind === 'auto5min')
   const dailyBackups = recentBackups.filter(bk => bk.kind === 'daily')
   const genreName = normalizeGenrePack(selected.genre)
-  const isCustom = (selected.projectType ?? 'full') === 'custom'
+  const shapeKey = projectShapeKeyOf(selected)
+  const shapeLabel = PROJECT_SHAPE_LABELS[shapeKey]
+  const isCollection = shapeKey === 'short-story' || shapeKey === 'essay'
+  const shapeHighlighted = shapeKey !== 'full'
 
   const titleSizeCls = selected.name.length <= 10
     ? 'text-[24px] 2xl:text-[28px] leading-snug'
@@ -169,11 +173,11 @@ export default function ProjectHubDetail({
 
             <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-11 text-ink-400 ws-num">
               <span className={`px-2 py-0.5 text-10 rounded-md border font-medium ${
-                isCustom
+                shapeHighlighted
                   ? 'border-amber/35 bg-amber/12 text-amber'
                   : 'border-ink-700 bg-ink-900/70 text-ink-200'
               }`}>
-                {isCustom ? '自定义项目' : '完整项目'}
+                {shapeLabel}
               </span>
               <span className="px-2 py-0.5 text-10 rounded-md border border-ink-700/75 bg-ink-900/55 text-ink-300">
                 {genreName}
@@ -243,11 +247,11 @@ export default function ProjectHubDetail({
               <div className="grid grid-cols-2 gap-2 flex-1">
                 <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-3 py-2 flex flex-col justify-center transition-colors hover:border-amber/35">
                   <div className="text-[20px] leading-tight font-bold text-ink-50 ws-num">{selected.stats?.volumes ?? 0}</div>
-                  <div className="mt-0.5 text-10 text-ink-500">卷</div>
+                  <div className="mt-0.5 text-10 text-ink-500">{isCollection ? '篇目' : '卷'}</div>
                 </div>
                 <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-3 py-2 flex flex-col justify-center transition-colors hover:border-amber/35">
                   <div className="text-[20px] leading-tight font-bold text-ink-50 ws-num">{selected.stats?.chapters ?? 0}</div>
-                  <div className="mt-0.5 text-10 text-ink-500">章</div>
+                  <div className="mt-0.5 text-10 text-ink-500">{isCollection ? '小节' : '章'}</div>
                 </div>
                 <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-3 py-2 flex flex-col justify-center transition-colors hover:border-amber/35">
                   <div className="text-[20px] leading-tight font-bold text-amber ws-num">{((selected.stats?.words ?? 0) / 10000).toFixed(1)}</div>

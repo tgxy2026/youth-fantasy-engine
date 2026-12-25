@@ -8,6 +8,7 @@ import SafeImage from '@/components/common/SafeImage'
 import SelectRow from '@/components/common/SelectRow'
 import ProjectAutoCover from '@/components/app/ProjectAutoCover'
 import { formatRelativeDay, type ProjectHubRow } from '@/components/app/ProjectHubDetail'
+import { collectionShortLabelOf } from '@/lib/app/projectPresets'
 
 export default function ProjectCatalogRow({
   project,
@@ -20,6 +21,7 @@ export default function ProjectCatalogRow({
   onSelect: () => void
   onOpen: () => void
 }) {
+  const collectionLabel = collectionShortLabelOf(project.collection?.kind)
   return (
     <SelectRow
       selected={active}
@@ -49,8 +51,15 @@ export default function ProjectCatalogRow({
         />
       )}
       <div className="min-w-0 flex-1">
-        <div className={`text-13 font-semibold truncate ${active ? 'text-ink-50' : 'text-ink-100'}`}>
-          {project.name}
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div className={`text-13 font-semibold truncate ${active ? 'text-ink-50' : 'text-ink-100'}`}>
+            {project.name}
+          </div>
+          {collectionLabel && (
+            <span className="shrink-0 rounded px-1 py-px text-9 leading-tight text-amber bg-amber/12 border border-amber/25">
+              {collectionLabel}
+            </span>
+          )}
         </div>
         <div className="mt-0.5 text-11 text-ink-500 ws-num truncate">
           {project.stats?.chapters ?? 0} 章 · {((project.stats?.words ?? 0) / 10000).toFixed(1)} 万字 · {formatRelativeDay(project.updatedAt)}

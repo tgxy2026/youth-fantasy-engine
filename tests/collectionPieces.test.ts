@@ -142,6 +142,34 @@ async function main() {
   ok('未归属弹窗支持改绑与删除', unassignedSrc.includes('withPieceScope') && unassignedSrc.includes('deleteTableRow') && unassignedSrc.includes('deleteCardRecord'))
   const exportDlg = read('src/components/dialogs/ExportFormatDialog.tsx')
   ok('散文导出启用同题去重', exportDlg.includes('dedupeTitleAcrossVolume') && exportDlg.includes("collectionKind === 'essay'"))
+  // ---------- ④b。项目中心四档筛选与合集形态标识 / 侧栏篇目切换器优化（4.1.0 patch） ----------
+  const catalogSrc = read('src/components/app/ProjectCatalogFilters.tsx')
+  const hubSrc = read('src/components/app/ProjectHub.tsx')
+  ok('项目中心筛选四档：全部 / 完整 / 自定义 / 合集',
+    catalogSrc.includes("k: 'collection'") && catalogSrc.includes("k: 'custom'") && catalogSrc.includes("k: 'full'"))
+  ok('筛选逻辑走统一形态判据（合集不再混进自定义）',
+    hubSrc.includes('matchesProjectCatalogFilter') && hubSrc.includes('PROJECT_SHAPE_LABELS')
+    && !hubSrc.includes("(p.projectType ?? 'full') !== filterType"))
+  const detailSrc = read('src/components/app/ProjectHubDetail.tsx')
+  const rowSrc = read('src/components/app/ProjectCatalogRow.tsx')
+  ok('详情与列表行显示准确形态（短篇合集 / 散文合集）',
+    detailSrc.includes('projectShapeKeyOf') && detailSrc.includes('PROJECT_SHAPE_LABELS')
+    && rowSrc.includes('collectionShortLabelOf'))
+  const sideSrc = read('src/components/app/Sidebar.tsx')
+  ok('项目头带合集简称徽标并把导航传给篇目切换器',
+    sideSrc.includes('collectionShortLabelOf') && sideSrc.includes('onNavigate={onNavigate}'))
+  const switcherNew = read('src/components/collection/CollectionPieceSwitcher.tsx')
+  ok('侧栏篇目切换器改为单行胶囊 + 下拉菜单（状态点/字数/管理入口）',
+    switcherNew.includes('data-collection-piece-trigger') && switcherNew.includes('role="menu"')
+    && switcherNew.includes('role="menuitemradio"') && switcherNew.includes('PIECE_STATUS_DOT')
+    && switcherNew.includes('在正文编辑中管理篇目'))
+  ok('无篇目空态整块不渲染、未归属仅在有数据时以图标角标出现',
+    switcherNew.includes('if (!hasPieces && unassignedCount === 0) return null')
+    && switcherNew.includes('{unassignedCount > 0 && (') && switcherNew.includes('countUnassignedSettings'))
+  const unassignedLib = read('src/lib/collection/unassigned.ts')
+  ok('未归属读取抽成共用模块（弹窗与角标同源）',
+    unassignedLib.includes('loadUnassignedSettings') && unassignedLib.includes('countUnassignedSettings')
+    && unassignedSrc.includes('loadUnassignedSettings'))
 
   console.log(`\n—— collectionPieces 用例结束：${pass} 通过 / ${fail} 失败`)
   if (fail > 0) process.exit(1)

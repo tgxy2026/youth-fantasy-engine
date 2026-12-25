@@ -8,18 +8,14 @@
  *   · 删除：确认后彻底删除该条设定（不可恢复）。
  * 🔴 只读当前项目、只列合集可见的卡片/表格页签（不碰章节台账 chapter-vol-*）。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import * as db from '@/lib/db'
-import { TABS, isVolumeLedgerTab } from '@/lib/schema'
-import { collectionAllowsTab } from '@/lib/collection/rules'
-import { classifyRowScope, withPieceScope } from '@/lib/collection/scope'
-import { realVolumes } from '@/lib/outline/freeVolume'
-import { resolveRowTitle } from '@/lib/settings/rowTitle'
-import { isInternalFieldKey } from '@/lib/world/worldSets'
-import type { CardRecord, TableRow, Volume } from '@/lib/types'
+import { withPieceScope } from '@/lib/collection/scope'
+import { loadUnassignedSettings, type UnassignedSettingsItem } from '@/lib/collection/unassigned'
+import type { Volume } from '@/lib/types'
 
 interface Props {
   open: boolean
@@ -27,29 +23,7 @@ interface Props {
   onClose: () => void
 }
 
-type UnassignedItem =
-  | {
-    key: string
-    kind: 'table'
-    tabId: string
-    tabName: string
-    recordId: string
-    title: string
-    state: 'orphan' | 'unassigned'
-    data: Record<string, string>
-    record: TableRow
-  }
-  | {
-    key: string
-    kind: 'card'
-    tabId: string
-    tabName: string
-    recordId: string
-    title: string
-    state: 'orphan' | 'unassigned'
-    data: Record<string, string>
-    record: CardRecord
-  }
+type UnassignedItem = UnassignedSettingsItem
 
 const selectCls = 'h-7 max-w-[150px] rounded-md border border-ink-700 bg-ink-900/80 px-2 text-11 text-ink-100 outline-none focus:border-amber/60'
 
@@ -62,58 +36,24 @@ export default function UnassignedSettingsDialog({ open, projectId, onClose }: P
   const [targets, setTargets] = useState<Record<string, string>>({})
   const [reloadKey, setReloadKey] = useState(0)
 
-  const tabs = useMemo(
-    () => TABS.filter(t => collectionAllowsTab(t.id, 'short-story')
-      && (t.type === 'card' || t.type === 'table')
-      && !isVolumeLedgerTab(t.id)),
-    [],
-  )
-
   useEffect(() => {
     if (!open || !projectId) return
     let alive = true
     setLoading(true)
     setError('')
     setTargets({})
-    void (async () => {
-      try {
-        const vols = realVolumes(await db.getVolumesFor(projectId))
-        const valid = new Set(vols.map(v => v.id))
-        const groups = await Promise.all(tabs.map(async tab => {
-          const out: UnassignedItem[] = []
-          if (tab.type === 'card') {
-            const recs = await db.getCardRecordsFor(projectId, tab.id)
-            for (const r of recs) {
-              const st = classifyRowScope(r.data, valid)
-              if (st.kind === 'piece') continue
-              const clean = Object.keys(r.data).filter(k => !isInternalFieldKey(k))
-              const title = (r.name ?? '').trim() || resolveRowTitle(tab, r.data, { keys: clean }).trim() || '未命名条目'
-              out.push({ key: `card:${r.id}`, kind: 'card', tabId: tab.id, tabName: tab.name, recordId: r.id, title, state: st.kind, data: r.data, record: r })
-            }
-          } else {
-            const rows = await db.getTableRowsFor(projectId, tab.id)
-            for (const r of rows) {
-              const st = classifyRowScope(r.data, valid)
-              if (st.kind === 'piece') continue
-              const clean = Object.keys(r.data).filter(k => !isInternalFieldKey(k))
-              const title = resolveRowTitle(tab, r.data, { keys: clean }).trim() || '未命名条目'
-              out.push({ key: `table:${r.id}`, kind: 'table', tabId: tab.id, tabName: tab.name, recordId: r.id, title, state: st.kind, data: r.data, record: r })
-            }
-          }
-          return out
-        }))
-        if (!alive) return
-        setPieces(vols)
-        setItems(groups.flat())
-        setLoading(false)
-      } catch (e) {
-        if (!alive) return
-        setError(e instanceof Error ? e.message : String(e))
-        setLoading(false)
-      }
-    })()
+    void loadUnassignedSettings(projectId).then(res => {
+      if (!alive) return
+      setPieces(res.pieces)
+      setItems(res.items)
+      setLoading(false)
+    }).catch(e => {
+      if (!alive) return
+      setError(e instanceof Error ? e.message : String(e))
+      setLoading(false)
+    })
     return () => { alive = false }
-  }, [open, projectId, tabs, reloadKey])
+  }, [open, projectId, reloadKey])
 
   const reload = useCallback(() => setReloadKey(k => k + 1), [])
 

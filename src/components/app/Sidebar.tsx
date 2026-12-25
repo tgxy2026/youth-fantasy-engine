@@ -41,6 +41,7 @@ import { isDemoProjectName } from '@/lib/constants'
 import NavBadge from '@/components/common/NavBadge'
 import { useCommunityBadge } from '@/components/community/useCommunityBadge'
 import CollectionPieceSwitcher from '@/components/collection/CollectionPieceSwitcher'
+import { collectionShortLabelOf } from '@/lib/app/projectPresets'
 
 const GROUP_ICONS: Record<string, React.ReactNode> = {
   '工作面板': <LayoutDashboard size={15} />,
@@ -355,6 +356,14 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-13 font-semibold text-ink-50 truncate tracking-tight" title={projectName}>{projectName}</span>
             <span className="text-10 text-ink-500 shrink-0 ws-num">{APP_VERSION_LABEL}</span>
+            {ctx.collection && (
+              <span
+                className="text-9 leading-none px-1 py-0.5 rounded border border-amber/25 bg-amber/15 text-amber shrink-0 whitespace-nowrap"
+                title="合集项目"
+              >
+                {collectionShortLabelOf(ctx.collection)}
+              </span>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
@@ -367,7 +376,7 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
         </div>
       </div>
       {/* 4.1.0 短篇小说合集：当前篇目选择器（其他形态不渲染） */}
-      <CollectionPieceSwitcher ctx={ctx} />
+      <CollectionPieceSwitcher ctx={ctx} onNavigate={onNavigate} />
       {returnSource && (
         <div className="px-3 py-1.5 border-b border-ink-700/60 shrink-0">
           <BackToSource {...returnSource} />

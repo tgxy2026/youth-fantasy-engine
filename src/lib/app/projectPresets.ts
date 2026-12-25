@@ -96,6 +96,50 @@ export function collectionProjectSpec(kind: CollectionKind): { projectType: 'cus
   return { projectType: 'custom', features: collectionTabsFor(kind), collection: collectionMetaOf(kind) }
 }
 
+/** 4.1.0 · 项目中心筛选与形态展示：普通长篇按 完整 / 自定义；合集单列一档 */
+export type ProjectCatalogFilter = 'all' | 'full' | 'custom' | 'collection'
+export type ProjectShapeKey = 'full' | 'custom' | 'short-story' | 'essay'
+
+/** 项目形态展示名（详情页徽标 / 列表分组用） */
+export const PROJECT_SHAPE_LABELS: Record<ProjectShapeKey, string> = {
+  full: '完整项目',
+  custom: '自定义项目',
+  'short-story': '短篇小说合集',
+  essay: '散文·诗歌合集',
+}
+
+/** 合集简称（项目头小徽标 / 列表行角标用） */
+export const COLLECTION_SHORT_LABELS: Record<CollectionKind, string> = {
+  'short-story': '短篇合集',
+  essay: '散文合集',
+}
+
+export interface ProjectShapeLike {
+  projectType?: 'full' | 'custom'
+  collection?: { kind: CollectionKind } | null
+}
+
+/** 形态键：合集优先于 projectType；无 collection 走完整 / 自定义 */
+export function projectShapeKeyOf(p: ProjectShapeLike): ProjectShapeKey {
+  if (p.collection) return p.collection.kind
+  return (p.projectType ?? 'full') === 'custom' ? 'custom' : 'full'
+}
+
+/** 项目中心「全部 / 完整 / 自定义 / 合集」四档筛选（合集从自定义里独立出来） */
+export function matchesProjectCatalogFilter(p: ProjectShapeLike, filter: ProjectCatalogFilter): boolean {
+  if (filter === 'all') return true
+  if (filter === 'collection') return !!p.collection
+  return !p.collection && (p.projectType ?? 'full') === filter
+}
+
+export function projectShapeLabelOf(p: ProjectShapeLike): string {
+  return PROJECT_SHAPE_LABELS[projectShapeKeyOf(p)]
+}
+
+export function collectionShortLabelOf(kind: CollectionKind | null | undefined): string {
+  return kind ? COLLECTION_SHORT_LABELS[kind] : ''
+}
+
 /** 仅用于测试 / 诊断：合集预设解析结果必须覆盖全部必选模块 */
 export function missingLockedOf(preset: ProjectPreset): string[] {
   if (preset.projectType !== 'custom') return []

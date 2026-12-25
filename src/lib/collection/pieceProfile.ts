@@ -10,6 +10,15 @@ import type { Volume } from '@/lib/types'
 export const PIECE_STATUSES = ['构思', '草稿', '修改', '完稿', '已发布'] as const
 export type PieceStatus = (typeof PIECE_STATUSES)[number]
 
+/** 状态圆点颜色（与章节状态同色系；侧栏篇目菜单用） */
+export const PIECE_STATUS_DOT: Record<PieceStatus, string> = {
+  '构思': 'bg-ink-500',
+  '草稿': 'bg-amber',
+  '修改': 'bg-orange-400',
+  '完稿': 'bg-emerald-400',
+  '已发布': 'bg-emerald-500',
+}
+
 export interface PieceProfileForm {
   status: string
   targetWords: string
