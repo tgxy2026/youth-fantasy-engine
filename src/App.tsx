@@ -799,7 +799,7 @@ export default function App() {
       {searchOpen && (
         <FullTextSearch onClose={() => setSearchOpen(false)}
           onOpenChapter={(id, position) => { setSearchOpen(false); navigate('editor', id, undefined, position) }}
-          onNavigateTab={(tabId) => { setSearchOpen(false); navigate(tabId) }} ctx={visCtx} />
+          onNavigateTab={(tabId, recordId) => { setSearchOpen(false); navigate(tabId, undefined, recordId) }} ctx={visCtx} />
       )}
       {/* #031 定期提醒把数据导出到外部文件。
           3.5.1 · U4：不再全局挂全屏 Modal —— 项目内挂 Sidebar 底部、项目中心挂 DataDock，

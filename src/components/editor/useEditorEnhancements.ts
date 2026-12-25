@@ -10,6 +10,8 @@ import { usePersistedBool } from '@/lib/settings/uiPrefs'
 import { countWords } from '@/lib/editor/textStats'
 import { wordCountModeOf } from '@/lib/editor/wordCountMode'
 import { type TextDecorationRange } from '@/lib/editor/decorations'
+import { showLocateHighlight } from '@/lib/editor/locateHighlight'
+import { useLocateHighlight } from '@/components/editor/useLocateHighlight'
 import type { EditorSurface } from '@/lib/editor/editorSurface'
 import { getParagraphRangeForSelection } from '@/lib/editor/paragraphRange'
 import {
@@ -347,8 +349,12 @@ export function useEditorEnhancements(args: Args) {
     return out
   }, [aux.notesCtrl.notes, draftContent])
 
+  // 4.1.0：定位高亮（搜索 / 校对定位 / 批注 / 状态栏诊断 / 提及跳转共用）
+  const locateRanges = useLocateHighlight(activeId, draftContent)
+
   const decorationActive = Boolean(
     highlightOn || focusDim || ttsActiveSeg || noteRanges.length > 0 || aiSpans.length > 0
+    || locateRanges.length > 0
     || (styleWarnOn && (telemetry?.styleWarnRanges.length ?? 0) > 0),
   )
 
@@ -370,8 +376,9 @@ export function useEditorEnhancements(args: Args) {
         if (!r.meta || draftContent.slice(r.start, r.end) === r.meta) all.push(r)
       }
     }
+    if (locateRanges.length > 0) all.push(...locateRanges)
     return all
-  }, [decorationActive, highlightOn, refRanges, focusDim, draftContent, selSpan.start, selSpan.end, ttsActiveSeg, noteRanges, aiSpans, styleWarnOn, telemetry])
+  }, [decorationActive, highlightOn, refRanges, focusDim, draftContent, selSpan.start, selSpan.end, ttsActiveSeg, noteRanges, aiSpans, styleWarnOn, telemetry, locateRanges])
 
   const locateRange = useCallback((start: number, end: number) => {
     const ta = taRef.current
@@ -380,7 +387,8 @@ export function useEditorEnhancements(args: Args) {
     ta.setSelectionRange(start, end)
     syncSelSpan()
     ta.scrollToOffset(start, 'center')
-  }, [syncSelSpan, taRef])
+    if (activeId) showLocateHighlight({ chapterId: activeId, start, end, content: draftContent })
+  }, [syncSelSpan, taRef, activeId, draftContent])
 
   return {
     chapterGoal, setChapterGoalValue, cycleGoal, wordsPerHour, sessionNetWords: speedTracker.sessionNetWords,

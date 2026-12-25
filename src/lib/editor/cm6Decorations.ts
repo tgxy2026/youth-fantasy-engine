@@ -48,6 +48,8 @@ const decoNoteMark = Decoration.mark({ class: 'deco-note' })
 const decoStyleWarnMark = Decoration.mark({ class: 'deco-style-warn' })
 const decoRefMark = Decoration.mark({ class: 'ref-mark' })
 const decoAiSpanMark = Decoration.mark({ class: 'deco-ai-span' })
+const decoLocateParaMark = Decoration.mark({ class: 'deco-locate-para' })
+const decoLocateMatchMark = Decoration.mark({ class: 'deco-locate-match' })
 
 function mergeIntervals(intervals: { start: number; end: number }[]): { start: number; end: number }[] {
   if (intervals.length <= 1) return intervals
@@ -98,6 +100,12 @@ export function buildCm6DecorationSet(docLength: number, input: Cm6DecorationInp
           break
         case 'ai-generated':
           items.push(decoAiSpanMark.range(start, end))
+          break
+        case 'locate-para':
+          items.push(decoLocateParaMark.range(start, end))
+          break
+        case 'locate-match':
+          items.push(decoLocateMatchMark.range(start, end))
           break
       }
     }

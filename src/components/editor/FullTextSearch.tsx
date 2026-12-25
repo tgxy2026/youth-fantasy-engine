@@ -26,8 +26,8 @@ interface Props {
    *    位置只来自**正文**里的整段短语命中；命中在标题/摘要里时传 undefined，宁可只开章节也不瞎跳。
    */
   onOpenChapter: (chapterId: string, position?: { offset: number; matchLength?: number; revision?: string }) => void
-  /** 跳转到某设定/角色页签 */
-  onNavigateTab: (tabId: string) => void
+  /** 跳转到某设定/角色页签；有记录 id 时页面会选中并高亮该条 */
+  onNavigateTab: (tabId: string, recordId?: string) => void
   /** 可见性上下文；精简 / 极简项目下被隐藏的页签数据不纳入检索，自定义项目按启用功能集过滤 */
   ctx: VisCtx
 }
@@ -153,6 +153,12 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
   const entryHeightAt = useCallback((i: number) => (entries[i]?.kind === 'header' ? 28 : 58), [entries])
   const virtual = useVirtualSlice({ count: entries.length, heightAt: entryHeightAt, scrollRef: listRef, overscan: 6, fallbackVisible: 40 })
 
+  /** 从结果 id（card-xxx / row-xxx）还原记录 id，用于跳转后选中目标行 */
+  const recordIdOf = (r: SearchResult): string | undefined => {
+    const m = /^(?:card|row)-(.+)$/.exec(r.id)
+    return m ? m[1] : undefined
+  }
+
   const open = (r: SearchResult) => {
     // 多处命中时，跳过去之后列表就没了 —— 说明一句「这是第几处」，作者才知道自己看到的是哪一句
     if (r.type === 'chapter' && r.hitCount != null && r.hitCount > 1) {
@@ -162,7 +168,7 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
       onOpenChapter(r.chapterId, r.matchAt == null ? undefined : {
         offset: r.matchAt, matchLength: r.matchLength, revision: r.contentRevision,
       })
-    } else if (r.tabId) onNavigateTab(r.tabId)
+    } else if (r.tabId) onNavigateTab(r.tabId, recordIdOf(r))
     onClose()
   }
 
@@ -195,7 +201,7 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
           />
           {!ready && <span className="text-11 text-ink-500 shrink-0">建索引…</span>}
           <HelpPopover title="全文检索怎么用" width="24rem" size={13} className="shrink-0">
-            {'全书级检索：章节正文、角色卡、全部设定表（国家/地理/术语/伏笔/关系…）一次搜尽。\n\n· Ctrl/Cmd + K 随时唤起；\n· 输入即出结果，按 章节 / 角色 / 设定 分组；\n· ↑ ↓ 选择，回车跳转：章节直达正文编辑，角色/设定直达所在页签；\n· Esc 关闭。\n\n中文按词/字切分，英文按单词；标题命中优先置顶。'}
+            {'全书级检索：章节正文、角色卡、全部设定表（国家/地理/术语/伏笔/关系…）一次搜尽。\n\n· Ctrl/Cmd + K 随时唤起；\n· 输入即出结果，按 章节 / 角色 / 设定 分组；\n· ↑ ↓ 选择，回车跳转：章节直达正文命中处并高亮，角色/设定直达所在页签并选中该条；\n· Esc 关闭。\n\n中文按词/字切分，英文按单词；标题命中优先置顶。'}
           </HelpPopover>
           <Button variant="icon-muted" onClick={onClose} className="p-1 shrink-0" title="关闭"><X size={16} /></Button>
         </div>

@@ -76,7 +76,7 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
   chapters: Chapter[]
   /** 当前打开的章。没有打开章时「本章」范围不可选（只能全书） */
   activeChapter?: Chapter | null
-  onOpenChapter: (id: string) => void
+  onOpenChapter: (id: string, position?: { offset: number; matchLength?: number }) => void
   onReplaced: (id: string, content: string) => void
   onClose: () => void
   /** 编辑器挂载捕获的存储归属：替换落库不得写进切换后的账号或存储空间 */
@@ -202,6 +202,13 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
     ? (searchedQuery.literal ? searchedQuery.text.trim() : searchedQuery.text)
     : q.trim()
   const resultScopeLabel = searchedScope === 'chapter' ? '本章' : '全书'
+
+  /** 点击命中章或某一段上下文：跳到精确偏移（只有章名命中时退回只开章节） */
+  const jumpToHit = (hit: SearchHit, match?: { offset: number; length: number }) => {
+    const target = match ?? hit.firstMatch
+    onOpenChapter(hit.chapter.id, target ? { offset: target.offset, matchLength: target.length } : undefined)
+    onClose()
+  }
 
   const replacePlan = useMemo(() => {
     if (!isReplace || !searched || !searchedQuery || replaceable === 0) return null
@@ -433,7 +440,8 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
             )}
             {visibleHits.map(hit => (
               <div key={hit.chapter.id} className="bg-ink-800 border border-ink-700 rounded-lg p-3">
-                <Button variant="bare" onClick={() => { onOpenChapter(hit.chapter.id); onClose() }} className="text-12 font-semibold text-amber hover:underline text-left">
+                <Button variant="bare" onClick={() => jumpToHit(hit)} className="text-12 font-semibold text-amber hover:underline text-left"
+                  title={hit.firstMatch ? '跳转到正文第一处命中并高亮' : '打开该章'}>
                   {hit.chapter.title}（{hit.count > 0 ? `${hit.count} 处` : '仅章名命中'}）→ 点击跳转
                 </Button>
                 {hit.titleHit && hit.count > 0 && (
@@ -443,7 +451,20 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
                   <span className="ml-2 text-10 text-amber">命中过多，此处数字为前 {hit.count} 处下限</span>
                 )}
                 <div className="mt-1.5 space-y-0.5">
-                  {hit.contexts.map((c, i) => <div key={i} className="text-11 text-ink-400">{c}</div>)}
+                  {hit.contexts.map((c, i) => {
+                    const m = hit.matches?.[i]
+                    return m ? (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => jumpToHit(hit, m)}
+                        title="点击跳转到正文这一处命中并高亮"
+                        className="block w-full text-left text-11 text-ink-400 hover:text-amber rounded px-1 -mx-1 py-0.5 hover:bg-ink-900/60 transition-colors"
+                      >
+                        {c}
+                      </button>
+                    ) : <div key={i} className="text-11 text-ink-400">{c}</div>
+                  })}
                 </div>
               </div>
             ))}

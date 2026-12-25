@@ -24,6 +24,8 @@ export type TextDecorationKind =
   | 'style-warn'
   | 'note-anchor'
   | 'ai-generated'
+  | 'locate-para'
+  | 'locate-match'
 
 export interface TextDecorationRange {
   start: number

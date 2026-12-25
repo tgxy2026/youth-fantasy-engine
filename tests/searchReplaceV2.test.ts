@@ -269,6 +269,29 @@ function main() {
       String(registry.match(/CONTENT_VERSION = (\d+)/)?.[1]))
   }
 
+  // ---------- 4.1.0 查找替换：命中偏移 + 精确跳转 + 定位高亮接线 ----------
+  {
+    const content = '开头没有。\n中间有林砚，后面又有林砚。\n结尾。'
+    const ch = chapter('h1', '测试章', content)
+    const hits = searchChaptersV2([ch], literal('林砚'))
+    const offset = content.indexOf('林砚')
+    ok('命中带 firstMatch 偏移（点击标题直达第一处）', hits[0]?.firstMatch?.offset === offset && hits[0]?.firstMatch?.length === 2,
+      JSON.stringify(hits[0]?.firstMatch))
+    ok('命中带 matches 列表且与 contexts 一一对应（上下文可逐条跳转）',
+      hits[0]?.matches?.length === hits[0]?.contexts.length && hits[0]?.matches?.[1]?.offset === content.lastIndexOf('林砚'))
+    const titleOnly = searchChaptersV2([chapter('h2', '林砚传', '正文没有')], literal('林砚'))[0]
+    ok('仅章名命中时不给偏移（只开章节，不瞎跳）', !!titleOnly && titleOnly.count === 0 && !titleOnly.firstMatch && !titleOnly.matches)
+    ok('命中偏移切片正好是原文', hits[0]?.firstMatch != null
+      && content.slice(hits[0].firstMatch.offset, hits[0].firstMatch.offset + hits[0].firstMatch.length) === '林砚')
+
+    const panel = read('src/components/editor/SearchReplacePanel.tsx')
+    const editor = read('src/components/editor/NovelEditor.tsx')
+    ok('查找替换面板提供 jumpToHit 并优先使用命中偏移', panel.includes('jumpToHit(hit)') && panel.includes('hit.firstMatch') && panel.includes('hit.matches?.[i]'))
+    ok('每段上下文可点击跳转到该处命中', /hit\.matches\?\.\[i\][\s\S]{0,260}jumpToHit\(hit, m\)/.test(panel))
+    ok('编辑器全局查找跳转走导航位置（同章/跨章都精确定位）',
+      /onOpenChapter=\{\(id, position\) =>[\s\S]{0,160}onNavigate\('editor', id, undefined, position\)/.test(editor))
+  }
+
   console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'} searchReplaceV2 ${pass}/${pass + fail}`)
   if (fail) process.exitCode = 1
 }

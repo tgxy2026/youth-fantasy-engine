@@ -3,6 +3,7 @@ import type { EditorSurface } from '@/lib/editor/editorSurface'
 import { contentRevision } from '@/lib/editor/editorViewMath'
 import { workspaceViews } from '@/lib/settings/workspaceViewState'
 import { showToast } from '@/components/dialogs/dialogs'
+import { showLocateHighlight } from '@/lib/editor/locateHighlight'
 
 export type OpenOffsetTarget = EditorSurface | HTMLTextAreaElement
 
@@ -133,6 +134,8 @@ export function useEditorOpenOffset({ enabled, activeId, openChapterId, offset, 
       } else if (isHtmlTa) {
         ta.scrollTop = scrollTopForOffset(content, offset, Number.parseFloat(getComputedStyle(ta).lineHeight), ta.clientHeight, ta.scrollHeight, top)
       }
+      // 4.1.0：滚到命中处后留下可见落点（整段底色 + 命中词强调），不依赖选中态是否可见
+      showLocateHighlight({ chapterId: activeId, start: offset, end, content: ta.value })
     })().catch(() => { /* Optional positioning must never change the chapter content or saving outcome. */ })
     return () => { disposed = true }
   }, [enabled, ownsPosition, activeId, openChapterId, requestKey, offset, matchLength, expectedRevision, content, taRef])

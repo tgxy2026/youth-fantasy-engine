@@ -8,6 +8,10 @@
 //   · 近似匹配（二元组）不进定位，只进摘要。
 import { chapterHitOffsets, ftsHitsToResults } from '../src/lib/search/search'
 import type { SearchDoc } from '../src/lib/search/search'
+import {
+  LOCATE_HIGHLIGHT_HOLD_MS, __resetLocateHighlightForTest, clearLocateHighlight, locateDecorationRanges,
+  normalizeLocateRange, paragraphRangeAt, readLocateHighlight, showLocateHighlight,
+} from '../src/lib/editor/locateHighlight'
 import { buildSearchIndexData, querySearchIndexData } from '../src/lib/workers/computeKernel'
 import type { FtsSearchHit } from '../src/lib/storage/storeOps'
 import type { VisCtx } from '../src/lib/schema'
@@ -170,6 +174,63 @@ const doc: SearchDoc = {
     /已定位到第 \$\{r\.hitIndex\} 处/.test(panel))
   ok('🔴 只定位、不写正文（面板里没有 setContent/updateContent 之类）',
     !/updateContent|setContent|saveChapter/.test(panel))
+}
+
+// ---------- 4.1.0 定位高亮：整段填充 + 命中词强调（纯逻辑） ----------
+{
+  __resetLocateHighlightForTest()
+  const text = '第一段，与目标无关。\n第二段有目标词，后面还有字。\n第三段。'
+  const at = text.indexOf('目标词')
+  const pr = paragraphRangeAt(text, at, at + 3)
+  ok('整段高亮按换行定界（整段 = 第二段，不漏前后段）',
+    pr.start === text.indexOf('第二段') && pr.end === text.indexOf('\n第三段'), JSON.stringify(pr))
+  showLocateHighlight({ chapterId: 'c1', start: at, end: at + 3, content: text })
+  const active = readLocateHighlight()
+  ok('定位高亮保存整段 + 命中词区间', !!active && active.paraStart === pr.start && active.paraEnd === pr.end && active.start === at && active.end === at + 3)
+  const ranges = locateDecorationRanges(active, 'c1', text)
+  ok('生成两条装饰：整段（locate-para）+ 命中词（locate-match）',
+    ranges.some(r => r.kind === 'locate-para' && r.start === pr.start && r.end === pr.end)
+    && ranges.some(r => r.kind === 'locate-match' && r.start === at && r.end === at + 3))
+  ok('章节不匹配 / 正文已变时不画高亮（防错位）',
+    locateDecorationRanges(active, 'c2', text).length === 0 && locateDecorationRanges(active, 'c1', text + '改').length === 0)
+  ok('零长度定位仍标出所在整段', (() => {
+    showLocateHighlight({ chapterId: 'c1', start: at, end: at, content: text })
+    const r = locateDecorationRanges(readLocateHighlight(), 'c1', text)
+    return r.some(x => x.kind === 'locate-para') && r.some(x => x.kind === 'locate-match' && x.end === at + 1)
+  })())
+  ok('越界范围被夹紧', JSON.stringify(normalizeLocateRange('abc', -5, 99)) === JSON.stringify({ start: 0, end: 3 })
+    && normalizeLocateRange('', 0, 1) === null)
+  showLocateHighlight({ chapterId: 'c1', start: at, end: at + 3, content: text })
+  const firstNonce = readLocateHighlight()?.nonce
+  showLocateHighlight({ chapterId: 'c1', start: 0, end: 1, content: text })
+  clearLocateHighlight(firstNonce)
+  ok('旧 nonce 的延迟清除不会误清最新定位', readLocateHighlight()?.nonce !== firstNonce && readLocateHighlight()?.start === 0)
+  clearLocateHighlight()
+  ok('clearLocateHighlight 清空状态、装饰为空', readLocateHighlight() === null && locateDecorationRanges(null, 'c1', text).length === 0)
+  ok('高亮保持时长足够看见（≥5 秒）', LOCATE_HIGHLIGHT_HOLD_MS >= 5000)
+  __resetLocateHighlightForTest()
+}
+
+// ---------- 4.1.0 定位高亮：接线守卫（所有正文定位入口共用同一落点标识） ----------
+{
+  const fs = await import('node:fs')
+  const read = (p: string) => fs.readFileSync(`${process.cwd()}/${p}`, 'utf8')
+  const openOffset = read('src/components/editor/useEditorOpenOffset.ts')
+  const proof = read('src/components/editor/useProofLocateJump.ts')
+  const enh = read('src/components/editor/useEditorEnhancements.ts')
+  const cm6 = read('src/lib/editor/cm6Decorations.ts')
+  const css = read('src/index.css')
+  ok('全文检索 / 提及 / 导航定位（useEditorOpenOffset）调用定位高亮', openOffset.includes('showLocateHighlight('))
+  ok('校对「定位原文」（useProofLocateJump）调用定位高亮', proof.includes('showLocateHighlight('))
+  ok('批注 / 状态栏诊断定位（locateRange）调用定位高亮且接入装饰', enh.includes('useLocateHighlight(') && enh.includes('showLocateHighlight(') && enh.includes('locateRanges'))
+  ok('CM6 装饰映射识别 locate-para / locate-match', cm6.includes('locate-para') && cm6.includes('locate-match') && cm6.includes('deco-locate-para') && cm6.includes('deco-locate-match'))
+  ok('样式含整段填充、命中词强调与纯黑白主题兜底', css.includes('.deco-locate-para') && css.includes('.deco-locate-match') && /data-theme='mono'[\s\S]{0,200}deco-locate-para/.test(css))
+  const fullText = read('src/components/editor/FullTextSearch.tsx')
+  const app = read('src/App.tsx')
+  ok('全文检索设定/角色结果带记录 id 跳转（选中并高亮该行）',
+    /onNavigateTab\(r\.tabId, recordIdOf\(r\)\)/.test(fullText) && /navigate\(tabId, undefined, recordId\)/.test(app))
+  const settingSearch = read('src/components/settings/SettingSearch.tsx')
+  ok('设定检索「跳转到」传记录 id', /onNavigate\(doc\.tabId, doc\.recordId\)/.test(settingSearch))
 }
 
 console.log(`\n—— fullTextLocate 用例结束：${pass} 通过 / ${fail} 失败`)

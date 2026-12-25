@@ -31,6 +31,12 @@ export const LEGACY_SEARCH_QUERY: Omit<SearchQuery, 'text'> = {
   wholeWord: false,
 }
 
+export interface SearchMatchRange {
+  /** 正文内偏移（UTF-16，与编辑器选区同口径） */
+  offset: number
+  length: number
+}
+
 export interface SearchHit {
   chapter: Chapter
   /** 正文命中处数（= 这条记录里可替换的数量） */
@@ -38,6 +44,10 @@ export interface SearchHit {
   /** 章名是否含关键词：只用于定位与提示，不参与替换 */
   titleHit: boolean
   contexts: string[]
+  /** 正文前若干处命中的位置（与 contexts 一一对应，用于精确跳转定位） */
+  matches?: SearchMatchRange[]
+  /** 正文第一处命中的位置（仅章名命中时无） */
+  firstMatch?: SearchMatchRange
   /** 该章正文命中数触及扫描上限（只影响统计/显示；替换仍会处理全部命中） */
   truncated?: boolean
 }
@@ -50,6 +60,10 @@ function buildHit(chapter: Chapter, compiled: CompiledQuery): SearchHit | null {
   const titleHit = compiled.findNext(chapter.title || '', 0) !== null
   if (count === 0 && !titleHit) return null
   const hit: SearchHit = { chapter, count, titleHit, contexts }
+  if (found.samples.length > 0 && count > 0) {
+    hit.matches = found.samples.map(m => ({ offset: m.index, length: m.length }))
+    hit.firstMatch = hit.matches[0]
+  }
   if (found.truncated) hit.truncated = true
   return hit
 }

@@ -72,7 +72,7 @@ interface Doc {
 }
 
 interface Props {
-  onNavigate?: (id: string) => void
+  onNavigate?: (id: string, recordId?: string) => void
   onDraftPendingChange?: (pending: boolean) => void
   /** 可见性上下文：精简/极简项目隐藏对应标记的页签，自定义项目按启用功能集过滤 */
   ctx: VisCtx
@@ -758,7 +758,7 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
                         {doc.fields.length === 0 && <div className="text-11 text-ink-500">（暂无内容）</div>}
                         {onNavigate && (
                           <Button variant="bare"
-                            onClick={() => onNavigate(doc.tabId)}
+                            onClick={() => onNavigate(doc.tabId, doc.recordId)}
                             className="text-11 text-ink-500 hover:text-amber transition-colors mt-1"
                           >
                             → 跳转到「{doc.source}」

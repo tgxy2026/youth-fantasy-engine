@@ -17,7 +17,7 @@ interface Props {
   dirtySearch: null | 'inline' | 'drawer'
   afterSearchSubmit: (action: () => void) => void
   setSearchDrawer: (v: boolean) => void
-  onNavigate?: (id: string) => void
+  onNavigate?: (id: string, chapterId?: string, rowId?: string, position?: { offset: number; matchLength?: number; revision?: string }) => void
   ctx: VisCtx
   searchDraftPending: (origin: 'inline' | 'drawer', pending: boolean) => void
   searchVisible: boolean
@@ -52,7 +52,11 @@ export function NovelEditorSidePanes({
       <Modal open={(!searchFits && searchDrawer) || dirtySearch === 'drawer'} onClose={() => afterSearchSubmit(() => setSearchDrawer(false))}
         title="设定检索" align="left" width={360} maxHeight="100vh"
         className="!rounded-none" bodyClassName="!p-0 min-h-0 !overflow-hidden flex flex-col">
-        <SettingSearch onNavigate={onNavigate} ctx={ctx} onDraftPendingChange={pending => searchDraftPending('drawer', pending)} />
+        <SettingSearch
+          onNavigate={onNavigate ? (tabId, rowId) => onNavigate(tabId, undefined, rowId) : undefined}
+          ctx={ctx}
+          onDraftPendingChange={pending => searchDraftPending('drawer', pending)}
+        />
       </Modal>
       {searchVisible && (
         <div
@@ -63,7 +67,11 @@ export function NovelEditorSidePanes({
         >
           {searchFits && <ResizeHandle pane={searchPane} label="检索栏宽度" layer={Z.pageHandle} />}
           {!searchFits && <div role="status" className="px-3 py-2 text-11 text-amber">设定尚未提交，暂时保留编辑面板；保存或取消后恢复布局。</div>}
-          <SettingSearch onNavigate={onNavigate} ctx={ctx} onDraftPendingChange={pending => searchDraftPending('inline', pending)} />
+          <SettingSearch
+            onNavigate={onNavigate ? (tabId, rowId) => onNavigate(tabId, undefined, rowId) : undefined}
+            ctx={ctx}
+            onDraftPendingChange={pending => searchDraftPending('inline', pending)}
+          />
         </div>
       )}
     </>

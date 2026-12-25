@@ -14,6 +14,7 @@ import type { EditorSurface } from '@/lib/editor/editorSurface'
 import { locateFailureText, locateQuote } from '@/lib/editor/proofLocate'
 import { measureCaretTop, scrollTopForOffset } from '@/components/editor/useEditorOpenOffset'
 import { subscribeProofLocate, type ProofLocateRequest, type ProofLocateReturnPrompt } from '@/components/editor/proofLocateChannel'
+import { showLocateHighlight } from '@/lib/editor/locateHighlight'
 
 export interface ProofLocateJumpArgs {
   /** 当前活动章节 ID；为空（未选章）时不接受定位 */
@@ -59,6 +60,8 @@ export function useProofLocateJump({ chapterId, taRef, onLocated }: ProofLocateJ
           ta.value, located.start, lineHeight, ta.clientHeight, ta.scrollHeight, measureCaretTop(ta, located.start),
         )
       }
+      // 4.1.0：落点高亮（整段 + 命中词），让作者在长文中一眼看到定位结果
+      showLocateHighlight({ chapterId: currentChapter, start: located.start, end: located.end, content: ta.value })
       notify?.({ start: located.start, end: located.end })
       if (request.source === 'tool') {
         // 工具弹窗已为这次定位收起 ⇒ 必须留返回入口，否则作者回不到结果列表

@@ -616,6 +616,18 @@
   text-decoration-thickness: 1.5px;
   text-underline-offset: 3px;
 }
+/* 4.1.0 定位高亮（纯黑白）：整段黑框，命中词反白，保证长文里一眼找到 */
+[data-theme='mono'] .deco-locate-para {
+  background: transparent;
+  outline: 2px solid #000000;
+  outline-offset: 2px;
+}
+[data-theme='mono'] .deco-locate-match {
+  background: #000000;
+  color: #FFFFFF;
+  outline: 2px solid #000000;
+  outline-offset: 1px;
+}
 [data-theme='mono'] .ai-origin-badge {
   background-color: #FFFFFF;
   color: #000000;
@@ -976,6 +988,34 @@ button:disabled { cursor: not-allowed; }
 .deco-ai-span:hover {
   background: rgb(var(--info) / 0.14);
   border-bottom-color: rgb(var(--info) / 0.8);
+}
+
+/* ---------- 4.1.0 正文定位高亮（搜索 / 校对定位 / 批注 / 提及跳转共用的落点标识） ---------- */
+/* 整段填色 + 命中词更重的填色与描边；多行段用 box-decoration-break 保持每行完整底色。 */
+.deco-locate-para {
+  background: rgb(var(--amber) / 0.26);
+  border-radius: 4px;
+  box-shadow: 0 0 0 1.5px rgb(var(--amber) / 0.55);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  animation: yfeLocateParaPulse 1.15s ease-out 1;
+}
+.deco-locate-match {
+  background: rgb(var(--amber) / 0.66);
+  color: inherit;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px rgb(var(--amber) / 0.9);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  animation: yfeLocateMatchPulse 1.15s ease-out 1;
+}
+@keyframes yfeLocateParaPulse {
+  0% { background: rgb(var(--amber) / 0.56); }
+  100% { background: rgb(var(--amber) / 0.26); }
+}
+@keyframes yfeLocateMatchPulse {
+  0% { background: rgb(var(--amber) / 0.9); box-shadow: 0 0 0 3px rgb(var(--amber) / 1); }
+  100% { background: rgb(var(--amber) / 0.66); box-shadow: 0 0 0 2px rgb(var(--amber) / 0.9); }
 }
 
 /* ---------- AI 伴写 ghost 建议（2.2.0） ---------- */

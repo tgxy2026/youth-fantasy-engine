@@ -55,7 +55,7 @@ import { wordCountModeOf } from '@/lib/editor/wordCountMode'
 
 interface Props {
   onStatsChange?: () => void
-  onNavigate?: (id: string) => void
+  onNavigate?: (id: string, chapterId?: string, rowId?: string, position?: { offset: number; matchLength?: number; revision?: string }) => void
   /** v1.3：唤起全文检索命令面板 */
   onOpenSearch?: () => void
   projectName?: string
@@ -842,7 +842,10 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
         <GlobalSearch
           chapters={chapters}
           activeChapter={active}
-          onOpenChapter={id => openChapter(id)}
+          onOpenChapter={(id, position) => {
+            if (position && onNavigate) onNavigate('editor', id, undefined, position)
+            else void openChapter(id)
+          }}
           onReplaced={applyChapterContent}
           onClose={() => setModal(null)}
           owner={storageOwner}
