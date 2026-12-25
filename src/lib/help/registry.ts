@@ -32,6 +32,7 @@ import { PLOT_ARTICLES } from '@/lib/help/articles/plot'
 import { ARTEFACT_ARTICLES } from '@/lib/help/articles/artefacts'
 import { COMMUNITY_ARTICLES } from '@/lib/help/articles/community'
 import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
+import { PROSE_LIBRARY_ARTICLES } from '@/lib/help/articles/prose-library'
 
 /** 整套内容的版本：正文、目录、索引必须同版本，否则来源引用不可信 */
 // 35（2026-11-26 · 3.7.4）：新增「本地 Agent 工作区（WCP-Local）」使用篇。
@@ -69,16 +70,18 @@ import { WCP_ARTICLES } from '@/lib/help/articles/wcp'
 //   68（同日补全）：篇目档案（状态/目标/标签/备注）与未归属设定改绑/删除入口写入说明；
 //   69（同日再补）：正文定位高亮（搜索 / 校对定位 / 批注 / 提及）与跳转选中条目写入说明；
 //   70（同日审计零散项）：搜索替换「.* 正则」按钮文案补齐为「.* 正则匹配」，帮助同步。
-export const CONTENT_VERSION = 70
+// 71（2026-12-26 · 4.1.1）：新增 prose-library（描写素材库使用篇）与 whats-new-411 接入 version-index，发版口径同步至 4.1.1。
+export const CONTENT_VERSION = 71
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '4.1.0'
+export const SUPPORTED_APP_VERSION = '4.1.1'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [
   ...START_ARTICLES,
   ...ALL_VERSION_NOTES,
   ...WCP_ARTICLES,
+  ...PROSE_LIBRARY_ARTICLES,
   ...EDITOR_ARTICLES,
   ...COMMUNITY_ARTICLES,
   ...PLAN_ARTICLES,

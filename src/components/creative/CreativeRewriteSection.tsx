@@ -15,6 +15,7 @@ import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
 import { applyRewrite, discardRewrite, startChapterRewrite, stopChapterRewrite } from '@/lib/creative/creativeSession'
 import { CHAPTER_REWRITE_META } from '@/lib/ai/aiTasks'
 import { countWords } from '@/lib/editor/textStats'
+import { findProseOverlap, proseOverlapNotice } from '@/lib/prose/overlap'
 import { takePendingRevisionForProject } from '@/lib/revision/checkToCandidate'
 import { getCurrentProjectId } from '@/lib/db/core'
 import { NUM_INPUT, RW_ACTIONS, RW_SCOPE_NOTE } from '@/components/creative/creativeWritingParts'
@@ -151,6 +152,14 @@ export default function CreativeRewriteSection({ m }: { m: CreativeWritingModel 
                     {s.rewrite.fromWords} → {countWords(s.rewrite.text)} 字{s.rewrite.suspect ? ' · 结果异常' : ''}
                   </span>}
             </div>
+            {s.rewrite.proseReceipt && (
+              <div className="mt-0.5 text-10 text-ink-500">{s.rewrite.proseReceipt}</div>
+            )}
+            {!s.rewrite.running && (() => {
+              // 4.1.1 · 重合告警：与本次带入的素材卡连续重合 ≥ 阈值（12 汉字）→ 黄条提醒，只提示不拦截
+              const notice = proseOverlapNotice(findProseOverlap(s.rewrite.text, s.rewrite.proseBodies || []))
+              return notice ? <div className="mt-1 rounded border border-amber/40 bg-amber/5 px-2 py-1 text-10 text-amber">{notice}</div> : null
+            })()}
             <div className="mt-1.5 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded border border-ink-700 bg-ink-900 p-3 text-12 leading-[1.9] text-ink-200">
               {s.rewrite.text || '（等待模型输出…）'}
             </div>

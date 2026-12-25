@@ -293,6 +293,25 @@ contextBridge.exposeInMainWorld('electronAppIcon', {
   reset: () => ipcRenderer.invoke('appicon:reset'),
 })
 
+// 4.1.1 · 描写素材库（全局功能）：数据只放引擎外用户目录，渲染层不直接接触 fs。
+// 全部返回 { ok, ... }；失败以 ok:false 返回，调用方按「本次无参考」处理。
+contextBridge.exposeInMainWorld('electronProseLibrary', {
+  status: (payload) => ipcRenderer.invoke('prose:status', payload),
+  chooseDir: () => ipcRenderer.invoke('prose:chooseDir'),
+  pickTextFile: () => ipcRenderer.invoke('prose:pickTextFile'),
+  list: (payload) => ipcRenderer.invoke('prose:list', payload),
+  readCard: (payload) => ipcRenderer.invoke('prose:readCard', payload),
+  saveCard: (payload) => ipcRenderer.invoke('prose:saveCard', payload),
+  deleteCard: (payload) => ipcRenderer.invoke('prose:deleteCard', payload),
+  reindex: (payload) => ipcRenderer.invoke('prose:reindex', payload),
+  recall: (payload) => ipcRenderer.invoke('prose:recall', payload),
+  markUsed: (payload) => ipcRenderer.invoke('prose:markUsed', payload),
+  saveDraft: (payload) => ipcRenderer.invoke('prose:saveDraft', payload),
+  listDrafts: (payload) => ipcRenderer.invoke('prose:listDrafts', payload),
+  readDraft: (payload) => ipcRenderer.invoke('prose:readDraft', payload),
+  deleteDraft: (payload) => ipcRenderer.invoke('prose:deleteDraft', payload),
+})
+
 // 3.7.4 · WCP 本地 Agent 工作区（WCP-Local）：默认根 / 可写探活 / 原子增量同步 /
 // outbox 扫描读取 / 成对归档 / 打开目录。渲染层不直接接触 fs。
 contextBridge.exposeInMainWorld('electronWcpWorkspace', {

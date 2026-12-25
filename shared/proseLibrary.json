@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "comment": "描写素材库（4.1.1）唯一契约真源：渲染侧（import）与主进程（require）共用。字段枚举、上限、默认值、动作预算、召回参数一律以本文件为准，禁止在代码里另写一份字面量。",
+  "schema": 1,
+  "defaults": { "enabled": false, "dir": "", "maxCards": 3, "maxChars": 480, "localOnly": true },
+  "settingKeys": ["enabled", "dir", "maxCards", "maxChars", "localOnly"],
+  "dirs": { "cards": "cards", "inbox": "inbox", "data": "data", "trash": "trash" },
+  "indexFile": "library.sqlite",
+  "cardTypes": ["场景环境", "人物描写", "心理描写", "对话声口", "动作战斗", "转场开头", "修辞句式"],
+  "cardActions": ["润色", "扩写", "续写", "改写"],
+  "povs": ["不限", "第一人称", "第三人称"],
+  "strengths": ["轻", "中", "重"],
+  "sourceKinds": ["自写", "摘录", "本地模型辅助"],
+  "techniqueVocabulary": [
+    "白描", "五感叠加", "动词推进", "通感", "留白", "物件承载情绪", "短句节奏", "对话潜台词",
+    "方言声口", "视角限制", "意象反复", "对比反衬", "细节特写", "长句铺陈", "悬念钩子",
+    "环境映照", "动作分解", "心理外化", "侧面烘托", "节奏顿挫"
+  ],
+  "sceneVocabulary": ["雨夜", "巷子", "市集", "山野", "校园", "病房", "废墟", "长街", "渡口", "雪地", "灯下", "旷野"],
+  "moodVocabulary": ["压抑", "松弛", "紧绷", "怅惘", "暖", "冷", "荒凉", "躁动", "平静", "惊惶"],
+  "limits": {
+    "maxCardsMin": 1,
+    "maxCardsMax": 5,
+    "maxCharsMin": 200,
+    "maxCharsMax": 800,
+    "titleMaxChars": 20,
+    "bodyMinWords": 80,
+    "bodyMaxWords": 250,
+    "techniquesMin": 1,
+    "techniquesMax": 4,
+    "sceneMax": 4,
+    "moodMax": 3,
+    "genresMax": 4,
+    "actionsMax": 4,
+    "replacementsMax": 12,
+    "cardFileMaxBytes": 16384,
+    "batchImportMaxCards": 200,
+    "listPageMax": 50,
+    "pickTextFileMaxBytes": 204800,
+    "pasteTextMaxChars": 200000,
+    "chunkTargetChars": 1500,
+    "chunkMaxChars": 4000,
+    "candidatesPerChunkMin": 1,
+    "candidatesPerChunkMax": 2,
+    "wholeCandidatesPerChunkMin": 0,
+    "wholeCandidatesPerChunkMax": 4,
+    "normalizeQueryMaxChars": 3000,
+    "recallTimeoutMs": 250,
+    "recallCooldownMs": 30000,
+    "overlapThreshold": 12,
+    "cooldownRecentUses": 3,
+    "dedupeSimilarity": 0.8
+  },
+  "actionBudgets": {
+    "polish": { "enabled": true, "maxCards": 2, "maxChars": 300 },
+    "expand": { "enabled": true, "maxCards": 3, "maxChars": 480 },
+    "rewrite": { "enabled": true, "maxCards": 2, "maxChars": 360 },
+    "condense": { "enabled": false },
+    "continue": { "enabled": false },
+    "passage": { "enabled": true, "maxCards": 2, "maxChars": 240 }
+  },
+  "actionWeights": {
+    "polish": { "techniques": ["短句节奏", "动词推进", "白描", "细节特写", "通感", "对比反衬"], "types": ["修辞句式", "人物描写", "心理描写"] },
+    "expand": { "techniques": ["五感叠加", "动作分解", "细节特写", "环境映照", "心理外化", "意象反复"], "types": ["场景环境", "动作战斗", "人物描写"] },
+    "rewrite": { "techniques": ["视角限制", "对话潜台词", "方言声口", "侧面烘托", "节奏顿挫", "悬念钩子"], "types": ["对话声口", "转场开头", "场景环境"] },
+    "passage": { "techniques": ["短句节奏", "动词推进", "白描", "五感叠加", "细节特写"], "types": ["人物描写", "心理描写", "修辞句式"] }
+  },
+  "extract": {
+    "temperature": 0.25,
+    "maxOutputTokensHint": 4000,
+    "maxSourceMetaChars": 80
+  }
+}

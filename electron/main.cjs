@@ -52,6 +52,8 @@ const { attachSyncSelftest } = require('./syncSelftestRun.cjs')
 const { registerStoreIpc } = require('./storeIpc.cjs')
 // 3.7.4 · WCP 本地 Agent 工作区：默认根 / 路径穿越锁定 / 原子增量写 / outbox 回流归档
 const wcpWorkspace = require('./wcpWorkspace.cjs')
+// 4.1.1 · 描写素材库（全局功能；数据放引擎外用户目录，主进程只做薄壳）
+const { createProseLibraryIpc } = require('./proseLibraryIpc.cjs')
 
 /**
  * 账号服务器地址（3.3.2 · 2026-10-31 起用户不用再填）。
@@ -416,6 +418,8 @@ app.whenReady().then(async () => {
   // 🔴 默认根锁定在**真实数据文件同级** `wcp-workspaces/`；写入前做可写探活。
   //    渲染层只传相对清单，主进程负责路径穿越拦截与 outbox 免删。
   wcpWorkspace.registerWcpWorkspaceIpc({ ipcMain, app, shell, dialog, dataFile, ownsCurrentData })
+  // ---- 4.1.1 · 描写素材库（数据在引擎外用户目录；拒绝仓库 / userData / 数据目录之内）----
+  createProseLibraryIpc({ ipcMain, app, dialog, dataFile })
   ipcMain.handle('agent:bridge-script-path', () => {
     const root = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..')
     const script = path.join(root, 'scripts', 'mcp', app.isPackaged ? 'yfe-readonly.mjs' : 'yfe-readonly-desktop.mjs')

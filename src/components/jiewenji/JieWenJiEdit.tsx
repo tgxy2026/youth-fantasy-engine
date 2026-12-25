@@ -16,6 +16,7 @@ import { ADVICE_START, INSTRUCTIONS, CONTINUE_PICKS } from '@/components/jiewenj
 import { INSTRUCTION_PLACEHOLDERS, INSTRUCTION_PLACEHOLDER_FALLBACK } from '@/lib/editor/rewriteAsk'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import { countWords } from '@/lib/editor/textStats'
+import { findProseOverlap, proseOverlapNotice } from '@/lib/prose/overlap'
 import type { JieWenJiModel } from '@/components/jiewenji/useJieWenJiModel'
 
 export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
@@ -168,6 +169,14 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
                   <CheckCircle2 size={12} /> 改稿完成{rewrite.data.notes ? `：${rewrite.data.notes}` : ''}
                 </div>
                 <div className="text-11 text-ink-100 leading-relaxed whitespace-pre-wrap max-h-52 overflow-y-auto">{rewrite.data.rewritten}</div>
+                {rewrite.data.proseReceipt && (
+                  <div className="text-10 text-ink-500">{rewrite.data.proseReceipt}</div>
+                )}
+                {(() => {
+                  // 4.1.1 · 重合告警：与本次带入的素材卡连续重合 ≥ 12 汉字 → 黄条提示（只提示不拦截）
+                  const notice = proseOverlapNotice(findProseOverlap(rewrite.data.rewritten, rewrite.data.proseBodies || []))
+                  return notice ? <div className="rounded border border-amber/40 bg-amber/5 px-2 py-1 text-10 text-amber">{notice}</div> : null
+                })()}
                 <Button onClick={applyAdvice} variant="primary" size="md" className="w-full flex items-center justify-center">
                   <PenLine size={12} /> 写入原文下方（建议段）
                 </Button>

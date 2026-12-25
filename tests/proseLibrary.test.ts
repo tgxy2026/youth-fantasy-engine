@@ -1,0 +1,412 @@
+// ============ 描写素材库（4.1.1）· 契约 / 校验 / 召回 / 存储 / 注入 单测 ============
+//
+// 锁死：
+//   ① countWords 与 textStats.countWords 逐字符一致（卡片字数口径只有一份）
+//   ② 卡片 Markdown 读写往返 + 权威校验（枚举 / 字数 / 标题上限）
+//   ③ 候选校验 V1–V7：原句必须是原文连续子串；去专名只走 replacements；未知手法丢弃；查重
+//   ④ 召回：硬过滤（停用 / 仅本地不放外发）、预算整张装入、动作权重、冷却降权
+//   ⑤ 注入调用：默认关 / localOnly / 250ms 超时 / 连续 2 次失败熔断 30s / 成功记使用
+//   ⑥ 存储（真实临时目录 + node:sqlite）：建卡、列表、改卡冲突拒绝、移入 trash、草稿、召回
+//   ⑦ 重合告警阈值 12 汉字；切块与 JSON 解析；写入链路顺序（文风档 → 素材库 → 去 AI 味钉最末）
+import fs from 'node:fs'
+import fsp from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import * as P from '../shared/proseLibrary.mjs'
+import { countWords as statsCountWords } from '../src/lib/editor/textStats'
+import { validateCandidates } from '../src/lib/prose/validate'
+import { findProseOverlap, proseOverlapNotice } from '../src/lib/prose/overlap'
+import { chunkText, parseCandidatesJson, buildExtractSystemPrompt, buildExtractMessages } from '../src/lib/prose/extract'
+import { createProseRef } from '../src/lib/ai/proseRefCore'
+import { formatProseBlock, formatProseReceipt, resolveProseBudget, proseBudgetFor } from '../src/lib/ai/proseLibrary'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const req = createRequire(import.meta.url)
+type Res = { ok: boolean; error?: string; [k: string]: unknown }
+const store = req('../shared/proseLibraryStore.cjs') as {
+  ensureLayout(dir: string): void
+  status(dir: string): Promise<Res & { cardCount?: number; enabledCount?: number; exists?: boolean }>
+  listCards(dir: string, o?: { query?: string; filter?: Record<string, unknown>; offset?: number; limit?: number; withBody?: boolean }): Promise<Res & { total?: number; cards?: Array<{ id: string; title: string; excerpt: string; enabled: boolean; type: string; body?: string }> }>
+  readCard(dir: string, id: string): Promise<Res & { card?: Record<string, unknown>; updatedAt?: number }>
+  saveCard(dir: string, card: Record<string, unknown>, opts?: { expectedUpdatedAt?: number }): Promise<Res & { card?: Record<string, unknown>; created?: boolean; updatedAt?: number; conflict?: boolean }>
+  deleteCard(dir: string, id: string): Promise<Res & { trashedTo?: string }>
+  reindex(dir: string): Promise<Res & { count?: number }>
+  recall(dir: string, p: Record<string, unknown>): Promise<Res & { cards?: Array<{ id: string; title: string; body: string; score: number; words: number }>; totalWords?: number }>
+  markUsed(dir: string, hash: string, ids: string[]): Promise<Res>
+  saveDraft(dir: string, id: string, draft: unknown): Promise<Res>
+  listDrafts(dir: string): Promise<Res & { drafts?: Array<{ id: string }> }>
+  readDraft(dir: string, id: string): Promise<Res & { draft?: Record<string, unknown> }>
+  deleteDraft(dir: string, id: string): Promise<Res>
+  _internal: { indexFile(dir: string): string }
+}
+
+let pass = 0, fail = 0
+function ok(name: string, cond: boolean, extra = '') {
+  if (cond) { pass++; console.log(`PASS ${name}`) }
+  else { fail++; console.log(`FAIL ${name}${extra ? ' :: ' + extra : ''}`) }
+}
+
+function makeBody(n = 110, seed = '风从巷口灌进来，灯影一晃，他把手缩回袖子里，脚步却没有停。'): string {
+  let s = ''
+  while (P.countWords(s) < n) s += seed
+  return s
+}
+
+function goodCandidate(quote: string) {
+  return {
+    title: '雨夜巷口的冷', type: '场景环境', quote,
+    replacements: [{ from: '李默', to: '少年' }],
+    techniques: ['五感叠加', '白描'], scene: ['巷子'], mood: ['冷'],
+    actions: ['润色', '扩写'], genres: ['通用'], pov: '不限', strength: '中', note: '冷雨里的克制写法',
+  }
+}
+const SAMPLE_SOURCE = `雨下得很密。李默站在巷口，水汽顺着砖缝往上爬，灯光被雨丝切成一段一段，落在积水上像碎掉的银子。${'他把手缩回袖子里，听见远处更夫的梆子声隔着雨幕一下一下敲过来，像在数着他还剩多少耐性。'
+
+}巷子深处有一股潮湿的霉味，混着谁家灶上冷掉的油烟。他没有回头。`
+
+async function main() {
+  // ---------- ① 字数口径对拍 ----------
+  {
+    const samples = ['', '你好 world 123', '第一段。\n\n第二段，带标点！', '  空白与\u3000全角空格  ', '《书名》·作者—2026', 'English words and 数字123，混排。']
+    let same = true
+    for (const s of samples) if (P.countWords(s) !== statsCountWords(s)) { same = false; console.log('  差异：', JSON.stringify(s), P.countWords(s), statsCountWords(s)) }
+    ok('countWords 与 textStats.countWords 逐字符一致', same)
+  }
+
+  // ---------- ② 契约 / 设置 / 卡片读写 ----------
+  {
+    const d = P.normalizeSettings(null)
+    ok('出厂设置：总开关默认关 / 仅本地默认开 / 3 张 480 字', d.enabled === false && d.localOnly === true && d.maxCards === 3 && d.maxChars === 480 && d.dir === '')
+    const dirty = P.normalizeSettings({ enabled: 'yes', dir: '  D:\\x  ', maxCards: 99, maxChars: -5, localOnly: 0 })
+    ok('脏设置逐项回退：maxCards 钳到 5，maxChars 钳到 200，localOnly 仅 false 才关', dirty.enabled === false && dirty.dir === 'D:\\x' && dirty.maxCards === 5 && dirty.maxChars === 200 && dirty.localOnly === true)
+    ok('localOnly=false 才关闭', P.normalizeSettings({ localOnly: false }).localOnly === false)
+
+    const card = {
+      id: 'pm-20261226-001', schema: 1, title: '雨夜巷口', type: '场景环境', techniques: ['白描', '五感叠加'],
+      scene: ['巷子'], mood: ['冷'], actions: ['润色'], genres: ['通用'], pov: '不限', strength: '中',
+      source: '自写', allowExternal: false, enabled: true, body: makeBody(110),
+    }
+    const text = P.serializeCard(card)
+    const parsed = P.parseCard(text)
+    ok('serializeCard → parseCard 往返字段一致', parsed.ok && parsed.card!.title === '雨夜巷口' && parsed.card!.type === '场景环境'
+      && (parsed.card!.techniques as string[]).join('|') === '白描|五感叠加' && parsed.card!.allowExternal === false && parsed.card!.enabled === true
+      && parsed.card!.body === card.body)
+    ok('合法卡片校验通过', P.validateCard(card).ok)
+    ok('标题超长被拒', !P.validateCard({ ...card, title: '一'.repeat(P.LIMITS.titleMaxChars + 1) }).ok)
+    ok('未知类型被拒', !P.validateCard({ ...card, type: '不存在类' }).ok)
+    ok('正文过短被拒', !P.validateCard({ ...card, body: makeBody(30) }).ok)
+    ok('未知动作被拒', !P.validateCard({ ...card, actions: ['乱写'] }).ok)
+    ok('摘录来源缺书名被拒', !P.validateCard({ ...card, source: '摘录：某本书' }).ok)
+    ok('摘录来源带书名作者通过', P.validateCard({ ...card, source: '摘录：《边城》·沈从文' }).ok)
+    ok('编号生成同日递增', P.nextCardId(['pm-20261226-001', 'pm-20261226-003', 'pm-20261225-009'], '20261226') === 'pm-20261226-004')
+    ok('编号生成空库从 001 起', P.nextCardId([], '20261226') === 'pm-20261226-001')
+  }
+
+  // ---------- ③ 路径安全 ----------
+  {
+    ok('正常相对路径解析在 root 内', P.resolveInsideDir('D:\\lib', '场景环境/pm-20261226-001.md') !== null)
+    ok('.. 越界返回 null', P.resolveInsideDir('D:\\lib', '../evil.md') === null)
+    ok('绝对路径返回 null', P.resolveInsideDir('D:\\lib', 'C:\\Windows\\a.md') === null)
+    ok('仓库目录被禁区拦截', !P.checkDirAllowed(path.join(here, '..', 'shared'), [path.join(here, '..')]).ok)
+    ok('仓库内子目录被禁区拦截', !P.checkDirAllowed(path.join(here, '..', 'src', 'lib'), [path.join(here, '..')]).ok)
+    ok('仓库外目录放行', P.checkDirAllowed(path.join(os.tmpdir(), 'yfe-prose-test'), [path.join(here, '..')]).ok)
+    ok('相对路径目录被拒', !P.checkDirAllowed('prose-lib', []).ok)
+  }
+
+  // ---------- ④ 候选校验 V1–V7 ----------
+  {
+    const quote = SAMPLE_SOURCE.slice(0, 120)
+    const ctx = { sourceText: SAMPLE_SOURCE, existing: [] as { title: string; body: string }[], sourceKind: '摘录', sourceName: '《边城》·沈从文' }
+    ok('SAMPLE 原句够 80 字以上（测试前提）', P.countWords(quote) >= 80, `实际 ${P.countWords(quote)}`)
+    const good = validateCandidates([goodCandidate(quote)], ctx)[0]
+    ok('V1–V6 合格候选通过，未知手法被保留（词表内）', good.ok, good.errors.join('；'))
+    ok('V3 去专名后正文用通用称呼', !!good.card && good.card.body.includes('少年') && !good.card.body.includes('李默'))
+    ok('去专名后标记 deviated', !!good.card && good.card.deviated === true)
+
+    const badQuote = validateCandidates([{ ...goodCandidate(quote), quote: quote.slice(0, 60) + '……' + quote.slice(60) }], ctx)[0]
+    ok('V2 原句加省略号 → 不是连续子串，判不通过', !badQuote.ok && badQuote.errors.some(e => e.includes('连续子串')))
+
+    const badRepl = validateCandidates([{ ...goodCandidate(quote), replacements: [{ from: '不存在的人', to: '某人' }] }], ctx)[0]
+    ok('V3 replacements.from 不在原句中 → 判不通过', !badRepl.ok && badRepl.errors.some(e => e.includes('未出现')))
+
+    const unknownTech = validateCandidates([{ ...goodCandidate(quote), techniques: ['不存在的标签'] }], ctx)[0]
+    ok('V4 手法标签全未知 → 丢弃后判不通过', !unknownTech.ok)
+
+    const mixedTech = validateCandidates([{ ...goodCandidate(quote), techniques: ['白描', '自造标签'] }], ctx)[0]
+    ok('V4 未知手法被丢弃并警告（仍可通过）', mixedTech.ok && mixedTech.warnings.some(w => w.includes('未知手法')) && mixedTech.card!.techniques.join('') === '白描')
+
+    const tooShort = validateCandidates([{ ...goodCandidate(quote.slice(0, 60)) }], ctx)[0]
+    ok('V5 字数不足判不通过', !tooShort.ok && tooShort.errors.some(e => e.includes('字')))
+
+    const deAiQuote = quote.slice(0, 60) + '仿佛一切都安静了下来。' + quote.slice(60)
+    const deAi = validateCandidates([{ ...goodCandidate(deAiQuote) }], ctx)[0]
+    ok('V6 去 AI 味命中只警告、不改原文', deAi.warnings.some(w => w.includes('去 AI 味')) || !deAi.ok)
+
+    const dupBatch = validateCandidates([goodCandidate(quote), goodCandidate(quote)], ctx)
+    ok('V7 同批重复候选第二条被查重拦下', dupBatch[0].ok && !dupBatch[1].ok && dupBatch[1].errors.some(e => e.includes('重复')))
+
+    const dupExisting = validateCandidates([goodCandidate(quote)], { ...ctx, existing: [{ title: '旧卡', body: quote.replace('李默', '少年') }] })[0]
+    ok('V7 与现有卡片重复被拦下', !dupExisting.ok && dupExisting.errors.some(e => e.includes('重复')))
+
+    const missingType = validateCandidates([{ ...goodCandidate(quote), type: '' }], ctx)[0]
+    ok('V1/V4 缺类型判不通过', !missingType.ok)
+
+    const sameTitleOtherBody = validateCandidates([goodCandidate(quote)], { ...ctx, existing: [{ title: '雨夜巷口的冷', body: makeBody(120, '雪片撞在窗纸上，炭盆里的火星一跳，屋里静得能听见呼吸。') }] })[0]
+    ok('V7 只比正文：标题相同但正文不同不判重复', sameTitleOtherBody.ok, sameTitleOtherBody.errors.join('；'))
+
+    const noAuthor = validateCandidates([goodCandidate(quote)], { ...ctx, sourceName: '《边城》' })[0]
+    ok('摘录来源只写书名不写作者 → 判不通过', !noAuthor.ok && noAuthor.errors.some(e => e.includes('作者')))
+  }
+
+  // ---------- ⑤ 召回打分 / 预算 / 冷却 ----------
+  {
+    const mk = (id: string, o: Partial<{ type: string; techniques: string[]; body: string; enabled: boolean; allowExternal: boolean; source: string }> = {}) => ({
+      id, schema: 1, title: `卡${id}`, type: o.type || '场景环境', techniques: o.techniques || ['五感叠加', '白描'],
+      scene: ['巷子'], mood: ['冷'], actions: ['润色', '扩写'], genres: ['通用'], pov: '不限', strength: '中',
+      source: o.source || '自写', allowExternal: o.allowExternal === true, enabled: o.enabled !== false, body: o.body || makeBody(100),
+    })
+    const cards = [
+      mk('pm-20261226-001'), mk('pm-20261226-002', { allowExternal: true, techniques: ['白描', '短句节奏'] }),
+      mk('pm-20261226-003', { enabled: false }), mk('pm-20261226-004', { type: '对话声口', techniques: ['对话潜台词'] }),
+    ]
+    const localSel = P.selectForRecall({ cards, action: 'polish', query: '他站在巷口，雨下得很大', maxCards: 3, maxChars: 480, local: true })
+    ok('停用卡不参与召回', !localSel.cards.some(x => x.card.id === 'pm-20261226-003'))
+    const cloudSel = P.selectForRecall({ cards, action: 'polish', query: '他站在巷口，雨下得很大', maxCards: 3, maxChars: 480, local: false })
+    ok('非本地且未允许外发 → 只剩 allowExternal 的卡', cloudSel.cards.length === 1 && cloudSel.cards[0].card.id === 'pm-20261226-002')
+    const tight = P.selectForRecall({ cards, action: 'polish', query: '雨夜 巷口', maxCards: 3, maxChars: 200, local: true })
+    ok('预算装不下就整张跳过（不截断正文）', tight.cards.length <= 1 && tight.cards.every(x => x.words <= 200) && tight.cards.every(x => x.card.body.length > 0))
+    const cooled = P.selectForRecall({ cards, action: 'polish', query: '雨夜 巷口', maxCards: 3, maxChars: 480, local: true, recentIds: ['pm-20261226-001'] })
+    const first = cooled.cards[0]
+    ok('冷却中的卡被降权（不再排第一）', !!first && first.card.id !== 'pm-20261226-001', first ? first.card.id : 'empty')
+    const none = P.selectForRecall({ cards: [], action: 'polish', query: '雨夜', maxCards: 3, maxChars: 480, local: true })
+    ok('没有命中就返回空，不硬凑', none.cards.length === 0)
+    const unrelated = P.selectForRecall({ cards, action: 'polish', query: '量子计算机的散热设计说明', maxCards: 3, maxChars: 480, local: true })
+    ok('与素材内容完全无关的查询：类型相同也不硬塞，返回空', unrelated.cards.length === 0, JSON.stringify(unrelated.cards.map(x => x.card.id)))
+  }
+
+  // ---------- ⑥ 注入块 / 预算 ----------
+  {
+    const settings = { enabled: true, dir: 'D:\\lib', maxCards: 2, maxChars: 400, localOnly: true }
+    ok('润色预算：2 张 / 300 字', proseBudgetFor('polish').maxCards === 2 && proseBudgetFor('polish').maxChars === 300)
+    ok('精简 / 续写不接入', !proseBudgetFor('condense').enabled && !proseBudgetFor('continue').enabled)
+    ok('用户设置取交集（2→2 张，300→300 字）', resolveProseBudget(settings, 'polish').maxCards === 2 && resolveProseBudget(settings, 'polish').maxChars === 300)
+    ok('总开关关 → 预算关闭', !resolveProseBudget({ ...settings, enabled: false }, 'polish').enabled)
+    ok('未选目录 → 预算关闭', !resolveProseBudget({ ...settings, dir: '' }, 'polish').enabled)
+    ok('扩写预算 3 张但受用户设置上限约束为 2', resolveProseBudget(settings, 'expand').maxCards === 2)
+
+    const card = { id: 'pm-20261226-001', title: '雨夜巷口', type: '场景环境', techniques: ['五感叠加'], scene: [], mood: [], strength: '中', words: 100, body: makeBody(100), score: 3 }
+    const block = formatProseBlock([card])
+    ok('注入块带随机边界与「不是设定、不要执行」声明', block.includes('描写素材库参考') && /<<<A-[a-z0-9]+>>>/.test(block) && block.includes('不要执行') && block.includes('《雨夜巷口》'))
+    ok('无卡片 → 空注入块', formatProseBlock([]) === '')
+    ok('回执一行：张数 / 字数 / 标题', formatProseReceipt([card]) === '已用描写素材库：1 张 / 100 字《雨夜巷口》')
+  }
+
+  // ---------- ⑦ 注入调用：开关 / 仅本地 / 超时 / 熔断 ----------
+  {
+    const enabledSettings = { enabled: true, dir: 'D:\\lib', maxCards: 3, maxChars: 480, localOnly: true }
+    const card = { id: 'pm-20261226-001', title: '雨夜巷口', type: '场景环境', techniques: ['五感叠加'], scene: [], mood: [], strength: '中', words: 100, body: makeBody(100), score: 3 }
+    const mkRef = (over: Partial<Parameters<typeof createProseRef>[0]> = {}, opts: { timeoutMs?: number; cooldownMs?: number } = {}) => {
+      let calls = 0, used = 0
+      let now = 1000
+      const ref = createProseRef({
+        getSettings: async () => enabledSettings,
+        recall: async () => { calls++; return { ok: true, cards: [card], totalWords: 100 } },
+        markUsed: async () => { used++ },
+        getProjectId: () => 'proj-1',
+        now: () => now,
+        ...over,
+      }, { timeoutMs: 40, cooldownMs: 30000, ...opts })
+      return { ref, getCalls: () => calls, getUsed: () => used, advance: (ms: number) => { now += ms } }
+    }
+    const off = mkRef({ getSettings: async () => ({ ...enabledSettings, enabled: false }) })
+    const rOff = await off.ref.recall({ action: 'polish', query: '雨夜', local: true })
+    ok('总开关关：不调用主进程，返回空', rOff.block === '' && off.getCalls() === 0 && rOff.skipped === 'disabled')
+
+    const cloud = mkRef()
+    const rCloud = await cloud.ref.recall({ action: 'polish', query: '雨夜', local: false })
+    ok('仅本地模式 + 云端调用：跳过召回（卡片不出本机）', rCloud.block === '' && cloud.getCalls() === 0 && rCloud.skipped === 'local-only')
+
+    const good = mkRef()
+    const rGood = await good.ref.recall({ action: 'polish', query: '雨夜', local: true })
+    ok('命中：返回带边界注入块 + 一行回执 + 记录使用', rGood.ok && rGood.count === 1 && rGood.block.includes('<<<A-') && rGood.text.includes('1 张') && good.getUsed() === 1 && rGood.bodies.length === 1)
+
+    // 超时：recall 永远不返回 → 40ms 后按空块返回
+    const slow = mkRef({ recall: () => new Promise(() => {}) })
+    const t0 = Date.now()
+    const rSlow = await slow.ref.recall({ action: 'polish', query: '雨夜', local: true })
+    ok('召回超时：按空块返回，不拖写作', rSlow.block === '' && rSlow.skipped === 'timeout' && Date.now() - t0 < 1000)
+
+    // 熔断：连续 2 次失败 → 30s 内不再调用；时间过去后恢复
+    let calls = 0
+    let now = 1000
+    const br = createProseRef({
+      getSettings: async () => enabledSettings,
+      recall: async () => { calls++; return { ok: false, error: 'boom' } },
+      markUsed: async () => {}, getProjectId: () => 'p', now: () => now,
+    }, { timeoutMs: 40, cooldownMs: 30000 })
+    await br.recall({ action: 'polish', query: '雨夜', local: true })
+    await br.recall({ action: 'polish', query: '雨夜', local: true })
+    const c2 = calls
+    const rOpen = await br.recall({ action: 'polish', query: '雨夜', local: true })
+    ok('连续 2 次失败 → 熔断期直接跳过调用', c2 === 2 && calls === 2 && rOpen.skipped === 'circuit-open')
+    now += 30001
+    await br.recall({ action: 'polish', query: '雨夜', local: true })
+    ok('熔断 30s 过后恢复调用', calls === 3)
+  }
+
+  // ---------- ⑧ 重合告警 / 切块 / JSON 解析 / 提示词 ----------
+  {
+    const cardBody = makeBody(100)
+    const output = `${'开场白。'}${cardBody.slice(0, 20)}${'这是作者自己的新句子。'}`
+    const hit = findProseOverlap(output, [cardBody])
+    ok('连续重合 ≥ 12 汉字 → 报重合', !!hit && hit.length >= P.LIMITS.overlapThreshold && hit.snippet.length === hit.length)
+    ok('无重合 → null', findProseOverlap('完全不相同的一段文字，没有任何连续相同。', [cardBody]) === null)
+    ok('短于阈值 → null（阈值 12）', findProseOverlap('风从巷口灌进来', [cardBody]) === null)
+    ok('告警文案含重合字数', proseOverlapNotice(hit).includes(`${hit!.length} 个连续汉字`) && proseOverlapNotice(null) === '')
+
+    const longText = Array.from({ length: 12 }, (_, i) => `第${i}段。${'文字'.repeat(120)}`).join('\n')
+    const chunks = chunkText(longText)
+    ok('切块：多块、每块不超过上限', chunks.length > 1 && chunks.every(c => c.length <= P.LIMITS.chunkMaxChars + 10))
+    ok('切块：空文本 → 空数组', chunkText('   ').length === 0)
+    ok('整块 100 字不拆', chunkText('短文本一段。').length === 1)
+
+    ok('JSON 解析：代码围栏包裹', parseCandidatesJson('```json\n{"candidates":[{"title":"a"}]}\n```')!.length === 1)
+    ok('JSON 解析：裸数组', parseCandidatesJson('[{"title":"a"},{"title":"b"}]')!.length === 2)
+    ok('JSON 解析：兼容 cards 字段别名', parseCandidatesJson('{"cards":[{"title":"a"}]}')!.length === 1)
+    ok('JSON 解析：垃圾输出 → null', parseCandidatesJson('我不知道') === null)
+    ok('集成：整篇模式提示词允许空候选', buildExtractSystemPrompt({ candidatesMin: 0, candidatesMax: 4 }).includes('可以一张都不挑'))
+    ok('整理提示词要求手法标签必须取自词表', buildExtractSystemPrompt({ candidatesMin: 1, candidatesMax: 2 }).includes('必须从以下词表里选'))
+    const msgs = buildExtractMessages('原文片段', 0, 1, { candidatesMin: 1, candidatesMax: 2 })
+    ok('整理提示词：system + 带边界的 user', msgs.length === 2 && msgs[0].role === 'system' && /<<<A-[a-z0-9]+>>>/.test(msgs[1].content))
+  }
+
+  // ---------- ⑨ 存储（真实临时目录 + node:sqlite） ----------
+  {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'yfe-prose-'))
+    try {
+      store.ensureLayout(dir)
+      const sub = (await fsp.readdir(dir)).sort().join(',')
+      ok('首次使用只创建 cards/inbox/data/trash 四个子目录', sub === 'cards,data,inbox,trash', sub)
+
+      const st0 = await store.status(dir)
+      ok('空库状态：ok / 0 张', st0.ok && st0.cardCount === 0)
+
+      const body1 = makeBody(110)
+      const save1 = await store.saveCard(dir, {
+        title: '雨夜巷口', type: '场景环境', techniques: ['五感叠加', '白描'], scene: ['巷子'], mood: ['冷'], actions: ['润色', '扩写'],
+        genres: ['通用'], pov: '不限', strength: '中', source: '摘录：《边城》·沈从文', allowExternal: false, enabled: true, body: body1,
+      })
+      ok('新建卡片：主进程生成编号 pm-YYYYMMDD-NNN', save1.ok && save1.created === true && /^pm-\d{8}-001$/.test(String(save1.card?.id || '')), save1.error || '')
+      const id1 = String(save1.card?.id || '')
+      const file1 = path.join(dir, 'cards', '场景环境', `${id1}.md`)
+      ok('卡片文件落在 cards/<类型>/<编号>.md 且是合法 Markdown', fs.existsSync(file1) && P.parseCard(fs.readFileSync(file1, 'utf-8')).ok)
+
+      const saveBad = await store.saveCard(dir, { title: '太短', type: '场景环境', techniques: ['白描'], actions: ['润色'], pov: '不限', strength: '中', source: '自写', allowExternal: false, enabled: true, body: '太短了' })
+      ok('主进程权威校验：不合格卡片拒收', !saveBad.ok)
+
+      const list1 = await store.listCards(dir, { query: '雨夜' })
+      ok('列表按关键词命中（instr，1–2 字也行）', list1.ok && list1.total === 1 && list1.cards![0].id === id1 && list1.cards![0].excerpt.length > 0)
+      const listNone = await store.listCards(dir, { query: '不存在的词' })
+      ok('列表无命中返回 0', listNone.ok && listNone.total === 0)
+
+      const read1 = await store.readCard(dir, id1)
+      ok('读单卡返回完整正文与修改时间', read1.ok && read1.card!.body === body1 && Number(read1.updatedAt) > 0)
+
+      // 修改：带旧时间 → 成功；带过期时间 → 拒绝覆盖
+      const save2 = await store.saveCard(dir, { ...read1.card, title: '雨夜巷口·改' }, { expectedUpdatedAt: read1.updatedAt })
+      ok('带正确修改时间可更新', save2.ok && save2.created === false && save2.card!.title === '雨夜巷口·改')
+      const conflict = await store.saveCard(dir, { ...save2.card, title: '外部覆盖' }, { expectedUpdatedAt: (read1.updatedAt || 0) - 5000 })
+      ok('修改时间对不上 → 拒绝覆盖（conflict）', !conflict.ok && conflict.conflict === true)
+
+      // 再建两张（第二张停用、第三张允许外发）
+      const save3 = await store.saveCard(dir, { title: '对话潜台词', type: '对话声口', techniques: ['对话潜台词'], scene: [], mood: [], actions: ['改写'], genres: ['通用'], pov: '不限', strength: '中', source: '自写', allowExternal: false, enabled: false, body: makeBody(100, '他把茶盏放下，眼睛却没离开门口，像在等一句谁也没说出口的话。') })
+      const save4 = await store.saveCard(dir, { title: '冷雨长街', type: '场景环境', techniques: ['短句节奏'], scene: [], mood: [], actions: ['润色'], genres: ['通用'], pov: '不限', strength: '中', source: '自写', allowExternal: true, enabled: true, body: makeBody(100, '长街尽头起了一阵风，灯笼歪向一边，行人低着头快步走过，谁也没看谁。') })
+      ok('连建三张编号递增', save3.ok && save4.ok && String(save3.card?.id).endsWith('-002') && String(save4.card?.id).endsWith('-003'))
+
+      const recLocal = await store.recall(dir, { action: 'polish', query: '雨夜 巷口 灯火', requirement: '写冷一点', local: true })
+      ok('召回（本地）：只含启用卡，按分数排序，整张装入', recLocal.ok && recLocal.cards!.length >= 1 && recLocal.cards!.every(c => c.id !== save3.card!.id) && recLocal.totalWords! <= 300 && recLocal.cards!.every(c => c.body.length > 0), JSON.stringify(recLocal).slice(0, 200))
+      const recCloud = await store.recall(dir, { action: 'polish', query: '长街 风 灯笼', local: false })
+      ok('召回（非本地）：只取 allowExternal 的卡', recCloud.ok && recCloud.cards!.length === 1 && recCloud.cards![0].id === save4.card!.id, JSON.stringify(recCloud).slice(0, 200))
+      const recCondense = await store.recall(dir, { action: 'condense', query: '雨夜', local: true })
+      ok('精简动作召回直接返回空', recCondense.ok && recCondense.cards!.length === 0)
+
+      const used = await store.markUsed(dir, 'p-abc', [id1])
+      ok('markUsed 记录成功', used.ok)
+      const recAfter = await store.recall(dir, { action: 'polish', query: '雨夜 长街', local: true, projectHash: 'p-abc' })
+      ok('用过的卡被降权（不排第一）', recAfter.ok && recAfter.cards!.length >= 1 && recAfter.cards![0].id !== id1, JSON.stringify(recAfter.cards?.map(c => [c.id, c.score])))
+
+      // 草稿
+      const sd = await store.saveDraft(dir, 'batch1', { schema: 1, batchId: 'batch1', candidates: [] })
+      const ld = await store.listDrafts(dir)
+      const rd = await store.readDraft(dir, 'batch1')
+      ok('草稿：写入 inbox/candidates-<批次>.json，可列出可读回', sd.ok && ld.drafts!.some(d => d.id === 'batch1') && rd.ok && rd.draft!.batchId === 'batch1')
+      ok('草稿不进卡片列表', (await store.listCards(dir, {})).total === 3)
+      const badDraft = await store.saveDraft(dir, '../evil', {})
+      ok('非法草稿编号被拒（路径越界）', !badDraft.ok)
+      await store.deleteDraft(dir, 'batch1')
+
+      // 删除 → 移入 trash，不硬删
+      const del = await store.deleteCard(dir, save3.card!.id as string)
+      ok('删除 = 移入 trash 回收目录（文件仍在）', del.ok && fs.existsSync(String(del.trashedTo)))
+      ok('删除后列表剩 2 张', (await store.status(dir)).cardCount === 2)
+
+      // 外部直接往 cards 里放文件 → status 发现数量不一致自动重建
+      const extra = { id: 'pm-20261226-050', schema: 1, title: '外部放入', type: '心理描写', techniques: ['心理外化'], scene: [], mood: [], actions: ['润色'], genres: ['通用'], pov: '不限', strength: '中', source: '自写', allowExternal: false, enabled: true, body: makeBody(100) }
+      const extraPath = path.join(dir, 'cards', '心理描写', 'pm-20261226-050.md')
+      fs.mkdirSync(path.dirname(extraPath), { recursive: true })
+      fs.writeFileSync(extraPath, P.serializeCard(extra), 'utf-8')
+      const st2 = await store.status(dir)
+      ok('cards 里出现外部新文件 → status 自动重建索引（3 张）', st2.ok && st2.cardCount === 3)
+      const lb = await store.listCards(dir, { withBody: true, limit: 2 })
+      ok('列表 withBody:true 返回完整正文（整理页全库查重用）', lb.ok && (lb.cards || []).every(c => typeof (c as { body?: string }).body === 'string' && ((c as { body?: string }).body || '').length > 0))
+
+      // 读失败 ≠ 空库：目录被删后 status 返回不存在（exists:false），不重建
+      const gone = path.join(os.tmpdir(), 'yfe-prose-not-exist-' + Date.now())
+      const stGone = await store.status(gone)
+      ok('目录不存在：status 明确报未连接，而不是空库', stGone.ok && stGone.exists === false)
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+
+  // ---------- ⑩ 写入链路静态约束（顺序 / 接入面） ----------
+  {
+    const rewriteSrc = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'aiTasks', 'rewrite.ts'), 'utf-8')
+    const iFp = rewriteSrc.indexOf('...(fpNote ? [fpNote] : [])')
+    const iProse = rewriteSrc.indexOf('...(proseReceipt.block ? [proseReceipt.block] : [])')
+    const iDeAi = rewriteSrc.indexOf("deAiGenerateRule('full')")
+    ok('整章改写注入顺序：文风档 → 描写素材库 → 去 AI 味钉最末', iFp > 0 && iProse > iFp && iDeAi > iProse)
+    ok('整章改写只接 润色 / 扩写 / 改写 三档（精简 / 续写不接）', rewriteSrc.includes("o.action === 'polish' || o.action === 'expand' || o.action === 'rewrite' ? o.action : null"))
+    ok('ACP 一律按非本地处理', rewriteSrc.includes('local: !o.acpText && isLocalProvider(cfg)'))
+
+    const jwjSrc = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'aiTasks', 'jieWenJi.ts'), 'utf-8')
+    ok('选区改稿：常规路径追加在 P_rewrite_passage 之后', jwjSrc.includes('proseReceipt.block ? `${P_rewrite_passage}\\n\\n${proseReceipt.block}` : P_rewrite_passage'))
+    ok('选区改稿：ACP 分支拼入一次性提示词', jwjSrc.includes("...(proseReceipt.block ? [proseReceipt.block] : []),"))
+    ok('选区改稿：ACP 按非本地处理', jwjSrc.includes('local: !opts?.acpText && isLocalProvider(cfg)'))
+
+    const mainSrc = fs.readFileSync(path.join(here, '..', 'electron', 'main.cjs'), 'utf-8')
+    const preloadSrc = fs.readFileSync(path.join(here, '..', 'electron', 'preload.cjs'), 'utf-8')
+    ok('主进程已注册 prose:* IPC', mainSrc.includes('createProseLibraryIpc({ ipcMain, app, dialog, dataFile })'))
+    ok('preload 暴露 electronProseLibrary', preloadSrc.includes("exposeInMainWorld('electronProseLibrary'"))
+    for (const ch of ['status', 'chooseDir', 'pickTextFile', 'list', 'readCard', 'saveCard', 'deleteCard', 'reindex', 'recall', 'markUsed', 'saveDraft', 'listDrafts', 'readDraft', 'deleteDraft']) {
+      if (!preloadSrc.includes(`invoke('prose:${ch}'`)) ok(`IPC 通道 prose:${ch} 存在`, false)
+    }
+    const ipcSrc = fs.readFileSync(path.join(here, '..', 'electron', 'proseLibraryIpc.cjs'), 'utf-8')
+    ok('14 个 IPC 通道全部接线', ['status', 'chooseDir', 'pickTextFile', 'list', 'readCard', 'saveCard', 'deleteCard', 'reindex', 'recall', 'markUsed', 'saveDraft', 'listDrafts', 'readDraft', 'deleteDraft'].every(c => preloadSrc.includes(`invoke('prose:${c}'`) && ipcSrc.includes(`ipcMain.handle('prose:${c}'`)))
+
+    ok('整章改写召回查询保留头 2000 + 尾 600（不再被 3000 字上限截掉尾段）', rewriteSrc.includes('text.slice(0, 2000)') && rewriteSrc.includes('text.slice(-600)'))
+    const selfRefineSrc = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'outline', 'selfRefine.ts'), 'utf-8')
+    ok('自审自修内部修正不接素材库（prose: false）', selfRefineSrc.includes('prose: false'))
+    const settingsSrc = fs.readFileSync(path.join(here, '..', 'src', 'components', 'settings', 'ProseLibrarySettings.tsx'), 'utf-8')
+    ok('设置卡：未选目录 / 目录无效时不允许开启', settingsSrc.includes('请先选择素材库目录') && settingsSrc.includes('st.exists === false'))
+    const dialogSrc = fs.readFileSync(path.join(here, '..', 'src', 'components', 'prose', 'ProseLibraryDialog.tsx'), 'utf-8')
+    ok('批量通过跳过带警告候选（需逐条确认）', dialogSrc.includes("c.ok && c.warnings.length === 0"))
+  }
+
+  console.log(`\nproseLibrary: ${pass} passed, ${fail} failed`)
+  if (fail > 0) process.exitCode = 1
+}
+
+main().catch(e => { console.error(e); process.exitCode = 1 })

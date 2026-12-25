@@ -11,6 +11,10 @@ import { enforceWordRange, WORD_TOLERANCE } from '@/lib/editor/wordRange'
 import { countWords } from '@/lib/editor/textStats'
 import { deAiGenerateRule } from '@/lib/ai/deAiStyle'
 import { activeFingerprintNote } from '@/lib/ai/styleFingerprint'
+// 4.1.1 · 描写素材库：润色 / 扩写 / 改写三档在 fpNote 之后、deAiGenerateRule 之前追加参考块（精简 / 续写不接）
+import { proseRef, EMPTY_PROSE_RECEIPT, type ProseRefReceipt } from '@/lib/ai/proseRef'
+import { proseBudgetFor } from '@/lib/ai/proseLibrary'
+import { isLocalProvider } from '@/lib/ai/modelCapacity'
 // 3.2.0 · WQ6：改写步骤也要有预算 —— 主改写 / 补写 / 压缩逐次记账，到上限暂停
 import {
   AIRequestBudgetExhaustedError, type AttemptBudget,
@@ -132,6 +136,18 @@ export interface ChapterRewriteOpts {
    * 正文清洗、字数校准与异常判定完全不变。
    */
   acpText?: (prompt: string, opts?: { signal?: AbortSignal }) => Promise<string>
+  /**
+   * 4.1.1 · 描写素材库回执（可选）。只在本次确实带入素材卡时回调一行回执（结果面板显示用）；
+   * 未开启 / 未命中 / 超时 / 熔断 / 仅本地模式跳过云端 —— 都会回调空回执（text=''）。
+   */
+  onProseReceipt?: (r: ProseRefReceipt) => void
+}
+
+/** 整章改写的召回查询文本：不超过 2600 字传全文，否则取头 2000 + 尾 600（作者要求另行传递，避免被 3000 字上限截掉；只在内存用，不落盘） */
+function proseQueryForChapter(body: string): string {
+  const text = String(body || '')
+  if (text.length <= 2600) return text
+  return `${text.slice(0, 2000)}\n${text.slice(-600)}`
 }
 
 /**
@@ -150,7 +166,21 @@ export async function aiRewriteChapter(o: ChapterRewriteOpts): Promise<string> {
   // 🔴 文风档（#015）插在去 AI 味纪律**之前**（deAi 必须钉在最末，见上一条注释）。
   //    空档时 `fpNote` 为空串 ⇒ 数组里连这一段都没有，行为与改造前逐字一致。
   const fpNote = await activeFingerprintNote()
-  const sys = [CHAPTER_REWRITE_BASE, CHAPTER_REWRITE_ACTION_RULES[o.action], scopeRule, ...(fpNote ? [fpNote] : []), deAiGenerateRule('full')].join('\n\n')
+  // 4.1.1 · 描写素材库：只有「润色 / 扩写 / 改写」三档接入（精简 / 续写不接，见规划 §4.6）。
+  //   本地性：ACP 通道（acpText）一律按非本地处理；API 通道看 provider 是否本地（isLocalProvider）。
+  let proseReceipt: ProseRefReceipt = EMPTY_PROSE_RECEIPT
+  const proseAction = o.action === 'polish' || o.action === 'expand' || o.action === 'rewrite' ? o.action : null
+  if (proseAction && proseBudgetFor(proseAction).enabled) {
+    proseReceipt = await proseRef().recall({
+      action: proseAction,
+      query: proseQueryForChapter(o.body),
+      requirement: o.requirement,
+      local: !o.acpText && isLocalProvider(cfg),
+    })
+  }
+  o.onProseReceipt?.(proseReceipt)
+  // 🔴 顺序固定：… → 文风档 → 描写素材库参考 → deAiGenerateRule（去 AI 味必须钉最末）
+  const sys = [CHAPTER_REWRITE_BASE, CHAPTER_REWRITE_ACTION_RULES[o.action], scopeRule, ...(fpNote ? [fpNote] : []), ...(proseReceipt.block ? [proseReceipt.block] : []), deAiGenerateRule('full')].join('\n\n')
 
   /**
    * 🔴 3.2.2 · 审计 A1（P1）：**跨阶段不变量**。

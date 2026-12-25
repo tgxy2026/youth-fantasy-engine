@@ -144,6 +144,13 @@ export async function startChapterRewrite(p: {
       ...(prevTail ? { contextTail: prevTail } : {}),
       signal: ctl.signal,
       onToken: d => { buf += d; flush() },
+      // 4.1.1 · 描写素材库回执：本次确实带入素材卡时才有一行；重合告警用同一份卡片正文比对
+      onProseReceipt: r => {
+        const cur = H().getSnap().rewrite
+        if (cur && (r.text || r.bodies.length)) {
+          H().set({ rewrite: { ...cur, ...(r.text ? { proseReceipt: r.text } : {}), ...(r.bodies.length ? { proseBodies: r.bodies } : {}) } })
+        }
+      },
       // 🔴 字数校准**没生效**时如实提示（模型失败 / 被截断）——
       //    否则作者只看到「2202 → 2202 字」，分不清是"模型没干活"还是"本来就不用补"。
       onLog: msg => H().notice(msg, 'info'),
