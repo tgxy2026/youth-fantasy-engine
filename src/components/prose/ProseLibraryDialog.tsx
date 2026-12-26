@@ -391,6 +391,8 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
 // ============ 整理页签 ============
 function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftReady: (d: ProseDraft) => void; goReview: () => void }) {
   const [sourceText, setSourceText] = useState('')
+  const trimmedLen = useMemo(() => sourceText.trim().length, [sourceText])
+  const chunkCount = useMemo(() => chunkText(sourceText).length, [sourceText])
   const [fileName, setFileName] = useState('')
   const [sourceKind, setSourceKind] = useState<string>('摘录')
   const [excerptTitle, setExcerptTitle] = useState('')
@@ -537,18 +539,18 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
           <FolderOpen size={12} /> 选择文本文件
         </Button>
         {fileName && <span className="text-11 text-ink-400">已载入：{fileName}</span>}
-        <span className="text-11 text-ink-500">当前文本 {sourceText.length} 字 · 约 {chunkText(sourceText).length} 块 · 建议单次 1,000–4,500 字（1–3 块）</span>
-        {sourceText.trim().length > 0 && sourceText.trim().length < 200 && (
+        <span className="text-11 text-ink-500">当前文本 {sourceText.length} 字 · 约 {chunkCount} 块 · 建议单次 1,000–4,500 字（1–3 块）</span>
+        {trimmedLen > 0 && trimmedLen < 200 && (
           <span className="text-11 text-amber/90">偏短（单张卡需 {LIMITS.bodyMinWords}–{LIMITS.bodyMaxWords} 字，可能挑不出候选）</span>
         )}
-        {sourceText.trim().length >= 200 && sourceText.trim().length <= 4500 && (
+        {trimmedLen >= 200 && trimmedLen <= 4500 && (
           <span className="text-11 text-emerald-400/90">字数适中，适合本地模型专注筛选</span>
         )}
-        {sourceText.trim().length > 4500 && sourceText.trim().length <= 12000 && (
+        {trimmedLen > 4500 && trimmedLen <= 12000 && (
           <span className="text-11 text-amber/90">偏长，建议优先粘贴描写最密集的 1–3 段，本地模型更准更快</span>
         )}
-        {sourceText.trim().length > 12000 && (
-          <span className="text-11 text-amber/90">文本较长（约 {chunkText(sourceText).length} 块），本地模型易耗时或挑空，建议按 1,500–4,500 字分批整理</span>
+        {trimmedLen > 12000 && (
+          <span className="text-11 text-amber/90">文本较长（约 {chunkCount} 块），本地模型易耗时或挑空，建议按 1,500–4,500 字分批整理</span>
         )}
       </div>
       <textarea value={sourceText} onChange={e => setSourceText(e.target.value)} rows={7} disabled={running}
@@ -745,8 +747,17 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
     setBusyUid(null)
   }
 
-  const pending = draft ? draft.candidates.filter(c => c.status === 'pending').length : 0
-  const bulkPending = draft ? draft.candidates.filter(c => c.status === 'pending' && c.ok && c.warnings.length === 0).length : 0
+  const { pending, bulkPending } = useMemo(() => {
+    if (!draft) return { pending: 0, bulkPending: 0 }
+    let p = 0
+    let b = 0
+    for (const c of draft.candidates) {
+      if (c.status !== 'pending') continue
+      p++
+      if (c.ok && c.warnings.length === 0) b++
+    }
+    return { pending: p, bulkPending: b }
+  }, [draft])
 
   return (
     <div className="space-y-2">

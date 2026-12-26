@@ -52,22 +52,25 @@ export interface SearchIndexData {
 }
 
 const MAX_HITS_PER_CHAPTER = 3
+const HAS_ASCII_LETTER = /[a-zA-Z]/
 
 /**
  * 找第一个命中位置（整段短语优先，找不到再退到任一二元组）。
  */
 function firstMatchPos(body: string, query: string): number {
-  const ql = query.trim().toLowerCase()
-  if (!ql) return -1
-  const lower = body.toLowerCase()
-  const exact = lower.indexOf(ql)
+  const trimmed = query.trim()
+  if (!trimmed) return -1
+  const hasAscii = HAS_ASCII_LETTER.test(trimmed)
+  const ql = hasAscii ? trimmed.toLowerCase() : trimmed
+  const hay = hasAscii ? body.toLowerCase() : body
+  const exact = hay.indexOf(ql)
   if (exact >= 0) return exact
   let pos = -1
   const runs = ql.match(/[㐀-䶿ㆠ-㏿一-鿿豈-﫿]+/g)
   if (runs) {
     for (const run of runs) {
       for (let i = 0; i + 1 < run.length; i++) {
-        const p = lower.indexOf(run[i] + run[i + 1])
+        const p = hay.indexOf(run[i] + run[i + 1])
         if (p >= 0 && (pos < 0 || p < pos)) pos = p
       }
     }
@@ -86,11 +89,13 @@ export function makeSearchSnippet(body: string, query: string, pos = firstMatchP
 
 /** 章节文档里整段短语出现的全部位置，并换算成正文坐标 */
 export function computeChapterHitOffsets(doc: KernelSearchDoc, query: string): number[] {
-  const ql = query.trim().toLowerCase()
-  if (!ql || doc.type !== 'chapter' || doc.contentStart == null) return []
-  const lower = doc.body.toLowerCase()
+  const trimmed = query.trim()
+  if (!trimmed || doc.type !== 'chapter' || doc.contentStart == null) return []
+  const hasAscii = HAS_ASCII_LETTER.test(trimmed)
+  const ql = hasAscii ? trimmed.toLowerCase() : trimmed
+  const hay = hasAscii ? doc.body.toLowerCase() : doc.body
   const out: number[] = []
-  for (let at = lower.indexOf(ql); at >= 0 && out.length < MAX_HITS_PER_CHAPTER; at = lower.indexOf(ql, at + ql.length)) {
+  for (let at = hay.indexOf(ql); at >= 0 && out.length < MAX_HITS_PER_CHAPTER; at = hay.indexOf(ql, at + ql.length)) {
     const inContent = at - doc.contentStart
     if (inContent >= 0) out.push(inContent)
   }
@@ -161,7 +166,9 @@ export function querySearchIndexData(index: SearchIndexData, raw: string, limit 
       continue
     }
     out.push({
-      ...d, score, snippet: makeSearchSnippet(d.body, q),
+      ...d,
+      score,
+      snippet: hits.length === 1 ? makeSearchSnippet(d.body, q, d.contentStart! + hits[0]) : makeSearchSnippet(d.body, q),
       ...(hits.length === 1 ? { matchAt: hits[0], matchLength: q.length } : {}),
     })
   }

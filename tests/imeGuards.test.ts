@@ -112,13 +112,18 @@ function unsafeInlineHandlers(source: string, file: string): string[] {
     overlay.includes('Escape') && /if \(event\.defaultPrevented \|\| event\.isComposing\) return/.test(overlay))
   const rawEsc = files.filter(f => {
     if (f === 'src/lib/app/overlayScope.ts') return false
+    // 工作区全局 Esc 返回（非弹窗关闭）在有浮层/弹窗时严格让位给 overlayScope 且已守卫 isComposing
+    if (f === 'src/components/app/useAppWindowEvents.ts') return false
     const src = codeOf(f)
     const idx = src.indexOf("addEventListener('keydown'")
     if (idx < 0) return false
     const seg = src.slice(idx, idx + 900)
     return /['"]Escape['"]/.test(seg)
   })
-  ok('🔴 ⑤ 除 overlayScope 外没有第二套全局 Escape 关闭', rawEsc.length === 0, JSON.stringify(rawEsc))
+  const appEvents = codeOf('src/components/app/useAppWindowEvents.ts')
+  ok('🔴 ⑤ 全局 Esc 返回让位 overlayScope 且守卫 isComposing',
+    appEvents.includes('getActiveOverlayScope()') && appEvents.includes('isComposing'))
+  ok('🔴 ⑤ 除 overlayScope / 全局返回外没有第二套全局 Escape 关闭', rawEsc.length === 0, JSON.stringify(rawEsc))
 }
 
 console.log(`\n———— imeGuards：${pass} 通过 / ${fail} 失败 ————`)

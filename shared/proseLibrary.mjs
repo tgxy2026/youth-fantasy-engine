@@ -287,12 +287,16 @@ function ngramSet(text, n = 3) {
   return set
 }
 
-function similarity(a, b) {
-  const A = ngramSet(a), B = ngramSet(b)
+function similarityFromSets(A, B) {
   if (!A.size || !B.size) return 0
+  const [small, big] = A.size <= B.size ? [A, B] : [B, A]
   let inter = 0
-  for (const g of A) if (B.has(g)) inter++
+  for (const g of small) if (big.has(g)) inter++
   return (2 * inter) / (A.size + B.size)
+}
+
+function similarity(a, b) {
+  return similarityFromSets(ngramSet(a), ngramSet(b))
 }
 
 // ---------- 编号 ----------
@@ -399,6 +403,7 @@ function selectForRecall(p) {
   scored.sort((a, b) => b.score - a.score || String(a.card.id).localeCompare(String(b.card.id)))
 
   const picked = []
+  const pickedSets = []
   const groupCounts = new Map()
   const sourceCounts = new Map()
   let totalWords = 0
@@ -411,8 +416,10 @@ function selectForRecall(p) {
     const src = String(it.card.source || '').slice(0, 4)
     if ((groupCounts.get(group) || 0) >= 2) continue
     if ((sourceCounts.get(src) || 0) >= 2) continue
-    if (picked.some(x => similarity(x.card.body, it.card.body) >= LIMITS.recallDedupeSimilarity)) continue
+    const itSet = ngramSet(it.card.body)
+    if (pickedSets.some(ps => similarityFromSets(ps, itSet) >= LIMITS.recallDedupeSimilarity)) continue
     picked.push(it)
+    pickedSets.push(itSet)
     groupCounts.set(group, (groupCounts.get(group) || 0) + 1)
     sourceCounts.set(src, (sourceCounts.get(src) || 0) + 1)
     totalWords += it.words
@@ -426,16 +433,21 @@ function longestCommonCjkRun(a, b) {
   const B = [...normalizeText(b)].filter(ch => /\p{Script=Han}/u.test(ch))
   if (!A.length || !B.length) return 0
   let best = 0
-  let prev = new Array(B.length + 1).fill(0)
+  let prev = new Uint16Array(B.length + 1)
+  let cur = new Uint16Array(B.length + 1)
   for (let i = 1; i <= A.length; i++) {
-    const cur = new Array(B.length + 1).fill(0)
+    const chA = A[i - 1]
+    cur[0] = 0
     for (let j = 1; j <= B.length; j++) {
-      if (A[i - 1] === B[j - 1]) {
-        cur[j] = prev[j - 1] + 1
-        if (cur[j] > best) best = cur[j]
+      if (chA === B[j - 1]) {
+        const len = prev[j - 1] + 1
+        cur[j] = len
+        if (len > best) best = len
+      } else {
+        cur[j] = 0
       }
     }
-    prev = cur
+    const tmp = prev; prev = cur; cur = tmp
   }
   return best
 }
@@ -449,10 +461,17 @@ function longestCommonCjkRun(a, b) {
 function findDuplicates(cards, threshold) {
   const t = Number.isFinite(threshold) ? Number(threshold) : LIMITS.dedupeSimilarity
   const list = (Array.isArray(cards) ? cards : []).filter(c => c && typeof c.body === 'string' && c.body.trim())
+  const sets = list.map(c => ngramSet(c.body))
   const pairs = []
   for (let i = 0; i < list.length; i++) {
+    const A = sets[i]
+    if (!A.size) continue
     for (let j = i + 1; j < list.length; j++) {
-      const sim = similarity(list[i].body, list[j].body)
+      const B = sets[j]
+      if (!B.size) continue
+      const minS = Math.min(A.size, B.size)
+      if ((2 * minS) / (A.size + B.size) < t) continue
+      const sim = similarityFromSets(A, B)
       if (sim >= t) {
         pairs.push({
           aId: String(list[i].id || ''), aTitle: String(list[i].title || ''),

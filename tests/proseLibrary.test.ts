@@ -600,6 +600,25 @@ async function main() {
     const overlapRepl = P.applyReplacements('青岚宗主站在青岚宗山门前，神色冷峻。', [{ from: '青岚宗', to: '宗门' }, { from: '青岚宗主', to: '宗主' }])
     ok('去专名重叠前缀保护：长词优先替换不误报未出现',
       overlapRepl.ok && overlapRepl.text === '宗主站在宗门山门前，神色冷峻。', JSON.stringify(overlapRepl))
+
+    // 性能优化回归：查重预计算与剪枝 + 最长公共汉字子串 + 整理页 chunkCount 记忆化
+    const perfCards = Array.from({ length: 200 }, (_, i) => {
+      let body = ''
+      for (let k = 0; k < 24; k++) body += String.fromCharCode(0x4e00 + ((i * 97 + k * 53) % 4000))
+      return { id: `pm-20261226-${String(i + 1).padStart(3, '0')}`, title: `卡${i + 1}`, body }
+    })
+    perfCards[199].body = perfCards[3].body
+    const t0 = performance.now()
+    const perfPairs = P.findDuplicates(perfCards)
+    const dupMs = performance.now() - t0
+    ok('性能回归：200 张卡全库查重准确且耗时 <150ms',
+      perfPairs.length === 1 && perfPairs[0].aId === perfCards[3].id && perfPairs[0].bId === perfCards[199].id && dupMs < 150,
+      `pairs=${perfPairs.length} ms=${dupMs.toFixed(1)}`)
+    ok('longestCommonCjkRun 精确计算跨标点与换行公共汉字串',
+      P.longestCommonCjkRun('雨落在，青石板\n路上很滑', '他踩着青石板路上很滑，差点摔倒') === 7
+      && P.longestCommonCjkRun('完全不同', '毫无关系') === 0)
+    ok('整理页：chunkCount 通过 useMemo 记忆化避免每次输入重切块',
+      dialogSrc.includes('const chunkCount = useMemo(() => chunkText(sourceText).length, [sourceText])'))
   }
 
   console.log(`\nproseLibrary: ${pass} passed, ${fail} failed`)
