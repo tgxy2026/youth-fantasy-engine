@@ -1,7 +1,7 @@
-// ============ 语料库 · 全局管理弹窗（4.1.1 · Phase 1/2）============
+// ============ 语料库 · 内容与管理工作区（4.1.1；内嵌在「素材资料 → 语料库」页签）============
 //
-// 入口挂在「模型设置 → 语料库」设置卡上（4.0 起约定：全局弹窗由设置卡自己挂载）。
-// 三个页签：卡片（浏览 / 编辑 / 启停 / 删除）｜整理（粘贴或选文件 → 仅本地模型出候选）｜审核（逐张通过 / 修改 / 弃用 → 入库）。
+// 入口：素材资料页顶部第三段「语料库」；inline 模式直接渲染为页面区块，非 inline 仍可作为全局弹窗使用。
+// 三个子页签：卡片（浏览 / 编辑 / 启停 / 删除）｜整理（粘贴或选文件 → 仅本地模型出候选）｜审核（逐张通过 / 修改 / 弃用 → 入库）。
 // 🔴 卡片与草稿都只通过 IPC 读写用户选定目录；本组件不接触 fs，不往引擎数据里写任何素材内容。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, FolderOpen, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
@@ -23,6 +23,8 @@ interface Props {
   dir: string
   settings: ProseSettings
   onChanged: () => void
+  /** 4.1.1：内嵌到「素材资料 → 语料库」页签时使用 —— 不套 Modal，直接渲染成页面区块 */
+  inline?: boolean
 }
 
 const INPUT_CLS = 'rounded bg-ink-900 border border-ink-700 px-2 py-1 text-12 text-ink-100 outline-none focus:border-amber/50'
@@ -37,6 +39,8 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
   const [query, setQuery] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [sourceFilter, setSourceFilter] = useState('')
   const [offset, setOffset] = useState(0)
   const [total, setTotal] = useState(0)
   const [cards, setCards] = useState<ProseCardSummary[]>([])
@@ -57,14 +61,18 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
     if (!dir) return
     let cancelled = false
     setLoading(true); setError(null)
-    void proseApi.list({ dir, query: appliedQuery, filter: typeFilter ? { type: typeFilter } : {}, offset, limit: PAGE_SIZE }).then(r => {
+    const filter: Record<string, unknown> = {}
+    if (typeFilter) filter.type = typeFilter
+    if (statusFilter) filter.enabled = statusFilter === 'enabled'
+    if (sourceFilter) filter.source = sourceFilter
+    void proseApi.list({ dir, query: appliedQuery, filter, offset, limit: PAGE_SIZE, withBody: true }).then(r => {
       if (cancelled) return
       setLoading(false)
       if (!r.ok) { setError(r.error || '读取卡片列表失败'); setCards([]); setTotal(0); return }
       setCards(r.cards || []); setTotal(r.total || 0)
     })
     return () => { cancelled = true }
-  }, [dir, appliedQuery, typeFilter, offset, seq, refreshKey])
+  }, [dir, appliedQuery, typeFilter, statusFilter, sourceFilter, offset, seq, refreshKey])
 
   const reload = useCallback(() => { setSeq(s => s + 1); onChanged() }, [onChanged])
 
@@ -118,6 +126,17 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
           <option value="">全部类型</option>
           {CONTRACT.cardTypes.map(t => <option key={t} value={t}>{t}</option>)}
         </select>
+        <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setOffset(0) }} className={INPUT_CLS} aria-label="按启停状态筛选">
+          <option value="">全部状态</option>
+          <option value="enabled">仅启用</option>
+          <option value="disabled">仅停用</option>
+        </select>
+        <select value={sourceFilter} onChange={e => { setSourceFilter(e.target.value); setOffset(0) }} className={INPUT_CLS} aria-label="按来源筛选">
+          <option value="">全部来源</option>
+          <option value="自写">自写</option>
+          <option value="摘录">摘录</option>
+          <option value="本地模型辅助">本地模型辅助</option>
+        </select>
         <Button variant="secondary" size="sm" onClick={() => { void proseApi.reindex(dir).then(r => { if (r.ok) { showToast(`索引已重建：${r.count ?? 0} 张`, 'success'); reload() } else showToast(r.error || '重建索引失败', 'error') }) }}>
           <RefreshCw size={11} /> 重建索引
         </Button>
@@ -127,7 +146,7 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
       {error && <div className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-11 text-red-300">{error}</div>}
       {loading && <div className="text-11 text-ink-500 py-3">读取中…</div>}
       {!loading && !error && cards.length === 0 && (
-        <div className="text-12 text-ink-500 py-6 text-center">{appliedQuery || typeFilter ? '没有符合条件的素材卡' : '语料库还是空的 —— 到「整理」页粘贴或选一段文本，让本地模型帮你摘候选'}</div>
+        <div className="text-12 text-ink-500 py-6 text-center">{appliedQuery || typeFilter || statusFilter || sourceFilter ? '没有符合条件的素材卡' : '语料库还是空的 —— 到「整理」页粘贴或选一段文本，让本地模型帮你摘候选'}</div>
       )}
 
       <ul className="space-y-1.5">
@@ -139,6 +158,7 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
               {c.enabled === false && <span className="text-10 text-ink-500">已停用</span>}
               {c.allowExternal && <span className="text-10 text-amber/90">允许外发</span>}
               <span className="text-10 text-ink-500">{c.words} 字 · {(c.techniques || []).join('、')}</span>
+              {c.source && <span className="text-10 text-ink-500">来源：{c.source}</span>}
               <span className="flex-1" />
               <Button variant="secondary" size="xs" onClick={() => void openEditor(c.id)}>编辑</Button>
               <Button variant="secondary" size="xs" onClick={() => void toggleEnabled(c)}>{c.enabled === false ? '启用' : '停用'}</Button>
@@ -147,7 +167,7 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
                 <Trash2 size={11} /> {confirmDeleteId === c.id ? '再点一次确认删除' : '删除'}
               </Button>
             </div>
-            <div className="mt-0.5 text-11 text-ink-500 line-clamp-2">{c.excerpt}{c.excerpt && c.words > c.excerpt.length ? '…' : ''}</div>
+            <div className="mt-1 whitespace-pre-wrap break-words text-11 text-ink-300 leading-relaxed">{c.body || c.excerpt}{c.body ? '' : (c.excerpt && c.words > c.excerpt.length ? '…' : '')}</div>
           </li>
         ))}
       </ul>
@@ -598,7 +618,7 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
 }
 
 // ============ 弹窗外壳 ============
-export default function ProseLibraryDialog({ open, onClose, dir, settings, onChanged }: Props) {
+export default function ProseLibraryDialog({ open, onClose, dir, settings, onChanged, inline = false }: Props) {
   const [tab, setTab] = useState<TabKey>('cards')
   const [incoming, setIncoming] = useState<ProseDraft | null>(null)
   // 三个页签保持挂载后，CardsTab 不会自动重新拉取；审核入库或切回卡片页时递增它触发刷新
@@ -610,29 +630,46 @@ export default function ProseLibraryDialog({ open, onClose, dir, settings, onCha
   ]), [])
 
   if (!open) return null
-  return (
-    <Modal open={open} onClose={onClose} title="语料库" width={880} maxHeight="88vh"
-      footer={<div className="text-10 text-ink-500">数据只存在你选择的目录（{settings.dir || '未连接'}）；不进作品数据、导出包与云同步 · 总开关为{settings.enabled ? '开启' : '关闭'}</div>}>
-      <div className="space-y-3">
-        <div className="flex items-center gap-1 border-b border-ink-700 pb-1" role="tablist" aria-label="语料库页签">
-          {tabs.map(t => (
-            <button key={t.key} role="tab" aria-selected={tab === t.key}
-              onClick={() => { setTab(t.key); if (t.key === 'cards') setCardsRefresh(n => n + 1) }}
-              className={`px-3 py-1 text-12 rounded-t ${tab === t.key ? 'bg-ink-700/70 text-amber' : 'text-ink-400 hover:text-ink-100'}`}>
-              {t.label}
-            </button>
-          ))}
-        </div>
-        {!dir && <div className="rounded border border-amber/40 bg-amber/5 px-2 py-1 text-11 text-amber">还没有连接语料库目录 —— 请先在「模型设置 → 语料库」里点「选择目录」。</div>}
-        {dir && (
-          <>
-            {/* 三个页签保持挂载、只切显隐：切页签不会丢掉正在整理的进度与已粘贴文本 */}
-            <div hidden={tab !== 'cards'}><CardsTab dir={dir} onChanged={onChanged} refreshKey={cardsRefresh} /></div>
-            <div hidden={tab !== 'organize'}><OrganizeTab dir={dir} onDraftReady={setIncoming} goReview={() => setTab('review')} /></div>
-            <div hidden={tab !== 'review'}><ReviewTab dir={dir} incoming={incoming} onApproved={() => { onChanged(); setCardsRefresh(n => n + 1) }} /></div>
-          </>
-        )}
+  const footer = (
+    <div className="text-10 text-ink-500">数据只存在你选择的目录（{settings.dir || '未连接'}）；不进作品数据、导出包与云同步 · 总开关为{settings.enabled ? '开启' : '关闭'}</div>
+  )
+  const content = (
+    <div className="space-y-3">
+      <div className="flex items-center gap-1 border-b border-ink-700 pb-1" role="tablist" aria-label="语料库页签">
+        {tabs.map(t => (
+          <button key={t.key} role="tab" aria-selected={tab === t.key}
+            onClick={() => { setTab(t.key); if (t.key === 'cards') setCardsRefresh(n => n + 1) }}
+            className={`px-3 py-1 text-12 rounded-t ${tab === t.key ? 'bg-ink-700/70 text-amber' : 'text-ink-400 hover:text-ink-100'}`}>
+            {t.label}
+          </button>
+        ))}
       </div>
+      {!dir && <div className="rounded border border-amber/40 bg-amber/5 px-2 py-1 text-11 text-amber">还没有连接语料库目录 —— 请先在「素材资料 → 语料库」里点「选择目录」。</div>}
+      {dir && (
+        <>
+          {/* 三个页签保持挂载、只切显隐：切页签不会丢掉正在整理的进度与已粘贴文本 */}
+          <div hidden={tab !== 'cards'}><CardsTab dir={dir} onChanged={onChanged} refreshKey={cardsRefresh} /></div>
+          <div hidden={tab !== 'organize'}><OrganizeTab dir={dir} onDraftReady={setIncoming} goReview={() => setTab('review')} /></div>
+          <div hidden={tab !== 'review'}><ReviewTab dir={dir} incoming={incoming} onApproved={() => { onChanged(); setCardsRefresh(n => n + 1) }} /></div>
+        </>
+      )}
+    </div>
+  )
+  if (inline) {
+    return (
+      <section data-guide="material-prose-workspace" className="rounded-lg border border-ink-700 bg-ink-800/40 p-4">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <h2 className="text-14 font-semibold text-ink-100">语料内容、整理与审核</h2>
+          <span className="text-11 text-ink-500">直接查看卡片正文 / 搜索与筛选 / 交给本地模型摘候选 / 逐张审核入库</span>
+        </div>
+        {content}
+        <div className="mt-3 border-t border-ink-700/70 pt-2">{footer}</div>
+      </section>
+    )
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="语料库" width={880} maxHeight="88vh" footer={footer}>
+      {content}
     </Modal>
   )
 }

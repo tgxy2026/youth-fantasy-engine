@@ -1,7 +1,7 @@
 import { PANEL_CLS } from '@/components/common/Panel'
 import { useState, useMemo } from 'react'
 import { usePersistedEnum } from '@/lib/settings/uiPrefs'
-import { BookOpen, ChevronDown, Database, Search, X } from 'lucide-react'
+import { BookOpen, ChevronDown, Database, Feather, Search, X } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS } from '@/components/common/PageHeader'
@@ -19,10 +19,11 @@ import rawMaterialCategories from '@/data/materialData.json'
 
 const MATERIAL_CATEGORIES = rawMaterialCategories as unknown as MaterialCategory[]
 import KnowledgeBasePanel from '@/components/library/KnowledgeBasePanel'
+import ProseLibraryPanel from '@/components/prose/ProseLibraryPanel'
 
 export default function MaterialLibrary() {
-  /** 4.0 · D-5：页内两段 —— 内置参考（只读）/ 我的资料（项目级参考资料，给 AI 读）；偏好持久化到 uiPrefs */
-  const [segment, setSegment] = usePersistedEnum<'builtin' | 'mine'>('material-library-segment', ['builtin', 'mine'], 'builtin')
+  /** 4.1.1：页内三段 —— 内置参考（只读）/ 我的资料（项目级参考资料，给 AI 读）/ 语料库（个人描写语料，仅桌面版）；偏好持久化到 uiPrefs */
+  const [segment, setSegment] = usePersistedEnum<'builtin' | 'mine' | 'prose'>('material-library-segment', ['builtin', 'mine', 'prose'], 'builtin')
   const [catId, setCatId] = useState(MATERIAL_CATEGORIES[0].id)
   const cat = MATERIAL_CATEGORIES.find(c => c.id === catId) ?? MATERIAL_CATEGORIES[0]
   const [blockId, setBlockId] = useState(cat.blocks[0].id)
@@ -34,17 +35,19 @@ export default function MaterialLibrary() {
         <div className="flex items-center gap-2">
           <h1 className={PAGE_TITLE_CLASS}>素材资料</h1>
           <HelpPopover title="素材资料怎么用" side="right">
-            {'这一页分成两段，顶部按钮可切换：\n\n· 内置参考（只读研读）：五类素材 —— 人物设计 / 故事结构 / 世界框架 / 情绪爽点 / 描写笔法；上方切换分类，左侧选条目，右侧读全文；内置素材不能编辑。\n· 我的资料（给 AI 读）：项目级参考资料，可导入 txt / md / docx 或粘贴，支持标签 / 来源；默认不启用，勾选「启用」后才按片段召回进 AI 上下文；正文摘录也能从这里或正文选区存进来。\n\n· 想沉淀属于自己作品的设定，请用「世界构建」「创作管理」下的正式表格（它们会进 AI 上下文）。'}
+            {'这一页分成三段，顶部按钮可切换：\n\n· 内置参考（只读研读）：五类素材 —— 人物设计 / 故事结构 / 世界框架 / 情绪爽点 / 描写笔法；上方切换分类，左侧选条目，右侧读全文；内置素材不能编辑，也不会写入项目数据。\n· 我的资料（给 AI 读）：项目级参考资料，可导入 txt / md / docx 或粘贴，支持标签 / 来源；默认不启用，勾选「启用」后才按片段召回进 AI 上下文；正文摘录也能从这里或正文选区存进来。\n· 语料库（描写语料）：个人长期收藏的描写笔法卡片（场景 / 人物 / 心理 / 对话 / 动作 / 转场 / 句式），全局共用一份、仅 Electron 桌面版可用。数据只存引擎外的本地目录，不进作品数据、导出包与云同步；页内可直接浏览正文、搜索筛选、让本地模型摘候选并逐张审核入库；写作时按动作按需召回（整章润色 / 扩写 / 改写、颉文姬选区改稿、AI 伴写），只借手法不照抄；总开关默认关。\n\n· 想沉淀属于自己作品的设定，请用「世界构建」「创作管理」下的正式表格（它们会进 AI 上下文）。'}
           </HelpPopover>
         </div>
         <p className={PAGE_DESCRIPTION_CLASS}>
-          {segment === 'mine'
-            ? '项目级参考资料：导入 / 粘贴 / 摘录，按需启用召回给 AI 读。'
-            : '人物 / 结构 / 世界 / 爽点 / 描写五类内置参考，只读研读。'}
+          {segment === 'prose'
+            ? '个人描写语料库：直接浏览卡片正文、AI 整理候选、审核入库；写作时按动作召回给 AI 参考（仅桌面版）。'
+            : segment === 'mine'
+              ? '项目级参考资料：导入 / 粘贴 / 摘录，按需启用召回给 AI 读。'
+              : '人物 / 结构 / 世界 / 爽点 / 描写五类内置参考，只读研读。'}
         </p>
       </header>
 
-      {/* 4.0 · D-5：页内两段（内置参考 / 我的资料），不新增顶级页签 */}
+      {/* 4.0 · D-5：页内两段（内置参考 / 我的资料）；4.1.1 增加第三段「语料库」（从模型设置迁入），不新增顶级页签 */}
       <div className="flex gap-1 flex-wrap mb-3" role="tablist" aria-label="素材资料分区">
         <Button
           variant="toggle"
@@ -64,9 +67,20 @@ export default function MaterialLibrary() {
         >
           <Database size={12} /> 我的资料（给 AI 读）
         </Button>
+        <Button
+          variant="toggle"
+          shape="pill"
+          size="sm"
+          selected={segment === 'prose'}
+          onClick={() => setSegment('prose')}
+        >
+          <Feather size={12} /> 语料库（描写语料）
+        </Button>
       </div>
 
-      {segment === 'mine' ? (
+      {segment === 'prose' ? (
+        <ProseLibraryPanel />
+      ) : segment === 'mine' ? (
         <KnowledgeBasePanel flat />
       ) : (
         <>

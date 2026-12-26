@@ -7,7 +7,6 @@ import TranscribeSettings from '@/components/settings/TranscribeSettings'
 import IllustrationConfigSection from '@/components/illustration/IllustrationConfigSection'
 import AIConfigPanel from '@/components/settings/AIConfigPanel'
 import AIWriterBudgetPanel from '@/components/settings/AIWriterBudgetPanel'
-import ProseLibrarySettings from '@/components/settings/ProseLibrarySettings'
 import SearchSettingsPanel from '@/components/settings/SearchSettingsPanel'
 import AIPromptSettings from '@/components/settings/AIPromptSettings'
 import NetworkProxyPanel from '@/components/settings/NetworkProxyPanel'
@@ -88,8 +87,7 @@ export default function ModelSettingsPanel() {
         {/* 正文写作链路的额度总闸门 */}
         <AIWriterBudgetPanel refreshKey={cfgVer} />
 
-        {/* 4.1.1 · 语料库（全局功能；仅 Electron 桌面版渲染；数据在引擎外用户目录） */}
-        <ProseLibrarySettings refreshKey={cfgVer} />
+        {/* 4.1.1：语料库已迁至「素材资料 → 语料库」页签（不再放在模型设置里） */}
 
         {/* 联网检索（低频区默认收起） */}
         <CollapsibleSection
