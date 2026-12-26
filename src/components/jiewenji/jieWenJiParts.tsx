@@ -42,6 +42,8 @@ export interface Props {
   focusChapterId?: string
   /** 3.9.2：选区悬浮条 / 场景节拍外部直达请求（仅预填视图与参数，不自动绕过人工确认发包） */
   actionRequest?: JieWenJiActionRequest | null
+  /** 4.1.1：底部伴写操作条当前可见（面板底部要让出操作条高度，不能盖住「采纳 / 换一句 / 忽略」） */
+  hasGhostBar?: boolean
 }
 
 export type Mode = 'clinic' | 'edit' | 'review' | 'brief' | 'ledger' | 'post'

@@ -21,6 +21,8 @@ import {
 } from '@/lib/app/panelDock'
 
 const PREF_KEY = 'jiewenji-panel'
+/** 伴写操作条出现时，面板底部的最小离屏距离（style 像素）：实测操作条上沿距视口底约 101px（状态栏 + 操作条），留 120px 稳定不遮挡 */
+const GHOST_BAR_RESERVE = 120
 
 function readPrefs(): PanelPrefs {
   try {
@@ -74,7 +76,7 @@ interface ResizeState { pointerId: number; startX: number; origin: PanelRect }
 
 const INTERACTIVE = 'button, a, input, textarea, select, [role="button"], [data-no-drag]'
 
-export function useJieWenJiPanelLayout(): JieWenJiPanelLayout {
+export function useJieWenJiPanelLayout(hasGhostBar = false): JieWenJiPanelLayout {
   const panelRef = useRef<HTMLDivElement>(null)
   const [prefs, setPrefs] = useState<PanelPrefs>(readPrefs)
   const [viewport, setViewport] = useState<PanelViewport>(viewportOf)
@@ -120,12 +122,24 @@ export function useJieWenJiPanelLayout(): JieWenJiPanelLayout {
   const floatingRect = useMemo<PanelRect | null>(() => {
     if (mode !== 'floating') return null
     const base = prefs.rect ?? initialFloatingRect(dockedRect(prefs, local), prefs, local)
-    return clampFloatingRect(base, local)
-  }, [mode, prefs, local])
+    const rect = clampFloatingRect(base, local)
+    if (!hasGhostBar) return rect
+    // 浮窗也要给底部伴写操作条让位：底边不超过操作条上沿，否则「采纳 / 换一句 / 忽略」会被盖住
+    const maxBottom = local.height - GHOST_BAR_RESERVE
+    if (rect.top + rect.height <= maxBottom) return rect
+    const height = Math.max(120, Math.min(rect.height, maxBottom - rect.top))
+    return { ...rect, height }
+  }, [mode, prefs, local, hasGhostBar])
 
   const dockedClass = prefs.side === 'left'
     ? 'absolute left-3 top-14 bottom-10 w-[360px]'
     : 'absolute right-3 top-14 bottom-10 w-[360px]'
+  // 4.1.1：伴写操作条显示时，停靠面板底部从 bottom-10（40px）上移到 7.5rem（120px），
+  // 让出状态栏 + 伴写操作条（实测操作条上沿距视口底约 101px）；任何窗口下都不会盖住操作条按钮。
+  // 无操作条时仍逐字使用默认样式（源码闸断言保留）。
+  const dockedClassGhost = prefs.side === 'left'
+    ? 'absolute left-3 top-14 bottom-[7.5rem] w-[360px]'
+    : 'absolute right-3 top-14 bottom-[7.5rem] w-[360px]'
 
   const floatingStyle = floatingRect
     ? {
@@ -250,7 +264,7 @@ export function useJieWenJiPanelLayout(): JieWenJiPanelLayout {
   }
 
   return {
-    prefs, mode, canFloat, dockedClass, floatingStyle, dragging, panelRef,
+    prefs, mode, canFloat, dockedClass: hasGhostBar ? dockedClassGhost : dockedClass, floatingStyle, dragging, panelRef,
     toggleMode, switchSide, reset,
     headerProps: {
       onPointerDown: onHeaderPointerDown,

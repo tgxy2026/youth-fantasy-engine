@@ -57,6 +57,8 @@ interface Props {
   chapterSeqs: Map<string, number>
   selRef: RefObject<{ start: number; end: number } | null>
   jieWenJiOpen: boolean
+  /** 4.1.1：底部伴写操作条可见 → 颉文姬面板底部让出操作条高度 */
+  hasGhostBar?: boolean
   setJieWenJiOpen: (v: boolean) => void
   jieWenJiAction?: JieWenJiActionRequest | null
   openingText: string
@@ -89,7 +91,7 @@ export function NovelEditorOverlays(p: Props) {
     isLite, onNavigate, openChapter, locateToEditor, locateReturn,
     indentUnit, setIndentUnit, pasteNormalize, setPasteNormalize, indentGuides, setIndentGuides, replaceAllText,
     wcpExportOpen, setWcpExportOpen, wcpImportOpen, setWcpImportOpen, wcpScene, wcpSelected, chapterSeqs, selRef,
-    jieWenJiOpen, setJieWenJiOpen, jieWenJiAction, openingText, getSelText, insertAdvice, clearAdvice,
+    jieWenJiOpen, setJieWenJiOpen, hasGhostBar = false, jieWenJiAction, openingText, getSelText, insertAdvice, clearAdvice,
     pageGuide, namePrompt, setNamePrompt, submitNamePrompt,
     styleNotePrompt, setStyleNotePrompt, companionStyleDims, setCompanionStyleDims, companionStyleNote, setCompanionStyleNote,
     exportFormatTab, setExportFormatTab, projectName, volumes, chapters, importOpen, setImportOpen,
@@ -212,6 +214,7 @@ export function NovelEditorOverlays(p: Props) {
           onApplyAdvice={insertAdvice}
           onClearAdvice={clearAdvice}
           onApplyContent={updateContent}
+          hasGhostBar={hasGhostBar}
         />
       )}
       {pageGuide.running && pageGuide.guide && (

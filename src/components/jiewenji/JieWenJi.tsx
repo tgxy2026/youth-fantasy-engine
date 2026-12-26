@@ -30,7 +30,8 @@ export default function JieWenJi(props: Props) {
   const m = useJieWenJiModel(props)
   const { aiReady, acpWriting, spriteOn, toggleSprite, mode, setMode, onClose } = m
   // 3.6.1 · B 方案：默认贴边停靠（与改动前逐像素一致）；开关打开后可拖动并吸附到最近边
-  const layout = useJieWenJiPanelLayout()
+  // 4.1.1：伴写操作条可见时面板底部自动让出操作条高度
+  const layout = useJieWenJiPanelLayout(props.hasGhostBar === true)
   const floating = layout.mode === 'floating'
   return (
     <div ref={layout.panelRef} data-jiewenji-panel

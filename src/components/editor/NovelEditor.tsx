@@ -861,7 +861,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
         replaceAllText={replaceAllText} wcpExportOpen={wcpExportOpen} setWcpExportOpen={setWcpExportOpen}
         wcpImportOpen={wcpImportOpen} setWcpImportOpen={setWcpImportOpen} wcpScene={wcpScene}
         wcpSelected={wcpSelected} chapterSeqs={chapterSeqs} selRef={selRef}
-        jieWenJiOpen={jieWenJiOpen} setJieWenJiOpen={setJieWenJiOpen}
+        jieWenJiOpen={jieWenJiOpen} setJieWenJiOpen={setJieWenJiOpen} hasGhostBar={companion && !!ghost}
         jieWenJiAction={enhancements.jieWenJiAction} openingText={openingText} getSelText={getSelText}
         insertAdvice={insertAdvice} clearAdvice={clearAdvice} pageGuide={pageGuide}
         namePrompt={namePrompt} setNamePrompt={setNamePrompt} submitNamePrompt={submitNamePrompt}

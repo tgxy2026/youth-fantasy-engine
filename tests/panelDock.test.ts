@@ -157,6 +157,16 @@ function main() {
     const panel = readFileSync(path.join(process.cwd(), 'src/components/jiewenji/JieWenJi.tsx'), 'utf8')
     ok('源码闸：停靠样式与改动前逐字一致（右）', hook.includes("'absolute right-3 top-14 bottom-10 w-[360px]'"))
     ok('源码闸：停靠样式与改动前逐字一致（左）', hook.includes("'absolute left-3 top-14 bottom-10 w-[360px]'"))
+    // 4.1.1：伴写操作条可见时颉文姬面板底部自动上移让位（停靠 + 浮动都让，任何窗口不盖操作条按钮）
+    ok('源码闸：伴写操作条可见时面板底部让位（停靠 7.5rem / 浮动高度夹取）',
+      hook.includes("'absolute right-3 top-14 bottom-[7.5rem] w-[360px]'")
+      && hook.includes("'absolute left-3 top-14 bottom-[7.5rem] w-[360px]'")
+      && hook.includes('GHOST_BAR_RESERVE = 120')
+      && hook.includes('hasGhostBar ? dockedClassGhost : dockedClass'))
+    ok('源码闸：hasGhostBar 从编辑器 → Overlays → 颉文姬逐层传入',
+      readFileSync(path.join(process.cwd(), 'src/components/editor/NovelEditor.tsx'), 'utf8').includes('hasGhostBar={companion && !!ghost}')
+      && readFileSync(path.join(process.cwd(), 'src/components/editor/NovelEditorOverlays.tsx'), 'utf8').includes('hasGhostBar={hasGhostBar}')
+      && panel.includes('useJieWenJiPanelLayout(props.hasGhostBar === true)'))
     ok('源码闸：默认偏好是停靠', /mode: 'docked'/.test(hook))
     ok('🔴 源码闸：层级仍取 Z.pagePanel（不许盖住弹窗/toast）',
       panel.includes('zIndex: Z.pagePanel') && !/Z\.(modal|toast|prompt|boss)/.test(panel))
