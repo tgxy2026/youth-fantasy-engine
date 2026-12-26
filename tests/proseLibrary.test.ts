@@ -18,7 +18,7 @@ import * as P from '../shared/proseLibrary.mjs'
 import { countWords as statsCountWords } from '../src/lib/editor/textStats'
 import { validateCandidates } from '../src/lib/prose/validate'
 import { findProseOverlap, proseOverlapNotice } from '../src/lib/prose/overlap'
-import { chunkText, parseCandidatesJson, buildExtractSystemPrompt, buildExtractMessages } from '../src/lib/prose/extract'
+import { chunkText, parseCandidatesJson, buildExtractSystemPrompt, buildExtractMessages, runExtractBatch, EXTRACT_RETRY_REMINDER } from '../src/lib/prose/extract'
 import { createProseRef } from '../src/lib/ai/proseRefCore'
 import { formatProseBlock, formatProseReceipt, resolveProseBudget, proseBudgetFor } from '../src/lib/ai/proseLibrary'
 
@@ -319,6 +319,49 @@ async function main() {
     ok('整理提示词要求手法标签必须取自词表', buildExtractSystemPrompt({ candidatesMin: 1, candidatesMax: 2 }).includes('必须从以下词表里选'))
     const msgs = buildExtractMessages('原文片段', 0, 1, { candidatesMin: 1, candidatesMax: 2 })
     ok('整理提示词：system + 带边界的 user', msgs.length === 2 && msgs[0].role === 'system' && /<<<A-[a-z0-9]+>>>/.test(msgs[1].content))
+
+    // 提示词优化（4.1.1 · 调研落地）：筛选标准 / 类型边界 / few-shot 正反例 / 输出前自检 / 重试提醒
+    const sysPrompt = buildExtractSystemPrompt({ candidatesMin: 1, candidatesMax: 2 })
+    ok('提示词含「挑什么 / 不挑什么」筛选标准', sysPrompt.includes('【挑什么】') && sysPrompt.includes('不挑：纯对白推进剧情') && sysPrompt.includes('陈词滥调'))
+    ok('提示词含七类边界定义与按原文顺序要求', sysPrompt.includes('边界：场景环境=') && sysPrompt.includes('按原文出现顺序输出'))
+    ok('提示词含 few-shot 合格示例与不合格反例', sysPrompt.includes('【示例（仅示意格式与取舍') && sysPrompt.includes('合格输出：{"candidates"') && sysPrompt.includes('不合格的情况'))
+    ok('提示词含输出前自检清单与「只依据给定文本」', sysPrompt.includes('【输出前自检') && sysPrompt.includes('不要脑补'))
+    ok('提示词：整篇模式（最小 0 张）保留「可以一张都不挑」', sysPrompt.length > 0 && buildExtractSystemPrompt({ candidatesMin: 0, candidatesMax: 4 }).includes('可以一张都不挑'))
+    const retryMsgs = buildExtractMessages('原文片段', 0, 1, { candidatesMin: 1, candidatesMax: 2 }, EXTRACT_RETRY_REMINDER)
+    ok('重试提醒只追加在 user 末尾，不污染 system', retryMsgs[1].content.endsWith(EXTRACT_RETRY_REMINDER) && !retryMsgs[0].content.includes(EXTRACT_RETRY_REMINDER))
+
+    // 工作流：当前块乱序候选 → 校验后按原文出现顺序输出
+    const segA = makeBody(90, '风从巷口灌进来，灯影一晃，他把手缩回袖子里，脚步却没有停。')
+    const segB = makeBody(90, '雪片撞在窗纸上，炭盆里的火星一跳，屋里静得能听见呼吸。')
+    const twoSource = `${segA}\n${segB}`
+    const mkCand = (q: string) => ({ ...goodCandidate(q), replacements: [] })
+    const reordered = validateCandidates([mkCand(segB), mkCand(segA)], { sourceText: twoSource, existing: [], sourceKind: '摘录', sourceName: '《边城》·沈从文' })
+    ok('校验后按原文出现顺序排序（模型倒序也纠正）', reordered.length === 2 && reordered[0].ok && reordered[1].ok && reordered[0].card!.quote === segA && reordered[1].card!.quote === segB,
+      JSON.stringify(reordered.map(r => r.card?.quote?.slice(0, 10))))
+
+    // 工作流：模型输出无法解析时自动重试 1 次（可注入 callChat 的假模型）
+    type ChatFn = NonNullable<NonNullable<Parameters<typeof runExtractBatch>[2]>['callChat']>
+    const fakeProvider = { id: 'p', name: 'fake', model: 'm' } as unknown as Parameters<typeof runExtractBatch>[0]
+    const run = async (seq: string[], text = '这是一段用于测试重试的短文本。') => {
+      const seen: string[] = []
+      let i = 0
+      const callChat = (async (_p: unknown, msgs: Array<{ content: string }>) => {
+        seen.push(msgs[1].content)
+        return seq[Math.min(i++, seq.length - 1)]
+      }) as unknown as ChatFn
+      const res = await runExtractBatch(fakeProvider, text, { candidatesMin: 1, candidatesMax: 2, callChat })
+      return { res, seen }
+    }
+    const validJson = JSON.stringify({ candidates: [{ title: '雨夜檐下', type: '场景环境', quote: '雨是斜着下来的。', replacements: [], techniques: ['白描'], scene: [], mood: [], actions: ['润色'], genres: ['通用'], pov: '不限', strength: '轻', note: '写冷' }] })
+    const r1 = await run(['我不知道', validJson])
+    ok('解析失败 → 自动重试 1 次后成功，记录 attempts=2', r1.res[0].ok && r1.res[0].attempts === 2 && r1.seen.length === 2 && r1.res[0].raw.length === 1)
+    ok('第二次调用带重试提醒', r1.seen[1].includes(EXTRACT_RETRY_REMINDER) && !r1.seen[0].includes(EXTRACT_RETRY_REMINDER))
+    const r2 = await run(['垃圾输出'])
+    ok('重试仍失败 → 记本块失败（最多 2 次，不无限重试）', !r2.res[0].ok && r2.res[0].attempts === 2 && r2.seen.length === 2 && String(r2.res[0].error).includes('已重试 1 次'))
+    let calls3 = 0
+    const throwCall = (async () => { calls3++; throw new Error('模型离线') }) as unknown as ChatFn
+    const r3 = await runExtractBatch(fakeProvider, '这是一段用于测试报错的短文本。', { candidatesMin: 1, candidatesMax: 2, callChat: throwCall })
+    ok('模型报错不重试（避免把等待翻倍）', !r3[0].ok && calls3 === 1 && r3[0].attempts === 1 && String(r3[0].error).includes('模型离线'))
   }
 
   // ---------- ⑨ 存储（真实临时目录 + node:sqlite） ----------

@@ -93,7 +93,7 @@ export function validateCandidates(
   rawList: unknown[],
   ctx: { sourceText: string; existing: { title: string; body: string }[]; sourceKind: string; sourceName: string; startUidIndex?: number },
 ): ReviewedCandidate[] {
-  const out: ReviewedCandidate[] = []
+  const out: { rc: ReviewedCandidate; offset: number }[] = []
   const acceptedBodies: { title: string; body: string }[] = [...(ctx.existing || [])]
   let seq = ctx.startUidIndex ?? 0
   for (const raw of Array.isArray(rawList) ? rawList : []) {
@@ -101,7 +101,7 @@ export function validateCandidates(
     const errors: string[] = []
     const warnings: string[] = []
     const c = (raw && typeof raw === 'object' ? raw as Record<string, unknown> : null)
-    if (!c) { out.push({ uid, ok: false, errors: ['候选不是对象'], warnings, card: null }); continue }
+    if (!c) { out.push({ rc: { uid, ok: false, errors: ['候选不是对象'], warnings, card: null }, offset: Number.MAX_SAFE_INTEGER }); continue }
     // ---- V1 字段齐全 ----
     const quote = typeof c.quote === 'string' ? c.quote.replace(/\r\n?/g, '\n').trim() : ''
     if (!quote) errors.push('缺少原文摘录（quote）')
@@ -112,9 +112,11 @@ export function validateCandidates(
     const techniques = asStringArray(c.techniques).filter(t => CONTRACT.techniqueVocabulary.includes(t))
     if (asStringArray(c.techniques).length > 0 && techniques.length === 0) errors.push('手法标签全部不在起步词表内')
     // ---- V2 原文连续子串 ----
+    let sourceOffset = Number.MAX_SAFE_INTEGER
     if (quote) {
       const q = checkQuoteInSource(quote, ctx.sourceText)
       if (!q.ok) errors.push('原文摘录不是所选文本的连续子串（不能改字、不能加省略号或拼接）')
+      else sourceOffset = q.offset
     }
     // ---- V3 去专名替换 ----
     const repl = Array.isArray(c.replacements)
@@ -170,9 +172,11 @@ export function validateCandidates(
       deviated: repl.some(r => r.from && r.from !== r.to),
     } : null
     if (ok && card) acceptedBodies.push({ title: card.title, body: card.body })
-    out.push({ uid, ok, errors, warnings, card })
+    out.push({ rc: { uid, ok, errors, warnings, card }, offset: sourceOffset })
   }
-  return out
+  // 按原文出现顺序返回（模型偶尔乱序；失败项排末尾）。sort 为稳定排序，同位置保持原输入顺序
+  out.sort((a, b) => a.offset - b.offset)
+  return out.map(x => x.rc)
 }
 
 /** 审核通过的候选 → 提交给主进程 saveCard 的卡片对象（id 由主进程生成） */

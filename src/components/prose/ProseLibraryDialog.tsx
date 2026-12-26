@@ -414,9 +414,11 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
       const candidates: ProseDraftCandidate[] = []
       let uidSeq = 0
       let failedChunks = 0
+      let retriedChunks = 0
       let firstChunkError = ''
       for (const res of results) {
         if (!res.ok) { failedChunks++; firstChunkError = firstChunkError || res.error || ''; continue }
+        if ((res.attempts || 1) > 1) retriedChunks++
         const reviewed = validateCandidates(res.raw, {
           sourceText: res.chunk, existing, sourceKind, sourceName: sourceName.trim(), startUidIndex: uidSeq,
         })
@@ -445,7 +447,7 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
       const saved = await proseApi.saveDraft(dir, draftId, draft)
       if (!saved.ok) { showToast(saved.error || '草稿保存失败', 'error'); return }
       onDraftReady(draft)
-      setLastNote(`已生成 ${candidates.length} 条候选（${failedChunks ? `另有 ${failedChunks} 块失败` : '全部块完成'}）—— 已存为草稿，请到「审核」页逐条确认`)
+      setLastNote(`已生成 ${candidates.length} 条候选（${failedChunks ? `另有 ${failedChunks} 块失败` : '全部块完成'}${retriedChunks ? `；${retriedChunks} 块输出无法解析、重试后成功` : ''}）—— 已存为草稿，请到「审核」页逐条确认`)
       goReview()
     } catch (e) {
       showToast('整理失败：' + (e instanceof Error ? e.message : String(e)), 'error')
@@ -458,7 +460,8 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
     <div className="space-y-2">
       <p className="text-11 text-ink-500 leading-relaxed">
         粘贴一段文本或选一个 txt / md 文件（只读，不修改原文件）。系统按 {LIMITS.chunkTargetChars} 字左右切块，逐块交给<b className="text-ink-300">本地模型</b>摘出候选卡：
-        只摘原句 + 标注 + 去专名建议，<b className="text-ink-300">不改写原文</b>；程序逐条校验（原文连续子串 / 字数 / 枚举 / 查重）后存入草稿，<b className="text-ink-300">人工「通过」才入库</b>。
+        只摘原句 + 标注 + 去专名建议，<b className="text-ink-300">不改写原文</b>；提示词要求按「有可借鉴写法、宁缺毋滥」挑选并按原文顺序输出；模型输出无法解析时会自动重试 1 次。
+        程序逐条校验（原文连续子串 / 字数 / 枚举 / 查重）并按原文顺序排好存入草稿，<b className="text-ink-300">人工「通过」才入库</b>。
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" onClick={() => void pickFile()} disabled={running}>
