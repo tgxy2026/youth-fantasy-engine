@@ -652,7 +652,16 @@ export default function App() {
    */
   const appGuide = useAppLevelGuide(activeTab, !!projectId)
   const { communityOpen, setCommunityOpen, spriteEnabled, selfGuideReady } = useAppWindowEvents({
-    visCtx, activeTab, projectId, bossCovered, navRequest: navGate.request, navigate, setSearchOpen,
+    visCtx,
+    activeTab,
+    projectId,
+    bossCovered,
+    hasReturnHistory: Boolean(navHistory.top),
+    navRequest: navGate.request,
+    navigate,
+    onGoBack: goBackToSource,
+    onExitProject: exitProject,
+    setSearchOpen,
   })
   const communityOverlay = communityOpen ? (
     <Suspense fallback={<div className="fixed inset-0 bg-black/60" style={{ zIndex: Z.modal }} role="status" aria-label="正在打开投稿广场" />}>

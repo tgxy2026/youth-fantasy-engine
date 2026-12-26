@@ -32,6 +32,7 @@ import {
 import { ATLAS_TOTAL_LIMIT, atlasUsageRatio, atlasUsageText, checkAtlasBudget } from '@/lib/atlas/quota'
 import { showToast } from '@/components/dialogs/dialogs'
 import { getActiveOverlayScope } from '@/lib/app/overlayScope'
+import { isEditableTarget } from '@/lib/app/escapeBack'
 import { Button } from '@/components/common/Button'
 import SafeImage from '@/components/common/SafeImage'
 import IllustrationEntryButton from '@/components/illustration/IllustrationEntryButton'
@@ -385,6 +386,31 @@ export default function AtlasDetail({
   const [showSemantic, setShowSemantic] = useState(false)
   const categoryText = (valueOf('类别') ?? '').trim()
 
+  // Esc 优先关闭图鉴详情（非编辑态且无更上层弹窗/下拉时）；焦点在可编辑控件则先 blur
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      if (getActiveOverlayScope()) return
+      if (document.querySelector('[role="dialog"], [aria-modal="true"], [data-guide-hole], [data-assistant-dock], [data-editor-side-pane]')) return
+      if ((document.querySelector('[data-ui-popup-root]')?.childElementCount ?? 0) > 0) return
+      const popups = document.querySelectorAll<HTMLElement>('[role="menu"], [role="listbox"]')
+      for (const el of popups) {
+        if (el.getClientRects().length > 0) return
+      }
+      if (isEditableTarget(document.activeElement) || isEditableTarget(e.target)) {
+        e.preventDefault()
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        return
+      }
+      if (editing) return
+      e.preventDefault()
+      onClose()
+    }
+    window.addEventListener('keydown', onEsc)
+    return () => window.removeEventListener('keydown', onEsc)
+  }, [editing, onClose])
+
   // 空分组不渲染（方案 §3.2：字段数为零时不出现空分组）；未填字段按开关决定去留
   const visible = sections
     .map(sec => ({
@@ -402,7 +428,7 @@ export default function AtlasDetail({
   )
 
   return (
-    <aside className="h-full min-h-0 flex flex-col rounded-xl border border-ink-700 bg-ink-850 overflow-hidden">
+    <aside data-atlas-detail="" className="h-full min-h-0 flex flex-col rounded-xl border border-ink-700 bg-ink-850 overflow-hidden">
       <header className="shrink-0 border-b border-ink-700 px-4 py-3">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">

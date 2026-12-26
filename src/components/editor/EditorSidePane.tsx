@@ -17,6 +17,7 @@ export const EditorSidePane = forwardRef<HTMLElement, Props>(function EditorSide
     <section
       ref={ref}
       aria-label={ariaLabel}
+      data-editor-side-pane=""
       data-docked={docked ? '1' : '0'}
       className="fixed right-3 top-[5.75rem] bottom-10 w-96 max-w-[calc(100%-1.5rem)] yfe-surface-4-soft border border-ink-700 rounded-xl shadow-2xl flex flex-col"
       style={{

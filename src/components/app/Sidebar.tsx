@@ -367,7 +367,7 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
           {overlay && (
-            <Button onClick={onExitProject} title="返回项目中心" aria-label="返回项目中心" variant="ghost" iconOnly size="xs">
+            <Button onClick={onExitProject} title="返回项目中心（Esc）" aria-label="返回项目中心" variant="ghost" iconOnly size="xs">
               <ArrowLeft size={13} />
             </Button>
           )}

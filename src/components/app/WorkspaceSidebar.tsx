@@ -194,7 +194,7 @@ export default function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) 
           iconOnly
           size="sm"
           onClick={props.onExitProject}
-          title="返回项目中心"
+          title="返回项目中心（Esc）"
           aria-label="返回项目中心"
         >
           <ArrowLeft size={16} />
