@@ -29,16 +29,26 @@ export async function runTests({ root = ROOT, batches = ['all'], reportPath, sig
     if (!result.ok) console.log(result.error ?? (result.out.slice(-5000) || 'exit=' + result.exitCode + ' signal=' + result.signal + ' timeout=' + result.timedOut))
   }
 
-  // Batch A / B 为无状态内存单测，按有界并发池执行；Batch C / D 与 standalone 保持串行
+  // 无状态内存单测按有界并发池执行；计时基准、端口/服务/SQLite 重测试与 standalone 保持串行
+  const isSerialOnly = (job) => {
+    if (job.batch === 'standalone') return true
+    const id = job.id
+    return id === 'perfBaseline'
+      || id === 'communityBackup'
+      || id === 'agentModeExclusive'
+      || /perf/i.test(id)
+      || /sqlite/i.test(id)
+      || /portable|cloud|Evidence|communityStream|mcp|sync/i.test(id)
+  }
   const parallelIdxs = []
   const serialIdxs = []
   plan.jobs.forEach((job, idx) => {
-    if (job.batch === 'A' || job.batch === 'B') parallelIdxs.push(idx)
-    else serialIdxs.push(idx)
+    if (isSerialOnly(job)) serialIdxs.push(idx)
+    else parallelIdxs.push(idx)
   })
   if (parallelIdxs.length > 0) {
     // 重耗时用例优先入队（LPT 调度），缩短并发长尾等待，结果仍严格写回 results[idx] 原顺序
-    const HEAVY = new Map([['auditSelfCheck', 5], ['syncGuards', 4], ['casStore', 3], ['structureGates', 2], ['indexStore', 1]])
+    const HEAVY = new Map([['helpThread', 6], ['auditSelfCheck', 5], ['syncGuards', 4], ['casStore', 3], ['structureGates', 2], ['indexStore', 1]])
     parallelIdxs.sort((a, b) => (HEAVY.get(plan.jobs[b].id) ?? 0) - (HEAVY.get(plan.jobs[a].id) ?? 0))
     const workers = Math.max(2, Math.min(6, os.cpus().length || 4))
     let cursor = 0
