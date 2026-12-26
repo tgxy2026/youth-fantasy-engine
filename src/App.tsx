@@ -62,7 +62,7 @@ import { applyZoom, currentUiZoom, foldVh, getStoredZoom, isZoomAuto } from '@/l
 import { saveFailureMessage } from '@/lib/app/saveFailureHint'
 import { loadPromptOverrides } from '@/lib/ai/promptSettings'
 import { hydrateCapabilityCacheFromStore } from '@/lib/ai/capabilityProfile'
-// downloadBlob 按需在导出回退分支动态加载，避免把 zip 工具拖入首屏主包
+import { downloadBlob } from '@/lib/storage/zip'
 import workbenchBg from '@/assets/workbench-bg.png'
 import { usePersistedBool, readBoolPref, readStringPref } from '@/lib/settings/uiPrefs'
 
@@ -491,7 +491,6 @@ export default function App() {
     if (!projectId) return
     try {
       const bundle = await db.exportProject(projectId)
-      const { downloadBlob } = await import('@/lib/storage/zip')
       downloadBlob(
         `青春幻想引擎备份-${projectName}-${new Date().toISOString().slice(0, 10)}.json`,
         new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }),

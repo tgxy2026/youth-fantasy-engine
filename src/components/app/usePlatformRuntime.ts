@@ -11,7 +11,6 @@ import { accountKeyOf } from '@/lib/community/draft'
 import { uploadRank } from '@/lib/community/rankUpload'
 import { flushEditorDraftNow } from '@/lib/editor/draftFlush'
 import { PORTABLE, initPortableStore, flushPortableBeacon, flushPortableOnLeave, getPortableState, subscribePortable } from '@/lib/storage/fileBackend'
-import { installAgentHostBridge } from '@/lib/agentHost/host'
 import { installPortableVecKb } from '@/lib/storage/portableVecKb'
 import { checkQuotaNotice } from '@/lib/app/quotaNotice'
 import { takeBackupFailure } from '@/lib/sync/backup'
@@ -56,7 +55,7 @@ export function usePlatformRuntime(): boolean {
       void initDesktopStore().then(async () => {
         // 3.8.0 · S1-2：数据文件就绪后再迁移凭证（S1-3 前为空操作）
         await ensureVaultMigrated()
-        if (alive) { installAgentHostBridge(); setFileReady(true) }
+        if (alive) { void import('@/lib/agentHost/host').then(m => m.installAgentHostBridge()).catch(() => {}); setFileReady(true) }
       })
       return () => { alive = false }
     }
@@ -65,7 +64,7 @@ export function usePlatformRuntime(): boolean {
       void initPortableStore().then(async () => {
         installPortableVecKb()
         await ensureVaultMigrated()
-        if (alive) { installAgentHostBridge(); setFileReady(true) }
+        if (alive) { void import('@/lib/agentHost/host').then(m => m.installAgentHostBridge()).catch(() => {}); setFileReady(true) }
       })
       return () => { alive = false }
     }
