@@ -485,6 +485,12 @@ export default function WorldSetSheet({ tab }: Props) {
             <span className="ml-auto text-ink-600">活跃 {active.length}</span>
           </div>
 
+          <button data-touch-control="1" onClick={() => setNaming('new')}
+            className="w-full shrink-0 flex items-center gap-1.5 px-3 py-2 text-12 text-ink-300 hover:bg-ink-800 border-b border-ink-700 transition-colors"
+          >
+            <Plus size={12} /> {addLabel}
+          </button>
+
           {/* 🔴 2.7.2：制度四页签已改为并列结构、移到 `ParallelSetSheet` 渲染，
               所以走到这里的只剩「力量体系」—— 按钮文案随之从「同步子项」改为「从《世界设定》新建」，
               语义也从「双向对齐清单」收窄为「只补缺」（对齐会改回作者手动排过的顺序）。 */}
@@ -534,12 +540,6 @@ export default function WorldSetSheet({ tab }: Props) {
               )
             })}
           </div>
-
-          <button data-touch-control="1" onClick={() => setNaming('new')}
-            className="w-full shrink-0 flex items-center gap-1.5 px-3 py-2.5 text-12 text-ink-300 hover:bg-ink-800 border-t border-ink-700 transition-colors"
-          >
-            <Plus size={12} /> {addLabel}
-          </button>
         </div>
 
         {/* ---------- 右列：当前层的表单（独立滚动） ---------- */}

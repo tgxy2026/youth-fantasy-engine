@@ -123,7 +123,7 @@ export default function BookBreakInputSections({
               ? preview.mode === 'chapters'
                 ? `本地规则已识别出 ${preview.stats.count} 章，示例不会被用到。`
                 : titleSamples.trim()
-                  ? '本地规则未识别到章节标题——拆书时将先用 AI 按你的示例识别章节边界（识别失败自动回到按字数分块）。'
+                  ? '本地规则未识别到章节标题 —— 拆书时将先用 AI 按你的示例识别章节边界（识别失败自动回到按字数分块）。'
                   : '本地规则未识别到章节标题，将按字数分块。想让 AI 按章节切分？在上面照原文标题样式抄几行示例。'
               : '先在上方粘贴或导入原文，这里会告诉你切分方式。'}
           </div>
@@ -142,7 +142,7 @@ export default function BookBreakInputSections({
           />
           <span>
             同时把原文写入<b className="text-ink-100">正文编辑</b>（按识别出的结构建卷 / 章）
-            <span className="text-ink-500">—— 切分完就能在「正文写作」里翻着读；已有卷章只追加、不动。</span>
+            <span className="text-ink-500"> —— 切分完就能在「正文写作」里翻着读；已有卷章只追加、不动。</span>
           </span>
         </label>
         <label className="flex items-start gap-1.5 text-11 text-ink-300">
@@ -155,7 +155,7 @@ export default function BookBreakInputSections({
           />
           <span>
             末尾汇总<b className="text-ink-100">全书级设定</b>（作品信息 / 世界设定 / 力量体系 等表单页签）
-            <span className="text-ink-500">—— 多一次模型调用，把整本书的信息收敛成一份档案；已填过的字段只补空、不覆盖你手改过的内容。</span>
+            <span className="text-ink-500"> —— 多一次模型调用，把整本书的信息收敛成一份档案；已填过的字段只补空、不覆盖你手改过的内容。</span>
           </span>
         </label>
         <label className="flex items-start gap-1.5 text-11 text-ink-300">
@@ -169,7 +169,7 @@ export default function BookBreakInputSections({
           <span>
             末尾整理<b className="text-ink-100">人物关系 / 势力关系</b>
             <span className="text-ink-500">
-              —— 多两次模型调用（两张表各一次）。这两张表是逐章抽取产不出来的：关系是「两两事实」，
+              {' —— '}多两次模型调用（两张表各一次）。这两张表是逐章抽取产不出来的：关系是「两两事实」，
               要同时定住 A、B 两人并对齐已有条目（A→B 与 B→A 各算一条，同对还可并存多种关系类型），所以放到末尾整本看完再收一次。
               整理出的关系会并进下面草稿列表，与实体一起勾选、一次写入。
             </span>
@@ -185,7 +185,7 @@ export default function BookBreakInputSections({
           />
           <span>
             同步逆向生成<b className="text-ink-100">章节细纲</b>（入草稿待审）
-            <span className="text-ink-500">—— 提炼每章核心事件、人物、章末钩子与情绪曲线，与实体一起勾选后写入《章节细纲》。</span>
+            <span className="text-ink-500"> —— 提炼每章核心事件、人物、章末钩子与情绪曲线，与实体一起勾选后写入《章节细纲》。</span>
           </span>
         </label>
         </div>

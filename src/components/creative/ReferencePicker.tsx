@@ -70,7 +70,7 @@ export default function ReferencePicker({ selected, onChange, disabled }: {
         onClick={() => setOpen(true)} className="rounded-lg"
         title="从「作品分析」保存的成果里挑几条写法参考带进本章提示词；默认不勾选">
         <BookOpen size={12} className="mr-1" />
-        创作参考：{selected.length ? `已选 ${selected.length} 张` : '未选'}
+        创作参考：{selected.length ? `已选 ${selected.length} 张` : '未选择'}
       </Button>
 
       {open && (

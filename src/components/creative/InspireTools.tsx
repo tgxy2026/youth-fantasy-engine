@@ -150,7 +150,7 @@ export default function InspireTools() {
                 >{t}</Button>
               ))}
             </div>
-            <div className="flex gap-1 flex-wrap ml-2">
+            <div className="flex gap-1 flex-wrap">
               {NAME_STYLES.map(s => (
                 <Button variant="bare"
                   key={s}
@@ -160,22 +160,23 @@ export default function InspireTools() {
                 >{s}</Button>
               ))}
             </div>
-            <Button onClick={rollNames} variant="primary" size="md" className="ml-auto flex items-center">
-              <RefreshCw size={12} /> 换一批
-            </Button>
-            {writingReady ? (
-              <Button onClick={aiName}
-                disabled={aiNameLoading}
-                
-                title="让 AI 结合你的世界观设定生成更贴设定的候选名" variant="secondary" size="md" className="flex items-center">
-                <Sparkles size={12} /> {aiNameLoading ? 'AI 取名中…' : 'AI 取名'}
+            <div className="flex items-center gap-2 ml-auto shrink-0">
+              <Button onClick={rollNames} variant="primary" size="md" className="flex items-center whitespace-nowrap">
+                <RefreshCw size={12} /> 换一批
               </Button>
-            ) : (
-              <Button disabled
-                title={AI_DISABLED_HINT} variant="secondary" size="md" className="flex items-center cursor-not-allowed">
-                <Sparkles size={12} /> AI 取名
-              </Button>
-            )}
+              {writingReady ? (
+                <Button onClick={aiName}
+                  disabled={aiNameLoading}
+                  title="让 AI 结合你的世界观设定生成更贴设定的候选名" variant="secondary" size="md" className="flex items-center whitespace-nowrap">
+                  <Sparkles size={12} /> {aiNameLoading ? 'AI 取名中…' : 'AI 取名'}
+                </Button>
+              ) : (
+                <Button disabled
+                  title={AI_DISABLED_HINT} variant="secondary" size="md" className="flex items-center whitespace-nowrap cursor-not-allowed">
+                  <Sparkles size={12} /> AI 取名
+                </Button>
+              )}
+            </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 2xl:grid-cols-10 gap-2">
             {names.map((n, i) => (

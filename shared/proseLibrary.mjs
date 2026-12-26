@@ -222,19 +222,26 @@ function checkQuoteInSource(quote, sourceText) {
   return { ok: offset >= 0, offset }
 }
 
-/** V3：对 quote 应用去专名替换得到卡片正文；每个 from 必须真实出现在 quote 中 */
+/** V3：对 quote 应用去专名替换得到卡片正文；每个 from 必须真实出现在原始 quote 中，按长度降序替换防短词误拆长词 */
 function applyReplacements(quote, replacements) {
   const errors = []
-  let text = normalizeText(quote).trim()
+  const raw = normalizeText(quote).trim()
   const list = Array.isArray(replacements) ? replacements : []
   if (list.length > LIMITS.replacementsMax) errors.push(`replacements 最多 ${LIMITS.replacementsMax} 条`)
-  for (const r of list.slice(0, LIMITS.replacementsMax)) {
+  const valid = []
+  for (let i = 0; i < Math.min(list.length, LIMITS.replacementsMax); i++) {
+    const r = list[i]
     const from = r && typeof r.from === 'string' ? r.from : ''
     const to = r && typeof r.to === 'string' ? r.to : ''
     if (!from) { errors.push('replacements 含空的 from'); continue }
-    if (!text.includes(from)) { errors.push(`replacements.from 未出现在原句中：${from}`); continue }
+    if (!raw.includes(from)) { errors.push(`replacements.from 未出现在原句中：${from}`); continue }
     if (to.includes('\n')) { errors.push('replacements.to 不能含换行'); continue }
-    text = text.split(from).join(to)
+    valid.push({ from, to, idx: i })
+  }
+  valid.sort((a, b) => b.from.length - a.from.length || a.idx - b.idx)
+  let text = raw
+  for (const r of valid) {
+    text = text.split(r.from).join(r.to)
   }
   text = text.trim()
   const words = countWords(text)

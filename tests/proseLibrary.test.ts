@@ -597,6 +597,9 @@ async function main() {
       dialogSrc.includes('建议单次 1,000–4,500 字') && dialogSrc.includes('作品名称（必填）') && dialogSrc.includes('作者 / 笔名（必填）') && dialogSrc.includes('摘录作品名称') && dialogSrc.includes('摘录作者或笔名'))
     ok('审核页：展示去专名替换明细、已入库正文预览，并把人工修改写回草稿',
       dialogSrc.includes('去专名已应用：') && dialogSrc.includes('原文对照（未改写；仅按上方替换表处理）') && dialogSrc.includes('c.status === \'approved\' && c.card') && dialogSrc.includes('savedCard?: { title: string; body: string }'))
+    const overlapRepl = P.applyReplacements('青岚宗主站在青岚宗山门前，神色冷峻。', [{ from: '青岚宗', to: '宗门' }, { from: '青岚宗主', to: '宗主' }])
+    ok('去专名重叠前缀保护：长词优先替换不误报未出现',
+      overlapRepl.ok && overlapRepl.text === '宗主站在宗门山门前，神色冷峻。', JSON.stringify(overlapRepl))
   }
 
   console.log(`\nproseLibrary: ${pass} passed, ${fail} failed`)

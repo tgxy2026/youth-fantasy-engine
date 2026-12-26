@@ -9,7 +9,7 @@
  *   D 说明段落字号 11px（badge / 序号 / 代码块刻意保留 10px，别误伤）
  *   E 表单型页签全宽填充（2026-11-24 起：去居中限宽，留白走 App 外层统一 padding）
  *   F 人物文件夹头的关系摘要 chips
- *   G 编号类列单元格不折行 + 默认 130
+ *   G 编号类列单元格不折行 + 默认 148（兼容四级编号）
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -117,7 +117,7 @@ const ok = (name: string, cond: boolean, extra = '') => {
   const row = read('src/components/sheets/TableSheetRow.tsx')
   ok('G 编号 / 章节号列启用 nowrap', row.includes('nowrap={isCodeLikeCol(col.name)}') && row.includes("n === '章节号'"))
   const model = read('src/components/sheets/useTableSheetModel.ts')
-  ok('G 编号列默认宽 110 → 130', model.includes("if (col.name === '编号' || col.name === '章节号') return 130"))
+  ok('G 编号列默认宽 130 → 148（兼容四级编号）', model.includes("if (col.name === '编号' || col.name === '章节号') return 148"))
 }
 
 // ---------- A4 语义色归位 + 裸图标标签（3.5.1） ----------

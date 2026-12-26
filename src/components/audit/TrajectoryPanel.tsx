@@ -379,7 +379,9 @@ export default function TrajectoryPanel() {
                     <div className="flex items-center gap-2">
                       <BookOpen size={14} className="text-amber shrink-0" />
                       <span className="text-14 font-semibold text-ink-100 truncate">{traj.title}</span>
-                      {traj.no > 0 && <span className="shrink-0 text-10 text-ink-500">第 {traj.no} 章</span>}
+                      {traj.no > 0 && !/^第[\d一二三四五六七八九十百千两〇零\s]+章/.test(traj.title.trim()) && (
+                        <span className="shrink-0 text-10 text-ink-500">第 {traj.no} 章</span>
+                      )}
                     </div>
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-11 text-ink-400">
                       <span>当前 {traj.currentWords} 字</span>

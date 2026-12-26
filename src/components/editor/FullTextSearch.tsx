@@ -215,8 +215,28 @@ style={{ maxHeight: foldVh('60vh') }}>
             </div>
           )}
           {!query.trim() && (
-            <div className="text-center text-ink-500 text-12 py-10">
-              输入关键词，搜遍全书正文与设定
+            <div className="px-4 py-6 space-y-3">
+              <div className="text-center text-ink-500 text-12">
+                输入关键词搜遍全书正文与设定，或直接跳转常用页签
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {([
+                  ['editor', '正文编辑'],
+                  ['char-main', '主要角色'],
+                  ['outline-chapter', '章节细纲'],
+                  ['foreshadow', '伏笔追踪'],
+                  ['worldbase', '世界设定'],
+                ] as const).map(([tabId, label]) => (
+                  <Button
+                    key={tabId}
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => { onNavigateTab(tabId); onClose() }}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
             </div>
           )}
           {virtual.topPad > 0 && <div style={{ height: virtual.topPad }} aria-hidden="true" />}

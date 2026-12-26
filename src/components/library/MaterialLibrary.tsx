@@ -1,7 +1,7 @@
 import { PANEL_CLS } from '@/components/common/Panel'
 import { useState, useMemo } from 'react'
 import { usePersistedEnum } from '@/lib/settings/uiPrefs'
-import { BookOpen, ChevronDown, Database, Feather, Search, X } from 'lucide-react'
+import { BookOpen, ChevronDown, ChevronUp, Database, Feather, Search, X } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS } from '@/components/common/PageHeader'
@@ -24,6 +24,7 @@ import ProseLibraryPanel from '@/components/prose/ProseLibraryPanel'
 export default function MaterialLibrary() {
   /** 4.1.1：页内三段 —— 内置参考（只读）/ 我的资料（项目级参考资料，给 AI 读）/ 语料库（个人描写语料，仅桌面版）；偏好持久化到 uiPrefs */
   const [segment, setSegment] = usePersistedEnum<'builtin' | 'mine' | 'prose'>('material-library-segment', ['builtin', 'mine', 'prose'], 'builtin')
+  const [filtersOpen, setFiltersOpen] = useState(true)
   const [catId, setCatId] = useState(MATERIAL_CATEGORIES[0].id)
   const cat = MATERIAL_CATEGORIES.find(c => c.id === catId) ?? MATERIAL_CATEGORIES[0]
   const [blockId, setBlockId] = useState(cat.blocks[0].id)
@@ -84,36 +85,53 @@ export default function MaterialLibrary() {
         <KnowledgeBasePanel flat />
       ) : (
         <>
-          {/* 分类子页签：点开素材资料后出现，类似灵感工具下的子页签（灵感启发 / 检查工具 / 素材资料） */}
-          <div className="flex gap-1 flex-wrap mb-3">
-            {MATERIAL_CATEGORIES.map(c => (
-              <Button
-                key={c.id}
-                variant="toggle"
-                shape="pill"
-                size="sm"
-                selected={c.id === catId}
-                onClick={() => { setCatId(c.id); setBlockId(c.blocks[0].id) }}
-              >
-                {c.name}
-              </Button>
-            ))}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ink-700/70 bg-ink-900/40 px-3 py-1.5 text-11">
+            <span className="text-ink-400">
+              当前分类：<b className="text-ink-100 font-medium">{cat.name}</b> · {activeBlock.title}
+            </span>
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => setFiltersOpen(v => !v)}
+            >
+              {filtersOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              {filtersOpen ? '收起筛选' : '展开筛选'}
+            </Button>
           </div>
+          {filtersOpen && (
+            <>
+              {/* 分类子页签：点开素材资料后出现，类似灵感工具下的子页签（灵感启发 / 检查工具 / 素材资料） */}
+              <div className="flex gap-1 flex-wrap mb-3">
+                {MATERIAL_CATEGORIES.map(c => (
+                  <Button
+                    key={c.id}
+                    variant="toggle"
+                    shape="pill"
+                    size="sm"
+                    selected={c.id === catId}
+                    onClick={() => { setCatId(c.id); setBlockId(c.blocks[0].id) }}
+                  >
+                    {c.name}
+                  </Button>
+                ))}
+              </div>
 
-          {/* 板块页签（分类内） */}
-          <div className="flex gap-1 flex-wrap mb-4">
-            {cat.blocks.map(b => (
-              <Button
-                key={b.id}
-                variant="toggle"
-                size="sm"
-                selected={b.id === activeBlock.id}
-                onClick={() => setBlockId(b.id)}
-              >
-                {b.title}
-              </Button>
-            ))}
-          </div>
+              {/* 板块页签（分类内） */}
+              <div className="flex gap-1 flex-wrap mb-4">
+                {cat.blocks.map(b => (
+                  <Button
+                    key={b.id}
+                    variant="toggle"
+                    size="sm"
+                    selected={b.id === activeBlock.id}
+                    onClick={() => setBlockId(b.id)}
+                  >
+                    {b.title}
+                  </Button>
+                ))}
+              </div>
+            </>
+          )}
 
           <div className={PANEL_CLS}>
             <BlockView block={activeBlock} />
