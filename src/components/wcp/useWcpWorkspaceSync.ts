@@ -11,13 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { showToast } from '@/components/dialogs/dialogs'
-import { loadWcpGlobalConfig } from '@/lib/wcp/wcpSettings'
-import {
-  maybeAutoSyncWcpWorkspace,
-  probeWcpWorkspace,
-  syncWcpWorkspace,
-  type WcpWorkspaceStatus,
-} from '@/lib/wcp/wcpWorkspaceSync'
+import type { WcpWorkspaceStatus } from '@/lib/wcp/wcpWorkspaceSync'
 import type { WcpGlobalConfig } from '@/lib/wcp/wcpTypes'
 
 /** 设置页保存后广播：让 App 层立即按新策略重排定时器 */
@@ -40,6 +34,7 @@ export function useWcpWorkspaceSync(projectId: string | null): {
     const pid = projectRef.current
     if (!pid) { setStatus(null); return }
     try {
+      const { probeWcpWorkspace } = await import('@/lib/wcp/wcpWorkspaceSync')
       const next = await probeWcpWorkspace(pid)
       if (projectRef.current !== pid) return
       setStatus(next)
@@ -51,6 +46,7 @@ export function useWcpWorkspaceSync(projectId: string | null): {
     if (!pid || busy) return
     setBusy(true)
     try {
+      const { syncWcpWorkspace } = await import('@/lib/wcp/wcpWorkspaceSync')
       const r = await syncWcpWorkspace({ pid, reason: 'manual', allowZipFallback: true })
       if (!r.ok) {
         showToast(`工作区更新失败：${r.error || '未知原因'}`, 'error', 6000)
@@ -76,6 +72,7 @@ export function useWcpWorkspaceSync(projectId: string | null): {
     if (!projectId) return
     let active = true
     void (async () => {
+      const { loadWcpGlobalConfig } = await import('@/lib/wcp/wcpSettings')
       const [g] = await Promise.all([loadWcpGlobalConfig()])
       if (!active) return
       setCfg(g)
@@ -87,7 +84,7 @@ export function useWcpWorkspaceSync(projectId: string | null): {
   // 设置变化：重新读取策略（定时 / 提醒 / 手动）
   useEffect(() => {
     const reload = () => {
-      void loadWcpGlobalConfig().then(g => {
+      void import('@/lib/wcp/wcpSettings').then(m => m.loadWcpGlobalConfig()).then(g => {
         setCfg(g)
         void refresh()
       }).catch(() => { /* 读不到就沿用旧策略 */ })
@@ -113,7 +110,7 @@ export function useWcpWorkspaceSync(projectId: string | null): {
     const tick = () => {
       const pid = projectRef.current
       if (!pid) return
-      void maybeAutoSyncWcpWorkspace(pid).then(async r => {
+      void import('@/lib/wcp/wcpWorkspaceSync').then(m => m.maybeAutoSyncWcpWorkspace(pid)).then(async r => {
         if (!r) return
         if (!r.ok) showToast(`工作区自动更新失败：${r.error || '未知原因'}`, 'error', 6000)
         await refresh()
@@ -129,7 +126,7 @@ export function useWcpWorkspaceSync(projectId: string | null): {
       if (document.visibilityState !== 'hidden') return
       const pid = projectRef.current
       if (!pid) return
-      void maybeAutoSyncWcpWorkspace(pid, { force: true }).catch(() => { /* 后台补刷失败下次再说 */ })
+      void import('@/lib/wcp/wcpWorkspaceSync').then(m => m.maybeAutoSyncWcpWorkspace(pid, { force: true })).catch(() => { /* 后台补刷失败下次再说 */ })
     }
     document.addEventListener('visibilitychange', onHidden)
     return () => document.removeEventListener('visibilitychange', onHidden)

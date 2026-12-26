@@ -1,11 +1,6 @@
 import { useEffect, useState } from 'react'
 import * as db from '@/lib/db'
 import { showToast } from '@/components/dialogs/dialogs'
-import { loadWcpGlobalConfig, loadWcpProjectState } from '@/lib/wcp/wcpSettings'
-import { wcpWorkspaceFolderName } from '@/lib/wcp/wcpWorkspaceBuilder'
-import {
-  hasWcpWorkspaceBridge, workspaceDefaultRoot, workspaceWatchInbox,
-} from '@/lib/wcp/wcpWorkspaceClient'
 import { WCP_WORKSPACE_CONFIG_EVENT } from '@/components/wcp/useWcpWorkspaceSync'
 
 /** 打开的回流弹窗监听这个事件刷新收件箱；没有监听者时只提示。 */
@@ -65,17 +60,21 @@ export function useWcpInboxWatch(projectId: string | null, onOpenInbox?: () => v
   }, [])
 
   useEffect(() => {
-    if (!projectId || !hasWcpWorkspaceBridge()) return
+    if (!projectId) return
     let active = true
     let stop: (() => void) | null = null
     let toastAt = 0
     void (async () => {
+      const { hasWcpWorkspaceBridge, workspaceDefaultRoot, workspaceWatchInbox } = await import('@/lib/wcp/wcpWorkspaceClient')
+      if (!active || !hasWcpWorkspaceBridge()) return
+      const { loadWcpGlobalConfig, loadWcpProjectState } = await import('@/lib/wcp/wcpSettings')
       const ps = await loadWcpProjectState(projectId).catch(() => null)
       if (!active || !ps?.workspaceEnabled) return
       const cfg = await loadWcpGlobalConfig().catch(() => null)
       const project = await db.getProject(projectId).catch(() => undefined)
       const root = cfg?.workspaceRoot || await workspaceDefaultRoot()
       if (!active || !root) return
+      const { wcpWorkspaceFolderName } = await import('@/lib/wcp/wcpWorkspaceBuilder')
       const folder = wcpWorkspaceFolderName(project?.name || '未命名作品', projectId)
       stop = workspaceWatchInbox(root, folder, file => {
         if (!active) return
