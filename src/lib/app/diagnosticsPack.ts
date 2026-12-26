@@ -53,6 +53,12 @@ export interface DiagnosticsPack {
     dpr: number
     /** 界面缩放（1 = 100%）；取不到为 null */
     uiZoom: number | null
+    /** JS 堆已用内存（MB，1 位小数）；非 Chromium 环境或取不到为 null */
+    heapUsedMB?: number | null
+    /** JS 堆上限内存（MB，整数）；非 Chromium 环境或取不到为 null */
+    heapLimitMB?: number | null
+    /** 首屏 DOMContentLoaded 耗时（ms，整数）；取不到为 null */
+    bootMs?: number | null
   }
   storage: {
     /** 存储介质的人类可读名，如「本机 JSON 整库」「IndexedDB」「云端」 */
@@ -123,6 +129,9 @@ export interface DiagnosticsInputs {
     screen: { width: number; height: number } | null
     dpr: number
     uiZoom: number | null
+    heapUsedMB?: number | null
+    heapLimitMB?: number | null
+    bootMs?: number | null
   }
   storage: {
     kind: string
@@ -178,6 +187,14 @@ function count(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0
 }
 
+/** 正数兜底（仅保留有限正数，否则返回 null） */
+function positiveNumber(v: unknown, digits = 0): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return null
+  if (digits <= 0) return Math.round(v)
+  const factor = 10 ** digits
+  return Math.round(v * factor) / factor
+}
+
 /**
  * 生成诊断包。**纯函数**：不读存储、不联网、不看全局状态。
  *
@@ -216,6 +233,9 @@ export function buildDiagnosticsPack(inputs: DiagnosticsInputs): DiagnosticsPack
       screen: inputs.runtime.screen,
       dpr: inputs.runtime.dpr,
       uiZoom: inputs.runtime.uiZoom,
+      heapUsedMB: positiveNumber(inputs.runtime.heapUsedMB, 1),
+      heapLimitMB: positiveNumber(inputs.runtime.heapLimitMB, 0),
+      bootMs: positiveNumber(inputs.runtime.bootMs, 0),
     },
     storage: {
       kind: inputs.storage.kind,
@@ -302,6 +322,13 @@ export function renderDiagnosticsText(pack: DiagnosticsPack): string {
   put('渲染器', pack.runtime.renderer || '未知')
   if (pack.runtime.window && pack.runtime.screen) {
     put('窗口', `${pack.runtime.window.width}×${pack.runtime.window.height}　屏幕 ${pack.runtime.screen.width}×${pack.runtime.screen.height}　像素比 ${pack.runtime.dpr}`)
+  }
+  if (pack.runtime.heapUsedMB != null) {
+    const limitPart = pack.runtime.heapLimitMB != null ? ` / 上限 ${pack.runtime.heapLimitMB} MB` : ''
+    put('JS 堆内存', `${pack.runtime.heapUsedMB.toFixed(1)} MB${limitPart}`)
+  }
+  if (pack.runtime.bootMs != null) {
+    put('首屏耗时', `${pack.runtime.bootMs} ms`)
   }
 
   put('项目数', String(pack.project.count))

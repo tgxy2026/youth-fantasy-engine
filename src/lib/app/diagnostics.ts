@@ -148,6 +148,30 @@ export async function collectDiagnosticsPack(opts?: { uiZoom?: number }): Promis
   const nav = typeof navigator !== 'undefined' ? navigator : null
   const ua = /(Chrome|Firefox|Edg|Safari)\/(\d+)/.exec(nav?.userAgent ?? '')
 
+  // ── 隐私安全的运行时性能指标（非 Chromium / Node 环境自动降级为 null） ──
+  let heapUsedMB: number | null = null
+  let heapLimitMB: number | null = null
+  let bootMs: number | null = null
+  try {
+    const perf = typeof performance !== 'undefined' ? performance as Performance & {
+      memory?: { usedJSHeapSize?: number; jsHeapSizeLimit?: number }
+    } : null
+    const mem = perf?.memory
+    if (mem && typeof mem.usedJSHeapSize === 'number' && Number.isFinite(mem.usedJSHeapSize) && mem.usedJSHeapSize > 0) {
+      heapUsedMB = Math.round((mem.usedJSHeapSize / (1024 * 1024)) * 10) / 10
+    }
+    if (mem && typeof mem.jsHeapSizeLimit === 'number' && Number.isFinite(mem.jsHeapSizeLimit) && mem.jsHeapSizeLimit > 0) {
+      heapLimitMB = Math.round(mem.jsHeapSizeLimit / (1024 * 1024))
+    }
+    const navEntries = typeof perf?.getEntriesByType === 'function'
+      ? perf.getEntriesByType('navigation') as PerformanceNavigationTiming[]
+      : []
+    const dcl = navEntries[0]?.domContentLoadedEventEnd
+    if (typeof dcl === 'number' && Number.isFinite(dcl) && dcl > 0) {
+      bootMs = Math.round(dcl)
+    }
+  } catch { /* 运行环境不支持性能指标时忽略，保持 null */ }
+
   return buildDiagnosticsPack({
     version: APP_VERSION_LABEL,
     buildTime: APP_BUILD_TIME,
@@ -162,6 +186,9 @@ export async function collectDiagnosticsPack(opts?: { uiZoom?: number }): Promis
       screen: typeof screen !== 'undefined' ? { width: screen.width, height: screen.height } : null,
       dpr: typeof window !== 'undefined' ? (window.devicePixelRatio ?? 1) : 1,
       uiZoom: opts?.uiZoom ?? null,
+      heapUsedMB,
+      heapLimitMB,
+      bootMs,
     },
     storage: {
       kind: storageKind,

@@ -6,14 +6,14 @@
 import { foldVh } from '@/lib/settings/theme'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualSlice } from '@/components/common/useVirtualSlice'
-import { Search, FileText, Users, BookMarked, CornerDownLeft, Hash, X } from 'lucide-react'
+import { Search, FileText, Users, BookMarked, CornerDownLeft, Hash, X, Zap } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import {
   acquireSharedSearchEngine, searchChaptersFtsQuick, searchNativeFts, nativeFtsSearchAvailable,
   SEARCH_TYPE_LABEL, type SearchDocType, type SearchEngine, type SearchResult,
 } from '@/lib/search/search'
 import HelpPopover from '@/components/common/HelpPopover'
-import { type VisCtx } from '@/lib/schema'
+import { tabVisible, type VisCtx } from '@/lib/schema'
 import { Button } from '@/components/common/Button'
 import { showToast } from '@/components/dialogs/dialogs'
 
@@ -37,6 +37,47 @@ const TYPE_ICON: Record<SearchDocType, typeof FileText> = {
   chapter: FileText,
   character: Users,
   setting: BookMarked,
+}
+
+interface QuickAction {
+  id: string
+  tabId: string
+  label: string
+  desc: string
+  keywords: string[]
+}
+
+const QUICK_ACTIONS: QuickAction[] = [
+  { id: 'act-editor', tabId: 'editor', label: '正文编辑', desc: '返回或打开章节写作台', keywords: ['正文', '写作', '编辑', '章节', 'editor'] },
+  { id: 'act-dashboard', tabId: 'dashboard', label: '写作面板', desc: '查看字数统计、进度与快捷入口', keywords: ['写作面板', '看板', '统计', '仪表盘', 'dashboard'] },
+  { id: 'act-material', tabId: 'material-library', label: '语料库 / 素材资料', desc: '管理描写语料库、内置参考与我的资料', keywords: ['语料库', '素材', '描写', '资料', '参考', 'prose'] },
+  { id: 'act-char-main', tabId: 'char-main', label: '主要角色', desc: '查看与编辑主要角色卡', keywords: ['角色', '人物', '主要角色', '人设', 'character'] },
+  { id: 'act-outline', tabId: 'chapter-outline', label: '章节细纲', desc: '查看与规划各章细纲', keywords: ['细纲', '大纲', '章节细纲', 'outline'] },
+  { id: 'act-foreshadow', tabId: 'foreshadow', label: '伏笔追踪', desc: '核对未回收与已回收伏笔', keywords: ['伏笔', '追踪', 'foreshadow'] },
+  { id: 'act-model', tabId: 'model-settings', label: '模型设置', desc: '配置 AI 模型、协议与提示词', keywords: ['模型', '设置', 'AI', '提示词', 'api', 'settings'] },
+  { id: 'act-check', tabId: 'check-tools', label: '检查工具', desc: '行文体检、投稿预检与一致性检查', keywords: ['检查', '体检', '预检', '校对', 'audit', 'check'] },
+  { id: 'act-bookbreak', tabId: 'bookbreak', label: '一键拆书', desc: '拆解参考作品结构与节奏', keywords: ['拆书', '一键拆书', '分析', 'bookbreak'] },
+  { id: 'act-guide', tabId: 'guide', label: '使用指南', desc: '查看功能说明、快捷键与更新日志', keywords: ['指南', '帮助', '文档', '手册', '快捷键', 'guide', 'help'] },
+]
+
+function matchQuickActions(actions: QuickAction[], keyword: string, limit: number): QuickAction[] {
+  const q = keyword.trim().toLowerCase()
+  if (!q) return actions.slice(0, limit)
+  const hits: Array<{ action: QuickAction; score: number }> = []
+  for (const action of actions) {
+    const label = action.label.toLowerCase()
+    const desc = action.desc.toLowerCase()
+    let score = 0
+    if (label === q) score = 100
+    else if (label.startsWith(q)) score = 80
+    else if (label.includes(q)) score = 60
+    else if (action.keywords.some(k => k.toLowerCase() === q)) score = 55
+    else if (action.keywords.some(k => k.toLowerCase().includes(q))) score = 40
+    else if (desc.includes(q)) score = 20
+    if (score > 0) hits.push({ action, score })
+  }
+  hits.sort((a, b) => b.score - a.score)
+  return hits.slice(0, limit).map(h => h.action)
 }
 
 export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, ctx }: Props) {
@@ -72,8 +113,26 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
     }
   }, [ctx])
 
+  const isCommandMode = /^[>＞]/.test(query.trimStart())
+  const commandKeyword = isCommandMode ? query.trimStart().slice(1).trim() : ''
+  const visibleActions = useMemo(
+    () => QUICK_ACTIONS.filter(a => tabVisible(a.tabId, ctx)),
+    [ctx],
+  )
+  const matchedActions = useMemo(() => {
+    if (isCommandMode) return matchQuickActions(visibleActions, commandKeyword, visibleActions.length)
+    const trimmed = query.trim()
+    if (!trimmed) return []
+    return matchQuickActions(visibleActions, trimmed, 3)
+  }, [isCommandMode, commandKeyword, query, visibleActions])
+
   useEffect(() => {
     let cancelled = false
+    if (isCommandMode) {
+      setResults([])
+      setSel(0)
+      return () => { cancelled = true }
+    }
     if (native) {
       void searchNativeFts(ctx, query).then(res => {
         if (cancelled) return
@@ -120,7 +179,7 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
       setSel(0)
     })
     return () => { cancelled = true }
-  }, [query, engine, ready, native, ctx])
+  }, [query, engine, ready, native, ctx, isCommandMode])
 
   const groups = useMemo(() => {
     const g: Record<SearchDocType, SearchResult[]> = { chapter: [], character: [], setting: [] }
@@ -128,27 +187,43 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
     return g
   }, [results])
 
+  type FlatItem =
+    | { kind: 'action'; action: QuickAction }
+    | { kind: 'result'; result: SearchResult }
+
   type VirtualEntry =
-    | { kind: 'header'; key: string; docType: SearchDocType; count: number }
+    | { kind: 'header'; key: string; docType?: SearchDocType; label: string; count: number }
+    | { kind: 'action'; key: string; action: QuickAction; flatIdx: number }
     | { kind: 'item'; key: string; docType: SearchDocType; result: SearchResult; flatIdx: number }
 
   const { flat, entries, flatToEntry } = useMemo(() => {
-    const f: SearchResult[] = []
+    const f: FlatItem[] = []
     const e: VirtualEntry[] = []
     const map: number[] = []
-    for (const docType of TYPE_ORDER) {
-      const items = groups[docType]
-      if (items.length === 0) continue
-      e.push({ kind: 'header', key: `hdr-${docType}`, docType, count: items.length })
-      for (const result of items) {
+    if (matchedActions.length > 0) {
+      e.push({ kind: 'header', key: 'hdr-action', label: '快捷指令', count: matchedActions.length })
+      for (const action of matchedActions) {
         const flatIdx = f.length
-        f.push(result)
+        f.push({ kind: 'action', action })
         map.push(e.length)
-        e.push({ kind: 'item', key: `item-${result.id}`, docType, result, flatIdx })
+        e.push({ kind: 'action', key: `act-${action.id}`, action, flatIdx })
+      }
+    }
+    if (!isCommandMode) {
+      for (const docType of TYPE_ORDER) {
+        const items = groups[docType]
+        if (items.length === 0) continue
+        e.push({ kind: 'header', key: `hdr-${docType}`, docType, label: SEARCH_TYPE_LABEL[docType], count: items.length })
+        for (const result of items) {
+          const flatIdx = f.length
+          f.push({ kind: 'result', result })
+          map.push(e.length)
+          e.push({ kind: 'item', key: `item-${result.id}`, docType, result, flatIdx })
+        }
       }
     }
     return { flat: f, entries: e, flatToEntry: map }
-  }, [groups])
+  }, [groups, matchedActions, isCommandMode])
 
   const entryHeightAt = useCallback((i: number) => (entries[i]?.kind === 'header' ? 28 : 58), [entries])
   const virtual = useVirtualSlice({ count: entries.length, heightAt: entryHeightAt, scrollRef: listRef, overscan: 6, fallbackVisible: 40 })
@@ -157,6 +232,11 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
   const recordIdOf = (r: SearchResult): string | undefined => {
     const m = /^(?:card|row)-(.+)$/.exec(r.id)
     return m ? m[1] : undefined
+  }
+
+  const openAction = (action: QuickAction) => {
+    onNavigateTab(action.tabId)
+    onClose()
   }
 
   const open = (r: SearchResult) => {
@@ -172,11 +252,16 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
     onClose()
   }
 
+  const openFlatItem = (item: FlatItem) => {
+    if (item.kind === 'action') openAction(item.action)
+    else open(item.result)
+  }
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
-    if (e.key === 'ArrowDown') { e.preventDefault(); setSel(s => Math.min(flat.length - 1, s + 1)) }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSel(s => Math.min(Math.max(0, flat.length - 1), s + 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(s => Math.max(0, s - 1)) }
-    else if (e.key === 'Enter') { e.preventDefault(); if (flat[sel]) open(flat[sel]) }
+    else if (e.key === 'Enter') { e.preventDefault(); if (flat[sel]) openFlatItem(flat[sel]) }
   }
 
   useEffect(() => {
@@ -196,12 +281,12 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
             ref={inputRef}
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="搜全书：章节正文 / 角色名 / 设定（名词、地名、伏笔…）"
+            placeholder="搜全书正文 / 角色 / 设定，或输入 > 打开快捷指令"
             className="flex-1 !bg-transparent !border-0 !px-0 text-14 text-ink-50 focus:!outline-none"
           />
-          {!ready && <span className="text-11 text-ink-500 shrink-0">建索引…</span>}
-          <HelpPopover title="全文检索怎么用" width="24rem" size={13} className="shrink-0">
-            {'全书级检索：章节正文、角色卡、全部设定表（国家/地理/术语/伏笔/关系…）一次搜尽。\n\n· Ctrl/Cmd + K 随时唤起；\n· 输入即出结果，按 章节 / 角色 / 设定 分组；\n· ↑ ↓ 选择，回车跳转：章节直达正文命中处并高亮，角色/设定直达所在页签并选中该条；\n· Esc 关闭。\n\n中文按词/字切分，英文按单词；标题命中优先置顶。'}
+          {!ready && !isCommandMode && <span className="text-11 text-ink-500 shrink-0">建索引…</span>}
+          <HelpPopover title="全文检索与快捷指令" width="24rem" size={13} className="shrink-0">
+            {'全书级检索与快捷跳转：章节正文、角色卡、全部设定表一次搜尽。\n\n· Ctrl/Cmd + K 随时唤起；\n· 输入 > 进入快捷指令模式（如 > 语料库 / > 模型设置 / > 检查工具）；\n· 普通输入也会在顶部推荐最多 3 条匹配的快捷指令；\n· ↑ ↓ 选择，回车跳转，Esc 关闭。\n\n中文按词/字切分，英文按单词；标题命中优先置顶。'}
           </HelpPopover>
           <Button variant="icon-muted" onClick={onClose} className="p-1 shrink-0" title="关闭"><X size={16} /></Button>
         </div>
@@ -209,7 +294,12 @@ export default function FullTextSearch({ onClose, onOpenChapter, onNavigateTab, 
         {/* 结果 */}
         <div ref={listRef} className="overflow-y-auto py-2"
 style={{ maxHeight: foldVh('60vh') }}>
-          {query.trim() && flat.length === 0 && (
+          {isCommandMode && flat.length === 0 && (
+            <div className="text-center text-ink-500 text-12 py-10">
+              没有匹配「{commandKeyword}」的快捷指令
+            </div>
+          )}
+          {!isCommandMode && query.trim() && flat.length === 0 && (
             <div className="text-center text-ink-500 text-12 py-10">
               {ready ? `没有匹配「${query.trim()}」的内容` : '索引构建中…'}
             </div>
@@ -217,23 +307,17 @@ style={{ maxHeight: foldVh('60vh') }}>
           {!query.trim() && (
             <div className="px-4 py-6 space-y-3">
               <div className="text-center text-ink-500 text-12">
-                输入关键词搜遍全书正文与设定，或直接跳转常用页签
+                输入关键词搜遍全书正文与设定，输入 &gt; 查看快捷指令，或直接跳转常用页签
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2">
-                {([
-                  ['editor', '正文编辑'],
-                  ['char-main', '主要角色'],
-                  ['outline-chapter', '章节细纲'],
-                  ['foreshadow', '伏笔追踪'],
-                  ['worldbase', '世界设定'],
-                ] as const).map(([tabId, label]) => (
+                {visibleActions.slice(0, 6).map(action => (
                   <Button
-                    key={tabId}
+                    key={action.id}
                     variant="secondary"
                     size="xs"
-                    onClick={() => { onNavigateTab(tabId); onClose() }}
+                    onClick={() => openAction(action)}
                   >
-                    {label}
+                    {action.label}
                   </Button>
                 ))}
               </div>
@@ -242,12 +326,35 @@ style={{ maxHeight: foldVh('60vh') }}>
           {virtual.topPad > 0 && <div style={{ height: virtual.topPad }} aria-hidden="true" />}
           {entries.slice(virtual.start, virtual.end).map(entry => {
             if (entry.kind === 'header') {
-              const Icon = TYPE_ICON[entry.docType]
+              const Icon = entry.docType ? TYPE_ICON[entry.docType] : Zap
               return (
                 <div key={entry.key} className="flex items-center gap-1.5 px-4 py-1 text-10 text-ink-500 sticky top-0 bg-ink-850/95">
                   <Icon size={11} className="text-amber/70" />
-                  {SEARCH_TYPE_LABEL[entry.docType]} · {entry.count}
+                  {entry.label} · {entry.count}
                 </div>
+              )
+            }
+            if (entry.kind === 'action') {
+              const { action, flatIdx: idx } = entry
+              const active = idx === sel
+              return (
+                <Button variant="bare"
+                  key={entry.key}
+                  data-idx={idx}
+                  onMouseEnter={() => setSel(idx)}
+                  onClick={() => openAction(action)}
+                  className={`w-full text-left !justify-start px-4 py-2 flex items-start gap-2.5 transition-colors
+                    ${active ? 'bg-amber/15' : 'hover:bg-ink-800/60'}`}
+                >
+                  <span className="mt-0.5 text-10 px-1.5 py-px rounded shrink-0 border border-amber/35 text-amber">
+                    跳转
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="text-13 text-ink-100 font-medium truncate block">{action.label}</span>
+                    <span className="text-11 text-ink-500 line-clamp-1 block">{action.desc}</span>
+                  </span>
+                  <CornerDownLeft size={12} className={`mt-1 shrink-0 ${active ? 'text-amber' : 'text-ink-700'}`} />
+                </Button>
               )
             }
             const { result: r, flatIdx: idx, docType: type } = entry

@@ -206,6 +206,27 @@ async function collectChecks() {
   const noProject = await collectDiagnosticsPack()
   ok('B19 未打开项目时 reason=未打开项目（与"体检炸了"区分开）', noProject.health.reason === '未打开项目',
     noProject.health.reason)
+
+  // 运行时内存与首屏耗时指标（白名单清洗、文本视图按需追加、隐私安全）
+  const withPerf = buildDiagnosticsPack({
+    ...baseInputs(),
+    runtime: { ...baseInputs().runtime, heapUsedMB: 128.44, heapLimitMB: 4096.4, bootMs: 342.7 },
+  })
+  const perfText = renderDiagnosticsText(withPerf)
+  ok('C1 运行时正数指标保留并格式化输出',
+    withPerf.runtime.heapUsedMB === 128.4 && withPerf.runtime.heapLimitMB === 4096 && withPerf.runtime.bootMs === 343
+    && perfText.includes('JS 堆内存：128.4 MB / 上限 4096 MB')
+    && perfText.includes('首屏耗时：343 ms'),
+    perfText)
+
+  const withBadPerf = buildDiagnosticsPack({
+    ...baseInputs(),
+    runtime: { ...baseInputs().runtime, heapUsedMB: -5, heapLimitMB: Number.NaN, bootMs: 0 },
+  })
+  const badPerfText = renderDiagnosticsText(withBadPerf)
+  ok('C2 非法或零值性能指标清洗为 null 且不输出行',
+    withBadPerf.runtime.heapUsedMB === null && withBadPerf.runtime.heapLimitMB === null && withBadPerf.runtime.bootMs === null
+    && !badPerfText.includes('JS 堆内存：') && !badPerfText.includes('首屏耗时：'))
 }
 
 await collectChecks()
