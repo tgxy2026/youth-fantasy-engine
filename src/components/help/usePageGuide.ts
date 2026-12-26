@@ -9,7 +9,9 @@
 // 🔴 不抢焦点：用户已经在输入 / 有未保存编辑时（`busy`）不自动弹出。
 // 🔴 绑定运行标识：`tabId` 变了就当作新页面，中断记忆清空、状态归位。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getPageGuide, guideRecordKey, type PageGuide } from '@/lib/help/guides'
+import type { PageGuide } from '@/lib/help/guides'
+
+const guideRecordKey = (guide: PageGuide): string => `${guide.id}@${guide.revision}`
 import { peekHelpRequest, subscribeHelpRequests, takeAutoGuideSuppression, takeHelpRequest } from '@/lib/help/helpNav'
 import {
   hasGuideRecord, isGuideAutoEnabled, markGuideDone, markGuideSkipped, setGuideAutoEnabled,
@@ -44,10 +46,20 @@ interface PageGuideState {
 }
 
 export function usePageGuide({ tabId, ready, busy = false, enabled = true }: Options): PageGuideState {
-  const guide = enabled ? getPageGuide(tabId) : null
+  const [guide, setGuide] = useState<PageGuide | null>(null)
   const [running, setRunning] = useState(false)
   /** 本次停留里被中断过的引导：不再自动重启，但作者点「本页指引」仍能看 */
   const interrupted = useRef<Set<string>>(new Set())
+
+  // 按需懒加载页签引导内容表（避免冷启动把 guides + 手册注册表拖入首屏）
+  useEffect(() => {
+    if (!enabled) { setGuide(null); return }
+    let alive = true
+    void import('@/lib/help/guides').then(m => {
+      if (alive) setGuide(m.getPageGuide(tabId))
+    }).catch(() => { if (alive) setGuide(null) })
+    return () => { alive = false }
+  }, [tabId, enabled])
 
   // 换页签 = 换上下文：中断记忆与运行状态一起清掉；
   // 同时看有没有「从手册点重看引导」留下的请求 —— 那是**主动**要看的，不受「已看过」限制。

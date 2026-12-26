@@ -9,7 +9,7 @@
 //    （见 `SELF_MANAGED_GUIDE_TABS`）。这一条必须写进进度文档，不能当成数据就绪。
 import { useEffect, useState } from 'react'
 import { usePageGuide } from '@/components/help/usePageGuide'
-import { guideHostedAtAppLevel } from '@/lib/help/guides'
+import { guideHostedAtAppLevel } from '@/lib/help/guideHostPolicy'
 
 /** 页签 / 项目变化后等待页面稳定（跳过加载占位并连续两帧），避免引导气泡抢在异步页渲染前弹出 */
 export function usePageMounted(key: string): boolean {

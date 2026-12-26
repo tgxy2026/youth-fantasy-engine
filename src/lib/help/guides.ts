@@ -658,16 +658,9 @@ export function getPageGuide(tabId: string): PageGuide | null {
 
 /**
  * 由**页面组件自己**托管引导的页签（它们知道数据何时真正就绪）。
- *
- * 🔴 为什么要有这个名单：其余页签的引导统一在 `App` 层托管（一次覆盖几十页，不必逐页改组件）；
- *    名单里的页如果 App 层再托管一次，就会出现两层卡片同时弹。两处托管必须互斥。
+ * 真源已抽离至 `./guideHostPolicy`，此处原样再导出以保持既有引用兼容。
  */
-export const SELF_MANAGED_GUIDE_TABS: ReadonlySet<string> = new Set(['positioning', 'editor', 'foreshadow'])
-
-/** 该页签的引导是否由 App 层统一托管（侧栏「本页指引」按钮据此决定是否显示） */
-export function guideHostedAtAppLevel(tabId: string): boolean {
-  return !SELF_MANAGED_GUIDE_TABS.has(tabId)
-}
+export { SELF_MANAGED_GUIDE_TABS, guideHostedAtAppLevel } from '@/lib/help/guideHostPolicy'
 
 /** 记录键：`id@revision` —— 修订号变了就等于一门新课，老用户会被重新邀请看一次 */
 export function guideRecordKey(guide: PageGuide): string {
