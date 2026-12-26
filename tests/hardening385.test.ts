@@ -801,6 +801,32 @@ async function run() {
       && /if \(!requestOpenWcpInbox\(\)\) setActiveTab\('editor'\)/.test(appSrc))
   }
 
+  // 26. 冷启动首屏静态依赖与拆包边界守卫（防止重型懒加载模块回流首屏）
+  {
+    const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8')
+    const wcpSyncSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/wcp/useWcpWorkspaceSync.ts'), 'utf8')
+    const wcpWatchSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/wcp/useWcpInboxWatch.ts'), 'utf8')
+    const viteSrc = fs.readFileSync(path.join(process.cwd(), 'vite.config.ts'), 'utf8')
+    const staticImportsOf = (src: string) => {
+      const specs: Array<{ spec: string; typeOnly: boolean }> = []
+      const re = /^import\s+(type\s+)?(?:[^'"\n;]*\n?)*?from\s+['"]([^'"]+)['"]/gm
+      let m: RegExpExecArray | null
+      while ((m = re.exec(src))) specs.push({ spec: m[2], typeOnly: Boolean(m[1]) })
+      return specs
+    }
+    const appImports = staticImportsOf(appSrc)
+    ok('App.tsx 不静态引入 creativeSession / IllustrationStudio / wcpWorkspaceSync',
+      !appImports.some(i => i.spec === '@/lib/creative/creativeSession')
+      && !appImports.some(i => i.spec === '@/components/illustration/IllustrationStudio')
+      && !appImports.some(i => i.spec === '@/lib/wcp/wcpWorkspaceSync'))
+    const hasStaticWcpValueImport = (src: string) =>
+      staticImportsOf(src).some(i => !i.typeOnly && i.spec.startsWith('@/lib/wcp/'))
+    ok('WCP 全局 hook 不含非 type 静态 @/lib/wcp/ 导入',
+      !hasStaticWcpValueImport(wcpSyncSrc) && !hasStaticWcpValueImport(wcpWatchSrc))
+    ok('vite.config.ts 不再将混合目录打包进 creative-core / ai-tasks / wcp-core / help-core',
+      !/name:\s*'(?:creative-core|ai-tasks|wcp-core|help-core)'/.test(viteSrc))
+  }
+
   console.log(`\n———— hardening385：${pass} 通过 / ${fail} 失败 ————`)
   if (fail > 0) process.exit(1)
 }
