@@ -94,6 +94,7 @@ export function extractQueryTerms(input: QueryTermInput): string[] {
 
 const NAME_CARD_TABS = ['char-main', 'char-secondary', 'char-npc'] as const
 const NAME_TABLE_TABS = ['terms', 'nations', 'items', 'races', 'geography'] as const
+const TABS_BY_ID = new Map(TABS.map(t => [t.id, t]))
 
 type RowLoader = {
   cards?: (pid: string, tabId: string) => Promise<CardRecord[]>
@@ -107,25 +108,27 @@ type RowLoader = {
 export async function gatherKnownNames(projectId: string, loaders: RowLoader = {}): Promise<string[]> {
   const loadCards = loaders.cards ?? db.getCardRecordsFor
   const loadTables = loaders.tables ?? db.getTableRowsFor
+  const [cardLists, tableLists] = await Promise.all([
+    Promise.all(NAME_CARD_TABS.map(tabId => loadCards(projectId, tabId).catch((): CardRecord[] => []))),
+    Promise.all(NAME_TABLE_TABS.map(tabId => loadTables(projectId, tabId).catch((): TableRow[] => []))),
+  ])
   const out = new Set<string>()
-  for (const tabId of NAME_CARD_TABS) {
-    try {
-      for (const row of await loadCards(projectId, tabId)) {
-        if (isPrunedForAI(row.data)) continue
-        if (row.name?.trim()) out.add(row.name.trim())
-        for (const a of readAliases(tabId, row.data)) out.add(a)
-      }
-    } catch { /* 单个页签读失败跳过 */ }
+  for (let i = 0; i < NAME_CARD_TABS.length; i++) {
+    const tabId = NAME_CARD_TABS[i]
+    for (const row of cardLists[i]) {
+      if (isPrunedForAI(row.data)) continue
+      if (row.name?.trim()) out.add(row.name.trim())
+      for (const a of readAliases(tabId, row.data)) out.add(a)
+    }
   }
-  for (const tabId of NAME_TABLE_TABS) {
-    try {
-      for (const row of await loadTables(projectId, tabId)) {
-        if (isPrunedForAI(row.data)) continue
-        const name = String(row.data?.['名称'] ?? '').trim()
-        if (name) out.add(name)
-        for (const a of readAliases(tabId, row.data)) out.add(a)
-      }
-    } catch { /* 同上 */ }
+  for (let i = 0; i < NAME_TABLE_TABS.length; i++) {
+    const tabId = NAME_TABLE_TABS[i]
+    for (const row of tableLists[i]) {
+      if (isPrunedForAI(row.data)) continue
+      const name = String(row.data?.['名称'] ?? '').trim()
+      if (name) out.add(name)
+      for (const a of readAliases(tabId, row.data)) out.add(a)
+    }
   }
   return [...out]
 }
@@ -307,8 +310,8 @@ function isTabEnabled(project: Project | undefined, tabId: string): boolean {
 
 interface FtsCaches {
   project: Project | undefined
-  tables: Map<string, Promise<TableRow[]>>
-  cards: Map<string, Promise<CardRecord[]>>
+  tables: Map<string, Promise<Map<string, TableRow>>>
+  cards: Map<string, Promise<Map<string, CardRecord>>>
   rules: Map<string, Promise<FieldRules>>
 }
 
@@ -339,13 +342,18 @@ async function validateFtsHit(
     const tabId = hit.tabId
     if (deny?.has(tabId) || !isTabEnabled(cache.project, tabId)) return null
     let rows = cache.tables.get(tabId)
-    if (!rows) { rows = deps.getTableRows(pid, tabId).catch((): TableRow[] => []); cache.tables.set(tabId, rows) }
-    const row = (await rows).find(r => r.id === hit.pk)
+    if (!rows) {
+      rows = deps.getTableRows(pid, tabId)
+        .then(list => new Map(list.map(r => [r.id, r])))
+        .catch((): Map<string, TableRow> => new Map())
+      cache.tables.set(tabId, rows)
+    }
+    const row = (await rows).get(hit.pk)
     if (!row) return null
     if (input.allowRefIds && !input.allowRefIds.has(hit.pk)) return null
     if (isPrunedForAI(row.data)) return null
     if (input.hideSecretRows && isSecretRow(row.data)) return null
-    const tab = TABS.find(t => t.id === tabId)
+    const tab = TABS_BY_ID.get(tabId)
     let rules: FieldRules = { kind: 'none' }
     if (tab) {
       let p = cache.rules.get(tabId)
@@ -364,13 +372,18 @@ async function validateFtsHit(
     const tabId = hit.tabId
     if (deny?.has(tabId) || !isTabEnabled(cache.project, tabId)) return null
     let cards = cache.cards.get(tabId)
-    if (!cards) { cards = deps.getCardRecords(pid, tabId).catch((): CardRecord[] => []); cache.cards.set(tabId, cards) }
-    const row = (await cards).find(r => r.id === hit.pk)
+    if (!cards) {
+      cards = deps.getCardRecords(pid, tabId)
+        .then(list => new Map(list.map(r => [r.id, r])))
+        .catch((): Map<string, CardRecord> => new Map())
+      cache.cards.set(tabId, cards)
+    }
+    const row = (await cards).get(hit.pk)
     if (!row) return null
     if (input.allowRefIds && !input.allowRefIds.has(hit.pk)) return null
     if (isPrunedForAI(row.data)) return null
     if (input.hideSecretRows && isSecretRow(row.data)) return null
-    const tab = TABS.find(t => t.id === tabId)
+    const tab = TABS_BY_ID.get(tabId)
     let rules: FieldRules = { kind: 'none' }
     if (tab) {
       let p = cache.rules.get(tabId)
