@@ -79,10 +79,21 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
   ok('存储 key 使用 exportSchemes', libSrc.includes(SCHEME_SETTING_KEY))
 
   const dialogSrc = read('src/components/dialogs/ExportFormatDialog.tsx')
+  const sharedSrc = read('src/components/dialogs/ExportFormatShared.tsx')
+  const docxPanelSrc = read('src/components/dialogs/ExportDocxPanel.tsx')
   ok('ExportFormatDialog 引入 exportScheme 模块', dialogSrc.includes('@/lib/app/exportScheme'))
   ok('ExportFormatDialog 包含 loadSchemes 或 saveSchemes 调用', dialogSrc.includes('loadSchemes') || dialogSrc.includes('saveSchemes'))
   ok('ExportFormatDialog 包含 projectId 字段', dialogSrc.includes('projectId'))
   ok('ExportFormatDialog 明确说明稿件导出不是完整备份', dialogSrc.includes('完整备份') || dialogSrc.includes('备份'))
+  ok('ExportFormatShared 集中导出方案偏好校验、预设与复用章节选择器',
+    sharedSrc.includes('export function schemePrefs')
+    && sharedSrc.includes('export const DOCX_PRESET_LAYOUTS')
+    && sharedSrc.includes('export function ChapterRangePicker')
+    && dialogSrc.includes('schemePrefs'))
+  ok('ExportDocxPanel 复用 ChapterRangePicker 并保留默认不附加排版口径',
+    docxPanelSrc.includes('ChapterRangePicker')
+    && docxPanelSrc.includes('当前不附加任何排版')
+    && dialogSrc.includes('<ExportDocxPanel'))
 }
 
 console.log(`\n${pass} passed, ${fail} failed`)

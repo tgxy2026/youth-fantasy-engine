@@ -41,85 +41,19 @@ import { FolderArchive, Trash2, Plus, AlertCircle, ChevronDown, ChevronRight } f
 import { buildBookPdfHtml } from '@/lib/storage/bookPdfHtml'
 import { DESKTOP, exportPdfDocument } from '@/lib/app/desktop'
 import { openPrintPage } from '@/lib/audit/printPage'
-
-type Tab = 'platform' | 'markdown' | 'docx' | 'pdf'
-/** 预设档是 UI 层概念（exporter 只认五值对象）；'custom' = 手动改过任意单项 */
-type DocxPreset = 'default' | 'submission' | 'compact' | 'custom'
-
-interface DocxLayout {
-  fontSizePt: number
-  align: 'left' | 'justify'
-  firstLineChars: number
-  lineSpacing: 1 | 1.5
-  bodyFont: string
-}
-
-interface ExportPrefs {
-  tab: Tab
-  platform: Required<Pick<PlatformTextOptions, 'chapterTitle' | 'paragraphGap' | 'includeVolumeTitle'>> & { includeAppendix: boolean }
-  headingOffset: 0 | 1 | 2 | 3
-  docxKind: 'book' | 'submission'
-  docxPreset: DocxPreset
-  docxLayout: DocxLayout
-  /** 整书 PDF 独立的「卷标题与分页」偏好（避免窜改平台粘贴版设置） */
-  pdfIncludeVolumeTitle?: boolean
-}
-
-/** 预设档定义（与 exporter 的 DocxLayoutOptions 同构）：投稿标准 = 宋体小四 + 缩进 2 字 + 1.5 倍行距（起点 / 晋江等投稿通用口径）；紧凑 = 五号 + 无缩进 + 单倍 */
-const DOCX_PRESET_LAYOUTS: Record<'submission' | 'compact', DocxLayout> = {
-  submission: { fontSizePt: 12, align: 'left', firstLineChars: 2, lineSpacing: 1.5, bodyFont: '宋体' },
-  compact: { fontSizePt: 10.5, align: 'left', firstLineChars: 0, lineSpacing: 1, bodyFont: '宋体' },
-}
-
-const DEFAULT_PREFS: ExportPrefs = {
-  tab: 'platform',
-  platform: { chapterTitle: 'as-is', paragraphGap: 'blank', includeVolumeTitle: true, includeAppendix: false },
-  headingOffset: 0,
-  docxKind: 'book',
-  docxPreset: 'default',
-  docxLayout: DOCX_PRESET_LAYOUTS.submission,
-  pdfIncludeVolumeTitle: true,
-}
-
-const PREFS_KEY = 'exportFormatPrefs'
-
-function schemePrefs(value: unknown): ExportPrefs | null {
-  if (!value || typeof value !== 'object') return null
-  const p = value as Partial<ExportPrefs>, platform = p.platform, layout = p.docxLayout
-  if (!platform || !layout || !['platform', 'markdown', 'docx', 'pdf'].includes(p.tab ?? '') ||
-    !['as-is', 'numbered', 'none'].includes(platform.chapterTitle) || !['blank', 'compact'].includes(platform.paragraphGap) ||
-    typeof platform.includeVolumeTitle !== 'boolean' || typeof platform.includeAppendix !== 'boolean' ||
-    ![0, 1, 2, 3].includes(p.headingOffset ?? -1) || !['book', 'submission'].includes(p.docxKind ?? '') ||
-    !['default', 'submission', 'compact', 'custom'].includes(p.docxPreset ?? '') ||
-    !Number.isFinite(layout.fontSizePt) || !['left', 'justify'].includes(layout.align) ||
-    ![0, 2].includes(layout.firstLineChars) || ![1, 1.5].includes(layout.lineSpacing) || typeof layout.bodyFont !== 'string') return null
-  return p as ExportPrefs
-}
-
-/** 分段开关（与全局 toggle 视觉约定一致：selected = 选中态） */
-function SegGroup<T extends string | number | boolean>({ value, onChange, options }: {
-  value: T
-  onChange: (v: T) => void
-  options: { label: string; value: T; title?: string }[]
-}) {
-  return (
-    <div className="inline-flex rounded-lg border border-ink-700 overflow-hidden">
-      {options.map(o => (
-        <button
-          key={String(o.value)}
-          type="button"
-          title={o.title}
-          onClick={() => onChange(o.value)}
-          className={`px-3 py-1.5 text-11 transition-colors ${
-            o.value === value ? 'bg-amber/15 text-amber' : 'bg-ink-900 text-ink-300 hover:bg-ink-800'
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
+import {
+  ChapterRangePicker,
+  DEFAULT_PREFS,
+  DOCX_PRESET_LAYOUTS,
+  PREFS_KEY,
+  schemePrefs,
+  SegGroup,
+  type DocxLayout,
+  type DocxPreset,
+  type ExportPrefs,
+  type ExportTab,
+} from './ExportFormatShared'
+import { ExportDocxPanel } from './ExportDocxPanel'
 
 export default function ExportFormatDialog({
   open, onClose, projectName, volumes, chapters, initialTab, projectId,
@@ -129,7 +63,7 @@ export default function ExportFormatDialog({
   projectName: string
   volumes: Volume[]
   chapters: Chapter[]
-  initialTab: Tab
+  initialTab: ExportTab
   projectId?: string
 }) {
   const currentPid = projectId || db.getCurrentProjectId()
@@ -561,7 +495,7 @@ export default function ExportFormatDialog({
         </div>
 
         {/* 范式切换 */}
-        <SegGroup<Tab> value={prefs.tab} onChange={v => patch({ tab: v })} options={[
+        <SegGroup<ExportTab> value={prefs.tab} onChange={v => patch({ tab: v })} options={[
           { label: '平台粘贴版（TXT）', value: 'platform' },
           { label: 'Markdown', value: 'markdown' },
           { label: 'Word（DOCX）', value: 'docx', title: '可选排版预设，或一键导出投稿稿件（书名 + 简介 + 选定章节）' },
@@ -634,42 +568,15 @@ export default function ExportFormatDialog({
                 ]} />
               </div>
 
-              {/* 章节范围可选过滤 */}
-              <div className="border-t border-ink-700 pt-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-ink-200 text-12">导出章节范围</span>
-                  <SegGroup value={enableChapterRange} onChange={v => setEnableChapterRange(v)} options={[
-                    { label: '全书导出', value: false },
-                    { label: '选定章节', value: true },
-                  ]} />
-                </div>
-                {enableChapterRange && (
-                  <div className="mt-2 space-y-1.5">
-                    <div className="flex items-center justify-between text-11 text-ink-500">
-                      <span>已选 {picked.size} / {pieceChapters.length} 章</span>
-                      <span className="flex items-center gap-1">
-                        <Button variant="secondary" size="xs" onClick={() => setPicked(new Set(orderedAll.map(c => c.id)))}>全选</Button>
-                        <Button variant="secondary" size="xs" onClick={() => setPicked(new Set())}>清空</Button>
-                      </span>
-                    </div>
-                    <div className="max-h-36 overflow-y-auto border border-ink-700 rounded-lg divide-y divide-ink-700">
-                      {orderedAll.map(ch => (
-                        <label key={ch.id} className="flex items-center gap-2 px-2.5 py-1 text-12 text-ink-200 hover:bg-ink-800/60 cursor-pointer">
-                          <input type="checkbox" className="accent-[rgb(var(--amber))]" checked={picked.has(ch.id)}
-                            onChange={e => {
-                              const next = new Set(picked)
-                              if (e.target.checked) next.add(ch.id)
-                              else next.delete(ch.id)
-                              setPicked(next)
-                            }} />
-                          <span className="truncate" title={ch.title}>{ch.title}</span>
-                          <span className="ml-auto text-10 text-ink-500 shrink-0">{(ch.content || '').trim() ? undefined : '（无正文）'}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <ChapterRangePicker
+                showToggle
+                enabled={enableChapterRange}
+                onToggleEnabled={setEnableChapterRange}
+                orderedAll={orderedAll}
+                totalCount={pieceChapters.length}
+                picked={picked}
+                onChangePicked={setPicked}
+              />
             </div>
 
             {/* 发布前预检 */}
@@ -699,110 +606,19 @@ export default function ExportFormatDialog({
             </div>
           </>
         ) : prefs.tab === 'docx' ? (
-          <>
-            <SegGroup value={prefs.docxKind} onChange={v => patch({ docxKind: v })} options={[
-              { label: '全书导出', value: 'book' as const, title: collectionKind ? '书名 → 各篇目 → 各小节，全部内容' : '书名 → 各卷 → 各章，全部内容' },
-              { label: '投稿稿件', value: 'submission' as const, title: '书名大号居中、简介、选定章节按全书顺序输出' },
-            ]} />
-
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-ink-200 text-12">排版预设</span>
-                <SegGroup value={prefs.docxPreset} onChange={applyPreset} options={[
-                  { label: '跟随默认', value: 'default' as const, title: '不附加任何排版，与旧版导出完全一致' },
-                  { label: '投稿标准', value: 'submission' as const, title: '宋体小四 + 首行缩进 2 字 + 1.5 倍行距，标题黑体（起点 / 晋江等投稿通用口径）' },
-                  { label: '紧凑阅读', value: 'compact' as const, title: '五号字 + 无缩进 + 单倍行距，适合自己打印阅读' },
-                  ...(prefs.docxPreset === 'custom' ? [{ label: '自定义', value: 'custom' as const }] : []),
-                ]} />
-              </div>
-              {prefs.docxPreset === 'default' ? (
-                <p className="text-10 leading-relaxed text-ink-500">
-                  当前不附加任何排版（与旧版导出观感完全一致）。选一个预设后可再逐项微调；投稿稿件即使停在这个档位也会按「投稿标准」排版。
-                </p>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-ink-200 text-12">正文字号</span>
-                    <SegGroup value={prefs.docxLayout.fontSizePt} onChange={v => patchLayout({ fontSizePt: v })} options={[
-                      { label: '五号（10.5）', value: 10.5 },
-                      { label: '小四（12）', value: 12 },
-                      { label: '四号（14）', value: 14 },
-                    ]} />
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-ink-200 text-12">正文对齐</span>
-                    <SegGroup value={prefs.docxLayout.align} onChange={v => patchLayout({ align: v })} options={[
-                      { label: '左对齐', value: 'left' as const },
-                      { label: '两端对齐', value: 'justify' as const, title: '长段落右缘更整齐，纸质阅读更舒服' },
-                    ]} />
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-ink-200 text-12">首行缩进</span>
-                    <SegGroup value={prefs.docxLayout.firstLineChars} onChange={v => patchLayout({ firstLineChars: v })} options={[
-                      { label: '两字符', value: 2, title: '起点 / 晋江等平台投稿的通行口径' },
-                      { label: '不缩进', value: 0 },
-                    ]} />
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-ink-200 text-12">行距</span>
-                    <SegGroup value={prefs.docxLayout.lineSpacing} onChange={v => patchLayout({ lineSpacing: v })} options={[
-                      { label: '单倍', value: 1 as const },
-                      { label: '1.5 倍', value: 1.5 as const, title: '投稿稿件的主流要求' },
-                    ]} />
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-ink-200 text-12">正文字体</span>
-                    <SegGroup value={prefs.docxLayout.bodyFont} onChange={v => patchLayout({ bodyFont: v })} options={[
-                      { label: '宋体', value: '宋体' },
-                      { label: '黑体', value: '黑体' },
-                    ]} />
-                  </div>
-                  <p className="text-10 leading-relaxed text-ink-500">标题不随以上选项变化：书名黑体大号居中，{collectionKind ? '篇目 / 小节' : '卷 / 章'}标题黑体加粗左对齐。</p>
-                </>
-              )}
-            </div>
-
-            {prefs.docxKind === 'submission' && (
-              <>
-                <div>
-                  <div className="text-11 text-ink-500 mb-1">简介（默认取〈作品信息〉的「正式简介」，可在此临时修改）</div>
-                  <textarea
-                    value={intro}
-                    onChange={e => setIntro(e.target.value)}
-                    rows={3}
-                    placeholder="还没有填写正式简介 —— 去〈作品信息〉表填一次，或直接在这里输入本次要用的简介。"
-                    className="w-full text-12 leading-relaxed bg-ink-900/60 border border-ink-700 rounded-lg p-2.5 text-ink-100 focus:border-amber/50 outline-none resize-none"
-                  />
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-11 text-ink-500">选定章节（已选 {picked.size} / {chapters.length}）</span>
-                    <span className="flex items-center gap-1">
-                      <Button variant="secondary" size="xs"
-                        onClick={() => setPicked(new Set(orderedAll.map(c => c.id)))}>全选</Button>
-                      <Button variant="secondary" size="xs"
-                        onClick={() => setPicked(new Set())}>清空</Button>
-                    </span>
-                  </div>
-                  <div className="max-h-40 overflow-y-auto border border-ink-700 rounded-lg divide-y divide-ink-700">
-                    {orderedAll.map(ch => (
-                      <label key={ch.id} className="flex items-center gap-2 px-2.5 py-1 text-12 text-ink-200 hover:bg-ink-800/60 cursor-pointer">
-                        <input type="checkbox" className="accent-[rgb(var(--amber))]" checked={picked.has(ch.id)}
-                          onChange={e => {
-                            const next = new Set(picked)
-                            if (e.target.checked) next.add(ch.id)
-                            else next.delete(ch.id)
-                            setPicked(next)
-                          }} />
-                        <span className="truncate" title={ch.title}>{ch.title}</span>
-                        <span className="ml-auto text-10 text-ink-500 shrink-0">{(ch.content || '').trim() ? undefined : '（无正文）'}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
-          </>
+          <ExportDocxPanel
+            prefs={prefs}
+            collectionKind={collectionKind}
+            intro={intro}
+            onChangeIntro={setIntro}
+            orderedAll={orderedAll}
+            totalChaptersCount={chapters.length}
+            picked={picked}
+            onChangePicked={setPicked}
+            onPatchPrefs={patch}
+            onApplyPreset={applyPreset}
+            onPatchLayout={patchLayout}
+          />
         ) : prefs.tab === 'pdf' ? (
           <>
             <div className="space-y-3">
@@ -823,41 +639,15 @@ export default function ExportFormatDialog({
                   className="w-full text-12 leading-relaxed bg-ink-900/60 border border-ink-700 rounded-lg p-2.5 text-ink-100 focus:border-amber/50 outline-none resize-none"
                 />
               </div>
-              <div className="border-t border-ink-700 pt-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-ink-200 text-12">导出章节范围</span>
-                  <SegGroup value={enableChapterRange} onChange={v => setEnableChapterRange(v)} options={[
-                    { label: '全书导出', value: false },
-                    { label: '选定章节', value: true },
-                  ]} />
-                </div>
-                {enableChapterRange && (
-                  <div className="mt-2 space-y-1.5">
-                    <div className="flex items-center justify-between text-11 text-ink-500">
-                      <span>已选 {picked.size} / {pieceChapters.length} 章</span>
-                      <span className="flex items-center gap-1">
-                        <Button variant="secondary" size="xs" onClick={() => setPicked(new Set(orderedAll.map(c => c.id)))}>全选</Button>
-                        <Button variant="secondary" size="xs" onClick={() => setPicked(new Set())}>清空</Button>
-                      </span>
-                    </div>
-                    <div className="max-h-36 overflow-y-auto border border-ink-700 rounded-lg divide-y divide-ink-700">
-                      {orderedAll.map(ch => (
-                        <label key={ch.id} className="flex items-center gap-2 px-2.5 py-1 text-12 text-ink-200 hover:bg-ink-800/60 cursor-pointer">
-                          <input type="checkbox" className="accent-[rgb(var(--amber))]" checked={picked.has(ch.id)}
-                            onChange={e => {
-                              const next = new Set(picked)
-                              if (e.target.checked) next.add(ch.id)
-                              else next.delete(ch.id)
-                              setPicked(next)
-                            }} />
-                          <span className="truncate" title={ch.title}>{ch.title}</span>
-                          <span className="ml-auto text-10 text-ink-500 shrink-0">{(ch.content || '').trim() ? undefined : '（无正文）'}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <ChapterRangePicker
+                showToggle
+                enabled={enableChapterRange}
+                onToggleEnabled={setEnableChapterRange}
+                orderedAll={orderedAll}
+                totalCount={pieceChapters.length}
+                picked={picked}
+                onChangePicked={setPicked}
+              />
             </div>
             <p className="text-10 leading-relaxed text-ink-500">
               {DESKTOP
@@ -876,41 +666,15 @@ export default function ExportFormatDialog({
                   { label: '### 书名', value: 2 as const },
                 ]} />
               </div>
-              <div className="border-t border-ink-700 pt-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-ink-200 text-12">导出章节范围</span>
-                  <SegGroup value={enableChapterRange} onChange={v => setEnableChapterRange(v)} options={[
-                    { label: '全书导出', value: false },
-                    { label: '选定章节', value: true },
-                  ]} />
-                </div>
-                {enableChapterRange && (
-                  <div className="mt-2 space-y-1.5">
-                    <div className="flex items-center justify-between text-11 text-ink-500">
-                      <span>已选 {picked.size} / {pieceChapters.length} 章</span>
-                      <span className="flex items-center gap-1">
-                        <Button variant="secondary" size="xs" onClick={() => setPicked(new Set(orderedAll.map(c => c.id)))}>全选</Button>
-                        <Button variant="secondary" size="xs" onClick={() => setPicked(new Set())}>清空</Button>
-                      </span>
-                    </div>
-                    <div className="max-h-36 overflow-y-auto border border-ink-700 rounded-lg divide-y divide-ink-700">
-                      {orderedAll.map(ch => (
-                        <label key={ch.id} className="flex items-center gap-2 px-2.5 py-1 text-12 text-ink-200 hover:bg-ink-800/60 cursor-pointer">
-                          <input type="checkbox" className="accent-[rgb(var(--amber))]" checked={picked.has(ch.id)}
-                            onChange={e => {
-                              const next = new Set(picked)
-                              if (e.target.checked) next.add(ch.id)
-                              else next.delete(ch.id)
-                              setPicked(next)
-                            }} />
-                          <span className="truncate" title={ch.title}>{ch.title}</span>
-                          <span className="ml-auto text-10 text-ink-500 shrink-0">{(ch.content || '').trim() ? undefined : '（无正文）'}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <ChapterRangePicker
+                showToggle
+                enabled={enableChapterRange}
+                onToggleEnabled={setEnableChapterRange}
+                orderedAll={orderedAll}
+                totalCount={pieceChapters.length}
+                picked={picked}
+                onChangePicked={setPicked}
+              />
             </div>
             <p className="text-10 leading-relaxed text-ink-500">
               把导出稿并进别的文档时，整体下移一级可避免和对方标题层级打架。缩进与空行的既有约定不受影响。
