@@ -41,17 +41,14 @@ import { NovelEditorOverlays } from '@/components/editor/NovelEditorOverlays'
 import { NovelEditorSummaryBar } from '@/components/editor/NovelEditorSummaryBar'
 import { NovelEditorSidePanes } from '@/components/editor/NovelEditorSidePanes'
 import { NovelEditorWcpMenu } from '@/components/editor/NovelEditorWcpMenu'
-import { NovelEditorPrimaryBar, NovelEditorEmptyState } from '@/components/editor/NovelEditorToolbar'
+import { NovelEditorPrimaryBar } from '@/components/editor/NovelEditorToolbar'
 import { NovelEditorEnhancementSlot } from '@/components/editor/NovelEditorEnhancementSlot'
 import { useEditorEnhancements } from '@/components/editor/useEditorEnhancements'
 import { AiOriginSummaryPill } from '@/components/common/AiOriginBadge'
 import { totalAiSpanChars } from '@/lib/ai/aiOrigin'
 import { ChapterBeatsBar } from '@/components/editor/ChapterBeatsBar'
 import { EditorSplitReferencePane } from '@/components/editor/EditorSplitReferencePane'
-import { ChapterFinishModal } from '@/components/editor/ChapterFinishModal'
-import { readChapterFinishMarks } from '@/lib/editor/chapterFinishCheck'
-import { countWords } from '@/lib/editor/textStats'
-import { wordCountModeOf } from '@/lib/editor/wordCountMode'
+import { NovelEditorEmptyPane, NovelEditorFinishModalHost } from '@/components/editor/NovelEditorEmptyPane'
 
 interface Props {
   onStatsChange?: () => void
@@ -719,38 +716,26 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               onOpenFinishCheck={() => setFinishOpen(true)}
             />
 
-            {finishOpen && (() => {
-              const marks = readChapterFinishMarks(db.getCurrentProjectId(), active.id)
-              return (
-              <ChapterFinishModal
-                open={finishOpen}
-                onClose={() => setFinishOpen(false)}
-                chapterTitle={active.title}
-                chapterStatus={active.status}
-                isSaved={draftContent === active.content && !diskPending && !hasPendingMeta()}
+            {finishOpen && (
+              <NovelEditorFinishModalHost
+                active={active}
+                draftContent={draftContent}
+                withPunct={withPunct}
                 saving={saving}
                 diskError={diskError}
-                wordCount={countWords(draftContent, wordCountModeOf(withPunct))}
+                diskPending={diskPending}
+                hasPendingMeta={hasPendingMeta}
                 chapterGoal={enhancements.chapterGoal}
                 openNotesCount={enhancements.notesCtrl.notes.filter(n => !n.resolved).length}
-                proofChecked={Boolean(marks.proofAt)}
-                postProcessDone={Boolean(marks.postAt)}
-                onSaveNow={() => { void commitContent(draftContent); void flushMetaNow() }}
+                commitContent={commitContent}
+                flushMetaNow={flushMetaNow}
+                updateMeta={updateMeta}
+                onClose={() => setFinishOpen(false)}
                 onOpenNotes={() => { enhancements.openContextTab('notes') }}
                 onOpenProof={() => setModal('typo')}
                 onOpenPostProcess={() => enhancements.openJieWenJiPost()}
-                onMarkDone={() => {
-                  if (active.status === '完稿' || active.status === '已发布') return
-                  void (async () => {
-                    const saved = draftContent !== active.content ? await commitContent(draftContent) : { ok: true }
-                    if (!saved.ok) { showToast('请先解决正文保存失败后再标为完稿', 'error'); return }
-                    updateMeta({ status: '完稿' })
-                    void flushMetaNow()
-                  })()
-                }}
               />
-              )
-            })()}
+            )}
 
             {enhancements.splitOpen && active && (
               <EditorSplitReferencePane
@@ -797,43 +782,22 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
             )}
           </>
         ) : (
-          <div className="flex-1 min-h-0 flex flex-col">
-            {orphanChapters.length > 0 && !orphanDismissed && (
-              <div role="status" className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber/35 bg-amber/10 px-3 py-2 text-12 text-amber">
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <p>
-                    {orphanSummary.looksLikeDemo
-                      ? `检测到 ${orphanSummary.total} 条疑似内置示范项目《吞天神脉（示范）》的残留章节（可能因先前删除/重建示范项目中断所致），并非本项目正文。`
-                      : `检测到 ${orphanSummary.total} 条未归属任何现存项目的章节记录（空归属 ${orphanSummary.emptyPidCount} / 已删项目残留 ${orphanSummary.danglingPidCount}）。`}
-                  </p>
-                  <p className="text-11 text-amber/80 truncate">
-                    示例：{orphanSummary.sampleTitles.join('、')}{orphanSummary.total > 5 ? '…' : ''}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  <Button variant="secondary" size="xs" onClick={() => void handlePurgeOrphans()}>清理残留</Button>
-                  <Button variant="secondary" size="xs" onClick={() => void handleReattachOrphans()}>一键补挂到本项目</Button>
-                  <Button variant="bare" size="xs" onClick={() => setOrphanDismissed(true)} className="px-1.5 text-amber/75 hover:text-amber">忽略</Button>
-                </div>
-              </div>
-            )}
-            {ctx.collection === 'essay' ? (
-              <div className="flex-1 flex flex-col items-center justify-center gap-2 px-6 text-center" data-guide="essay-empty">
-                <p className="text-13 text-ink-300">在左侧选择一篇篇目开始写，或点右上角「新建篇目」。</p>
-                <p className="text-11 text-ink-500">每篇是一篇独立的散文 / 诗歌；写好后点左侧「阅读」预览，或点「导出」按整本 / 所选篇目成集。</p>
-              </div>
-            ) : (
-              <NovelEditorEmptyState
-                volumes={volumes}
-                nextChapterNo={nextChapterNo}
-                pieceMode={isStoryCollection}
-                onAddVolume={def => isStoryCollection
-                  ? setNamePrompt({ kind: 'addPiece', title: '新建篇目', def })
-                  : setNamePrompt({ kind: 'addVol', title: '新建卷', def })}
-                onAddFreeChapter={def => setNamePrompt({ kind: 'addFreeCh', title: '新建自由章节', def })}
-              />
-            )}
-          </div>
+          <NovelEditorEmptyPane
+            orphanCount={orphanChapters.length}
+            orphanDismissed={orphanDismissed}
+            orphanSummary={orphanSummary}
+            onPurgeOrphans={() => void handlePurgeOrphans()}
+            onReattachOrphans={() => void handleReattachOrphans()}
+            onDismissOrphans={() => setOrphanDismissed(true)}
+            isEssay={ctx.collection === 'essay'}
+            isStoryCollection={isStoryCollection}
+            volumes={volumes}
+            nextChapterNo={nextChapterNo}
+            onAddVolume={def => isStoryCollection
+              ? setNamePrompt({ kind: 'addPiece', title: '新建篇目', def })
+              : setNamePrompt({ kind: 'addVol', title: '新建卷', def })}
+            onAddFreeChapter={def => setNamePrompt({ kind: 'addFreeCh', title: '新建自由章节', def })}
+          />
         )}
       </div>
 

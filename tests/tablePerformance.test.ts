@@ -127,7 +127,7 @@ test('宽表横向列窗口：小表不启用，宽表只挂视口附近列且�
 })
 test('宽表列窗口已接线，且行窗口 / 横向锚点 / 键盘导航仍在', () => {
   const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
-  const sheet = read('src/components/sheets/TableSheet.tsx')
+  const sheet = read('src/components/sheets/TableSheet.tsx') + '\n' + read('src/components/sheets/TableSheetHeaderCols.tsx')
   const row = read('src/components/sheets/TableSheetRow.tsx')
   assert.match(sheet, /columnWindowOf\(columnWidthsRef\.current/)
   assert.match(sheet, /columnIsLive\(colIndex, columnWindow\)/)

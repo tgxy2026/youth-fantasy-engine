@@ -22,7 +22,7 @@ const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8')
 console.log('—— tablePan：拖拽平移 + 表头冻结闸（3.1.2）——')
 
 const hook = read('src/lib/app/usePanScroll.ts')
-const sheet = read('src/components/sheets/TableSheet.tsx')
+const sheet = read('src/components/sheets/TableSheet.tsx') + '\n' + read('src/components/sheets/TableSheetHeaderCols.tsx')
 
 // ---------- ① 目标组的所有 table 页签确实走这张通用表 ----------
 {

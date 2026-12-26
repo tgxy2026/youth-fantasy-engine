@@ -168,7 +168,7 @@ const FLAT: ChapLike[] = [1, 2, 3, 4, 5, 6].map(i => mk(i))
   // ② 提示词里引用的块名必须**真实存在**：以前写着「遵守【写作规范】」，
   //    而实际拼出的块是【项目资料】（写作规范作为 〖写作规范〗 子段在里面）——
   //    模型按名字找不到该块，规则约束力被削弱（承诺↔实现不一致）。
-  const task = readSrc('src/lib/aiTasks/jieWenJi.ts')
+  const task = readSrc('src/lib/aiTasks/jieWenJi.ts') + '\n' + readSrc('src/lib/aiTasks/jieWenJiPrompts.ts')
   ok('🔴 续写提示词不再引用不存在的【写作规范】块',
     !task.includes('遵守【写作规范】'))
   ok('🔴 改成指向实际存在的 〖写作规范〗 子段',

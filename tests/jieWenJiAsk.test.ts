@@ -76,7 +76,7 @@ console.log('\n▶ rewriteAsk')
 // ---------- ⑦ 源码断言：提示词 ↔ 调用点必须同步 ----------
 // 这类不一致破了不会报错，只会静默失效（作者以为生效了）。
 {
-  const task = readSrc('src/lib/aiTasks/jieWenJi.ts')
+  const task = readSrc('src/lib/aiTasks/jieWenJi.ts') + '\n' + readSrc('src/lib/aiTasks/jieWenJiPrompts.ts')
   ok('🔴 提示词写明「额外要求优先，但不得放宽第 2 条的动作纪律」',
     task.includes('不得放宽第 2 条的动作纪律'))
   ok('🔴 提示词写明「不得为了凑字数注水」', task.includes('不得为了凑字数注水'))

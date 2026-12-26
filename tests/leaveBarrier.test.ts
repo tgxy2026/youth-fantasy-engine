@@ -122,7 +122,7 @@ async function main() {
 
   // ---------- ⑨ 静态闸：编辑器必须登记 guard，且失败要能被看见 ----------
   {
-    const model = read('src/components/editor/useNovelEditorModel.ts')
+    const model = read('src/components/editor/useNovelEditorModel.ts') + '\n' + read('src/components/editor/useEditorChapterFlush.ts')
     const hook = read('src/components/editor/useEditorLeaveBarrier.ts')
     ok('🔴 ⑨ 编辑器接上离页屏障 hook', /useEditorLeaveBarrier\(\{/.test(model))
     ok('🔴 ⑨ hook 里登记 guard', /registerLeaveGuard\(\{/.test(hook))

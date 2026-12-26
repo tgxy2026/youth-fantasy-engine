@@ -7,17 +7,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { TabDef } from '@/lib/types'
 import { Z } from '@/lib/app/zLayer'
-import { getCurrentProjectId, saveTableRow } from '@/lib/db'
-import { SABC_LABELS, type VisCtx } from '@/lib/schema'
+import { saveTableRow } from '@/lib/db'
+import type { VisCtx } from '@/lib/schema'
 import { Plus, Trash2, Save, Check, AlertTriangle, Sparkles, Settings2, LayoutTemplate } from 'lucide-react'
-import HistoryTimeline from '@/components/outline/HistoryTimeline'
-import StoryTimeline from '@/components/outline/StoryTimeline'
-import StorylineView from '@/components/outline/StorylineView'
-import RelationGraph from '@/components/world/RelationGraph'
-import FactionGraph from '@/components/world/FactionGraph'
 import HelpPopover from '@/components/common/HelpPopover'
 import { AiOriginSummaryPill } from '@/components/common/AiOriginBadge'
-import { AI_ORIGIN_KEY, hasAiRecord } from '@/lib/ai/aiOrigin'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import AITemplateFill from '@/components/ai/AITemplateFill'
@@ -29,7 +23,7 @@ import { registerSelfGuide } from '@/lib/help/selfGuideRegistry'
 import { SELF_MANAGED_GUIDE_TABS } from '@/lib/help/guides'
 import FieldAliasButton, { tableAliasTargets } from '@/components/sheets/FieldAliasButton'
 import { useFieldRenames } from '@/lib/templates/useFieldRenames'
-import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
+import { showToast } from '@/components/dialogs/dialogs'
 import { Button } from '@/components/common/Button'
 import { SaveFab } from '@/components/common/SaveFab'
 import { LoadingState } from '@/components/common/LoadingState'
@@ -37,7 +31,6 @@ import TableSheetRow from '@/components/sheets/TableSheetRow'
 import type { IdeaSource } from '@/components/sheets/IdeaConvertDialog'
 import { findIdeaDuplicates } from '@/lib/forms/ideasConvert'
 import type { IdeaDupHint } from '@/lib/forms/ideasConvert'
-import TableRelationGroups from '@/components/sheets/TableRelationGroups'
 import { useTableSheetModel, ROW_ACTION_COL_W } from '@/components/sheets/useTableSheetModel'
 import { useTableSheetIO } from '@/components/sheets/useTableSheetIO'
 import { useTableGridNav } from '@/components/sheets/useTableGridNav'
@@ -45,7 +38,8 @@ import TableSheetViewModes from '@/components/sheets/TableSheetViewModes'
 import TableMoreMenu from '@/components/sheets/TableMoreMenu'
 import TableSheetModals from '@/components/sheets/TableSheetModals'
 import ChangelogImpactEntry from '@/components/sheets/ChangelogImpactPanel'
-import AtlasView from '@/components/atlas/AtlasView'
+import TableSheetAltViews, { clearTableAiOriginRows } from '@/components/sheets/TableSheetAltViews'
+import TableSheetHeaderCols from '@/components/sheets/TableSheetHeaderCols'
 import { isTemplateTab } from '@/lib/templates/eligible'
 import type { AtlasColumn } from '@/lib/atlas/columns'
 import { usePanScroll } from '@/lib/app/usePanScroll'
@@ -54,7 +48,7 @@ import { captureWorkspaceView } from '@/lib/settings/workspaceRuntime'
 import DraftSaveFeedback from '@/components/common/DraftSaveFeedback'
 import PageInfoNotes from '@/components/common/PageInfoNotes'
 import { useTableWorkspaceScroll } from './useTableWorkspaceScroll'
-import { columnWindowOf, columnIsLive, type ColumnWindow } from '@/lib/sheets/columnWindow'
+import { columnWindowOf, type ColumnWindow } from '@/lib/sheets/columnWindow'
 import { useTableBatchSelection } from './useTableBatchSelection'
 import { BatchToggleButton } from '@/components/common/BatchActionBar'
 import TableBatchBar from './TableBatchBar'
@@ -116,7 +110,7 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
     // 落库与装载
     rows, setRows, setDrafts, drafts, saving, saved, dirtyKeys, saveAll, loaded,
     // 行编辑（图鉴详情的就地编辑走的也是这一份草稿，不另开一套）
-    addRow, setCellDraft, cellVal, isRowDirty, revertCellDrafts,
+    addRow, setCellDraft, cellVal,
     // 排序与筛选
     sortedRows, filteredRows, colFilters, setColFilters, filterOptionsOf,
     // 列宽与拖拽
@@ -128,7 +122,7 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
     // 视图与高亮
     viewMode, setViewMode: storeViewMode, isTimelineCapable, isGraphCapable, isStorylineCapable, isAtlasCapable, isMaster, aiCap, writingReady, blockedHint,
     // 图鉴字段配置（3.1.3）
-    effectiveColumns, atlasConfig, saveRowImage, atlasImageUsage, atlasImageLimit, importAtlasPackage,
+    effectiveColumns, atlasConfig, importAtlasPackage,
     // 采用模板（3.2.0）
     templateDef,
     // 人物关系分组
@@ -547,42 +541,7 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
             <AiOriginSummaryPill
               count={model.aiOriginRowCount}
               label={`AI 原生 ${model.aiOriginRowCount} 行`}
-              onClearAll={() => {
-                const targets = rows.filter(r => hasAiRecord({ ...r.data, ...(drafts[r.id] ?? {}) }) !== null)
-                if (!targets.length) return
-                void confirmDialog({
-                  title: `清除「${tab.name}」全部 AI 标识`,
-                  message: `确定移除本表 ${targets.length} 行的 AI 来源标识？（内容本身不会改变）`,
-                  confirmText: `清除 ${targets.length} 行标识`,
-                }).then(async ok => {
-                  if (!ok) return
-                  let done = 0
-                  for (const r of targets) {
-                    const merged = { ...r.data, ...(drafts[r.id] ?? {}) }
-                    delete merged[AI_ORIGIN_KEY]
-                    await saveTableRow({ ...r, data: merged })
-                    done++
-                  }
-                  setRows(prev => prev.map(r => {
-                    if (!targets.some(t => t.id === r.id)) return r
-                    const nextData = { ...r.data }
-                    delete nextData[AI_ORIGIN_KEY]
-                    return { ...r, data: nextData }
-                  }))
-                  setDrafts(prev => {
-                    const next = { ...prev }
-                    for (const t of targets) {
-                      if (!next[t.id]) continue
-                      const patch = { ...next[t.id] }
-                      delete patch[AI_ORIGIN_KEY]
-                      if (Object.keys(patch).length === 0) delete next[t.id]
-                      else next[t.id] = patch
-                    }
-                    return next
-                  })
-                  showToast(`已清除 ${done} 行的 AI 来源标识`, 'success')
-                })
-              }}
+              onClearAll={() => clearTableAiOriginRows({ tabName: tab.name, rows, drafts, setRows, setDrafts })}
             />
           )}
         </div>
@@ -626,64 +585,26 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
           onBatchCopyList={batch.batchCopyList}
         />
       )}
-      {viewMode === 'atlas' && isAtlasCapable ? (
-        /* ============ 3.1.3 图鉴视图（卡片墙 + 详情，实现已拆到 components/atlas） ============ */
-        <AtlasView
-          projectId={getCurrentProjectId()}
-          focusRowId={focusRowId}
-          onFocusConsumed={onFocusConsumed}
+      {(viewMode === 'atlas' && isAtlasCapable) || viewMode === 'graph' || (viewMode === 'storyline' && tab.id === 'foreshadow') || (viewMode === 'timeline' && (tab.id === 'history' || tab.id === 'timeline')) || tab.id === 'relations' ? (
+        <TableSheetAltViews
           tab={tab}
           ctx={ctx}
-          refOptions={model.refOptions}
-          rows={filteredRows}
-          aliases={aliasLabels}
-          config={atlasConfig}
-          templateDef={templateDef}
+          model={model}
+          focusRowId={focusRowId}
+          onFocusConsumed={onFocusConsumed}
+          onNavigate={onNavigate}
+          aliasLabels={aliasLabels}
           onEditInTable={() => setViewMode('table')}
-          onSaveImage={saveRowImage}
-          imageUsage={atlasImageUsage}
-          imageLimit={atlasImageLimit}
+          onOpenFieldSettings={isAtlasCapable && !templateDef ? () => setShowFieldMgr(true) : undefined}
           onExportPackage={exportAtlasPackage}
           onImportPackage={file => void importAtlasPackageFile(file)}
-          // 3.6.0 · H2：图鉴详情里「另有 N 个字段不适用于本条目」的提示要能直达字段设置
-          // 🔴 采用过模板时字段设置不生效（结构由模板快照决定），那时不给这个入口，避免点进去白改一通
-          onOpenFieldSettings={isAtlasCapable && !templateDef ? () => setShowFieldMgr(true) : undefined}
-          // 🟢 3.1.3 详情就地编辑：值与草稿全走表格这一份，详情不持有第二份数据
-          cellValue={cellVal}
-          onCellChange={setCellDraft}
-          dirtyOf={id => {
-            const r = rows.find(x => x.id === id)
-            return r ? isRowDirty(r) : false
-          }}
-          saving={saving}
-          onSave={saveAll}
-          dirtyCount={dirtyKeys.length}
-          onRevert={revertCellDrafts}
-          selectedIds={isMaster ? undefined : batch.selectedIds}
-          onToggleSelect={isMaster ? undefined : batch.toggleRow}
-          onSelectAllVisible={isMaster ? undefined : batch.selectAllVisible}
+          onOpenMentions={(name, aliases) => setMention({ name, aliases })}
+          selectedIds={batch.selectedIds}
+          onToggleSelect={batch.toggleRow}
+          onToggleGroup={ids => batch.toggleMany(ids)}
+          onSelectAllVisible={batch.selectAllVisible}
         />
-      ) : viewMode === 'graph' ? (
-        /* 🔴 3.6.0：视图一律吃 `filteredRows`（= 已并入未保存草稿 + 已应用表头筛选），
-            此前这里传的是 `rows`（库值），于是「表格里改了关系人 / 类型、还没点保存就切到关系图」
-            看到的还是旧连线 —— 与图鉴（一直用 filteredRows）两套口径。 */
-        tab.id === 'faction-rels'
-          ? <FactionGraph rows={filteredRows} onNavigate={onNavigate} />
-          : <RelationGraph rows={filteredRows} />
-      ) : viewMode === 'storyline' && tab.id === 'foreshadow' ? (
-        <StorylineView />
-      ) : viewMode === 'timeline' && tab.id === 'history' ? (
-        <HistoryTimeline rows={filteredRows} tab={tab} calendars={calendars} calendarRule={calendarRule} />
-      ) : viewMode === 'timeline' && tab.id === 'timeline' ? (
-        <StoryTimeline rows={filteredRows} tab={tab} calendars={calendars} calendarRule={calendarRule} />
-  ) : tab.id === 'relations' ? (
-    /* ============ 人物关系：按人物分组的文件夹视图（实现已拆到 TableRelationGroups） ============ */
-    <TableRelationGroups tab={tab} model={model} ctx={ctx}
-      onOpenMentions={(name, aliases) => setMention({ name, aliases })}
-      selectedIds={batch.selectedIds}
-      onToggleSelect={batch.toggleRow}
-      onToggleGroup={ids => batch.toggleMany(ids)} />
-  ) : (
+      ) : (
         <>
       {/* 表格 */}
       <div className="relative flex-1 min-h-0 flex flex-col rounded-xl border border-ink-700 bg-ink-850 overflow-hidden">
@@ -722,43 +643,17 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
                   ) : '#'}
                 </th>
                 <th className="bg-ink-800 px-1 py-2.5 align-middle" style={{ width: ROW_ACTION_COL_W }} />
-                {effectiveColumns.map((col, colIndex) => !columnIsLive(colIndex, columnWindow) ? (
-                  /* 横向窗口外的列：保留同宽表头（含筛选行的占位高度），不挂筛选框 / 拖拽手柄 */
-                  <th key={col.name} data-workspace-column={col.name} aria-hidden className="bg-ink-800 border-r border-ink-700/35 last:border-r-0 px-2.5 py-2 align-middle text-left text-ink-200 text-12 font-semibold whitespace-nowrap relative" style={{ width: widthOf(col.name) }}>
-                    <div className="truncate opacity-60" title={colTitleOf(col)}>{colLabelOf(col)}</div>
-                    <div className="mt-1.5 h-7" />
-                  </th>
-                ) : (
-                  <th key={col.name} data-workspace-column={col.name} className="bg-ink-800 border-r border-ink-700/35 last:border-r-0 px-2.5 py-2 align-middle text-left text-ink-200 text-12 font-semibold whitespace-nowrap relative" style={{ width: widthOf(col.name) }}>
-                    <div className="truncate" title={colTitleOf(col)}>{colLabelOf(col)}</div>
-                    {col.type === 'select' && col.options ? (
-                      <select
-                        value={colFilters[col.name] ?? ''}
-                        onChange={e => setColFilters(prev => ({ ...prev, [col.name]: e.target.value }))}
-                        className="mt-1.5 w-full h-7 !py-0 text-11 px-1.5 rounded-md bg-ink-900/75 border border-ink-700/80 text-ink-100 outline-none focus:border-amber/50 transition-colors"
-                      >
-                        <option value="">全部</option>
-                        {/* 与行内下拉同口径：内置（去隐藏/应用改名）+ 用户自定义项 */}
-                        {filterOptionsOf(col).map(opt => (
-                          <option key={opt} value={opt}>{SABC_LABELS[opt] ?? opt}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        value={colFilters[col.name] ?? ''}
-                        onChange={e => setColFilters(prev => ({ ...prev, [col.name]: e.target.value }))}
-                        placeholder="筛选"
-                        className="mt-1.5 w-full h-7 !py-0 text-11 px-2 rounded-md bg-ink-900/75 border border-ink-700/80 text-ink-100 placeholder:text-ink-500 outline-none focus:border-amber/50 transition-colors"
-                      />
-                    )}
-                    <div
-                      onMouseDown={e => onResizeStart(e, col.name)}
-                      data-nodrag
-                      className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize hover:bg-amber/30 transition-colors"
-                      title="拖拽调整列宽"
-                    />
-                  </th>
-                ))}
+                <TableSheetHeaderCols
+                  effectiveColumns={effectiveColumns}
+                  columnWindow={columnWindow}
+                  widthOf={widthOf}
+                  colLabelOf={colLabelOf}
+                  colTitleOf={colTitleOf}
+                  colFilters={colFilters}
+                  setColFilters={setColFilters}
+                  filterOptionsOf={filterOptionsOf}
+                  onResizeStart={onResizeStart}
+                />
               </tr>
             </thead>
             <tbody className="divide-y divide-ink-700/50">

@@ -19,13 +19,28 @@
  *   · 卸载时冲刷未保存草稿（`key={activeId}` 重挂时唯一可靠的落点）；
  *   · 界面缩放生效：量尺寸用 offsetHeight/clientWidth，绝不 getBoundingClientRect。
  */
-import { useEffect, useState, useCallback, useRef, useMemo, useLayoutEffect } from 'react'
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import type { Volume, Chapter, AiModeTag } from '@/lib/types'
 import type { EditorSurface } from '@/lib/editor/editorSurface'
 import * as db from '@/lib/db'
 import { countWords } from '@/lib/editor/textStats'
 import { restoreChapter } from '@/components/editor/restoreChapter'
-import { registerEditorDraftFlush, flushEditorDraftNow } from '@/lib/editor/draftFlush'
+import { useEditorDiskStatus, useEditorDraftFlushGuards, useEditorMetaFlush, useSummaryAutoHeight } from '@/components/editor/useEditorChapterFlush'
+import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
+import { GHOST_CONTEXT_CHARS, orderedChapters, resyncChapterMasterNumbers } from '@/components/editor/novelEditorHelpers'
+import { latestChapterTarget } from '@/lib/outline/chapterAppend'
+import { useEditorChapterTarget } from '@/components/editor/useEditorChapterTarget'
+import { useNovelEditorHighlight } from '@/components/editor/useNovelEditorHighlight'
+import { useNovelEditorGhost } from '@/components/editor/useNovelEditorGhost'
+import { useEditorAiOrigin } from '@/components/editor/useEditorAiOrigin'
+import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
+import { useManualSummary } from '@/components/editor/useManualSummary'
+import { useEditorLayout } from '@/components/editor/useEditorLayout'
+import { useEditorAiNoteQueue } from '@/components/editor/useEditorAiNoteQueue'
+import { useEditorSummaryRegen } from '@/components/editor/useEditorSummaryRegen'
+import { useEditorDragDrop } from '@/components/editor/useEditorDragDrop'
+import { useEditorVolumesLoad } from '@/components/editor/useEditorVolumesLoad'
+import { useEditorPromptOps } from '@/components/editor/useEditorPromptOps'
 import { useEditorLeaveBarrier } from '@/components/editor/useEditorLeaveBarrier'
 import { useAgentWriteSync } from '@/components/editor/useAgentWriteSync'
 import { captureWorkspaceView } from '@/lib/settings/workspaceRuntime'
@@ -42,23 +57,6 @@ import { syncChapterMaster } from '@/lib/outline/chapterMaster'
 import { useAIReady } from '@/lib/ai/useAIReady'
 import { writeSetPref, writeStringPref, usePersistedBool, usePersistedEnum } from '@/lib/settings/uiPrefs'
 import { DEFAULT_INDENT_UNIT, INDENT_UNIT_IDS, type IndentUnit } from '@/lib/editor/indent'
-import { DESKTOP, getDesktopState, subscribeDesktop } from '@/lib/app/desktop'
-import { getPortableState, subscribePortable } from '@/lib/storage/fileBackend'
-import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
-import { GHOST_CONTEXT_CHARS, orderedChapters, resyncChapterMasterNumbers } from '@/components/editor/novelEditorHelpers'
-import { latestChapterTarget } from '@/lib/outline/chapterAppend'
-import { useEditorChapterTarget } from '@/components/editor/useEditorChapterTarget'
-import { useNovelEditorHighlight } from '@/components/editor/useNovelEditorHighlight'
-import { useNovelEditorGhost } from '@/components/editor/useNovelEditorGhost'
-import { useEditorAiOrigin } from '@/components/editor/useEditorAiOrigin'
-import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
-import { useManualSummary } from '@/components/editor/useManualSummary'
-import { useEditorLayout } from '@/components/editor/useEditorLayout'
-import { useEditorAiNoteQueue } from '@/components/editor/useEditorAiNoteQueue'
-import { useEditorSummaryRegen } from '@/components/editor/useEditorSummaryRegen'
-import { useEditorDragDrop } from '@/components/editor/useEditorDragDrop'
-import { useEditorVolumesLoad } from '@/components/editor/useEditorVolumesLoad'
-import { useEditorPromptOps } from '@/components/editor/useEditorPromptOps'
 
 type Args = {
   /** 项目名（导出文件名 / 提示词里用） */
@@ -97,23 +95,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     persistCollapsed(next, volumesRef.current.map(v => v.id))
   }, [persistCollapsed])
   const [savedFlash, setSavedFlash] = useState(false)
-  const [diskError, setDiskError] = useState('')
-  const [diskPending, setDiskPending] = useState(false)
-  useEffect(() => {
-    const sync = () => {
-      if (DESKTOP) {
-        const s = getDesktopState()
-        setDiskError(s.lastError || (s.writeLocked ? s.writeLockReason : ''))
-        setDiskPending(s.dirty || s.saving)
-      } else {
-        const s = getPortableState()
-        setDiskError(s.lastError || (s.writeLocked ? s.writeLockReason : ''))
-        setDiskPending(s.dirty || s.saving)
-      }
-    }
-    sync()
-    return DESKTOP ? subscribeDesktop(sync) : subscribePortable(sync)
-  }, [])
+  const { diskError, diskPending } = useEditorDiskStatus()
   const [focusMode, setFocusMode] = useState(false)
   const [showSearch, setShowSearch] = usePersistedBool('editor-show-search', true)
   const [loaded, setLoaded] = useState(false)
@@ -167,40 +149,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   const typewriterRafRef = useRef<number | null>(null)
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const metaTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  // 🔴 待冲刷的元信息（标题/摘要）落库任务，**按章节 id 分别记账**（审计 2026-09-18 P2-8）。
-  //    原先只存一个「最新那笔」的 metaFlush：改本章标题后 600ms 内切到别章再改标题，
-  //    clearTimeout 会把前一次待落库的补丁**直接丢掉** —— 它只活在 chapters 状态里，
-  //    重载即失（切章改标题是很常见的动作，不是极端场景）。
-  //    按 id 记账后：同一章的补丁互相覆盖（保住防抖），跨章的各存一份，到点一起冲。
-  const metaPending = useRef(new Map<string, () => Promise<void>>())
-  /**
-   * 把所有待落库的元信息补丁一起冲刷（防抖到点、组件卸载、离页屏障都走它；引用稳定，
-   * 卸载 effect 依赖为空也不怕）。
-   *
-   * 🔴 3.3.0 · UX06：原来的实现是 `j().catch(() => {})` —— **单笔失败被吞、队列照样清空**。
-   *    配上「清完就没人知道这笔记账」⇒ 标题/摘要的落库失败是**完全静默**的：界面显示新标题，
-   *    库里还是旧的，重启即回退。现在改成：
-   *      · 逐笔收集失败并**返回成败**，由调用方决定是否放行离页 / 是否提示；
-   *      · 失败的那笔记账**放回队列**（同章覆盖语义不变），下一轮编辑或下一次离页会重试，
-   *        而不是「报一次就算了、这一笔从此消失」。
-   *    仍然保持「单笔失败不阻断其余」——省得一个坏章节把别的章一起卡住。
-   */
-  const metaFlush = useRef<() => Promise<{ ok: boolean; errors: unknown[] }>>(async () => {
-    const jobs = [...metaPending.current.entries()]
-    metaPending.current.clear()
-    const errors: unknown[] = []
-    await Promise.all(jobs.map(async ([id, job]) => {
-      try {
-        await job()
-      } catch (e) {
-        errors.push(e)
-        // 期间又有新编辑入账时，以新那笔为准（新的补丁含旧补丁的全部键，重试不会回退）
-        if (!metaPending.current.has(id)) metaPending.current.set(id, job)
-      }
-    }))
-    return { ok: errors.length === 0, errors }
-  })
+  const { metaTimer, metaPending, metaFlush } = useEditorMetaFlush()
   const {
     chapterPane, searchPane, wrapRef, wrapW, shortBody, BODY_MIN_H,
     chapterCompact, searchFits, searchPaneW, showPageWide,
@@ -345,69 +294,16 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   useAgentWriteSync({ activeId, activeRef, draftRef, setChapters, setVolumes, setDraftContent, setDeferredContent, onStatsChangeRef,
     onExternalContent: (oldText, nextText) => aiOriginRef.current.syncForTextChange(oldText, nextText) })
 
-  // 🔴 关窗前冲刷草稿（2026-10-17 全量审计 P1）：
-  //   1) 向 App 注册「立刻落草稿」的通道（beforeunload/pagehide 时先调它、再写盘）；
-  //   2) 自己再挂 pagehide / visibilitychange(hidden)：切走应用 / 最小化时也主动落一次，
-  //      「打字 → 立刻关窗」不再丢最后 ≤2 秒的正文（原先只有 React 卸载才冲刷，关窗不触发卸载）。
-  useEffect(() => {
-    const flush = () => {
-      // IME 组合态期间切后台/失焦不强行落盘未上屏拼音
-      if (taRef.current?.isComposing?.()) return
-      void flushEditorDraftNow()
-    }
-    const onVis = () => { if (document.visibilityState === 'hidden') flush() }
-    registerEditorDraftFlush(async () => {
-      const ch = activeRef.current
-      if (!ch || draftRef.current === ch.content) return
-      const text = draftRef.current
-      const id = ch.id
-      const spansAtFlush = aiOriginRef.current.withSpans({ ...ch, content: text }).aiSpans
-      await enqueueSave(id, async () => {
-        const cur = chaptersRef.current.find(c => c.id === id) ?? ch
-        const next: Chapter = { ...cur, content: text, wordCount: countWords(text), updatedAt: Date.now() }
-        if (spansAtFlush?.length) next.aiSpans = spansAtFlush
-        else delete next.aiSpans
-        await saveChapterWithAi(next)
-        return next
-      })
-    })
-    window.addEventListener('pagehide', flush)
-    document.addEventListener('visibilitychange', onVis)
-    return () => {
-      registerEditorDraftFlush(null)
-      window.removeEventListener('pagehide', flush)
-      document.removeEventListener('visibilitychange', onVis)
-    }
-  }, [enqueueSave, saveChapterWithAi])
-
-  // 卸载时清理全部定时器，防止组件卸载后仍触发 setState（内存泄漏）
-  useEffect(() => () => {
-    clearTimeout(autosaveTimer.current)
-    clearTimeout(flashTimer.current)
-    clearTimeout(metaTimer.current)
-    if (typewriterRafRef.current !== null) {
-      cancelAnimationFrame(typewriterRafRef.current)
-      typewriterRafRef.current = null
-    }
-    // 冲刷未落库的标题/摘要修改
-    metaFlush.current?.()
-    // P0-2：卸载前冲刷尚未落库的正文（2 秒防抖窗口内输入），防止切走 / 关项目丢稿
-    const ch = activeRef.current
-    if (ch && draftRef.current !== ch.content) {
-      const text = draftRef.current
-      const id = ch.id
-      const spansAtUnmount = aiOriginRef.current.withSpans({ ...ch, content: text }).aiSpans
-      // 卸载后仍可入队（闭包持有 ref）；同一章的队列保证与在途保存不互相覆盖
-      void enqueueSave(id, async () => {
-        const cur = chaptersRef.current.find(c => c.id === id) ?? ch
-        const next: Chapter = { ...cur, content: text, wordCount: countWords(text), updatedAt: Date.now() }
-        if (spansAtUnmount?.length) next.aiSpans = spansAtUnmount
-        else delete next.aiSpans
-        await saveChapterWithAi(next)
-        return next
-      }).catch(() => showToast('自动保存失败：' + '离开编辑器时仍有未落库的正文，请回到该章确认', 'error'))
-    }
-  }, [enqueueSave, saveChapterWithAi])
+  const withSpansRef = useCallback((ch: Chapter) => aiOriginRef.current.withSpans(ch), [])
+  const onUnmountFlushError = useCallback(
+    () => showToast('自动保存失败：' + '离开编辑器时仍有未落库的正文，请回到该章确认', 'error'),
+    [],
+  )
+  useEditorDraftFlushGuards({
+    taRef, activeRef, chaptersRef, draftRef,
+    autosaveTimer, flashTimer, metaTimer, typewriterRafRef, metaFlush,
+    withSpans: withSpansRef, enqueueSave, saveChapterWithAi, onUnmountFlushError,
+  })
 
   // Ctrl/Cmd+S 保存（2.7.3：收敛到 useSaveHotkey）
   useSaveHotkey(
@@ -667,18 +563,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     writingReady, acpWriting, saveChapterWithAi, storageOwner,
   )
 
-  // 摘要框自适应高度：内容变多时自动展开，完整显示 AI 压缩摘要（不再是一行窄框）
-  const summaryRef = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
-    const el = summaryRef.current
-    if (!el) return
-    el.style.boxSizing = 'border-box'
-    el.style.height = 'auto'
-    const maxH = 180
-    const h = Math.min(el.scrollHeight, maxH)
-    el.style.height = h + 'px'
-    el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden'
-  }, [active?.summary])
+  const summaryRef = useSummaryAutoHeight(active?.summary)
 
   // ---- 卷/章操作 ----
   // v1.6：新建/改名改走应用内 PromptModal（浏览器 prompt 在 Electron 桌面端无实现、点击无反应）

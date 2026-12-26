@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
-import { UNSAVED_CHANGES_HINT } from '@/lib/constants'
 import { Z } from '@/lib/app/zLayer'
 import type { TabDef, CardRecord } from '@/lib/types'
 import { type VisCtx } from '@/lib/schema'
@@ -12,7 +11,7 @@ import { getStorageContextEpoch, subscribeStorageContext } from '@/lib/storage/c
 import { captureStorageWriteOwner } from '@/lib/storage/writeOwner'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 import { cardLeaseKey, registerFormEditor, waitForAgentForm, withFormSave } from '@/lib/agentHost/formLease'
-import { Plus, Trash2, UserRound, Layers, Save, EyeOff, Search, Sparkles, Wand2, ScrollText } from 'lucide-react'
+import { Plus, Save, EyeOff, Sparkles, Wand2, ScrollText } from 'lucide-react'
 import { useCardDraftSave } from './useCardDraftSave'
 import DraftSaveFeedback from '@/components/common/DraftSaveFeedback'
 import PageInfoNotes from '@/components/common/PageInfoNotes'
@@ -20,18 +19,15 @@ import { readPortraitFile } from '@/lib/media/imagePortrait'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS, pageSummary } from '@/components/common/PageHeader'
 import CharacterTools from '@/components/world/CharacterTools'
-import { characterProfileFacts } from '@/lib/world/characterProfile'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { useWritingReady } from '@/lib/agentHost/useWritingReady'
 import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
 import { useCardBatchActions } from '@/components/common/useCardBatchActions'
-import { CardBatchHeader } from '@/components/common/CardBatchHeader'
-import { BatchCheckbox } from '@/components/common/BatchActionBar'
 import { useEntityRenameFlow } from '@/components/dialogs/useEntityRenameFlow'
 import { TAB_TO_ENTITY_KIND } from '@/lib/world/entityRename'
 import FieldAliasButton from '@/components/sheets/FieldAliasButton'
 import ModuleFieldManagerButton from '@/components/sheets/ModuleFieldManager'
-import { MasterDetail, MasterList, useMasterFilter, useMasterQuery } from '@/components/common/MasterDetail'
+import { MasterDetail, useMasterFilter, useMasterQuery } from '@/components/common/MasterDetail'
 import { useMasterRecordNavigation } from '@/components/common/useMasterRecordNavigation'
 import { aiCapabilityOf } from '@/lib/ai/aiScope'
 import { AiOriginSummaryPill, confirmClearAiOrigin, useAiOriginGuard } from '@/components/common/AiOriginBadge'
@@ -53,6 +49,7 @@ import type { NavigateToReference } from '@/lib/app/navigation'
 import { useCharacterCardTemplate } from '@/components/world/useCharacterCardTemplate'
 import { CharacterDetailPane } from '@/components/world/CharacterDetailPane'
 import { CharacterSheetDialogs } from '@/components/world/CharacterSheetDialogs'
+import CharacterCardList from '@/components/world/CharacterCardList'
 
 interface Props {
   tab: TabDef
@@ -767,78 +764,27 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
 
       {/* The App workspace supplies a definite height; header wrapping consumes real space. */}
       <MasterDetail>
-        {/* 卡片列表（含搜索 + 独立滚动） */}
-        <MasterList
-          widthClass="w-44 lg:w-52"
-          query={listQuery}
-          onQueryChange={setListQuery}
-          placeholder={isCharTab ? '搜角色名或别称…' : `搜${noun}名…`}
-          searchHint={isFiltering
-            ? <span className="text-10 text-ink-500 ws-num">筛出 {shownRecords.length} / 共 {records.length}</span>
-            : undefined}
-          emptyHint={listEmptyHint}
-          isEmpty={shownRecords.length === 0}
-          header={
-            <CardBatchHeader
-              batchMode={batch.batchMode}
-              busy={batch.busy}
-              count={records.length}
-              selectedCount={batch.selectedCount}
-              visibleCount={batch.visibleCount}
-              allVisibleSelected={batch.allVisibleSelected}
-              moveTargets={batch.moveTargets}
-              onToggleMode={batch.toggleBatchMode}
-              onSelectAll={batch.selectAllVisible}
-              onExit={batch.exitBatch}
-              onDelete={() => void batch.batchDelete()}
-              onExportJson={batch.batchExportJson}
-              onMoveTo={id => void batch.batchMoveTo(id)}
-            />
-          }
-        >
-          {shownRecords.map(rec => {
-            const isActive = activeId === rec.id
-            const isDirty = isActive && dirty
-            const isChecked = batch.selectedIds.has(rec.id)
-            const current = isActive && draft ? draft : rec
-            const preview = characterProfileFacts(profileFields, current.data)[0]
-            return (
-              <div
-                key={rec.id}
-                onClick={e => { if (batch.batchMode) batch.toggle(rec.id, e.shiftKey); else void selectCard(rec.id) }}
-                title={rec.name}
-                className={`group cursor-pointer rounded-lg border px-3 py-2.5 transition-all duration-150
-                  ${isChecked
-                    ? 'bg-amber/15 border-amber/50 text-amber'
-                    : isActive
-                      ? 'bg-amber/15 border-amber/30 text-amber'
-                      : 'bg-ink-850 border-ink-700 text-ink-300 hover:border-ink-500'}`}
-              >
-                <div className="flex items-center gap-2">
-                  {batch.batchMode && (
-                    <BatchCheckbox checked={isChecked} onToggle={shift => batch.toggle(rec.id, shift)} label={`选择「${current.name}」`} />
-                  )}
-                  <Button variant="bare" className="min-w-0 flex-1 !justify-start" data-master-choice={rec.id} onKeyDown={event => onDirectoryKey(event, rec.id)} onClick={event => { event.stopPropagation(); if (batch.batchMode) batch.toggle(rec.id, event.shiftKey); else void selectCard(rec.id) }} aria-pressed={isActive} aria-label={'选择'+noun+'：'+current.name}>
-                    {isCharTab ? <UserRound size={13} className="shrink-0" /> : <Layers size={13} className="shrink-0" />}
-                    <span className="text-13 font-medium truncate">{current.name}</span>
-                  </Button>
-                  {isDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber shrink-0" title={UNSAVED_CHANGES_HINT} />}
-                  <Button variant="bare" iconOnly size="xs" title={`查看「${current.name}」在正文中的提及`} aria-label={`查看「${current.name}」在正文中的提及`}
-                    onClick={e => { e.stopPropagation(); setMention({ id: current.id, name: current.name, aliases: readAliases(tab.id, current.data) }) }}
-                    className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all">
-                    <Search size={12} />
-                  </Button>
-                  <Button variant="icon-danger" iconOnly size="xs" title={`删除这条${nounCard}`} onClick={e => { e.stopPropagation(); removeCard(rec.id) }} className="opacity-40 group-hover:opacity-100 transition-all">
-                    <Trash2 size={12} />
-                  </Button>
-                </div>
-                <div className="text-10 text-ink-500 mt-0.5 truncate" title={preview ? `${preview.label}：${preview.value}` : undefined}>
-                  {preview ? `${preview.label}：${preview.value}` : '暂无简要信息'}
-                </div>
-              </div>
-            )
-          })}
-        </MasterList>
+        <CharacterCardList
+          tab={tab}
+          noun={noun}
+          nounCard={nounCard}
+          isCharTab={isCharTab}
+          records={records}
+          shownRecords={shownRecords}
+          activeId={activeId}
+          dirty={dirty}
+          draft={draft}
+          listQuery={listQuery}
+          setListQuery={setListQuery}
+          isFiltering={isFiltering}
+          listEmptyHint={listEmptyHint}
+          profileFields={profileFields}
+          batch={batch}
+          onDirectoryKey={onDirectoryKey}
+          onSelectCard={id => { void selectCard(id) }}
+          onOpenMention={setMention}
+          onRemoveCard={removeCard}
+        />
 
         <CharacterDetailPane
           tab={tab}
