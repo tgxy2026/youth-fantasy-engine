@@ -563,7 +563,12 @@ async function main() {
     ok('语料库已从模型设置页签移除', !modelPanelSrc.includes('ProseLibrarySettings') && !modelPanelSrc.includes('settings-prose-library'))
     const materialSrc = fs.readFileSync(path.join(here, '..', 'src', 'components', 'library', 'MaterialLibrary.tsx'), 'utf-8')
     ok('素材资料第三段：语料库与内置参考 / 我的资料并列', materialSrc.includes("usePersistedEnum<'builtin' | 'mine' | 'prose'>") && materialSrc.includes('语料库（描写语料）') && materialSrc.includes('<ProseLibraryPanel />'))
-    const dialogSrc = fs.readFileSync(path.join(here, '..', 'src', 'components', 'prose', 'ProseLibraryDialog.tsx'), 'utf-8')
+    const dialogSrc = [
+      'ProseLibraryDialog.tsx',
+      'ProseCardsTab.tsx',
+      'ProseOrganizeTab.tsx',
+      'ProseReviewTab.tsx',
+    ].map(f => fs.readFileSync(path.join(here, '..', 'src', 'components', 'prose', f), 'utf-8')).join('\n')
     ok('批量通过跳过带警告候选（需逐条确认）', dialogSrc.includes("c.ok && c.warnings.length === 0"))
     ok('审核入库 / 切回卡片页触发卡片列表刷新（页签保活不残留 0 张）', dialogSrc.includes('refreshKey={cardsRefresh}') && dialogSrc.includes('setCardsRefresh(n => n + 1)') && dialogSrc.includes("if (t.key === 'cards')"))
     ok('语料库工作区支持内嵌直览：卡片正文 + 状态 / 来源筛选', dialogSrc.includes('inline?: boolean') && dialogSrc.includes('withBody: true') && dialogSrc.includes('按启停状态筛选') && dialogSrc.includes('按来源筛选'))
