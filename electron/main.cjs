@@ -14,8 +14,11 @@ const fs = require('fs')
 const fsp = require('fs/promises')
 const net = require('net')
 const { createHash } = require('crypto')
-// 2.9.0 · 应用内下载安装包的内核（只允许 http/https、先写 .part、下完比对大小）
-const { downloadInstaller, cancelActiveDownload } = require('./updateDownload.cjs')
+// 2.9.0 · 应用内下载安装包的内核（按需懒加载，避免冷启动解析无关网络模块）
+let _updateDownloadMod = null
+const getUpdateDownload = () => (_updateDownloadMod ??= require('./updateDownload.cjs'))
+const downloadInstaller = (...args) => getUpdateDownload().downloadInstaller(...args)
+const cancelActiveDownload = (...args) => getUpdateDownload().cancelActiveDownload(...args)
 // 3.0 · W0-2 老用户数据迁移内核（探测旧 userData / 窗口前复制旧 IDB / 读写整库 JSON / profile / 卸载引导）
 const migration = require('./migration.cjs')
 // 3.0 · W3-2 同步文件路径闸（2026-10-10 从本文件抽出成独立模块 —— 规则可读、可被单测审读）
@@ -46,8 +49,7 @@ const { createNetProxy } = require('./netProxy.cjs')
 const { createDesktopIndexManager } = require('./indexIpc.cjs')
 // 3.3.2 · §16 老板键（全局快捷键隐藏/恢复 + 通知渲染层保存）
 const bossKey = require('./bossKey.cjs')
-// 3.3.2 · 桌面端同步整链自检（`--desktop-sync-selftest`）：启动接线拆到 syncSelftestRun.cjs
-const { attachSyncSelftest } = require('./syncSelftestRun.cjs')
+// 3.3.2 · 桌面端同步整链自检（`--desktop-sync-selftest`）：仅传参时按需 require，避免普通启动加载整套自检模块
 // 3.8.4 批 16：本地数据文件 IPC 拆到 storeIpc.cjs（通道名/语义不变）
 const { registerStoreIpc } = require('./storeIpc.cjs')
 // 3.7.4 · WCP 本地 Agent 工作区：默认根 / 路径穿越锁定 / 原子增量写 / outbox 回流归档
@@ -615,6 +617,7 @@ app.whenReady().then(async () => {
 
   // ---- 桌面端同步整链自检（`--desktop-sync-selftest=<baseUrl>`）----
   if (DESKTOP_SYNC_SELFTEST) {
+    const { attachSyncSelftest } = require('./syncSelftestRun.cjs')
     attachSyncSelftest({
       win, app, baseUrl: DESKTOP_SYNC_SELFTEST, account: SELFTEST_ACCOUNT,
       login: runDesktopLogin, loginPassword: runPasswordLogin,

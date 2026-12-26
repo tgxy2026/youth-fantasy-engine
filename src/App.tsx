@@ -33,7 +33,7 @@ import { pageNavigationIntent, referenceNavigationIntent, commitNavigationHistor
 import { getStorageContextEpoch, subscribeStorageContext } from '@/lib/storage/contextEpoch'
 import { captureWorkspaceView, observeWorkspaceLifecycle } from '@/lib/settings/workspaceRuntime'
 import { PORTABLE } from '@/lib/storage/fileBackend'
-import BossOverlay from '@/components/app/BossOverlay'
+const BossOverlay = lazy(() => import('@/components/app/BossOverlay'))
 import {
   BOSS_COVER_EVENT, BOSS_DEFAULT_ACCEL, BOSS_PREF_CHANGED_EVENT,
   applyBossKey, bossKeyMode, matchesAccel, normalizeAccel, onBossKeyChanged,
@@ -44,11 +44,11 @@ import { DesktopWriteLockBanner } from '@/components/app/DesktopWriteLockBanner'
 import { VaultStatusBanner } from '@/components/app/VaultStatusBanner'
 import { AppBootFailure, AppBootLoading } from '@/components/app/AppBootScreens'
 import TaskNoticeBridge from '@/components/common/TaskNoticeBridge'
-import IllustrationStudio from '@/components/illustration/IllustrationStudio'
+import IllustrationStudioHost from '@/components/illustration/IllustrationStudioHost'
 import { PortableWriteLockBanner } from '@/components/app/PortableWriteLockBanner'
 import { MigrationLockBanner } from '@/components/templates/MigrationLockBanner'
 import { markExported } from '@/lib/sync/backupReminder'
-import { probeLegacy, type LegacyProbe } from '@/lib/storage/legacyMigration'
+import type { LegacyProbe } from '@/lib/storage/legacyMigration'
 import { Modal } from '@/components/dialogs/Modal'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { setTavernAcpAsk } from '@/lib/tavern/acpChat'
@@ -62,7 +62,7 @@ import { applyZoom, currentUiZoom, foldVh, getStoredZoom, isZoomAuto } from '@/l
 import { saveFailureMessage } from '@/lib/app/saveFailureHint'
 import { loadPromptOverrides } from '@/lib/ai/promptSettings'
 import { hydrateCapabilityCacheFromStore } from '@/lib/ai/capabilityProfile'
-import { downloadBlob } from '@/lib/storage/zip'
+// downloadBlob 按需在导出回退分支动态加载，避免把 zip 工具拖入首屏主包
 import workbenchBg from '@/assets/workbench-bg.png'
 import { usePersistedBool, readBoolPref, readStringPref } from '@/lib/settings/uiPrefs'
 
@@ -290,7 +290,7 @@ export default function App() {
   }, [bossAccel, coverBoss, restoreBoss])
 
   const bossOverlay = bossCovered
-    ? <BossOverlay accel={bossAccel} onRestore={restoreBoss} saveOk={bossSave?.ok} saveMessage={bossSave?.message} />
+    ? <Suspense fallback={null}><BossOverlay accel={bossAccel} onRestore={restoreBoss} saveOk={bossSave?.ok} saveMessage={bossSave?.message} /></Suspense>
     : null
 
   // 启动引导（便携模式需等数据文件连接后执行）
@@ -330,6 +330,7 @@ export default function App() {
           setNeedWelcome(true)
           // 🆕 3.0 · W0-2：首启探测旧版（novel-studio）数据 —— 有则弹迁移向导（叠在欢迎向导之上）
           try {
+            const { probeLegacy } = await import('@/lib/storage/legacyMigration')
             const pr = await probeLegacy()
             if (pr.exists && (pr.jsonExists || pr.idbExists)) setMigrationProbe(pr)
           } catch { /* 探测失败不打扰首启 */ }
@@ -490,6 +491,7 @@ export default function App() {
     if (!projectId) return
     try {
       const bundle = await db.exportProject(projectId)
+      const { downloadBlob } = await import('@/lib/storage/zip')
       downloadBlob(
         `青春幻想引擎备份-${projectName}-${new Date().toISOString().slice(0, 10)}.json`,
         new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }),
@@ -698,7 +700,7 @@ export default function App() {
           {/* 左下角统一「数据坞」：新手引导态下隐藏，避免遮挡表单与底部跳过按钮并重复本地存储提示 */}
           {!needWelcome && <DataDock />}
         </Suspense>
-        <IllustrationStudio />
+        <IllustrationStudioHost />
         {bossOverlay}
         {communityOverlay}
         {/* 3.6.2 · 网页版「有新版本，刷新以应用」：只在 WEB 下自查，组件内自我节流 */}
@@ -819,7 +821,7 @@ export default function App() {
           <GuideOverlay guide={appGuide.guide} startStep={appGuide.startStep} onClose={appGuide.close} onDisableAuto={appGuide.disableAuto} />
         </Suspense>
       )}
-      <IllustrationStudio />
+      <IllustrationStudioHost />
       {bossOverlay}
       {/* 3.6.2 · 主界面这一支也要挂：用户可能整晚停在编辑器里，正是最需要提示刷新的场景 */}
       <WebUpdateBanner />
