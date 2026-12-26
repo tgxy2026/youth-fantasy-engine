@@ -78,7 +78,8 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
     return () => { cancelled = true }
   }, [dir, appliedQuery, typeFilter, statusFilter, sourceFilter, offset, seq, refreshKey])
 
-  const reload = useCallback(() => { setSeq(s => s + 1); onChanged() }, [onChanged])
+  // 列表有任何变更（保存 / 启停 / 删除 / 导入）都收起查重面板，避免面板里残留已删卡的旧卡片对
+  const reload = useCallback(() => { setSeq(s => s + 1); setDups(null); onChanged() }, [onChanged])
 
   const openEditor = async (id: string) => {
     const r = await proseApi.readCard(dir, id)

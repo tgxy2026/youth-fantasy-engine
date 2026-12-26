@@ -534,6 +534,7 @@ async function main() {
     ok('语料库工作区支持内嵌直览：卡片正文 + 状态 / 来源筛选', dialogSrc.includes('inline?: boolean') && dialogSrc.includes('withBody: true') && dialogSrc.includes('按启停状态筛选') && dialogSrc.includes('按来源筛选'))
     ok('语料库面板接入说明包含 AI 伴写', settingsSrc.includes('AI 伴写'))
     ok('卡片工具栏：查重 / 导出语料包（向上）/ 导入语料包（向下）', dialogSrc.includes('查重') && dialogSrc.includes('<FileUp size={11} /> 导出语料包') && dialogSrc.includes('<FileDown size={11} /> 导入语料包'))
+    ok('列表变更（保存 / 删除 / 导入）时收起查重面板，不留已删卡旧卡片对', /const reload = useCallback\(\(\) => \{ setSeq\(s => s \+ 1\); setDups\(null\); onChanged\(\) \}/.test(dialogSrc))
     ok('卡片行：复制正文走统一 copyText（禁裸 navigator.clipboard）+ 显示使用次数', dialogSrc.includes('copyText(') && dialogSrc.includes('已复制卡片正文') && !dialogSrc.includes('navigator.clipboard') && dialogSrc.includes('用过 {c.usedCount} 次'))
     ok('编辑表单：手法 / 场景 / 情绪带词表 datalist 建议', dialogSrc.includes('list="prose-tech-suggest"') && dialogSrc.includes('prose-scene-suggest') && dialogSrc.includes('prose-mood-suggest'))
   }
