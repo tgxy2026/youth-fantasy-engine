@@ -50,17 +50,21 @@ async function atomicWrite(abs, text) {
   await fsp.rename(tmp, abs)
 }
 
+const IO_CONCURRENCY = 16
+
 /** 递归列出 cards 下的 .md 文件（相对 cards 目录的 posix 路径）；读失败 → 抛错（由上层转 ok:false） */
 async function walkCardFiles(root) {
   const out = []
   async function walk(abs, rel) {
     const entries = await fsp.readdir(abs, { withFileTypes: true })
+    const subDirs = []
     for (const ent of entries) {
       const childAbs = path.join(abs, ent.name)
       const childRel = rel ? `${rel}/${ent.name}` : ent.name
-      if (ent.isDirectory()) await walk(childAbs, childRel)
+      if (ent.isDirectory()) subDirs.push([childAbs, childRel])
       else if (ent.isFile() && ent.name.endsWith('.md') && !ent.name.startsWith('.')) out.push(childRel)
     }
+    if (subDirs.length > 0) await Promise.all(subDirs.map(([childAbs, childRel]) => walk(childAbs, childRel)))
   }
   await walk(root, '')
   return out.sort()
@@ -76,23 +80,44 @@ async function loadCardsFromDisk(dir) {
     if (e && e.code === 'ENOENT') return { ok: true, cards: [], errors: [], missingCardsDir: true }
     return { ok: false, error: `读取卡片目录失败：${errMsg(e)}`, cards: [], errors: [] }
   }
+  const slots = new Array(rels.length)
+  let nextIdx = 0
+  const workerCount = Math.min(IO_CONCURRENCY, rels.length)
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const i = nextIdx++
+      if (i >= rels.length) break
+      const rel = rels[i]
+      const abs = path.join(root, rel)
+      try {
+        const st = await fsp.stat(abs)
+        if (st.size > P.LIMITS.cardFileMaxBytes) {
+          slots[i] = { error: `${rel}：文件超过 ${P.LIMITS.cardFileMaxBytes} 字节，已跳过` }
+          continue
+        }
+        const text = await fsp.readFile(abs, 'utf-8')
+        const parsed = P.parseCard(text)
+        if (!parsed.ok) { slots[i] = { error: `${rel}：${parsed.error}` }; continue }
+        if (!P.CARD_ID_RE.test(String(parsed.card.id || ''))) {
+          slots[i] = { error: `${rel}：id 格式应为 pm-YYYYMMDD-NNN，已跳过` }
+          continue
+        }
+        const checked = P.validateCard(parsed.card)
+        if (!checked.ok) { slots[i] = { error: `${rel}：${checked.errors[0] || '字段不合法'}，已跳过` }; continue }
+        slots[i] = { card: { card: checked.card, rel, updatedAt: st.mtimeMs, abs } }
+      } catch (e) {
+        slots[i] = { error: `${rel}：${errMsg(e)}` }
+      }
+    }
+  })
+  await Promise.all(workers)
   const cards = []
   const errors = []
-  for (const rel of rels) {
-    const abs = path.join(root, rel)
-    try {
-      const st = await fsp.stat(abs)
-      if (st.size > P.LIMITS.cardFileMaxBytes) { errors.push(`${rel}：文件超过 ${P.LIMITS.cardFileMaxBytes} 字节，已跳过`); continue }
-      const text = await fsp.readFile(abs, 'utf-8')
-      const parsed = P.parseCard(text)
-      if (!parsed.ok) { errors.push(`${rel}：${parsed.error}`); continue }
-      if (!P.CARD_ID_RE.test(String(parsed.card.id || ''))) { errors.push(`${rel}：id 格式应为 pm-YYYYMMDD-NNN，已跳过`); continue }
-      const checked = P.validateCard(parsed.card)
-      if (!checked.ok) { errors.push(`${rel}：${checked.errors[0] || '字段不合法'}，已跳过`); continue }
-      cards.push({ card: checked.card, rel, updatedAt: st.mtimeMs, abs })
-    } catch (e) {
-      errors.push(`${rel}：${errMsg(e)}`)
-    }
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i]
+    if (!slot) continue
+    if (slot.card) cards.push(slot.card)
+    else if (slot.error) errors.push(slot.error)
   }
   return { ok: true, cards, errors }
 }

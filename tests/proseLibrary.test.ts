@@ -637,6 +637,57 @@ async function main() {
       dialogSrc.includes('const chunkCount = useMemo(() => chunkText(sourceText).length, [sourceText])'))
   }
 
+  // ---------- ⑨ 大库并发读盘与重建索引有序性回归 ----------
+  {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'yfe-prose-io-'))
+    try {
+      store.ensureLayout(dir)
+      const buckets = ['场景环境', '动作战斗', '对话声口', '心理描写']
+      const cardsRoot = path.join(dir, 'cards')
+      await Promise.all(buckets.map(b => fsp.mkdir(path.join(cardsRoot, b), { recursive: true })))
+      const writes: Promise<void>[] = []
+      for (let i = 1; i <= 100; i++) {
+        const b = buckets[(i - 1) % buckets.length]
+        const id = `pm-20261227-${String(i).padStart(3, '0')}`
+        const card = {
+          id, schema: 1, title: `并发卡${i}`, type: b, techniques: ['白描'],
+          scene: ['测试'], mood: ['平'], actions: ['润色'], genres: ['通用'],
+          pov: '不限', strength: '中', source: '自写', allowExternal: false, enabled: true,
+          body: makeBody(95, `第${i}段描写：风过廊下，檐角轻响，灯火微微摇晃着。`),
+        }
+        writes.push(fsp.writeFile(path.join(cardsRoot, b, `${id}.md`), P.serializeCard(card), 'utf-8'))
+      }
+      // 混入 2 张异常卡（坏 frontmatter + 非法 id），确保并发汇总不丢错误
+      writes.push(fsp.writeFile(path.join(cardsRoot, '场景环境', 'pm-20261227-bad1.md'), '不是合法卡片内容', 'utf-8'))
+      writes.push(fsp.writeFile(path.join(cardsRoot, '动作战斗', 'bad-id.md'), P.serializeCard({
+        id: 'not-valid', schema: 1, title: '坏ID', type: '动作战斗', techniques: ['白描'],
+        scene: [], mood: [], actions: ['润色'], genres: [], pov: '不限', strength: '中',
+        source: '自写', allowExternal: false, enabled: true, body: makeBody(95),
+      }), 'utf-8'))
+      await Promise.all(writes)
+      const t0 = performance.now()
+      const idx = await store.reindex(dir)
+      const ms = performance.now() - t0
+      const loaded = await store.listCards(dir, { offset: 0, limit: 200 })
+      const disk = await (store._internal as unknown as {
+        loadCardsFromDisk(d: string): Promise<{ ok: boolean; cards: Array<{ rel: string }>; errors: string[] }>
+      }).loadCardsFromDisk(dir)
+      const rels = disk.cards.map(c => c.rel)
+      const sortedRels = [...rels].sort()
+      ok('并发读盘：100 张多层子目录卡片全部入索引且错误数准确',
+        idx.ok && idx.count === 100 && loaded.ok && loaded.total === 100
+        && disk.ok && disk.cards.length === 100 && disk.errors.length === 2,
+        `ok=${idx.ok} count=${idx.count} total=${loaded.total} err=${disk.errors.length} ms=${ms.toFixed(1)}`)
+      ok('并发读盘：卡片与错误列表均按相对路径严格升序（确定性顺序）',
+        rels.every((r, i) => r === sortedRels[i])
+        && disk.errors.length === 2 && disk.errors[0] < disk.errors[1]
+        && disk.errors[0].startsWith('动作战斗/') && disk.errors[1].startsWith('场景环境/'),
+        JSON.stringify(disk.errors))
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true })
+    }
+  }
+
   console.log(`\nproseLibrary: ${pass} passed, ${fail} failed`)
   if (fail > 0) process.exitCode = 1
 }
