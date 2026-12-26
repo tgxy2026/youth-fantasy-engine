@@ -34,11 +34,10 @@ export async function runTests({ root = ROOT, batches = ['all'], reportPath, sig
     if (job.batch === 'standalone') return true
     const id = job.id
     return id === 'perfBaseline'
-      || id === 'communityBackup'
       || id === 'agentModeExclusive'
       || /perf/i.test(id)
       || /sqlite/i.test(id)
-      || /portable|cloud|Evidence|communityStream|mcp|sync/i.test(id)
+      || /portable|cloud|Evidence|community|mcp|sync/i.test(id)
   }
   const parallelIdxs = []
   const serialIdxs = []
