@@ -88,7 +88,9 @@ function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) {
     return (
       <>
         <div className="flex w-12 shrink-0 flex-col items-center gap-3 border-r border-ink-700/70 yfe-surface-1 py-3" aria-label="项目快捷导航">
-          <BrandMark size={22} className="text-amber" />
+          <div className="inline-flex items-center justify-center w-8 h-8 rounded-[9px] bg-gradient-to-br from-amber/20 via-amber/8 to-transparent border border-amber/30 shrink-0">
+            <BrandMark size={19} className="text-amber" />
+          </div>
           <Button variant="ghost" iconOnly size="sm" onClick={() => { setSettings(false); setOpen(true) }}
             aria-label="打开项目菜单" aria-expanded={open} title="打开项目菜单">
             <Menu size={18} />
@@ -138,6 +140,7 @@ function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) {
             onClick={() => props.onNavigate('dashboard')}
             title="青春幻想引擎 · 回到写作面板"
             aria-label="回到写作面板"
+            className="!w-8 !h-8 !rounded-[9px] bg-gradient-to-br from-amber/20 via-amber/8 to-transparent border border-amber/30 hover:border-amber/55 hover:from-amber/28 transition-colors"
           >
             <BrandMark size={19} className="text-amber" />
           </Button>

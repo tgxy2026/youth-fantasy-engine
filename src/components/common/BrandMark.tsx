@@ -1,17 +1,17 @@
 /**
- * 品牌图标：笔记纸页 + 悬锋斜置毛笔（F-04 · 4.0.0 重绘）。
+ * 品牌图标：「展卷星羽」（展开书卷 + 斜扬羽笔 + 四芒幻想星光）。
  *
- * 造型要点：
- * · 后景为圆角笔记纸页（右上角微折，衬出「创作手稿 / 笔记」语义）；
- * · 前景为斜置毛笔（呼应桌面端 build/icon.ico 的笔杆—笔箍—弯锋轮廓），笔锋收尖悬一滴墨；
- * · 小尺寸（< 20px）精简横线与笔杆细节，保持 14/16/19px 清晰锐利；
- * · 大尺寸（>= 26px）启用细腻的纸页折角与柔和填充层次；
- * · 全部走 currentColor + opacity（零位图、零裸 #hex），9 套预制主题与纯黑白 mono 自动适配。
+ * 设计要点：
+ * · 下方为双翼般舒展的对称书卷，柔和半透明填充衬出「长篇创作 / 书卷世界」；
+ * · 中右为自书心向右上方轻扬的羽笔，含羽轴、羽瓣与精致羽裂，强化文学创作辨识度；
+ * · 左上方为四芒幻想星芒（size >= 20 附微星点与书页内折细线），点出「青春幻想 / 灵感星火」；
+ * · 全部走 currentColor + opacity（零位图、零硬编码 #hex），自适应 9 套预制主题与纯黑白 mono；
+ * · 小尺寸（< 18px）自动精简微星点与次级细线，保持 14/16/19px 清晰锐利。
  */
 export default function BrandMark({ size = 16, className = '' }: { size?: number; className?: string }) {
   const fine = size >= 20
   const large = size >= 26
-  const strokeWidth = size < 18 ? 1.85 : 1.65
+  const strokeWidth = size < 18 ? 1.7 : 1.5
 
   return (
     <svg
@@ -26,40 +26,63 @@ export default function BrandMark({ size = 16, className = '' }: { size?: number
       className={className}
       aria-hidden
     >
-      {/* 后景笔记纸页（左下方留出视觉重心，右上角避让笔杆） */}
+      {/* 下方展开书卷：双翼弧形对称页，右页略避让羽笔锋 */}
       <path
-        d="M5.5 4.2h6.8L16 7.9v11.1a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2V6.2a2 2 0 0 1 2-2Z"
+        d="M2.6 15.2c2.8-.65 6.1-.45 9.4 2.15V20.5c-3-1.85-6.2-2.25-9.4-1.45v-3.85Z"
         fill="currentColor"
-        fillOpacity={large ? 0.14 : 0.08}
+        fillOpacity={large ? 0.2 : 0.14}
+        strokeWidth={strokeWidth * 0.95}
       />
-      {fine && <path d="M12.2 4.3v3.7h3.7" strokeOpacity={0.75} />}
-      {/* 纸页正文横线 */}
-      <path d="M6.4 10.6h4.2" strokeOpacity={0.75} />
-      <path d="M6.4 14.2h5.2" strokeOpacity={0.75} />
-      {large && <path d="M6.4 17.5h3.6" strokeOpacity={0.55} />}
+      <path
+        d="M21.4 15.2c-2.8-.65-6.1-.45-9.4 2.15V20.5c3-1.85 6.2-2.25 9.4-1.45v-3.85Z"
+        fill="currentColor"
+        fillOpacity={large ? 0.14 : 0.09}
+        strokeWidth={strokeWidth * 0.95}
+      />
+      {/* 书卷内页轻盈弧线（仅较大尺寸显示，避免小尺寸糊线） */}
+      {fine && (
+        <>
+          <path d="M5.1 17c2.1-.15 3.9.45 5.4 1.55" strokeWidth={0.95} strokeOpacity={0.5} />
+          <path d="M18.9 17c-2.1-.15-3.9.45-5.4 1.55" strokeWidth={0.95} strokeOpacity={0.45} />
+        </>
+      )}
 
-      {/* 前景斜置毛笔（右上 → 中下，呼应桌面图标轮廓） */}
-      <g>
-        {/* 笔杆 */}
+      {/* 中右斜扬羽笔：笔尖轻落书心，羽瓣舒展向上 */}
+      <path
+        d="M12.3 14.3c.35-4.3 2.55-8.45 7.95-10.95.3 4.85-2.15 8.5-6.2 9.95l-1.75 1Z"
+        fill="currentColor"
+        fillOpacity={large ? 0.28 : 0.22}
+        strokeWidth={strokeWidth * 0.95}
+      />
+      {/* 羽轴：从羽梢轻划落至书脊笔锋 */}
+      <path
+        d="M19.8 3.8c-3.45 3.4-6.05 7.1-7.8 11.95"
+        strokeWidth={size < 18 ? 1.65 : 1.45}
+      />
+      {/* 羽裂切口：点出羽笔层次 */}
+      <path
+        d="M17.1 7.6l-1.45-.55"
+        strokeWidth={size < 18 ? 1.2 : 1.05}
+        strokeOpacity={0.8}
+      />
+      {fine && (
         <path
-          d="M19.8 3.2 13.8 11.4"
-          strokeWidth={size < 18 ? 2.1 : 1.95}
+          d="M15.45 10.1l-1.55-.3"
+          strokeWidth={1.0}
+          strokeOpacity={0.7}
         />
-        {/* 笔箍（金属束环） */}
-        <path
-          d="M12.4 10.5l2.7 2"
-          strokeWidth={size < 18 ? 1.8 : 1.5}
-        />
-        {/* 饱满锥形笔锋（微弧收尖，带墨韵实心填充） */}
-        <path
-          d="M12.5 11.8c-1.5 1.1-2.1 2.7-2.2 4.4 1.8-.3 3.2-1.2 4.1-2.8l-1.9-1.6Z"
-          fill="currentColor"
-          fillOpacity={large ? 0.92 : 0.85}
-          strokeWidth={1.15}
-        />
-        {/* 悬锋墨滴 / 笔尖余韵 */}
-        <circle cx="9.2" cy="17.8" r={large ? 0.9 : 0.85} fill="currentColor" stroke="none" />
-      </g>
+      )}
+
+      {/* 左上方四芒幻想星芒（实心点睛，呼应「青春幻想 / 灵感星火」） */}
+      <path
+        d="M7.2 4.1c.2 1.85.85 2.5 2.7 2.7-1.85.2-2.5.85-2.7 2.7-.2-1.85-.85-2.5-2.7-2.7 1.85-.2 2.5-.85 2.7-2.7Z"
+        fill="currentColor"
+        stroke="none"
+      />
+      {/* 伴随微星点（仅 >= 20px 呈现） */}
+      {fine && (
+        <circle cx="4.1" cy="11.1" r={large ? 0.85 : 0.78} fill="currentColor" fillOpacity={0.78} stroke="none" />
+      )}
     </svg>
   )
 }

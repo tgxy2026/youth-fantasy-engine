@@ -405,8 +405,8 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
         style={{ zIndex: Z.pagePanel }}
       >
         <div className="flex items-center gap-3 min-w-0">
-          <div className="inline-flex items-center justify-center w-[36px] h-[36px] rounded-[11px] bg-gradient-to-br from-amber/20 to-amber/5 border border-amber/35 shadow-sm shadow-amber/10 shrink-0">
-            <BrandMark size={19} className="text-amber" />
+          <div className="inline-flex items-center justify-center w-9 h-9 rounded-[11px] bg-gradient-to-br from-amber/22 via-amber/10 to-transparent border border-amber/40 shadow-sm shadow-amber/15 shrink-0">
+            <BrandMark size={22} className="text-amber" />
           </div>
           <div className="min-w-0">
             <h1 className="text-base font-bold text-ink-50 tracking-tight flex items-center gap-2">
