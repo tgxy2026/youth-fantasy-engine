@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/common/Button'
+import { Z } from '@/lib/app/zLayer'
 import {
   adminAdvice, adminAudit, adminClaim, adminCloseReport, adminDecision, adminItem, adminOverview,
   adminQueue, adminSwitch, CommunityError,
@@ -235,7 +236,7 @@ export default function AdminPanel({ onTitle }: { onTitle?: (n: number) => void 
             <p className="text-11 text-ink-400">AI 只提供建议，最终是否发布由你决定；网页版请直接人工审核，或到桌面版使用本地模型。</p>
           </div>
           {/* 处理条吸在卡片底部：长文滚到底时仍能看见「规则初筛 / 这是哪一版」的上下文由上方卡片标题保证 */}
-          <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-1 flex flex-wrap items-center gap-2 border-t border-ink-700 bg-surface-app/95 px-3 py-2 backdrop-blur">
+          <div className="sticky bottom-0 -mx-3 -mb-3 mt-1 flex flex-wrap items-center gap-2 border-t border-ink-700 bg-surface-app/95 px-3 py-2 backdrop-blur" style={{ zIndex: Z.pageHandle }}>
             <input aria-label="处理原因" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={400}
               placeholder="处理原因（通过可留空；拒绝/要求修改请写清楚）"
               className="min-w-0 flex-1 rounded border border-ink-700 bg-ink-900 px-2 py-1 text-12 text-ink-100" />

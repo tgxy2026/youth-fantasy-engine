@@ -8,6 +8,7 @@
  *    卡片只负责显示 —— 有图按 4:3 等比完整显示（不裁切），无图收成一条窄占位。
  */
 import { ImageOff } from 'lucide-react'
+import { Z } from '@/lib/app/zLayer'
 import SafeImage from '@/components/common/SafeImage'
 import { BatchCheckbox } from '@/components/common/BatchActionBar'
 import type { TableRow } from '@/lib/types'
@@ -60,9 +61,10 @@ export default function AtlasCard({ row, nameKey, badges, summaryFields, hiddenC
     <div className="group relative h-full">
       {onToggleCheck && (
         <div
-          className={`absolute left-2 top-2 z-10 flex items-center justify-center rounded-md border border-ink-600/80 bg-ink-900/85 p-1 backdrop-blur-sm shadow-sm transition-opacity ${
+          className={`absolute left-2 top-2 flex items-center justify-center rounded-md border border-ink-600/80 bg-ink-900/85 p-1 backdrop-blur-sm shadow-sm transition-opacity ${
             checked || batchActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
           }`}
+          style={{ zIndex: Z.pageHandle }}
           title="勾选用于批量操作（按住 Shift 点击可连选）"
         >
           <BatchCheckbox

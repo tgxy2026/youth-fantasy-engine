@@ -4,6 +4,7 @@
  * 纯展示 + 鼠标选择；键盘（↑↓ / Enter / Tab / Esc）统一由正文的 useEditorMention 处理，
  * 因此这里不挂 onKeyDown —— IME 守卫只有一处，不会出现两套按键语义互相打架。
  */
+import { Z } from '@/lib/app/zLayer'
 import type { MentionName } from '@/lib/editor/mentionCore'
 import type { MentionPopupState } from '@/components/editor/useEditorMention'
 
@@ -19,8 +20,8 @@ export function EditorMentionPopup({ view, onPick, onHover }: Props) {
       role="listbox"
       aria-label={view.trigger === '[[' ? '[[ 实体补全' : '@ 实体补全'}
       onMouseDown={event => event.preventDefault()}
-      className="absolute z-30 w-72 rounded-lg border border-ink-700 bg-ink-900/95 backdrop-blur-sm shadow-xl overflow-hidden"
-      style={{ left: `${view.left}px`, top: `${view.top}px` }}
+      className="absolute w-72 rounded-lg border border-ink-700 bg-ink-900/95 backdrop-blur-sm shadow-xl overflow-hidden"
+      style={{ left: `${view.left}px`, top: `${view.top}px`, zIndex: Z.pagePanel }}
     >
       <div className="flex items-center justify-between gap-2 border-b border-ink-700/70 px-2.5 py-1 text-10 text-ink-500">
         <span>{view.trigger === '[[' ? '[[ 实体补全' : '@ 实体补全'}</span>
