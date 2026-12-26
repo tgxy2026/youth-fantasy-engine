@@ -12,12 +12,30 @@
 
 import type { Chapter, Volume } from '@/lib/types'
 
+function groupByVolume(chs: readonly Chapter[]): Map<string, Chapter[]> {
+  const byVol = new Map<string, Chapter[]>()
+  for (let i = 0; i < chs.length; i++) {
+    const c = chs[i]
+    let bucket = byVol.get(c.volumeId)
+    if (!bucket) { bucket = []; byVol.set(c.volumeId, bucket) }
+    bucket.push(c)
+  }
+  for (const bucket of byVol.values()) {
+    if (bucket.length > 1) bucket.sort((a, b) => a.order - b.order)
+  }
+  return byVol
+}
+
 /** 按 (卷序, 章序) 展平成真实叙事顺序。这是全应用判定章节先后的唯一入口。 */
 export function flattenChapters(vols: Volume[], chs: Chapter[]): Chapter[] {
   const sortedVols = [...vols].sort((a, b) => a.order - b.order)
-  return sortedVols.flatMap(v =>
-    chs.filter(c => c.volumeId === v.id).sort((a, b) => a.order - b.order),
-  )
+  const byVol = groupByVolume(chs)
+  const out: Chapter[] = []
+  for (let i = 0; i < sortedVols.length; i++) {
+    const bucket = byVol.get(sortedVols[i].id)
+    if (bucket) for (let j = 0; j < bucket.length; j++) out.push(bucket[j])
+  }
+  return out
 }
 
 /**
@@ -38,10 +56,29 @@ export function flattenChapters(vols: Volume[], chs: Chapter[]): Chapter[] {
  */
 export function flattenAll(vols: readonly Volume[], chs: readonly Chapter[]): Chapter[] {
   const sortedVols = [...vols].sort((a, b) => a.order - b.order)
-  return [
-    ...sortedVols.flatMap(v => chs.filter(c => c.volumeId === v.id).sort((a, b) => a.order - b.order)),
-    ...orphanChapters(sortedVols, chs),
-  ]
+  const volIdSet = new Set(sortedVols.map(v => v.id))
+  const byVol = new Map<string, Chapter[]>()
+  const orphans: Chapter[] = []
+  for (let i = 0; i < chs.length; i++) {
+    const c = chs[i]
+    if (volIdSet.has(c.volumeId)) {
+      let bucket = byVol.get(c.volumeId)
+      if (!bucket) { bucket = []; byVol.set(c.volumeId, bucket) }
+      bucket.push(c)
+    } else {
+      orphans.push(c)
+    }
+  }
+  const out: Chapter[] = []
+  for (let i = 0; i < sortedVols.length; i++) {
+    const bucket = byVol.get(sortedVols[i].id)
+    if (!bucket) continue
+    if (bucket.length > 1) bucket.sort((a, b) => a.order - b.order)
+    for (let j = 0; j < bucket.length; j++) out.push(bucket[j])
+  }
+  if (orphans.length > 1) orphans.sort((a, b) => a.order - b.order)
+  for (let i = 0; i < orphans.length; i++) out.push(orphans[i])
+  return out
 }
 
 /**

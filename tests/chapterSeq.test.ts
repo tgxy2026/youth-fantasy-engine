@@ -161,5 +161,33 @@ const ch = (id: string, volumeId: string, order: number, extra: Partial<Chapter>
     flattenAll(freeVols, freeChs).map(c => c.id).join(','))
 }
 
+// ---------- 11. 规模与单趟分桶回归（50 卷 × 1000 章 + 20 孤儿章）----------
+{
+  const bigVols: Volume[] = Array.from({ length: 50 }, (_, i) => vol(`bv-${49 - i}`, 49 - i))
+  const bigChs: Chapter[] = []
+  for (let v = 0; v < 50; v++) {
+    for (let c = 0; c < 20; c++) {
+      bigChs.push(ch(`bc-${v}-${19 - c}`, `bv-${v}`, 19 - c))
+    }
+  }
+  for (let o = 0; o < 20; o++) bigChs.push(ch(`bo-${19 - o}`, 'missing-vol', 19 - o))
+  const t0 = performance.now()
+  const all = flattenAll(bigVols, bigChs)
+  const mainOnly = flattenChapters(bigVols, bigChs)
+  const seq = chapterSeqMap(bigVols, bigChs)
+  const ms = performance.now() - t0
+  ok('50 卷 × 1000 章 + 20 孤儿单趟分桶正确且耗时 <50ms',
+    all.length === 1020
+    && mainOnly.length === 1000
+    && all[0].id === 'bc-0-0'
+    && all[999].id === 'bc-49-19'
+    && all[1000].id === 'bo-0'
+    && all[1019].id === 'bo-19'
+    && seq.get('bc-0-0') === 1
+    && seq.get('bc-49-19') === 1000
+    && ms < 50,
+    `ms=${ms.toFixed(1)}`)
+}
+
 console.log(`\nchapterSeq: ${pass} passed, ${fail} failed`)
 if (fail > 0) process.exitCode = 1
