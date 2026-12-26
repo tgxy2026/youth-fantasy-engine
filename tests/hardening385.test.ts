@@ -823,6 +823,13 @@ async function run() {
       staticImportsOf(src).some(i => !i.typeOnly && i.spec.startsWith('@/lib/wcp/'))
     ok('WCP 全局 hook 不含非 type 静态 @/lib/wcp/ 导入',
       !hasStaticWcpValueImport(wcpSyncSrc) && !hasStaticWcpValueImport(wcpWatchSrc))
+    const runtimeSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/app/usePlatformRuntime.ts'), 'utf8')
+    const guideHostSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/help/usePageGuideHost.ts'), 'utf8')
+    const guideHookSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/help/usePageGuide.ts'), 'utf8')
+    ok('usePlatformRuntime 不静态引入 agentHost/host，引导 hook 不含非 type 静态 guides 导入',
+      !staticImportsOf(runtimeSrc).some(i => !i.typeOnly && i.spec === '@/lib/agentHost/host')
+      && !staticImportsOf(guideHostSrc).some(i => !i.typeOnly && i.spec === '@/lib/help/guides')
+      && !staticImportsOf(guideHookSrc).some(i => !i.typeOnly && i.spec === '@/lib/help/guides'))
     ok('vite.config.ts 不再将混合目录打包进 creative-core / ai-tasks / wcp-core / help-core',
       !/name:\s*'(?:creative-core|ai-tasks|wcp-core|help-core)'/.test(viteSrc))
   }

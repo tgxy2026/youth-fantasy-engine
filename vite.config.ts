@@ -167,9 +167,6 @@ export default defineConfig(() => ({
             { name: 'cm6-editor', test: /[\\/]node_modules[\\/](?:@codemirror|@lezer)[\\/]/, priority: 95 },
             { name: 'vendor-libs', test: /[\\/]node_modules[\\/](?:lucide-react|idb)[\\/]/, priority: 90 },
             { name: 'schema-tabs', test: /[\\/]src[\\/]lib[\\/]schemaTabs[\\/]/, priority: 80, includeDependenciesRecursively: false },
-            { name: 'project-hub', test: /[\\/]src[\\/]components[\\/]app[\\/]ProjectHub/, priority: 45, includeDependenciesRecursively: false },
-            { name: 'workspace-sidebar', test: /[\\/]src[\\/]components[\\/]app[\\/](?:WorkspaceSidebar|Sidebar)/, priority: 45, includeDependenciesRecursively: false },
-            { name: 'agent-host', test: /[\\/]src[\\/]lib[\\/]agentHost[\\/]/, priority: 45, includeDependenciesRecursively: false },
             // 3.9.1 · 投稿广场提醒（游标差分 + SSE 客户端）单独成块（communityStream.test.ts 静态契约）
             { name: 'community-notify', test: /[\\/]src[\\/]lib[\\/]community[\\/](?:stream|updates)/, priority: 35, includeDependenciesRecursively: false },
           ],
