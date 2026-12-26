@@ -16,7 +16,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
+import { gunzipSync } from 'node:zlib'
 import { createRequire } from 'node:module'
+import { startVisibleInterval } from '../src/lib/app/visibleInterval'
+// @ts-expect-error 纯 ESM 服务端工具模块无 .d.ts 声明
+import { sendJSON } from '../server/lib/http.mjs'
 import { createWebdavTransport } from '../src/lib/sync/webdavTransport'
 import { listOpenAIModels } from '../src/lib/aiCore/transport'
 import { listAnthropicModels } from '../src/lib/aiCore/protocols/anthropic'
@@ -832,6 +836,66 @@ async function run() {
       && !staticImportsOf(guideHookSrc).some(i => !i.typeOnly && i.spec === '@/lib/help/guides'))
     ok('vite.config.ts 不再将混合目录打包进 creative-core / ai-tasks / wcp-core / help-core',
       !/name:\s*'(?:creative-core|ai-tasks|wcp-core|help-core)'/.test(viteSrc))
+  }
+
+  // 27. 可见性感知定时器：后台跳过轮询、切回前台立即补刷、卸载清理
+  {
+    const g = globalThis as unknown as { document?: unknown }
+    const prevDoc = g.document
+    const listeners = new Map<string, Set<() => void>>()
+    const fakeDoc = {
+      hidden: true,
+      addEventListener(type: string, fn: () => void) {
+        let set = listeners.get(type); if (!set) { set = new Set(); listeners.set(type, set) }
+        set.add(fn)
+      },
+      removeEventListener(type: string, fn: () => void) { listeners.get(type)?.delete(fn) },
+    }
+    g.document = fakeDoc
+    try {
+      let ticks = 0
+      const stop = startVisibleInterval(() => { ticks++ }, 25)
+      await new Promise(r => setTimeout(r, 70))
+      const hiddenTicks = ticks
+      fakeDoc.hidden = false
+      for (const fn of listeners.get('visibilitychange') ?? []) fn()
+      const afterVisibleTicks = ticks
+      stop()
+      await new Promise(r => setTimeout(r, 50))
+      ok('startVisibleInterval 后台跳过唤醒、切回前台立即补刷且清理后停止',
+        hiddenTicks === 0 && afterVisibleTicks === 1 && ticks <= 1,
+        `hidden=${hiddenTicks} visible=${afterVisibleTicks} final=${ticks}`)
+    } finally {
+      g.document = prevDoc
+    }
+  }
+
+  // 28. 服务端 JSON 响应按需 gzip 压缩（小包直发、大包压缩且可无损解压）
+  {
+    const invoke = (obj: unknown, acceptEncoding = '') => {
+      let status = 0
+      let headers: Record<string, unknown> = {}
+      let sent: Buffer = Buffer.alloc(0)
+      const res = {
+        req: { headers: acceptEncoding ? { 'accept-encoding': acceptEncoding } : {} },
+        writeHead(s: number, h: Record<string, unknown>) { status = s; headers = h },
+        end(b: string | Buffer) { sent = Buffer.isBuffer(b) ? b : Buffer.from(b, 'utf8') },
+      }
+      sendJSON(res, 200, obj)
+      return { status, headers, sent }
+    }
+    const small = invoke({ ok: true, msg: '短消息' }, 'gzip, deflate')
+    const bigObj = { items: Array.from({ length: 120 }, (_, i) => ({ id: i, text: '青春幻想引擎中文长文本内容压缩验证。' })) }
+    const bigRaw = invoke(bigObj, '')
+    const bigGz = invoke(bigObj, 'gzip, deflate')
+    ok('sendJSON 小包不压缩，大包按 Accept-Encoding 启用 gzip 并大幅瘦身',
+      small.status === 200 && !small.headers['Content-Encoding']
+      && !bigRaw.headers['Content-Encoding']
+      && bigGz.headers['Content-Encoding'] === 'gzip'
+      && bigGz.headers['Vary'] === 'Accept-Encoding'
+      && bigGz.sent.length < bigRaw.sent.length * 0.5
+      && JSON.stringify(JSON.parse(gunzipSync(bigGz.sent).toString('utf8'))) === JSON.stringify(bigObj),
+      `raw=${bigRaw.sent.length}B gz=${bigGz.sent.length}B`)
   }
 
   console.log(`\n———— hardening385：${pass} 通过 / ${fail} 失败 ————`)

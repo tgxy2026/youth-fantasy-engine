@@ -1,15 +1,37 @@
 // ============ HTTP 小工具（响应 / 请求体 / Cookie / IP） ============
 // 只用 node: 内置模块 —— 服务端同样遵守「零运行时依赖」政策。
+import { gzipSync } from 'node:zlib'
+
+const JSON_GZIP_MIN_BYTES = 2048
 
 export function sendJSON(res, status, obj, extraHeaders = {}) {
-  const body = JSON.stringify(obj)
+  const raw = Buffer.from(JSON.stringify(obj), 'utf8')
+  const hasEncoding = Object.keys(extraHeaders).some(k => k.toLowerCase() === 'content-encoding')
+  const acceptGzip = !hasEncoding
+    && raw.length >= JSON_GZIP_MIN_BYTES
+    && /\bgzip\b/i.test(String(res.req?.headers?.['accept-encoding'] || ''))
+  if (acceptGzip) {
+    const gz = gzipSync(raw)
+    if (gz.length < raw.length) {
+      res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Encoding': 'gzip',
+        'Vary': 'Accept-Encoding',
+        'Content-Length': gz.length,
+        'Cache-Control': 'no-store',
+        ...extraHeaders,
+      })
+      res.end(gz)
+      return
+    }
+  }
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
+    'Content-Length': raw.length,
     'Cache-Control': 'no-store',
     ...extraHeaders,
   })
-  res.end(body)
+  res.end(raw)
 }
 
 export function sendText(res, status, text, extraHeaders = {}) {
