@@ -127,6 +127,26 @@ function main() {
 
   ok('来源标记对空编号也稳定', ideaSourceRef('') === '来源：（未编号灵感）')
 
+  // ⑩ 性能与等价回归：300 行灵感预计算二元组 + Dice 上限剪枝
+  const perfIdeas = Array.from({ length: 300 }, (_, i) => {
+    let text = ''
+    for (let k = 0; k < 18; k++) text += String.fromCharCode(0x4e00 + ((i * 73 + k * 41) % 3000))
+    return { id: `pi-${i}`, code: `IDEA${String(i + 1).padStart(4, '0')}`, text }
+  })
+  perfIdeas[250].text = perfIdeas[5].text
+  perfIdeas[260].text = perfIdeas[12].text + '新'
+  const t0 = performance.now()
+  const perfDup = findIdeaDuplicates(perfIdeas)
+  const dupMs = performance.now() - t0
+  ok('300 行灵感查重检出精确与近似对且耗时 <150ms',
+    perfDup.size === 4
+    && perfDup.get('pi-5')?.exact === true
+    && perfDup.get('pi-250')?.peers.includes('IDEA0006') === true
+    && perfDup.get('pi-12')?.exact === false
+    && perfDup.get('pi-260')?.peers.includes('IDEA0013') === true
+    && dupMs < 150,
+    `size=${perfDup.size} ms=${dupMs.toFixed(1)}`)
+
   console.log(`\nideasConvert: ${pass} passed, ${fail} failed`)
   if (fail) process.exit(1)
 }

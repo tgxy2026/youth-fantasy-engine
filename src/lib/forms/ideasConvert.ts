@@ -35,16 +35,28 @@ function bigrams(s: string): Map<string, number> {
   return m
 }
 
+function bigramSimilarityFromMaps(
+  ga: Map<string, number>,
+  lenA: number,
+  gb: Map<string, number>,
+  lenB: number,
+): number {
+  const [small, big] = ga.size <= gb.size ? [ga, gb] : [gb, ga]
+  let overlap = 0
+  for (const [g, n] of small) {
+    const m = big.get(g)
+    if (m !== undefined) overlap += n < m ? n : m
+  }
+  return (2 * overlap) / (lenA - 1 + lenB - 1)
+}
+
 /** 字符二元组 Dice 系数（0~1）。比编辑距离稳：中文素材改几个字仍能认出来 */
 export function ideaSimilarity(a: string, b: string): number {
   const x = normalizeIdeaText(a), y = normalizeIdeaText(b)
   if (!x || !y) return 0
   if (x === y) return 1
   if (x.length < MIN_SIMILAR_CHARS || y.length < MIN_SIMILAR_CHARS) return 0
-  const ga = bigrams(x), gb = bigrams(y)
-  let overlap = 0
-  for (const [g, n] of ga) overlap += Math.min(n, gb.get(g) ?? 0)
-  return (2 * overlap) / (x.length - 1 + y.length - 1)
+  return bigramSimilarityFromMaps(bigrams(x), x.length, bigrams(y), y.length)
 }
 
 export interface IdeaRowLite {
@@ -63,22 +75,42 @@ export interface IdeaDupHint {
 
 /**
  * 逐行求重复提示。只跟**同表其它行**比，不跨表（同一个点子出现在伏笔里是正常引用）。
- * O(n²)：灵感库上限是人工素材，几百行以内无感；超过 2000 行时调用方应只对本次编辑行算。
+ * 预计算归一化文本与二元组，配合 Dice 理论上限剪枝消除 O(N²) 重复正则与 Map 构建。
  */
 export function findIdeaDuplicates(items: readonly IdeaRowLite[]): Map<string, IdeaDupHint> {
   const out = new Map<string, IdeaDupHint>()
-  const valid = items.filter(i => normalizeIdeaText(i.text).length > 0)
-  const indexOf = new Map(items.map((r, i) => [r.id, i]))
-  for (let i = 0; i < valid.length; i++) {
-    for (let j = i + 1; j < valid.length; j++) {
-      const a = valid[i], b = valid[j]
-      const score = ideaSimilarity(a.text, b.text)
-      if (score < IDEA_DUP_THRESHOLD) continue
+  const prepared: Array<{ id: string; label: string; norm: string; len: number; grams: Map<string, number> | null }> = []
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    const norm = normalizeIdeaText(item.text)
+    if (norm.length === 0) continue
+    prepared.push({
+      id: item.id,
+      label: item.code || `第 ${i + 1} 行`,
+      norm,
+      len: norm.length,
+      grams: norm.length >= MIN_SIMILAR_CHARS ? bigrams(norm) : null,
+    })
+  }
+  for (let i = 0; i < prepared.length; i++) {
+    const a = prepared[i]
+    for (let j = i + 1; j < prepared.length; j++) {
+      const b = prepared[j]
+      let score: number
+      if (a.norm === b.norm) {
+        score = 1
+      } else {
+        if (!a.grams || !b.grams) continue
+        const denom = a.len - 1 + b.len - 1
+        const maxOverlap = Math.min(a.len - 1, b.len - 1)
+        if (2 * maxOverlap < IDEA_DUP_THRESHOLD * denom) continue
+        score = bigramSimilarityFromMaps(a.grams, a.len, b.grams, b.len)
+        if (score < IDEA_DUP_THRESHOLD) continue
+      }
       const exact = score === 1
-      const labelOf = (r: IdeaRowLite) => r.code || `第 ${(indexOf.get(r.id) ?? 0) + 1} 行`
       const ha = out.get(a.id) ?? { peers: [], exact: true }
       const hb = out.get(b.id) ?? { peers: [], exact: true }
-      ha.peers.push(labelOf(b)); hb.peers.push(labelOf(a))
+      ha.peers.push(b.label); hb.peers.push(a.label)
       ha.exact = ha.exact && exact; hb.exact = hb.exact && exact
       out.set(a.id, ha); out.set(b.id, hb)
     }
