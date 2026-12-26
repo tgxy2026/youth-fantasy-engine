@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import * as P from '../shared/proseLibrary.mjs'
 import { countWords as statsCountWords } from '../src/lib/editor/textStats'
-import { validateCandidates } from '../src/lib/prose/validate'
+import { validateCandidates, formatExcerptSourceName, parseExcerptSource } from '../src/lib/prose/validate'
 import { findProseOverlap, proseOverlapNotice } from '../src/lib/prose/overlap'
 import { chunkText, parseCandidatesJson, buildExtractSystemPrompt, buildExtractMessages, runExtractBatch, EXTRACT_RETRY_REMINDER } from '../src/lib/prose/extract'
 import { createProseRef } from '../src/lib/ai/proseRefCore'
@@ -577,6 +577,26 @@ async function main() {
     ok('4.1.2 修复：跨块查重更新 existing、取消不覆盖提示、字数口径统一 countWords', dialogSrc.includes('if (rc.ok && c) existing.push({ title: c.title, body: c.body })') && dialogSrc.includes('已取消（没有已完成的候选）') && dialogSrc.includes('countWords(edit.body)') && dialogSrc.includes('countWords(draft.body)'))
     const helpProseSrc = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'help', 'articles', 'prose-library.ts'), 'utf-8')
     ok('4.1.2 修复：手册按钮文案与界面一致', helpProseSrc.includes('全部通过（跳过带警告项）'))
+
+    // 4.1.2 实测反馈三项：字数建议、摘录双输入框、整理加工落库提示与草稿写回
+    ok('来源分栏拼装与解析：自动去多余书名号并兼容旧格式',
+      formatExcerptSourceName('《边城》', '沈从文') === '《边城》·沈从文'
+      && formatExcerptSourceName('三体', '刘慈欣') === '《三体》·刘慈欣'
+      && parseExcerptSource('摘录：《边城》·沈从文').workTitle === '边城'
+      && parseExcerptSource('摘录：《边城》·沈从文').author === '沈从文'
+      && parseExcerptSource('摘录：《边城》-沈从文').author === '沈从文'
+      && parseExcerptSource('自写').kind === '自写')
+    const q2 = SAMPLE_SOURCE.split('\n')[0]
+    const ctx2 = { sourceText: SAMPLE_SOURCE, existing: [] as { title: string; body: string }[], sourceKind: '摘录', sourceName: '《边城》·沈从文' }
+    const extraBodyCand = validateCandidates([{ ...goodCandidate(q2), body: '模型擅自改写后的完全不同的另一段文字。' }], ctx2)[0]
+    ok('模型额外返回改写 body → 忽略并明确告警',
+      extraBodyCand.ok && extraBodyCand.warnings.some(w => w.includes('模型额外返回了改写正文')) && !extraBodyCand.card!.body.includes('擅自改写'))
+    const sysP = buildExtractSystemPrompt({ candidatesMin: 1, candidatesMax: 2 })
+    ok('提示词 few-shot 示例包含真实去专名 replacements', sysP.includes('"replacements":[{"from":"青岚巷","to":"老巷"},{"from":"林深","to":"少年"}]'))
+    ok('整理页：显示建议字数范围与双输入框（作品名称 / 作者或笔名）',
+      dialogSrc.includes('建议单次 1,000–4,500 字') && dialogSrc.includes('作品名称（必填）') && dialogSrc.includes('作者 / 笔名（必填）') && dialogSrc.includes('摘录作品名称') && dialogSrc.includes('摘录作者或笔名'))
+    ok('审核页：展示去专名替换明细、已入库正文预览，并把人工修改写回草稿',
+      dialogSrc.includes('去专名已应用：') && dialogSrc.includes('原文对照（未改写；仅按上方替换表处理）') && dialogSrc.includes('c.status === \'approved\' && c.card') && dialogSrc.includes('savedCard?: { title: string; body: string }'))
   }
 
   console.log(`\nproseLibrary: ${pass} passed, ${fail} failed`)

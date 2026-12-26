@@ -72,6 +72,29 @@ function asStringArray(v: unknown): string[] {
   return out
 }
 
+/** 把用户分栏填写的作品名称与作者/笔名拼成标准摘录来源（自动去除多余外层书名号） */
+export function formatExcerptSourceName(workTitle: string, author: string): string {
+  const work = String(workTitle || '').trim().replace(/^[《「『]+|[》」』]+$/g, '').trim()
+  const who = String(author || '').trim()
+  if (!work && !who) return ''
+  if (!work) return who
+  if (!who) return `《${work}》`
+  return `《${work}》·${who}`
+}
+
+/** 把已保存的 source 字符串拆回「来源类型 + 作品名称 + 作者/笔名」（兼容旧卡片自由格式） */
+export function parseExcerptSource(source: string): { kind: string; workTitle: string; author: string } {
+  const s = String(source || '').trim()
+  if (s.startsWith('摘录')) {
+    const rest = s.replace(/^摘录\s*[:：]?\s*/, '').trim()
+    const m = /^《([^《》]+)》\s*[·\-—:：]?\s*(.*)$/.exec(rest)
+    if (m) return { kind: '摘录', workTitle: m[1].trim(), author: m[2].trim() }
+    return { kind: '摘录', workTitle: rest, author: '' }
+  }
+  if (CONTRACT.sourceKinds.includes(s)) return { kind: s, workTitle: '', author: '' }
+  return { kind: '自写', workTitle: '', author: '' }
+}
+
 function buildSource(sourceKind: string, sourceName: string): { source: string; error?: string } {
   const kind = CONTRACT.sourceKinds.includes(sourceKind) ? sourceKind : '摘录'
   const name = String(sourceName || '').trim()
@@ -128,6 +151,11 @@ export function validateCandidates(
     const applied = applyReplacements(quote, repl)
     for (const e of applied.errors) errors.push(e)
     const body = applied.text
+    // 模型若额外输出了与原句及去专名结果都不同的 body（尝试擅自改写），按契约忽略并明确告警
+    const rawModelBody = typeof c.body === 'string' ? c.body.replace(/\r\n?/g, '\n').trim() : ''
+    if (rawModelBody && rawModelBody !== quote && rawModelBody !== body) {
+      warnings.push('模型额外返回了改写正文，已按「不改写原文」规则忽略，仅保留原句+去专名替换（如需润色请直接在上方编辑框修改后再入库）')
+    }
     // ---- V5 字数 ----
     if (body && (applied.words < LIMITS.bodyMinWords || applied.words > LIMITS.bodyMaxWords)) {
       errors.push(`正文须 ${LIMITS.bodyMinWords}–${LIMITS.bodyMaxWords} 字（当前 ${applied.words} 字）`)

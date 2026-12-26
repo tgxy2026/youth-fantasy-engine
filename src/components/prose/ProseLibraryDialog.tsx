@@ -10,7 +10,7 @@ import { Button } from '@/components/common/Button'
 import NumberField from '@/components/common/NumberField'
 import { copyText, showToast } from '@/components/dialogs/dialogs'
 import { proseApi, type ProseCard, type ProseCardSummary, type ProseDraft, type ProseDraftCandidate, type ProseDuplicatePair } from '@/lib/prose/bridge'
-import { validateCandidates, reviewCardToCard, type ReviewCard } from '@/lib/prose/validate'
+import { validateCandidates, reviewCardToCard, formatExcerptSourceName, parseExcerptSource, type ReviewCard } from '@/lib/prose/validate'
 import { chunkText, listLocalModelOptions, runExtractBatch, resolveLocalModel } from '@/lib/prose/extract'
 import { CONTRACT, LIMITS, countWords } from '../../../shared/proseLibrary.mjs'
 import type { ProseSettings } from '@/lib/prose/settings'
@@ -92,6 +92,11 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
 
   const saveEdit = async () => {
     if (!editing || !draft) return
+    const parsedSrc = parseExcerptSource(draft.source)
+    if (parsedSrc.kind === '摘录') {
+      if (!parsedSrc.workTitle) { showToast('请填写摘录的作品名称', 'error'); return }
+      if (!parsedSrc.author) { showToast('请填写作者名称或笔名', 'error'); return }
+    }
     setSaving(true)
     const r = await proseApi.saveCard(dir, draft, editing.updatedAt)
     setSaving(false)
@@ -334,11 +339,42 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
               <input type="checkbox" className="accent-amber" checked={draft.allowExternal === true}
                 onChange={e => setDraft({ ...draft, allowExternal: e.target.checked })} /> 允许外发（云端模型可用；默认关）
             </label>
-            <label className="flex items-center gap-1 flex-1 min-w-[160px]">来源
-              <input value={draft.source} className={`${INPUT_CLS} w-full`}
-                onChange={e => setDraft({ ...draft, source: e.target.value })} />
-            </label>
           </div>
+          {(() => {
+            const parsedSrc = parseExcerptSource(draft.source)
+            return (
+              <div className="flex flex-wrap items-end gap-2 text-11 text-ink-400">
+                <label className="text-11 text-ink-400">来源
+                  <select value={parsedSrc.kind} className={`${INPUT_CLS} mt-0.5 block`} aria-label="卡片来源类型"
+                    onChange={e => {
+                      const nextKind = e.target.value
+                      if (nextKind === '摘录') {
+                        const composed = formatExcerptSourceName(parsedSrc.workTitle, parsedSrc.author)
+                        setDraft({ ...draft, source: `摘录：${composed}` })
+                      } else {
+                        setDraft({ ...draft, source: nextKind })
+                      }
+                    }}>
+                    {CONTRACT.sourceKinds.map(k => <option key={k} value={k}>{k}</option>)}
+                  </select>
+                </label>
+                {parsedSrc.kind === '摘录' && (
+                  <>
+                    <label className="text-11 text-ink-400 flex-1 min-w-[140px]">作品名称
+                      <input value={parsedSrc.workTitle} placeholder="如 边城（自动加书名号）" aria-label="摘录作品名称"
+                        className={`${INPUT_CLS} mt-0.5 w-full`}
+                        onChange={e => setDraft({ ...draft, source: `摘录：${formatExcerptSourceName(e.target.value, parsedSrc.author)}` })} />
+                    </label>
+                    <label className="text-11 text-ink-400 flex-1 min-w-[120px]">作者 / 笔名
+                      <input value={parsedSrc.author} placeholder="如 沈从文" aria-label="摘录作者或笔名"
+                        className={`${INPUT_CLS} mt-0.5 w-full`}
+                        onChange={e => setDraft({ ...draft, source: `摘录：${formatExcerptSourceName(parsedSrc.workTitle, e.target.value)}` })} />
+                    </label>
+                  </>
+                )}
+              </div>
+            )
+          })()}
           <label className="block text-11 text-ink-400">正文（{LIMITS.bodyMinWords}–{LIMITS.bodyMaxWords} 字 · 当前 {countWords(draft.body)} 字）
             <textarea value={draft.body} rows={6} className={`${INPUT_CLS} mt-0.5 w-full leading-relaxed`}
               onChange={e => setDraft({ ...draft, body: e.target.value })} />
@@ -357,7 +393,8 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
   const [sourceText, setSourceText] = useState('')
   const [fileName, setFileName] = useState('')
   const [sourceKind, setSourceKind] = useState<string>('摘录')
-  const [sourceName, setSourceName] = useState('')
+  const [excerptTitle, setExcerptTitle] = useState('')
+  const [excerptAuthor, setExcerptAuthor] = useState('')
   const [tone, setTone] = useState('')
   const [candMin, setCandMin] = useState(LIMITS.candidatesPerChunkMin)
   const [candMax, setCandMax] = useState(LIMITS.candidatesPerChunkMax)
@@ -399,7 +436,13 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
     const text = sourceText.trim()
     if (!text) { showToast('请先粘贴文本或选择一个文本文件', 'info'); return }
     if (text.length > LIMITS.pasteTextMaxChars) { showToast(`文本超过 ${LIMITS.pasteTextMaxChars} 字上限，请分段整理`, 'error'); return }
-    if (sourceKind === '摘录' && !/《[^《》]+》\s*[·\-—:：]?\s*\S+/.test(sourceName.trim())) { showToast('摘录来源请写明书名与作者，如 《边城》·沈从文', 'error'); return }
+    const cleanWorkTitle = excerptTitle.trim().replace(/^[《「『]+|[》」』]+$/g, '').trim()
+    const cleanAuthor = excerptAuthor.trim()
+    if (sourceKind === '摘录') {
+      if (!cleanWorkTitle) { showToast('请填写摘录的作品名称', 'error'); return }
+      if (!cleanAuthor) { showToast('请填写作者名称或笔名', 'error'); return }
+    }
+    const composedSourceName = sourceKind === '摘录' ? formatExcerptSourceName(cleanWorkTitle, cleanAuthor) : ''
     if (!modelKey) { showToast('没有可用的本地模型 —— 请先在「模型配置」里配好 Ollama 等本机模型', 'error'); return }
     const provider = await resolveLocalModel(modelKey)
     if (!provider) { showToast('所选本地模型不可用', 'error'); return }
@@ -433,7 +476,7 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
         if (!res.ok) { failedChunks++; firstChunkError = firstChunkError || res.error || ''; continue }
         if ((res.attempts || 1) > 1) retriedChunks++
         const reviewed = validateCandidates(res.raw, {
-          sourceText: res.chunk, existing, sourceKind, sourceName: sourceName.trim(), startUidIndex: uidSeq,
+          sourceText: res.chunk, existing, sourceKind, sourceName: composedSourceName, startUidIndex: uidSeq,
         })
         uidSeq += reviewed.length
         for (const rc of reviewed) {
@@ -461,7 +504,7 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
         return
       }
       const draft: ProseDraft = {
-        schema: 1, batchId: draftId, createdAt: Date.now(), sourceKind, sourceName: sourceName.trim(),
+        schema: 1, batchId: draftId, createdAt: Date.now(), sourceKind, sourceName: composedSourceName,
         modelLabel: models.find(m => m.key === modelKey)?.label || modelKey, modelId: modelKey, tone: tone.trim(),
         candidates,
       }
@@ -494,10 +537,22 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
           <FolderOpen size={12} /> 选择文本文件
         </Button>
         {fileName && <span className="text-11 text-ink-400">已载入：{fileName}</span>}
-        <span className="text-11 text-ink-500">当前文本 {sourceText.length} 字 · 约 {chunkText(sourceText).length} 块</span>
+        <span className="text-11 text-ink-500">当前文本 {sourceText.length} 字 · 约 {chunkText(sourceText).length} 块 · 建议单次 1,000–4,500 字（1–3 块）</span>
+        {sourceText.trim().length > 0 && sourceText.trim().length < 200 && (
+          <span className="text-11 text-amber/90">偏短（单张卡需 {LIMITS.bodyMinWords}–{LIMITS.bodyMaxWords} 字，可能挑不出候选）</span>
+        )}
+        {sourceText.trim().length >= 200 && sourceText.trim().length <= 4500 && (
+          <span className="text-11 text-emerald-400/90">字数适中，适合本地模型专注筛选</span>
+        )}
+        {sourceText.trim().length > 4500 && sourceText.trim().length <= 12000 && (
+          <span className="text-11 text-amber/90">偏长，建议优先粘贴描写最密集的 1–3 段，本地模型更准更快</span>
+        )}
+        {sourceText.trim().length > 12000 && (
+          <span className="text-11 text-amber/90">文本较长（约 {chunkText(sourceText).length} 块），本地模型易耗时或挑空，建议按 1,500–4,500 字分批整理</span>
+        )}
       </div>
       <textarea value={sourceText} onChange={e => setSourceText(e.target.value)} rows={7} disabled={running}
-        placeholder="在此粘贴要整理的文本（如摘录的描写段落），或点上面的按钮选文件…"
+        placeholder="在此粘贴要整理的文本（推荐单次 1,000–4,500 字，挑选描写密集的片段），或点上面的按钮选文件…"
         className={`${INPUT_CLS} w-full leading-relaxed`} aria-label="要整理的文本" />
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-11 text-ink-400">来源
@@ -505,10 +560,22 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
             {CONTRACT.sourceKinds.map(k => <option key={k} value={k}>{k}</option>)}
           </select>
         </label>
-        <label className="text-11 text-ink-400 flex-1 min-w-[180px]">{sourceKind === '摘录' ? '书名与作者（如 《边城》·沈从文）' : '来源说明（可选）'}
-          <input value={sourceName} onChange={e => setSourceName(e.target.value)} disabled={running || sourceKind !== '摘录'}
-            className={`${INPUT_CLS} mt-0.5 w-full`} />
-        </label>
+        {sourceKind === '摘录' ? (
+          <>
+            <label className="text-11 text-ink-400 flex-1 min-w-[140px]">作品名称（必填）
+              <input value={excerptTitle} onChange={e => setExcerptTitle(e.target.value)} disabled={running}
+                placeholder="如 边城（自动加书名号）" aria-label="作品名称"
+                className={`${INPUT_CLS} mt-0.5 w-full`} />
+            </label>
+            <label className="text-11 text-ink-400 flex-1 min-w-[120px]">作者 / 笔名（必填）
+              <input value={excerptAuthor} onChange={e => setExcerptAuthor(e.target.value)} disabled={running}
+                placeholder="如 沈从文" aria-label="作者或笔名"
+                className={`${INPUT_CLS} mt-0.5 w-full`} />
+            </label>
+          </>
+        ) : (
+          <span className="text-11 text-ink-500 pb-1.5">当前来源无需填写作品名称与作者</span>
+        )}
         <label className="text-11 text-ink-400 flex-1 min-w-[140px]">题材 / 语体提示（可选）
           <input value={tone} onChange={e => setTone(e.target.value)} disabled={running} placeholder="如 古风仙侠 / 冷峻都市"
             className={`${INPUT_CLS} mt-0.5 w-full`} />
@@ -625,16 +692,31 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
     return true
   }
 
-  const mark = async (uid: string, status: 'approved' | 'discarded') => {
+  const mark = async (uid: string, status: 'approved' | 'discarded', savedCard?: { title: string; body: string }) => {
     if (!draft) return
-    const next: ProseDraft = { ...draft, candidates: draft.candidates.map(c => c.uid === uid ? { ...c, status } : c) }
+    const next: ProseDraft = {
+      ...draft,
+      candidates: draft.candidates.map(c => {
+        if (c.uid !== uid) return c
+        if (status === 'approved' && savedCard && c.card) {
+          return { ...c, status, title: savedCard.title, card: { ...c.card, title: savedCard.title, body: savedCard.body } }
+        }
+        return { ...c, status }
+      }),
+    }
     await persist(next)
   }
 
   const handleApprove = async (c: ProseDraftCandidate) => {
     setBusyUid(c.uid)
+    const savedTitle = edits[c.uid]?.title ?? c.card?.title ?? c.title
+    const savedBody = edits[c.uid]?.body ?? c.card?.body ?? ''
     const ok = await approveOne(c)
-    if (ok) { await mark(c.uid, 'approved'); onApproved(); showToast(`《${edits[c.uid]?.title ?? c.title}》已入库`, 'success') }
+    if (ok) {
+      await mark(c.uid, 'approved', { title: savedTitle, body: savedBody })
+      onApproved()
+      showToast(`《${savedTitle}》已入库`, 'success')
+    }
     setBusyUid(null)
   }
 
@@ -648,7 +730,14 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
     for (const c of list) {
       const ok = await approveOne(c)
       if (!ok) continue
-      next = { ...next, candidates: next.candidates.map(x => x.uid === c.uid ? { ...x, status: 'approved' } : x) }
+      const savedTitle = edits[c.uid]?.title ?? c.card?.title ?? c.title
+      const savedBody = edits[c.uid]?.body ?? c.card?.body ?? ''
+      next = {
+        ...next,
+        candidates: next.candidates.map(x => x.uid === c.uid
+          ? { ...x, status: 'approved', title: savedTitle, ...(x.card ? { card: { ...x.card, title: savedTitle, body: savedBody } } : {}) }
+          : x),
+      }
       n++
     }
     if (n > 0) { await persist(next); onApproved(); showToast(`已入库 ${n} 张`, 'success') }
@@ -722,11 +811,25 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
                 <input value={edit.title} maxLength={LIMITS.titleMaxChars} aria-label="候选标题"
                   onChange={e => setEdits(m => ({ ...m, [c.uid]: { ...edit, title: e.target.value } }))}
                   className={`${INPUT_CLS} mt-1.5 w-full font-medium`} />
+                {(() => {
+                  const effRepl = (c.card.replacements || []).filter(r => r.from && r.from !== r.to)
+                  return effRepl.length > 0 ? (
+                    <div className="mt-1 rounded bg-sky-500/10 border border-sky-500/25 px-2 py-1 text-10 text-sky-300">
+                      去专名已应用：{effRepl.map(r => `${r.from} → ${r.to}`).join('；')}
+                    </div>
+                  ) : null
+                })()}
                 <textarea value={edit.body} rows={4} aria-label="候选正文"
                   onChange={e => setEdits(m => ({ ...m, [c.uid]: { ...edit, body: e.target.value } }))}
                   className={`${INPUT_CLS} mt-1 w-full leading-relaxed`} />
-                <div className="mt-0.5 text-10 text-ink-500">出处原句：「{c.quote.slice(0, 40)}{c.quote.length > 40 ? '…' : ''}」 · {countWords(edit.body)} 字（要求 {LIMITS.bodyMinWords}–{LIMITS.bodyMaxWords} 字）</div>
+                <div className="mt-0.5 text-10 text-ink-500">原文对照（未改写；仅按上方替换表处理）：「{c.quote.slice(0, 40)}{c.quote.length > 40 ? '…' : ''}」 · {countWords(edit.body)} 字（要求 {LIMITS.bodyMinWords}–{LIMITS.bodyMaxWords} 字）</div>
               </>
+            )}
+            {c.status === 'approved' && c.card && (
+              <div className="mt-1 text-11 text-ink-300 leading-relaxed">
+                <div className="font-medium text-ink-200">《{c.card.title}》</div>
+                <div className="mt-0.5 whitespace-pre-wrap break-words text-ink-400">{c.card.body}</div>
+              </div>
             )}
             {!c.ok && (
               <ul className="mt-1 text-11 text-red-300 list-disc pl-4">
