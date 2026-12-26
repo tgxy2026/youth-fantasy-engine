@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import {
   Activity, ArrowLeft, Beer, BookOpen, Globe, LayoutDashboard, Map, Menu,
   PanelLeftClose, PanelLeftOpen, PenTool, Search, Settings2, Sparkles, Users, Wrench,
@@ -32,7 +32,7 @@ function resolveTabGroup(activeTab: string): string {
 }
 
 /** 按实际布局宽度切换导航形态；缩放也会影响可用宽度。 */
-export default function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) {
+function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) {
   const [width, setWidth] = useState(() => window.innerWidth / currentUiZoom())
   const [open, setOpen] = useState(false)
   const [settings, setSettings] = useState(false)
@@ -218,3 +218,5 @@ export default function WorkspaceSidebar(props: ComponentProps<typeof Sidebar>) 
     </div>
   )
 }
+
+export default memo(WorkspaceSidebar)
