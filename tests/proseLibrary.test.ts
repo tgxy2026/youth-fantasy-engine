@@ -412,6 +412,8 @@ async function main() {
     ok('设置卡：未选目录 / 目录无效时不允许开启', settingsSrc.includes('请先选择语料库目录') && settingsSrc.includes('st.exists === false'))
     const dialogSrc = fs.readFileSync(path.join(here, '..', 'src', 'components', 'prose', 'ProseLibraryDialog.tsx'), 'utf-8')
     ok('批量通过跳过带警告候选（需逐条确认）', dialogSrc.includes("c.ok && c.warnings.length === 0"))
+    ok('审核入库 / 切回卡片页触发卡片列表刷新（页签保活不残留 0 张）', dialogSrc.includes('refreshKey={cardsRefresh}') && dialogSrc.includes('setCardsRefresh(n => n + 1)') && dialogSrc.includes("if (t.key === 'cards')"))
+    ok('设置卡接入说明包含 AI 伴写', settingsSrc.includes('AI 伴写'))
   }
 
   console.log(`\nproseLibrary: ${pass} passed, ${fail} failed`)

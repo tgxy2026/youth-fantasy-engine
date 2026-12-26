@@ -33,7 +33,7 @@ function splitTags(s: string): string[] {
 }
 
 // ============ 卡片页签 ============
-function CardsTab({ dir, onChanged }: { dir: string; onChanged: () => void }) {
+function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: () => void; refreshKey?: number }) {
   const [query, setQuery] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
@@ -64,7 +64,7 @@ function CardsTab({ dir, onChanged }: { dir: string; onChanged: () => void }) {
       setCards(r.cards || []); setTotal(r.total || 0)
     })
     return () => { cancelled = true }
-  }, [dir, appliedQuery, typeFilter, offset, seq])
+  }, [dir, appliedQuery, typeFilter, offset, seq, refreshKey])
 
   const reload = useCallback(() => { setSeq(s => s + 1); onChanged() }, [onChanged])
 
@@ -315,8 +315,9 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
       const candidates: ProseDraftCandidate[] = []
       let uidSeq = 0
       let failedChunks = 0
+      let firstChunkError = ''
       for (const res of results) {
-        if (!res.ok) { failedChunks++; continue }
+        if (!res.ok) { failedChunks++; firstChunkError = firstChunkError || res.error || ''; continue }
         const reviewed = validateCandidates(res.raw, {
           sourceText: res.chunk, existing, sourceKind, sourceName: sourceName.trim(), startUidIndex: uidSeq,
         })
@@ -334,7 +335,7 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
         }
       }
       if (!candidates.length) {
-        setLastNote(failedChunks ? `${failedChunks} 个块模型输出无法解析` : '模型没有给出候选（可换一段描写更密的文本再试）')
+        setLastNote(failedChunks ? `${failedChunks} 个块未能生成候选${firstChunkError ? `：${firstChunkError}` : ''}` : '模型没有给出候选（可换一段描写更密的文本再试）')
         return
       }
       const draft: ProseDraft = {
@@ -600,6 +601,8 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
 export default function ProseLibraryDialog({ open, onClose, dir, settings, onChanged }: Props) {
   const [tab, setTab] = useState<TabKey>('cards')
   const [incoming, setIncoming] = useState<ProseDraft | null>(null)
+  // 三个页签保持挂载后，CardsTab 不会自动重新拉取；审核入库或切回卡片页时递增它触发刷新
+  const [cardsRefresh, setCardsRefresh] = useState(0)
   const tabs = useMemo(() => ([
     { key: 'cards' as TabKey, label: '卡片' },
     { key: 'organize' as TabKey, label: '整理' },
@@ -613,7 +616,8 @@ export default function ProseLibraryDialog({ open, onClose, dir, settings, onCha
       <div className="space-y-3">
         <div className="flex items-center gap-1 border-b border-ink-700 pb-1" role="tablist" aria-label="语料库页签">
           {tabs.map(t => (
-            <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
+            <button key={t.key} role="tab" aria-selected={tab === t.key}
+              onClick={() => { setTab(t.key); if (t.key === 'cards') setCardsRefresh(n => n + 1) }}
               className={`px-3 py-1 text-12 rounded-t ${tab === t.key ? 'bg-ink-700/70 text-amber' : 'text-ink-400 hover:text-ink-100'}`}>
               {t.label}
             </button>
@@ -623,9 +627,9 @@ export default function ProseLibraryDialog({ open, onClose, dir, settings, onCha
         {dir && (
           <>
             {/* 三个页签保持挂载、只切显隐：切页签不会丢掉正在整理的进度与已粘贴文本 */}
-            <div hidden={tab !== 'cards'}><CardsTab dir={dir} onChanged={onChanged} /></div>
+            <div hidden={tab !== 'cards'}><CardsTab dir={dir} onChanged={onChanged} refreshKey={cardsRefresh} /></div>
             <div hidden={tab !== 'organize'}><OrganizeTab dir={dir} onDraftReady={setIncoming} goReview={() => setTab('review')} /></div>
-            <div hidden={tab !== 'review'}><ReviewTab dir={dir} incoming={incoming} onApproved={onChanged} /></div>
+            <div hidden={tab !== 'review'}><ReviewTab dir={dir} incoming={incoming} onApproved={() => { onChanged(); setCardsRefresh(n => n + 1) }} /></div>
           </>
         )}
       </div>
