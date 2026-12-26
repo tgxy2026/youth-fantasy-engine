@@ -154,6 +154,17 @@ export interface CollectionMeta {
   kind: CollectionKind
 }
 
+/** 系列宇宙共享库绑定（4.1.4 · M1）：存项目级可选字段，老项目缺省即独立作品，零迁移 */
+export interface SeriesCodexLink {
+  version: 1
+  seriesId: string
+  seriesName: string
+  role: 'master' | 'member'
+  sourceKind: 'project' | 'pack'
+  masterProjectId?: string
+  linkedAt: number
+}
+
 /** 小说项目（普通项目 = 一本书；合集项目在一个项目内分若干篇目，篇目 = Volume） */
 export interface Project {
   id: string
@@ -171,6 +182,8 @@ export interface Project {
   lineageId?: string
   /** 4.1.0：合集形态标记。缺省 = 普通单部长篇；写入后走合集可见性规则、设定严格绑定篇目（无公共层） */
   collection?: CollectionMeta
+  /** 4.1.4：系列宇宙共享库绑定（缺省 = 独立作品，零迁移） */
+  series?: SeriesCodexLink
 }
 
 export interface Volume {

@@ -33,6 +33,7 @@ function applyRowScope<T extends { data?: Record<string, string> }>(rows: T[], s
 import {
   composeSubSetsBlock, composeParallelSetBlock, isInternalFieldKey, isParallelSetTab, isWorldSetTab, splitActive,
 } from '@/lib/world/worldSets'
+import { getMergedFormDataWithSeries, getMergedTableRowsWithSeries } from '@/lib/series/seriesCodexStore'
 import { getActivePack, subItemLabel } from '@/lib/schemaTemplates/index'
 import { loadFieldGating } from '@/lib/templates/labels'
 import type { TabDef } from '@/lib/types'
@@ -188,7 +189,9 @@ export async function sectionOf(tab: TabDef, knowerName?: string, o: RenderOpts 
       if (isParallelSetTab(tab.id)) {
         return (await renderActiveParallelSets(tab, ro, pid, scope)) ?? ''
       }
-      const formData = pid ? await db.getFormDataFor(pid, tab.id) : await db.getFormData(tab.id)
+      const rawFormData = pid ? await db.getFormDataFor(pid, tab.id) : await db.getFormData(tab.id)
+      const activePid = pid || db.getCurrentProjectId()
+      const formData = await getMergedFormDataWithSeries(activePid, tab.id, rawFormData)
       if (isPrunedForAI(formData)) return ''
       if (ro.hideSecretRows && isSecretRow(formData)) return ''
       const main = renderForm(tab, formData, ro)
@@ -202,7 +205,9 @@ export async function sectionOf(tab: TabDef, knowerName?: string, o: RenderOpts 
       return renderCards(tab, applyRowScope(allCards, scope), ro)
     }
     if (tab.type === 'table') {
-      const allRows = pid ? await db.getTableRowsFor(pid, tab.id) : await db.getTableRows(tab.id)
+      const rawRows = pid ? await db.getTableRowsFor(pid, tab.id) : await db.getTableRows(tab.id)
+      const activePid = pid || db.getCurrentProjectId()
+      const allRows = await getMergedTableRowsWithSeries(activePid, tab.id, rawRows)
       const rows = applyRowScope(allRows, scope)
       const atlasFields = isAtlasTab(tab.id) ? await loadAtlasFieldsForAI(tab, pid) : null
       // 酒馆模式：知情权限只带「该角色是知情者」的条目（方案 §6.5 事实边界的自动推断）

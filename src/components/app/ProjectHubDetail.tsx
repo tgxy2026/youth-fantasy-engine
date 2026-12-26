@@ -50,6 +50,7 @@ interface Props {
   onExport: (project: ProjectHubRow) => void
   onExportCompendium: (project: ProjectHubRow) => void
   onExportHtmlBible: (project: ProjectHubRow) => void
+  onOpenSeriesCodex?: (project: ProjectHubRow) => void
   onOpenBackup: (project: ProjectHubRow) => void
   onDelete: (project: ProjectHubRow) => void
 }
@@ -66,6 +67,7 @@ export default function ProjectHubDetail({
   onExport,
   onExportCompendium,
   onExportHtmlBible,
+  onOpenSeriesCodex,
   onOpenBackup,
   onDelete,
 }: Props) {
@@ -182,6 +184,14 @@ export default function ProjectHubDetail({
               <span className="px-2 py-0.5 text-10 rounded-md border border-ink-700/75 bg-ink-900/55 text-ink-300">
                 {genreName}
               </span>
+              {selected.series?.role === 'member' && (
+                <span
+                  className="px-2 py-0.5 text-10 rounded-md border border-amber/35 bg-amber/12 text-amber font-medium"
+                  title={`继承自系列母库「${selected.series.seriesName}」；在本书修改将自动转为本书覆写，不影响母库。`}
+                >
+                  系列母库 · {selected.series.seriesName}
+                </span>
+              )}
               <span className="text-ink-400">创建于 {new Date(selected.createdAt).toLocaleDateString()}</span>
               <span className="text-ink-600">·</span>
               <span className="text-ink-400">最近活动 {formatRelativeDay(selected.updatedAt)}</span>
@@ -321,6 +331,24 @@ export default function ProjectHubDetail({
                     <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
                   </Button>
                 </Tooltip>
+                {onOpenSeriesCodex && (
+                  <Tooltip label="绑定或导出系列共享设定，供续作、外传或同世界观合集复用。" className="w-full">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="w-full !justify-between group"
+                      onClick={() => onOpenSeriesCodex(selected)}
+                      title="绑定或导出系列共享设定，供续作、外传或同世界观合集复用。"
+                      aria-label="系列母库"
+                    >
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        <Layers size={13} className="text-amber shrink-0" />
+                        <span className="truncate">系列母库</span>
+                      </span>
+                      <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
+                    </Button>
+                  </Tooltip>
+                )}
                 <Tooltip label="查看 / 一键恢复历史自动备份" className="w-full">
                   <Button
                     variant="secondary"

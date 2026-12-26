@@ -50,6 +50,7 @@ const HelpCenter = lazyPage(() => import('@/components/help/HelpCenter'), '帮�
 const BackupManager = lazyPage(() => import('@/components/app/BackupManager'), '备份管理')
 const FeatureSelectModal = lazyPage(() => import('@/components/dialogs/FeatureSelectModal'), '功能选择')
 const AppIconDialog = lazyPage(() => import('@/components/settings/AppIconDialog'), '应用图标')
+const SeriesCodexDialog = lazyPage(() => import('@/components/series/SeriesCodexDialog'), '系列母库')
 
 interface Props {
   onOpen: (projectId: string) => void
@@ -108,6 +109,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   // 3.1.2 · 应用图标（桌面快捷方式）切换：入口只在**支持**的形态下出现
   //   （桌面安装版 + Windows 才有 .lnk；便携版 / 浏览器恒 false ⇒ 不显示按钮，而不是点了才报错）
   const [appIconOpen, setAppIconOpen] = useState(false)
+  const [seriesProject, setSeriesProject] = useState<Row | null>(null)
   const [appIconOk, setAppIconOk] = useState(false)
   useEffect(() => { void appIconSupported().then(setAppIconOk) }, [])
   // 内置背景开关（2.6.1）：与侧栏弹窗同键，跨实例同步
@@ -616,6 +618,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
                     showToast('导出 HTML 设定百科失败：' + (e instanceof Error ? e.message : String(e)), 'error')
                   }
                 }}
+                onOpenSeriesCodex={p => setSeriesProject(p)}
                 onOpenBackup={p => { setBackupName(p.name); setBackupPid(p.id) }}
                 onDelete={removeProject}
               />
@@ -664,6 +667,14 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
       )}
 
       {appIconOpen && <AppIconDialog onClose={() => setAppIconOpen(false)} />}
+      {seriesProject && (
+        <SeriesCodexDialog
+          project={seriesProject}
+          allProjects={projects}
+          onClose={() => setSeriesProject(null)}
+          onChanged={load}
+        />
+      )}
       <PromptModal
         open={importPwdText !== null}
         title="输入项目包密码"
