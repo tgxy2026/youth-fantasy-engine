@@ -77,10 +77,11 @@ import { PROSE_LIBRARY_ARTICLES } from '@/lib/help/articles/prose-library'
 //   75（同日）：自动整理提示词与工作流优化——筛选标准 / 七类边界 / few-shot 正反例 / 输出前自检、解析失败自动重试 1 次、候选按原文顺序排序。
 // 76（2026-12-26 · 4.1.2）：版本更新日志从「快速开始」拆出至独立「更新日志」分组（FE-P1-08）。
 // 77（2026-12-26 · 4.1.2 发布）：新增 whats-new-412 接入 version-index。
-export const CONTENT_VERSION = 77
+// 78（2026-12-27 · 4.1.3 发布）：新增 whats-new-413 接入 version-index。
+export const CONTENT_VERSION = 78
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '4.1.2'
+export const SUPPORTED_APP_VERSION = '4.1.3'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [
