@@ -13,6 +13,7 @@ import { platformRuleOf, isFocused, type PlatformHit, type PlatformId } from '@/
 import { splitParagraphs } from '@/lib/audit/manuscriptCheck'
 import { countWords } from '@/lib/editor/textStats'
 import { contextSnippet } from '@/lib/ai/contextSnippet'
+import { scanPatternCounts } from '@/lib/editor/ahoCorasick'
 
 export interface ChapterFact {
   chapterId: string
@@ -31,14 +32,18 @@ export function chapterFacts(chapters: Chapter[], range: [number, number]): Chap
   return chapters.map(c => {
     const content = c.content || ''
     const paras = splitParagraphs(content)
-    const lens = paras.map(p => countWords(p))
+    let longestParagraph = 0
+    for (let i = 0; i < paras.length; i++) {
+      const len = countWords(paras[i])
+      if (len > longestParagraph) longestParagraph = len
+    }
     const words = countWords(content)
     return {
       chapterId: c.id,
       title: c.title || '（未命名）',
       words,
       paragraphs: paras.length,
-      longestParagraph: lens.length > 0 ? Math.max(...lens) : 0,
+      longestParagraph,
       rangeFlag: words > hi ? 'long' : words < lo ? 'short' : null,
     }
   })
@@ -49,46 +54,46 @@ export function chapterFacts(chapters: Chapter[], range: [number, number]): Chap
  * 自定义词一律归入「自定义」并视为重点关注 —— 作者自己加的词，本来就是他最在意的。
  */
 export function scanByPlatform(text: string, platform: PlatformId, customWords: string[] = []): PlatformHit[] {
+  if (!text) return []
   const rule = platformRuleOf(platform)
-  const hits: PlatformHit[] = []
+  const entriesByWord = new Map<string, Array<{ category: string; focused: boolean }>>()
+  const pushEntry = (word: string, category: string, focused: boolean) => {
+    let list = entriesByWord.get(word)
+    if (!list) { list = []; entriesByWord.set(word, list) }
+    list.push({ category, focused })
+  }
 
   for (const [category, words] of Object.entries(BUILTIN_WORDS)) {
+    const focused = isFocused(rule, category)
     for (const word of words) {
       if (!word) continue
-      let count = 0
-      let firstIdx = -1
-      let idx = text.indexOf(word)
-      while (idx !== -1) {
-        if (count === 0) firstIdx = idx
-        count++
-        idx = text.indexOf(word, idx + word.length)
-      }
-      if (count === 0) continue
-      hits.push({
-        word, count, category,
-        focused: isFocused(rule, category),
-        context: contextSnippet(text, firstIdx, word.length),
-      })
+      pushEntry(word, category, focused)
     }
   }
 
   for (const w of customWords) {
     const word = w.trim()
     if (!word) continue
-    let count = 0
-    let firstIdx = -1
-    let idx = text.indexOf(word)
-    while (idx !== -1) {
-      if (count === 0) firstIdx = idx
-      count++
-      idx = text.indexOf(word, idx + word.length)
+    pushEntry(word, '自定义', true)
+  }
+
+  if (entriesByWord.size === 0) return []
+  const rawHits = scanPatternCounts(text, [...entriesByWord.keys()])
+  const hits: PlatformHit[] = []
+  for (let i = 0; i < rawHits.length; i++) {
+    const h = rawHits[i]
+    const context = contextSnippet(text, h.firstIndex, h.pattern.length)
+    const entries = entriesByWord.get(h.pattern)
+    if (!entries) continue
+    for (let j = 0; j < entries.length; j++) {
+      hits.push({
+        word: h.pattern,
+        count: h.count,
+        category: entries[j].category,
+        focused: entries[j].focused,
+        context,
+      })
     }
-    if (count === 0) continue
-    hits.push({
-      word, count, category: '自定义',
-      focused: true,
-      context: contextSnippet(text, firstIdx, word.length),
-    })
   }
 
   // 重点关注在前，其次按出现次数降序
@@ -130,7 +135,10 @@ export function precheckBook(chapters: Chapter[], platform: PlatformId, customWo
     )
   }
 
-  const worst = [...facts].sort((a, b) => b.longestParagraph - a.longestParagraph)[0]
+  let worst: ChapterFact | undefined
+  for (let i = 0; i < facts.length; i++) {
+    if (!worst || facts[i].longestParagraph > worst.longestParagraph) worst = facts[i]
+  }
   if (worst && worst.longestParagraph >= 500) {
     observations.push(`最长的一段在「${worst.title}」，约 ${worst.longestParagraph} 字 —— 手机上会是一大屏，是否拆段由你定。`)
   }

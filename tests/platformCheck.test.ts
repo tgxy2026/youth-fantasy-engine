@@ -65,6 +65,19 @@ function mkCh(id: string, title: string, content: string): Chapter {
   ok('同一词在晋江档被标关注', hitErotic?.focused === true, JSON.stringify(hitErotic))
   ok('未收录的平台回落到通用档', platformRuleOf('不存在的平台').id === 'general')
   ok('通用档全部类别都算关注', platformRuleOf('general').focusCategories.length === Object.keys(BUILTIN_WORDS).length)
+
+  // 性能与等价回归：500 个自定义词扫 10 万字单趟线性完成
+  const bigCustom = Array.from({ length: 500 }, (_, i) => `自定义检测词${String(i).padStart(3, '0')}`)
+  const bigText = '风吹过青石板路，远山云雾缭绕。'.repeat(6250) + '自定义检测词042出现了两次，自定义检测词042；还有冰毒。'
+  const t0 = performance.now()
+  const bigHits = scanByPlatform(bigText, 'qidian', bigCustom)
+  const scanMs = performance.now() - t0
+  ok('500 自定义词扫 10 万字准确且耗时 <150ms',
+    bigHits.length === 2
+    && bigHits.find(h => h.word === '自定义检测词042')?.count === 2
+    && bigHits.find(h => h.word === '冰毒')?.focused === true
+    && scanMs < 150,
+    `hits=${bigHits.length} ms=${scanMs.toFixed(1)}`)
 }
 
 // ---------- 3) 汇总报告 ----------
