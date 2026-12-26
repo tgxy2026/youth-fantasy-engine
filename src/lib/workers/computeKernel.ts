@@ -254,26 +254,35 @@ export interface ScoreVectorsInput {
   minScore: number
 }
 
-export function scoreRecallVectorsKernel(input: ScoreVectorsInput): { idx: number; score: number }[] {
-  const qv = Float32Array.from(input.queryVec)
+function prepareQueryVec(queryVec: number[]): { qv: Float32Array; invNormA: number } | null {
+  const qv = Float32Array.from(queryVec)
   let na = 0
   for (let i = 0; i < qv.length; i++) na += qv[i] * qv[i]
-  if (na === 0) return []
-  const normA = Math.sqrt(na)
+  if (na === 0) return null
+  return { qv, invNormA: 1 / Math.sqrt(na) }
+}
+
+function cosineScoreVec(qv: Float32Array, invNormA: number, b: Float32Array): number {
+  const n = Math.min(qv.length, b.length)
+  if (n === 0) return -Infinity
+  let dot = 0
+  let nb = 0
+  for (let i = 0; i < n; i++) {
+    const bv = b[i]
+    dot += qv[i] * bv
+    nb += bv * bv
+  }
+  if (nb === 0) return -Infinity
+  return (dot * invNormA) / Math.sqrt(nb)
+}
+
+export function scoreRecallVectorsKernel(input: ScoreVectorsInput): { idx: number; score: number }[] {
+  const q = prepareQueryVec(input.queryVec)
+  if (!q) return []
   const out: { idx: number; score: number }[] = []
   for (const item of input.items) {
     try {
-      const b = new Float32Array(item.vec)
-      const n = Math.min(qv.length, b.length)
-      if (n === 0) continue
-      let dot = 0
-      let nb = 0
-      for (let i = 0; i < n; i++) {
-        dot += qv[i] * b[i]
-        nb += b[i] * b[i]
-      }
-      if (nb === 0) continue
-      const score = dot / (normA * Math.sqrt(nb))
+      const score = cosineScoreVec(q.qv, q.invNormA, new Float32Array(item.vec))
       if (score >= input.minScore) out.push({ idx: item.idx, score })
     } catch {
       /* 跳过损坏向量行 */
@@ -326,12 +335,15 @@ function scoreRecallVectorsCached(
   if (input.indices.some(idx => idx < 0 || idx >= table!.length || !table![idx])) {
     return { hits: [], cacheMiss: true }
   }
-  const scored = scoreRecallVectorsKernel({
-    queryVec: input.queryVec,
-    minScore: input.minScore,
-    items: input.indices.map(idx => ({ idx, vec: table![idx].buffer as ArrayBuffer })),
-  })
-  return { hits: scored, cacheMiss: false }
+  const q = prepareQueryVec(input.queryVec)
+  if (!q) return { hits: [], cacheMiss: false }
+  const hits: { idx: number; score: number }[] = []
+  for (let k = 0; k < input.indices.length; k++) {
+    const idx = input.indices[k]
+    const score = cosineScoreVec(q.qv, q.invNormA, table[idx])
+    if (score >= input.minScore) hits.push({ idx, score })
+  }
+  return { hits, cacheMiss: false }
 }
 
 // ============ 3. 数据体检表格确定性扫描 ============

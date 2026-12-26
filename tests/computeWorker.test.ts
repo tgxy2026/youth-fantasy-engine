@@ -81,6 +81,28 @@ async function main() {
       minScore: 0.5,
     })
     ok('②c 余弦批算按阈值过滤', vHits.length === 1 && vHits[0].idx === 0 && vHits[0].score > 0.9)
+
+    const cKey = 'cw-cache-test'
+    const cSeed = await runComputeTask('semantic:scoreVectorsCached', {
+      cacheKey: cKey,
+      queryVec: [1, 0, 0],
+      minScore: 0.5,
+      indices: [0, 1],
+      rows: [
+        { idx: 0, vec: toVectorBuffer([0.9, 0.1, 0]) },
+        { idx: 1, vec: toVectorBuffer([0, 1, 0]) },
+      ],
+    })
+    const cHit = await runComputeTask('semantic:scoreVectorsCached', {
+      cacheKey: cKey,
+      queryVec: [1, 0, 0],
+      minScore: 0.5,
+      indices: [0, 1],
+    })
+    ok('②d 缓存向量余弦评分命中缓存且与直算一致',
+      !cSeed.cacheMiss && !cHit.cacheMiss
+      && cHit.hits.length === 1 && cHit.hits[0].idx === 0
+      && Math.abs(cHit.hits[0].score - vHits[0].score) < 1e-6)
   }
 
   // ── ③ 数据体检内核与导出指纹任务 ──

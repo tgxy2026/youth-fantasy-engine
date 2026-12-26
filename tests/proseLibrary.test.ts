@@ -622,6 +622,17 @@ async function main() {
     ok('longestCommonCjkRun 精确计算跨标点与换行公共汉字串',
       P.longestCommonCjkRun('雨落在，青石板\n路上很滑', '他踩着青石板路上很滑，差点摔倒') === 7
       && P.longestCommonCjkRun('完全不同', '毫无关系') === 0)
+    const ovCards = [
+      '雨丝，斜斜地落在青石板上！',
+      '微风吹过山坡，野花摇曳生姿，清晨阳光洒满林间小路。',
+      '短句不够长',
+    ]
+    const ovHit = findProseOverlap('她看见微风吹过山坡野花摇曳生姿清晨阳光洒满，转身离去。', ovCards)
+    ok('findProseOverlap 跨标点匹配最长重合且低于阈值不误报',
+      ovHit !== null && ovHit.cardIndex === 1 && ovHit.length >= 18
+      && findProseOverlap('微风吹过山坡野花', ovCards) === null
+      && findProseOverlap('短句不够长', ovCards) === null,
+      JSON.stringify(ovHit))
     ok('整理页：chunkCount 通过 useMemo 记忆化避免每次输入重切块',
       dialogSrc.includes('const chunkCount = useMemo(() => chunkText(sourceText).length, [sourceText])'))
   }

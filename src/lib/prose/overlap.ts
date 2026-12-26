@@ -13,26 +13,56 @@ export interface ProseOverlap {
   cardIndex: number
 }
 
+const HAN_RE = /\p{Script=Han}/u
+
 function cjkOnly(s: string): string {
+  const str = String(s || '')
   let out = ''
-  for (const ch of String(s || '')) if (/\p{Script=Han}/u.test(ch)) out += ch
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i)
+    if (code >= 0x4e00 && code <= 0x9fff) {
+      out += str[i]
+      continue
+    }
+    if (code < 0x2e80) continue
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const pair = str.slice(i, i + 2)
+      i++
+      if (HAN_RE.test(pair)) out += pair
+      continue
+    }
+    const ch = str[i]
+    if (HAN_RE.test(ch)) out += ch
+  }
   return out
 }
 
 /** 返回最长的一段连续重合（≥ threshold 才报）；没有命中返回 null */
 export function findProseOverlap(output: string, cardBodies: string[], threshold = LIMITS.overlapThreshold): ProseOverlap | null {
   const A = cjkOnly(output)
-  if (!A || !Array.isArray(cardBodies) || !cardBodies.length) return null
+  if (A.length < threshold || !Array.isArray(cardBodies) || !cardBodies.length) return null
+  const aLen = A.length
   let best: ProseOverlap | null = null
+  let prev: Uint16Array | Int32Array = new Uint16Array(0)
+  let cur: Uint16Array | Int32Array = new Uint16Array(0)
   for (let ci = 0; ci < cardBodies.length; ci++) {
     const B = cjkOnly(cardBodies[ci])
-    if (!B) continue
-    let prev = new Int32Array(B.length + 1)
-    let cur = new Int32Array(B.length + 1)
-    for (let i = 1; i <= A.length; i++) {
+    const bLen = B.length
+    if (bLen < threshold || (best !== null && bLen <= best.length)) continue
+    const needLen = bLen + 1
+    const needWide = needLen > 65535 && prev instanceof Uint16Array
+    if (needLen > prev.length || needWide) {
+      prev = needLen > 65535 ? new Int32Array(needLen) : new Uint16Array(needLen)
+      cur = needLen > 65535 ? new Int32Array(needLen) : new Uint16Array(needLen)
+    } else {
+      prev.fill(0, 0, needLen)
+    }
+    cur[0] = 0
+    for (let i = 1; i <= aLen; i++) {
+      const codeA = A.charCodeAt(i - 1)
       let rowMax = 0
-      for (let j = 1; j <= B.length; j++) {
-        if (A.charCodeAt(i - 1) === B.charCodeAt(j - 1)) {
+      for (let j = 1; j <= bLen; j++) {
+        if (codeA === B.charCodeAt(j - 1)) {
           const v = prev[j - 1] + 1
           cur[j] = v
           if (v > rowMax) rowMax = v
@@ -42,7 +72,6 @@ export function findProseOverlap(output: string, cardBodies: string[], threshold
         best = { length: rowMax, snippet: A.slice(i - rowMax, i), cardIndex: ci }
       }
       const t = prev; prev = cur; cur = t
-      cur.fill(0)
     }
   }
   return best
