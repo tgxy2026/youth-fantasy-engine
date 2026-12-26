@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { startVisibleInterval } from '@/lib/app/visibleInterval'
 import { Cloud, FolderOpen, LogOut, History, Server, HardDrive, AlertTriangle, ChevronDown, RefreshCw, Layers } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import HelpPopover from '@/components/common/HelpPopover'
@@ -126,17 +127,15 @@ export default function CloudFileSyncBar({ variant = 'panel' }: { variant?: 'pan
       }
       void scanDesktopConflictCopies().then(setConflictCopies).catch(() => {})
     }
-    tick()
-    scanConflicts()
-    const id = setInterval(tick, 3000)
-    const scanId = setInterval(scanConflicts, 30_000)
+    const stopTick = startVisibleInterval(tick, 3000)
+    const stopScan = startVisibleInterval(scanConflicts, 30_000)
     // 宽限 4s（比轮询节拍宽一拍）：等启动恢复跑完再判「未生效」，否则每次开机都闪假告警
     const graceTimer = setTimeout(() => setSyncGracePassed(true), 4000)
     return () => {
       window.removeEventListener('yfe:sync-status', onStatus)
       window.removeEventListener('yfe:sync-data-updated', onDataUpdated)
-      clearInterval(id)
-      clearInterval(scanId)
+      stopTick()
+      stopScan()
       clearTimeout(graceTimer)
     }
   }, [])

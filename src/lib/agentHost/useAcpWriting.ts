@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { startVisibleInterval } from '@/lib/app/visibleInterval'
 import { acpWritingContext } from './acpBridge'
 
 export type AcpWritingState = Awaited<ReturnType<typeof acpWritingContext>>
@@ -16,7 +17,7 @@ export type AcpWritingState = Awaited<ReturnType<typeof acpWritingContext>>
  */
 let current: AcpWritingState = null
 const listeners = new Set<(value: AcpWritingState) => void>()
-let timer: ReturnType<typeof setInterval> | null = null
+let stopPoll: (() => void) | null = null
 let inflight = false
 
 function publish(next: AcpWritingState) {
@@ -38,15 +39,14 @@ async function refresh() {
 }
 
 function startPolling() {
-  if (timer) return
-  void refresh()
-  timer = setInterval(() => void refresh(), 2000)
+  if (stopPoll) return
+  stopPoll = startVisibleInterval(() => void refresh(), 2000)
 }
 
 function stopPolling() {
-  if (!timer) return
-  clearInterval(timer)
-  timer = null
+  if (!stopPoll) return
+  stopPoll()
+  stopPoll = null
 }
 
 export function useAcpWriting(): AcpWritingState {

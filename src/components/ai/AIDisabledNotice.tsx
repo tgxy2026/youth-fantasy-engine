@@ -18,6 +18,7 @@ import { useAIReady } from '@/lib/ai/useAIReady'
 import { AI_DEPENDENT_GROUPS } from '@/lib/ai/aiScope'
 import { LOCAL_MODEL_DISABLED } from '@/lib/aiCore/localModelAccess'
 import { WEB } from '@/lib/app/platform'
+import { startVisibleInterval } from '@/lib/app/visibleInterval'
 import { connectionModeStatus } from '@/lib/agentHost/modeBridge'
 
 export default function AIDisabledNotice({ apiMode }: { apiMode?: boolean }) {
@@ -32,9 +33,8 @@ export default function AIDisabledNotice({ apiMode }: { apiMode?: boolean }) {
       const status = await connectionModeStatus().catch(() => null)
       if (active) setConfirmedApiMode(status?.phase === 'stable' && status.mode === 'api')
     }
-    void refresh()
-    const timer = setInterval(() => void refresh(), 3000)
-    return () => { active = false; clearInterval(timer) }
+    const stop = startVisibleInterval(() => void refresh(), 3000)
+    return () => { active = false; stop() }
   }, [apiMode])
 
   if (!(apiMode ?? (WEB || confirmedApiMode)) || ready) return null

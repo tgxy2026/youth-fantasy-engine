@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react'
 import { KeyRound, RotateCcw } from 'lucide-react'
 import { Z } from '@/lib/app/zLayer'
+import { startVisibleInterval } from '@/lib/app/visibleInterval'
 import { Button } from '@/components/common/Button'
 import { vault } from '@/lib/vault'
 import { ensureVaultMigrated, vaultMigrationSnapshot } from '@/lib/vault/boot'
@@ -23,9 +24,7 @@ export function VaultStatusBanner() {
     setMigration(vaultMigrationSnapshot())
   }
   useEffect(() => {
-    refresh()
-    const t = window.setInterval(refresh, 15000)
-    return () => window.clearInterval(t)
+    return startVisibleInterval(refresh, 15000)
   }, [])
 
   const failed = migration.report?.failed?.length ?? 0

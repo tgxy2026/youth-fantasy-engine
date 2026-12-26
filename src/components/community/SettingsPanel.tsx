@@ -6,6 +6,7 @@
 // 🔴 排行同步默认关闭，与云同步资格无关；关闭 = 撤回，服务端立即删除已上传数据。
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { startVisibleInterval } from '@/lib/app/visibleInterval'
 import { Button } from '@/components/common/Button'
 import { activateSyncCode, fetchProfile, updateProfile } from '@/lib/community/api'
 import { getAllProjects } from '@/lib/db/projects'
@@ -32,8 +33,7 @@ export default function SettingsPanel({ accountId, onProfileChanged }: Props) {
     setProfile(p)
   }, [])
   useEffect(() => {
-    const timer = setInterval(() => setTick((n) => n + 1), 30000)
-    return () => clearInterval(timer)
+    return startVisibleInterval(() => setTick((n) => n + 1), 30000, { immediate: false })
   }, [])
   const [activationCode, setActivationCode] = useState('')
   const [error, setError] = useState('')

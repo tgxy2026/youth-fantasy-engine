@@ -14,6 +14,7 @@
  * 让上层通知「AI 辅助规划」重新读一遍活动模型（否则它手里还是旧的那份）。
  */
 import { useCallback, useEffect, useState } from 'react'
+import { startVisibleInterval } from '@/lib/app/visibleInterval'
 import {
   Cpu, Globe, Loader2, CheckCircle2, FlaskConical,
   Pencil, Trash2,
@@ -104,9 +105,8 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
     const load = () => {
       void connectionModeStatus().then(status => { if (active) setModeStatus(status) }).catch(() => undefined)
     }
-    load()
-    const timer = setInterval(load, 3000)
-    return () => { active = false; clearInterval(timer) }
+    const stop = startVisibleInterval(load, 3000)
+    return () => { active = false; stop() }
   }, [])
 
   // 只在稳定状态同步页签：切换中保留用户选择的目标页，避免界面来回跳。
