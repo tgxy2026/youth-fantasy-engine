@@ -470,10 +470,11 @@ async function main() {
         const imp2 = await store.importPack(dir2, JSON.stringify(ex.pack))
         ok('重复导入同一包：全部按重复跳过，不重复入库', imp2.ok && imp2.imported === 0 && imp2.skippedDup === 4, JSON.stringify(imp2))
         const changed = JSON.parse(JSON.stringify(ex.pack)) as { cards: Array<Record<string, unknown>> }
-        changed.cards = [{ ...changed.cards[0], id: 'pm-20261226-001', title: '同编号新内容', body: makeBody(110, '海风卷着咸味扑上岸，礁石缝里的水退了又满，远处有船影晃了一下。') }]
+        const conflictId = String(changed.cards[0].id || 'pm-20261226-001')
+        changed.cards = [{ ...changed.cards[0], id: conflictId, title: '同编号新内容', body: makeBody(110, '海风卷着咸味扑上岸，礁石缝里的水退了又满，远处有船影晃了一下。') }]
         const imp3 = await store.importPack(dir2, changed)
         const listAfter = await store.listCards(dir2, { limit: 50, withBody: true })
-        const orig = (listAfter.cards || []).find(c => c.id === 'pm-20261226-001') as { title?: string } | undefined
+        const orig = (listAfter.cards || []).find(c => c.id === conflictId) as { title?: string } | undefined
         ok('编号冲突但正文不同 → 用新编号导入，不覆盖原卡', imp3.ok && imp3.imported === 1 && !!orig && orig.title !== '同编号新内容' && (listAfter.total || 0) === 4, JSON.stringify({ imp3, total: listAfter.total }))
         const badPack = { format: 'yfe-prose-pack', schema: 1, cards: [{ title: '坏卡', type: '不存在类', body: '太短', actions: [] }] }
         const imp4 = await store.importPack(dir2, badPack)
