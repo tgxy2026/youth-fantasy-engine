@@ -341,11 +341,14 @@ async function listCards(dir, opts = {}) {
     const total = Number((conn.prepare(`SELECT COUNT(*) AS n FROM cards c ${whereSql}`).get(...params) || {}).n || 0)
     const withBody = opts.withBody === true
     const rows = conn.prepare(`SELECT c.* FROM cards c ${whereSql} ORDER BY c.updated_at DESC, c.id DESC LIMIT ? OFFSET ?`).all(...params, limit, offset)
+    const stats = useStatsMap(conn)
     return {
       ok: true, total, limit, offset,
       cards: rows.map(r => {
         const card = rowToCard(r, withBody)
         card.excerpt = String(r.body || '').slice(0, 60)
+        const s = stats.get(card.id)
+        if (s) { card.usedCount = s.count; card.lastUsedAt = s.lastAt }
         return card
       }),
     }
@@ -513,6 +516,24 @@ function recentIdsFor(conn, projectHash) {
   } catch { return [] }
 }
 
+/** 各卡片累计被带入写作的次数与最近使用时间（来自 usage 表；表缺失 / 损坏时返回空表） */
+function useStatsMap(conn) {
+  const map = new Map()
+  try {
+    const rows = conn.prepare('SELECT card_ids, used_at FROM usage ORDER BY used_at DESC LIMIT 500').all()
+    for (const r of rows) {
+      const at = Number(r.used_at) || 0
+      for (const id of parseJsonArr(r.card_ids)) {
+        if (!id) continue
+        const cur = map.get(id)
+        if (cur) cur.count += 1
+        else map.set(id, { count: 1, lastAt: at })
+      }
+    }
+  } catch {}
+  return map
+}
+
 /**
  * 召回：硬过滤 → FTS/标签打分 → 动作加权 → 多样性 → 冷却 → 预算整张装入。
  * query / requirement 只在内存里用，不写日志、不落盘。
@@ -546,7 +567,9 @@ async function recall(dir, req = {}) {
       const rows = conn.prepare('SELECT * FROM cards').all()
       const cards = rows.map(r => rowToCard(r, true))
       const recentIds = recentIdsFor(conn, req.projectHash || '')
-      const sel = P.selectForRecall({ cards, action, query, requirement, maxCards, maxChars, local, ftsScores, recentIds })
+      const useCounts = {}
+      for (const [id, s] of useStatsMap(conn)) useCounts[id] = s.count
+      const sel = P.selectForRecall({ cards, action, query, requirement, maxCards, maxChars, local, ftsScores, recentIds, useCounts })
       return {
         ok: true,
         cards: sel.cards.map(x => ({
@@ -629,6 +652,88 @@ async function deleteDraft(dir, id) {
   try { await fsp.rm(abs, { force: true }); return { ok: true } } catch (e) { return { ok: false, error: errMsg(e) } }
 }
 
+// ---------- 查重 / 语料包（本地备份与迁移） ----------
+
+/** 全库查重：返回正文相似度 ≥ 阈值的卡片对（按相似度降序，最多 duplicatesMaxPairs 对） */
+async function findDuplicates(dir) {
+  if (typeof dir !== 'string' || !dir.trim()) return { ok: false, error: '未选择语料库目录' }
+  if (!fs.existsSync(dir)) return { ok: false, error: '语料库目录不存在或未连接' }
+  const ready = await openIndexReady(dir)
+  if (!ready.ok) return ready
+  try {
+    const rows = ready.conn.prepare('SELECT id, title, body FROM cards').all()
+    const pairs = P.findDuplicates(rows.map(r => ({ id: r.id, title: r.title || '', body: r.body || '' })))
+    return { ok: true, scanned: rows.length, pairs }
+  } catch (e) {
+    return { ok: false, error: `查重失败：${errMsg(e)}` }
+  } finally { try { ready.conn.close() } catch {} }
+}
+
+/** 导出语料包（纯数据 JSON，只读 cards 目录；不写任何文件，由调用方决定保存位置） */
+async function exportPack(dir) {
+  if (typeof dir !== 'string' || !dir.trim()) return { ok: false, error: '未选择语料库目录' }
+  const loaded = await loadCardsFromDisk(dir)
+  if (!loaded.ok) return { ok: false, error: loaded.error }
+  const pack = P.buildCorpusPack(loaded.cards.map(x => x.card))
+  return { ok: true, pack, count: pack.count }
+}
+
+/**
+ * 导入语料包：逐张校验（与新建卡片同一份 validateCard）→ 正文重复跳过 → 编号冲突改用新编号 → 写文件 → 重建索引。
+ * 不覆盖、不删除现有卡片；失败卡片只计入 skippedInvalid 并给出前 5 条原因。
+ */
+async function importPack(dir, input) {
+  if (typeof dir !== 'string' || !dir.trim()) return { ok: false, error: '未选择语料库目录' }
+  const parsed = P.parseCorpusPack(input)
+  if (!parsed.ok) return { ok: false, error: parsed.error }
+  const loaded = await loadCardsFromDisk(dir)
+  if (!loaded.ok) return { ok: false, error: loaded.error }
+  try {
+    ensureLayout(dir)
+    const usedIds = new Set(loaded.cards.map(x => String(x.card.id || '')))
+    const accepted = loaded.cards.map(x => ({ title: x.card.title || '', body: x.card.body || '' }))
+    const dateStr = todayStamp()
+    let imported = 0, skippedDup = 0, skippedInvalid = 0
+    const errors = []
+    for (const raw of parsed.pack.cards) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { skippedInvalid++; continue }
+      const prepared = { ...raw }
+      if (!P.CARD_ID_RE.test(String(prepared.id || ''))) prepared.id = ''
+      prepared.schema = P.SCHEMA_VERSION
+      if (typeof prepared.allowExternal !== 'boolean') prepared.allowExternal = false
+      if (typeof prepared.enabled !== 'boolean') prepared.enabled = true
+      const body = P.normalizeText(prepared.body).trim()
+      // 与库内 / 本批已导入卡片正文重复 → 跳过，不产生重复卡
+      if (body && accepted.some(x => P.similarity(body, x.body) >= P.LIMITS.dedupeSimilarity)) { skippedDup++; continue }
+      if (!prepared.id || usedIds.has(prepared.id)) prepared.id = P.nextCardId([...usedIds], dateStr)
+      const v = P.validateCard(prepared)
+      if (!v.ok) {
+        skippedInvalid++
+        if (errors.length < 5) errors.push(`${String(raw.title || raw.id || '未命名')}：${v.errors[0] || '字段不合法'}`)
+        continue
+      }
+      const rel = P.cardRelPath(v.card)
+      const abs = P.resolveInsideDir(cardsDir(dir), rel)
+      if (!abs) {
+        skippedInvalid++
+        if (errors.length < 5) errors.push(`${v.card.title}：路径越界`)
+        continue
+      }
+      await atomicWrite(abs, P.serializeCard(v.card))
+      usedIds.add(v.card.id)
+      accepted.push({ title: v.card.title, body: v.card.body })
+      imported++
+    }
+    if (imported > 0) {
+      const r = await reindex(dir)
+      if (!r.ok) return { ok: false, error: r.error || '导入后重建索引失败（卡片文件已写入）' }
+    }
+    return { ok: true, total: parsed.pack.cards.length, imported, skippedDup, skippedInvalid, errors }
+  } catch (e) {
+    return { ok: false, error: `导入语料包失败：${errMsg(e)}` }
+  }
+}
+
 module.exports = {
   ensureLayout,
   reindex,
@@ -643,5 +748,8 @@ module.exports = {
   listDrafts,
   readDraft,
   deleteDraft,
+  findDuplicates,
+  exportPack,
+  importPack,
   _internal: { cardsDir, inboxDir, dataDir, trashDir, indexFile, loadCardsFromDisk, todayStamp },
 }

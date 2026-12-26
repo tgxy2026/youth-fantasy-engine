@@ -23,6 +23,7 @@ const LIMITS = CONTRACT.limits
 const DEFAULTS = CONTRACT.defaults
 const CARD_ID_RE = /^pm-\d{8}-\d{3}$/
 const SCHEMA_VERSION = CONTRACT.schema
+const CORPUS_PACK_FORMAT = 'yfe-prose-pack'
 
 // ---------- 字数口径（与 src/lib/editor/textStats.ts 的 countWords(text, 'text') 等价） ----------
 const SINGLE_LETTER_RE = /^[\p{L}\p{N}]$/u
@@ -427,8 +428,11 @@ function selectForRecall(p) {
     for (const t of techs) if (weights.techniques.includes(t)) prior += 0.3
     if (weights.types.includes(card.type)) prior += 0.6
     if (Array.isArray(card.actions) && mapped && card.actions.includes(mapped)) prior += 0.4
+    // 使用频次轻加权：常用卡在同等相关时略优先（最多 +0.2）；有内容命中门槛兜底，不会把无关卡拉进来
+    const useN = Math.min(LIMITS.useBoostMaxUses, Math.max(0, Number((p.useCounts || {})[card.id] || 0)))
     let score = content + prior
     if (recent.has(card.id)) score *= 0.25
+    score += useN * LIMITS.useBoostPerUse
     if (score >= 0.3) scored.push({ card, score, words: countWords(card.body || '') })
   }
   scored.sort((a, b) => b.score - a.score || String(a.card.id).localeCompare(String(b.card.id)))
@@ -475,7 +479,72 @@ function longestCommonCjkRun(a, b) {
   return best
 }
 
+// ---------- 查重面板：全库两两比对（字符 3-gram Dice） ----------
+/**
+ * 找出正文相似度 ≥ 阈值的卡片对（按相似度降序，最多 duplicatesMaxPairs 对）。
+ * @param {Array<{id:string,title?:string,body?:string}>} cards
+ * @param {number} [threshold] 默认 LIMITS.dedupeSimilarity（0.8）
+ */
+function findDuplicates(cards, threshold) {
+  const t = Number.isFinite(threshold) ? Number(threshold) : LIMITS.dedupeSimilarity
+  const list = (Array.isArray(cards) ? cards : []).filter(c => c && typeof c.body === 'string' && c.body.trim())
+  const pairs = []
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const sim = similarity(list[i].body, list[j].body)
+      if (sim >= t) {
+        pairs.push({
+          aId: String(list[i].id || ''), aTitle: String(list[i].title || ''),
+          bId: String(list[j].id || ''), bTitle: String(list[j].title || ''),
+          similarity: Math.round(sim * 100) / 100,
+        })
+      }
+    }
+  }
+  pairs.sort((x, y) => y.similarity - x.similarity || x.aId.localeCompare(y.aId))
+  return pairs.slice(0, LIMITS.duplicatesMaxPairs)
+}
+
+// ---------- 语料包（本地备份 / 迁移：JSON 单文件） ----------
+const PACK_CARD_FIELDS = [
+  'id', 'schema', 'title', 'type', 'techniques', 'scene', 'mood', 'actions',
+  'genres', 'pov', 'strength', 'source', 'allowExternal', 'enabled', 'body',
+]
+
+/** 把卡片整理成可导出 / 可迁移的纯数据包（不含路径、时间戳等机器相关信息） */
+function buildCorpusPack(cards, now) {
+  const list = (Array.isArray(cards) ? cards : []).filter(c => c && typeof c === 'object')
+  const out = []
+  for (const c of list) {
+    const item = {}
+    for (const k of PACK_CARD_FIELDS) if (c[k] !== undefined) item[k] = c[k]
+    out.push(item)
+    if (out.length >= LIMITS.packMaxCards) break
+  }
+  return {
+    format: CORPUS_PACK_FORMAT,
+    schema: SCHEMA_VERSION,
+    exportedAt: Number.isFinite(Number(now)) ? Number(now) : Date.now(),
+    count: out.length,
+    cards: out,
+  }
+}
+
+/** 解析语料包（字符串或对象）；只认 format 正确且 cards 为数组的包，不做字段改写 */
+function parseCorpusPack(input) {
+  let obj = input
+  if (typeof input === 'string') {
+    try { obj = JSON.parse(input) } catch { return { ok: false, error: '语料包不是合法 JSON' } }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, error: '语料包格式不正确' }
+  if (obj.format !== CORPUS_PACK_FORMAT) return { ok: false, error: '不是语料包文件（缺少 format: yfe-prose-pack）' }
+  if (!Array.isArray(obj.cards)) return { ok: false, error: '语料包缺少 cards 数组' }
+  if (obj.cards.length > LIMITS.packMaxCards) return { ok: false, error: `单个语料包最多 ${LIMITS.packMaxCards} 张卡片` }
+  return { ok: true, pack: { schema: Number(obj.schema) || SCHEMA_VERSION, exportedAt: Number(obj.exportedAt) || 0, cards: obj.cards } }
+}
+
 export {
+  CORPUS_PACK_FORMAT,
   CONTRACT,
   LIMITS,
   DEFAULTS,
@@ -501,8 +570,12 @@ export {
   extractTerms,
   selectForRecall,
   longestCommonCjkRun,
+  findDuplicates,
+  buildCorpusPack,
+  parseCorpusPack,
 }
 export default {
+  CORPUS_PACK_FORMAT,
   CONTRACT,
   LIMITS,
   DEFAULTS,
@@ -528,4 +601,7 @@ export default {
   extractTerms,
   selectForRecall,
   longestCommonCjkRun,
+  findDuplicates,
+  buildCorpusPack,
+  parseCorpusPack,
 }

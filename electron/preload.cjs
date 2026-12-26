@@ -310,6 +310,9 @@ contextBridge.exposeInMainWorld('electronProseLibrary', {
   listDrafts: (payload) => ipcRenderer.invoke('prose:listDrafts', payload),
   readDraft: (payload) => ipcRenderer.invoke('prose:readDraft', payload),
   deleteDraft: (payload) => ipcRenderer.invoke('prose:deleteDraft', payload),
+  duplicates: (payload) => ipcRenderer.invoke('prose:duplicates', payload),
+  exportPack: (payload) => ipcRenderer.invoke('prose:exportPack', payload),
+  importPack: (payload) => ipcRenderer.invoke('prose:importPack', payload),
 })
 
 // 3.7.4 · WCP 本地 Agent 工作区（WCP-Local）：默认根 / 可写探活 / 原子增量同步 /

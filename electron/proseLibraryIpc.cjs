@@ -143,6 +143,54 @@ function createProseLibraryIpc({ ipcMain, app, dialog, dataFile }) {
     const g = guardDir(p.dir); if (!g.ok) return g
     return store.deleteDraft(g.dir, p.id)
   }))
+
+  // 4.1.1 · 增强：全库查重（只读索引，不改任何文件）
+  ipcMain.handle('prose:duplicates', wrap(async (p) => {
+    const g = guardDir(p.dir); if (!g.ok) return g
+    return store.findDuplicates(g.dir)
+  }))
+
+  // 4.1.1 · 增强：导出语料包（用户选保存位置，写单个 JSON 文件；库内文件只读）
+  ipcMain.handle('prose:exportPack', wrap(async (p) => {
+    const g = guardDir(p.dir); if (!g.ok) return g
+    const ex = await store.exportPack(g.dir)
+    if (!ex.ok) return ex
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+    const r = await dialog.showSaveDialog({
+      title: '导出语料包（本地备份 / 迁移用）',
+      defaultPath: `yfe-prose-pack-${stamp}.json`,
+      filters: [{ name: '语料包', extensions: ['json'] }],
+    })
+    if (r.canceled || !r.filePath) return { ok: false, cancelled: true, error: null }
+    try {
+      await fsp.writeFile(r.filePath, JSON.stringify(ex.pack, null, 2), 'utf-8')
+      return { ok: true, path: r.filePath, count: ex.count }
+    } catch (e) {
+      return { ok: false, error: `写入语料包失败：${e && e.message ? e.message : String(e)}` }
+    }
+  }))
+
+  // 4.1.1 · 增强：导入语料包（只导入合法卡片；重复跳过；编号冲突改用新编号；不覆盖现有卡）
+  ipcMain.handle('prose:importPack', wrap(async (p) => {
+    const g = guardDir(p.dir); if (!g.ok) return g
+    const r = await dialog.showOpenDialog({
+      title: '选择要导入的语料包（.json）',
+      properties: ['openFile'],
+      filters: [{ name: '语料包', extensions: ['json'] }],
+    })
+    if (r.canceled || !r.filePaths || !r.filePaths.length) return { ok: false, cancelled: true, error: null }
+    const file = r.filePaths[0]
+    try {
+      const st = await fsp.stat(file)
+      if (!st.isFile()) return { ok: false, error: '所选路径不是文件' }
+      if (st.size > P.LIMITS.packFileMaxBytes) return { ok: false, error: `语料包超过 ${Math.round(P.LIMITS.packFileMaxBytes / 1024 / 1024)} MB 上限` }
+      const text = await fsp.readFile(file, 'utf-8')
+      const out = await store.importPack(g.dir, text)
+      return { ...out, source: path.basename(file) }
+    } catch (e) {
+      return { ok: false, error: `读取语料包失败：${e && e.message ? e.message : String(e)}` }
+    }
+  }))
 }
 
 module.exports = { createProseLibraryIpc }

@@ -39,6 +39,9 @@ const store = req('../shared/proseLibraryStore.cjs') as {
   listDrafts(dir: string): Promise<Res & { drafts?: Array<{ id: string }> }>
   readDraft(dir: string, id: string): Promise<Res & { draft?: Record<string, unknown> }>
   deleteDraft(dir: string, id: string): Promise<Res>
+  findDuplicates(dir: string): Promise<Res & { scanned?: number; pairs?: Array<{ aId: string; aTitle: string; bId: string; bTitle: string; similarity: number }> }>
+  exportPack(dir: string): Promise<Res & { pack?: { format: string; count: number; cards: unknown[] }; count?: number }>
+  importPack(dir: string, input: unknown): Promise<Res & { total?: number; imported?: number; skippedDup?: number; skippedInvalid?: number; errors?: string[] }>
   _internal: { indexFile(dir: string): string }
 }
 
@@ -184,6 +187,40 @@ async function main() {
     ok('没有命中就返回空，不硬凑', none.cards.length === 0)
     const unrelated = P.selectForRecall({ cards, action: 'polish', query: '量子计算机的散热设计说明', maxCards: 3, maxChars: 480, local: true })
     ok('与素材内容完全无关的查询：类型相同也不硬塞，返回空', unrelated.cards.length === 0, JSON.stringify(unrelated.cards.map(x => x.card.id)))
+
+    // 4.1.1 · 增强：使用频次轻加权（同等相关时常用卡略优先；无关查询仍不命中）
+    // 两张卡只命中同一个查询词「雨夜」（都含一次、都不含「巷子」），基础分相同；仅 012 有使用次数
+    const sameA = mk('pm-20261226-011', { body: '雨夜' + '他走在长街上听见风把灯影吹得晃了又晃，脚步却没有停下来。'.repeat(6) })
+    const sameB = mk('pm-20261226-012', { body: '雨夜' + '她坐在窗边看檐角的水线断了又连，手里的茶凉了也没有喝。'.repeat(6) })
+    const baseSel = P.selectForRecall({ cards: [sameA, sameB], action: 'polish', query: '雨夜 巷子', maxCards: 2, maxChars: 480, local: true })
+    const hotSel = P.selectForRecall({ cards: [sameA, sameB], action: 'polish', query: '雨夜 巷子', maxCards: 2, maxChars: 480, local: true, useCounts: { 'pm-20261226-012': 4 } })
+    ok('使用频次加权：同等相关时，被用过 4 次的卡升到前面', !!baseSel.cards[0] && baseSel.cards[0].card.id === 'pm-20261226-011' && !!hotSel.cards[0] && hotSel.cards[0].card.id === 'pm-20261226-012', hotSel.cards.map(x => [x.card.id, x.score.toFixed(2)]).join(','))
+    const unrelatedHot = P.selectForRecall({ cards: [sameA, sameB], action: 'polish', query: '量子计算机的散热设计说明', maxCards: 3, maxChars: 480, local: true, useCounts: { 'pm-20261226-012': 99 } })
+    ok('使用频次再高也不会让无关查询命中', unrelatedHot.cards.length === 0)
+  }
+
+  // ---------- ⑤-b 查重面板 / 语料包（纯函数） ----------
+  {
+    const bodyA = makeBody(110, '雨点敲在瓦上，他抬头看了一眼檐角的水线，慢慢把门掩上。')
+    const bodyB = makeBody(110, '雪片撞在窗纸上，炭盆里的火星一跳，屋里静得能听见呼吸。')
+    const dupCards = [
+      { id: 'pm-20261226-001', title: '卡A', body: bodyA },
+      { id: 'pm-20261226-002', title: '卡B', body: bodyA },
+      { id: 'pm-20261226-003', title: '卡C', body: bodyB },
+    ]
+    const pairs = P.findDuplicates(dupCards)
+    ok('查重：正文相同 → 报 1 对并给相似度 1', pairs.length === 1 && pairs[0].aId === 'pm-20261226-001' && pairs[0].bId === 'pm-20261226-002' && pairs[0].similarity >= 0.99, JSON.stringify(pairs))
+    ok('查重：阈值提高 / 内容不同 → 不报', P.findDuplicates(dupCards, 1.01).length === 0 && P.findDuplicates([dupCards[0], dupCards[2]]).length === 0)
+    ok('查重：空正文不参与比对', P.findDuplicates([{ id: 'a', title: 'x', body: '' }, { id: 'b', title: 'y', body: '' }]).length === 0)
+
+    const built = P.buildCorpusPack([
+      { ...dupCards[0], relPath: 'x/y.md', updatedAt: 123, extra: 'should-not-leak' } as never,
+    ], 1000)
+    ok('语料包：带 format / schema / exportedAt，去掉路径时间等机器字段', built.format === 'yfe-prose-pack' && built.schema === 1 && built.exportedAt === 1000 && built.count === 1
+      && !('relPath' in (built.cards[0] as object)) && !('updatedAt' in (built.cards[0] as object)) && !('extra' in (built.cards[0] as object)))
+    ok('语料包：parse 往返成功', P.parseCorpusPack(JSON.stringify(built)).ok && P.parseCorpusPack(built).ok)
+    ok('语料包：非法 JSON / 格式不对 / 缺 cards 被拒', !P.parseCorpusPack('{oops').ok && !P.parseCorpusPack({ format: 'x', cards: [] }).ok && !P.parseCorpusPack({ format: 'yfe-prose-pack' }).ok)
+    ok('语料包：超过上限张数被拒', !P.parseCorpusPack({ format: 'yfe-prose-pack', cards: new Array(P.LIMITS.packMaxCards + 1).fill({}) }).ok)
   }
 
   // ---------- ⑥ 注入块 / 预算 ----------
@@ -338,6 +375,9 @@ async function main() {
       ok('markUsed 记录成功', used.ok)
       const recAfter = await store.recall(dir, { action: 'polish', query: '雨夜 长街', local: true, projectHash: 'p-abc' })
       ok('用过的卡被降权（不排第一）', recAfter.ok && recAfter.cards!.length >= 1 && recAfter.cards![0].id !== id1, JSON.stringify(recAfter.cards?.map(c => [c.id, c.score])))
+      const withUse = await store.listCards(dir, { query: '雨夜' })
+      const usedRow = (withUse.cards || []).find(c => c.id === id1) as { usedCount?: number } | undefined
+      ok('列表带使用次数（来自 usage 记录）', !!usedRow && usedRow.usedCount === 1, JSON.stringify(withUse.cards))
 
       // 草稿
       const sd = await store.saveDraft(dir, 'batch1', { schema: 1, batchId: 'batch1', candidates: [] })
@@ -355,7 +395,7 @@ async function main() {
       ok('删除后列表剩 2 张', (await store.status(dir)).cardCount === 2)
 
       // 外部直接往 cards 里放文件 → status 发现数量不一致自动重建
-      const extra = { id: 'pm-20261226-050', schema: 1, title: '外部放入', type: '心理描写', techniques: ['心理外化'], scene: [], mood: [], actions: ['润色'], genres: ['通用'], pov: '不限', strength: '中', source: '自写', allowExternal: false, enabled: true, body: makeBody(100) }
+      const extra = { id: 'pm-20261226-050', schema: 1, title: '外部放入', type: '心理描写', techniques: ['心理外化'], scene: [], mood: [], actions: ['润色'], genres: ['通用'], pov: '不限', strength: '中', source: '自写', allowExternal: false, enabled: true, body: makeBody(100, '他把那句话在舌尖上压了很久，终究没有说出口，只把窗子推开一条缝。') }
       const extraPath = path.join(dir, 'cards', '心理描写', 'pm-20261226-050.md')
       fs.mkdirSync(path.dirname(extraPath), { recursive: true })
       fs.writeFileSync(extraPath, P.serializeCard(extra), 'utf-8')
@@ -363,6 +403,36 @@ async function main() {
       ok('cards 里出现外部新文件 → status 自动重建索引（3 张）', st2.ok && st2.cardCount === 3)
       const lb = await store.listCards(dir, { withBody: true, limit: 2 })
       ok('列表 withBody:true 返回完整正文（整理页全库查重用）', lb.ok && (lb.cards || []).every(c => typeof (c as { body?: string }).body === 'string' && ((c as { body?: string }).body || '').length > 0))
+
+      // 4.1.1 · 增强：全库查重（再建一张同正文的卡）
+      const dupSave = await store.saveCard(dir, { title: '重复卡', type: '心理描写', techniques: ['心理外化'], scene: [], mood: [], actions: ['润色'], genres: ['通用'], pov: '不限', strength: '中', source: '自写', allowExternal: false, enabled: true, body: makeBody(100, '他把那句话在舌尖上压了很久，终究没有说出口，只把窗子推开一条缝。') })
+      ok('重复卡已建（测试前提）', dupSave.ok, dupSave.error || '')
+      const dups = await store.findDuplicates(dir)
+      ok('存储查重：报出正文相同的一对', dups.ok && (dups.pairs || []).some(p => (p.aId === 'pm-20261226-050' && p.bId === dupSave.card?.id) || (p.bId === 'pm-20261226-050' && p.aId === dupSave.card?.id)), JSON.stringify(dups.pairs))
+
+      // 4.1.1 · 增强：语料包导出 / 导入（本地备份与迁移）
+      const ex = await store.exportPack(dir)
+      ok('导出语料包：含全部 4 张卡片且格式为 yfe-prose-pack', ex.ok && ex.pack?.format === 'yfe-prose-pack' && ex.count === 4 && ex.pack?.cards.length === 4, JSON.stringify({ ok: ex.ok, count: ex.count, err: ex.error }))
+      const dir2 = await fsp.mkdtemp(path.join(os.tmpdir(), 'yfe-prose-import-'))
+      try {
+        store.ensureLayout(dir2)
+        const imp1 = await store.importPack(dir2, JSON.stringify(ex.pack))
+        ok('导入到空库：3 张不同正文入库、1 张包内重复被跳过', imp1.ok && imp1.imported === 3 && imp1.skippedDup === 1 && imp1.skippedInvalid === 0, JSON.stringify(imp1))
+        const stB = await store.status(dir2)
+        ok('导入后索引与卡片数一致', stB.ok && stB.cardCount === 3, JSON.stringify(stB))
+        const imp2 = await store.importPack(dir2, JSON.stringify(ex.pack))
+        ok('重复导入同一包：全部按重复跳过，不重复入库', imp2.ok && imp2.imported === 0 && imp2.skippedDup === 4, JSON.stringify(imp2))
+        const changed = JSON.parse(JSON.stringify(ex.pack)) as { cards: Array<Record<string, unknown>> }
+        changed.cards = [{ ...changed.cards[0], id: 'pm-20261226-001', title: '同编号新内容', body: makeBody(110, '海风卷着咸味扑上岸，礁石缝里的水退了又满，远处有船影晃了一下。') }]
+        const imp3 = await store.importPack(dir2, changed)
+        const listAfter = await store.listCards(dir2, { limit: 50, withBody: true })
+        const orig = (listAfter.cards || []).find(c => c.id === 'pm-20261226-001') as { title?: string } | undefined
+        ok('编号冲突但正文不同 → 用新编号导入，不覆盖原卡', imp3.ok && imp3.imported === 1 && !!orig && orig.title !== '同编号新内容' && (listAfter.total || 0) === 4, JSON.stringify({ imp3, total: listAfter.total }))
+        const badPack = { format: 'yfe-prose-pack', schema: 1, cards: [{ title: '坏卡', type: '不存在类', body: '太短', actions: [] }] }
+        const imp4 = await store.importPack(dir2, badPack)
+        ok('导入时非法卡片被跳过并返回原因', imp4.ok && imp4.imported === 0 && imp4.skippedInvalid === 1 && (imp4.errors || []).length === 1, JSON.stringify(imp4))
+        ok('格式不对的包整体拒绝', !(await store.importPack(dir2, '{"x":1}')).ok)
+      } finally { await fsp.rm(dir2, { recursive: true, force: true }).catch(() => {}) }
 
       // 读失败 ≠ 空库：目录被删后 status 返回不存在（exists:false），不重建
       const gone = path.join(os.tmpdir(), 'yfe-prose-not-exist-' + Date.now())
@@ -399,11 +469,12 @@ async function main() {
     const preloadSrc = fs.readFileSync(path.join(here, '..', 'electron', 'preload.cjs'), 'utf-8')
     ok('主进程已注册 prose:* IPC', mainSrc.includes('createProseLibraryIpc({ ipcMain, app, dialog, dataFile })'))
     ok('preload 暴露 electronProseLibrary', preloadSrc.includes("exposeInMainWorld('electronProseLibrary'"))
-    for (const ch of ['status', 'chooseDir', 'pickTextFile', 'list', 'readCard', 'saveCard', 'deleteCard', 'reindex', 'recall', 'markUsed', 'saveDraft', 'listDrafts', 'readDraft', 'deleteDraft']) {
+    const PROSE_CHANNELS = ['status', 'chooseDir', 'pickTextFile', 'list', 'readCard', 'saveCard', 'deleteCard', 'reindex', 'recall', 'markUsed', 'saveDraft', 'listDrafts', 'readDraft', 'deleteDraft', 'duplicates', 'exportPack', 'importPack']
+    for (const ch of PROSE_CHANNELS) {
       if (!preloadSrc.includes(`invoke('prose:${ch}'`)) ok(`IPC 通道 prose:${ch} 存在`, false)
     }
     const ipcSrc = fs.readFileSync(path.join(here, '..', 'electron', 'proseLibraryIpc.cjs'), 'utf-8')
-    ok('14 个 IPC 通道全部接线', ['status', 'chooseDir', 'pickTextFile', 'list', 'readCard', 'saveCard', 'deleteCard', 'reindex', 'recall', 'markUsed', 'saveDraft', 'listDrafts', 'readDraft', 'deleteDraft'].every(c => preloadSrc.includes(`invoke('prose:${c}'`) && ipcSrc.includes(`ipcMain.handle('prose:${c}'`)))
+    ok('17 个 IPC 通道全部接线（含查重 / 导出导入语料包）', PROSE_CHANNELS.every(c => preloadSrc.includes(`invoke('prose:${c}'`) && ipcSrc.includes(`ipcMain.handle('prose:${c}'`)))
 
     ok('整章改写召回查询保留头 2000 + 尾 600（不再被 3000 字上限截掉尾段）', rewriteSrc.includes('text.slice(0, 2000)') && rewriteSrc.includes('text.slice(-600)'))
     const selfRefineSrc = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'outline', 'selfRefine.ts'), 'utf-8')
@@ -419,6 +490,9 @@ async function main() {
     ok('审核入库 / 切回卡片页触发卡片列表刷新（页签保活不残留 0 张）', dialogSrc.includes('refreshKey={cardsRefresh}') && dialogSrc.includes('setCardsRefresh(n => n + 1)') && dialogSrc.includes("if (t.key === 'cards')"))
     ok('语料库工作区支持内嵌直览：卡片正文 + 状态 / 来源筛选', dialogSrc.includes('inline?: boolean') && dialogSrc.includes('withBody: true') && dialogSrc.includes('按启停状态筛选') && dialogSrc.includes('按来源筛选'))
     ok('语料库面板接入说明包含 AI 伴写', settingsSrc.includes('AI 伴写'))
+    ok('卡片工具栏：查重 / 导出语料包（向上）/ 导入语料包（向下）', dialogSrc.includes('查重') && dialogSrc.includes('<FileUp size={11} /> 导出语料包') && dialogSrc.includes('<FileDown size={11} /> 导入语料包'))
+    ok('卡片行：复制正文走统一 copyText（禁裸 navigator.clipboard）+ 显示使用次数', dialogSrc.includes('copyText(') && dialogSrc.includes('已复制卡片正文') && !dialogSrc.includes('navigator.clipboard') && dialogSrc.includes('用过 {c.usedCount} 次'))
+    ok('编辑表单：手法 / 场景 / 情绪带词表 datalist 建议', dialogSrc.includes('list="prose-tech-suggest"') && dialogSrc.includes('prose-scene-suggest') && dialogSrc.includes('prose-mood-suggest'))
   }
 
   console.log(`\nproseLibrary: ${pass} passed, ${fail} failed`)

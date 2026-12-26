@@ -3,7 +3,7 @@
 // 只认 preload 注入的 `window.electronProseLibrary`（仅 Electron 桌面版存在；网页 / 便携版为 null → 设置卡隐藏）。
 // 所有调用收成永不抛的 Promise：IPC 失败 / 桥缺失一律 { ok:false, error }，调用方按「本次无参考」处理。
 import type {
-  ProseCard, ProseCardSummary, ProseRecallResult, ProseSettings, ProseCandidate,
+  ProseCard, ProseCardSummary, ProseRecallResult, ProseSettings, ProseCandidate, ProseDuplicatePair,
 } from '../../../shared/proseLibrary.mjs'
 
 export interface ProseStatus {
@@ -76,6 +76,12 @@ export interface ProseLibraryBridge {
   listDrafts(p: { dir: string }): Promise<{ ok: boolean; drafts?: ProseDraftItem[]; error?: string }>
   readDraft(p: { dir: string; id: string }): Promise<{ ok: boolean; draft?: ProseDraft; error?: string }>
   deleteDraft(p: { dir: string; id: string }): Promise<{ ok: boolean; error?: string }>
+  duplicates(p: { dir: string }): Promise<{ ok: boolean; scanned?: number; pairs?: ProseDuplicatePair[]; error?: string }>
+  exportPack(p: { dir: string }): Promise<{ ok: boolean; cancelled?: boolean; path?: string; count?: number; error?: string | null }>
+  importPack(p: { dir: string }): Promise<{
+    ok: boolean; cancelled?: boolean; source?: string; total?: number; imported?: number
+    skippedDup?: number; skippedInvalid?: number; errors?: string[]; error?: string | null
+  }>
 }
 
 declare global {
@@ -175,6 +181,21 @@ export const proseApi = {
     if (!b) return { ok: false, error: '当前形态不支持语料库' }
     return safeCall(() => b.deleteDraft({ dir, id }), { ok: false, error: '' })
   },
+  async duplicates(dir: string) {
+    const b = getProseBridge()
+    if (!b) return { ok: false, error: '当前形态不支持语料库' }
+    return safeCall(() => b.duplicates({ dir }), { ok: false, error: '' })
+  },
+  async exportPack(dir: string) {
+    const b = getProseBridge()
+    if (!b) return { ok: false, error: '当前形态不支持语料库' }
+    return safeCall(() => b.exportPack({ dir }), { ok: false, error: '' })
+  },
+  async importPack(dir: string) {
+    const b = getProseBridge()
+    if (!b) return { ok: false, error: '当前形态不支持语料库' }
+    return safeCall(() => b.importPack({ dir }), { ok: false, error: '' })
+  },
 }
 
-export type { ProseCard, ProseCardSummary, ProseRecallResult, ProseSettings, ProseCandidate }
+export type { ProseCard, ProseCardSummary, ProseRecallResult, ProseSettings, ProseCandidate, ProseDuplicatePair }

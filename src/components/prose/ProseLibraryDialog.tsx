@@ -4,12 +4,12 @@
 // 三个子页签：卡片（浏览 / 编辑 / 启停 / 删除）｜整理（粘贴或选文件 → 仅本地模型出候选）｜审核（逐张通过 / 修改 / 弃用 → 入库）。
 // 🔴 卡片与草稿都只通过 IPC 读写用户选定目录；本组件不接触 fs，不往引擎数据里写任何素材内容。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, FolderOpen, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
+import { Check, Copy, FileDown, FileUp, FolderOpen, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import NumberField from '@/components/common/NumberField'
-import { showToast } from '@/components/dialogs/dialogs'
-import { proseApi, type ProseCard, type ProseCardSummary, type ProseDraft, type ProseDraftCandidate } from '@/lib/prose/bridge'
+import { copyText, showToast } from '@/components/dialogs/dialogs'
+import { proseApi, type ProseCard, type ProseCardSummary, type ProseDraft, type ProseDraftCandidate, type ProseDuplicatePair } from '@/lib/prose/bridge'
 import { validateCandidates, reviewCardToCard, type ReviewCard } from '@/lib/prose/validate'
 import { chunkText, listLocalModelOptions, runExtractBatch, resolveLocalModel } from '@/lib/prose/extract'
 import { CONTRACT, LIMITS } from '../../../shared/proseLibrary.mjs'
@@ -51,6 +51,10 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
   const [draft, setDraft] = useState<ProseCard | null>(null)
   const [saving, setSaving] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  // 4.1.1 · 增强：全库查重面板 / 语料包导出导入
+  const [dups, setDups] = useState<ProseDuplicatePair[] | null>(null)
+  const [dupBusy, setDupBusy] = useState(false)
+  const [packBusy, setPackBusy] = useState(false)
 
   useEffect(() => {
     const t = setTimeout(() => { setAppliedQuery(query.trim()); setOffset(0) }, 250)
@@ -112,6 +116,45 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
     reload()
   }
 
+  const copyBody = async (c: ProseCardSummary) => {
+    // 统一走 copyText：非安全上下文有 execCommand 兜底，失败也不静默（红线：复制必须走统一工具）
+    await copyText(c.body || c.excerpt || '', '已复制卡片正文')
+  }
+
+  const checkDuplicates = async () => {
+    setDupBusy(true)
+    try {
+      const r = await proseApi.duplicates(dir)
+      if (!r.ok) { showToast(r.error || '查重失败', 'error'); return }
+      const pairs = r.pairs || []
+      setDups(pairs)
+      showToast(pairs.length ? `发现 ${pairs.length} 对相似卡片（正文相似度 ≥ ${Math.round(LIMITS.dedupeSimilarity * 100)}%）` : `已比对 ${r.scanned ?? 0} 张，没有发现相似卡片`, 'info')
+    } finally { setDupBusy(false) }
+  }
+
+  const exportPack = async () => {
+    setPackBusy(true)
+    try {
+      const r = await proseApi.exportPack(dir)
+      if (r.cancelled) return
+      if (!r.ok) { showToast(r.error || '导出语料包失败', 'error'); return }
+      showToast(`已导出 ${r.count ?? 0} 张卡片到 ${r.path}`, 'success')
+    } finally { setPackBusy(false) }
+  }
+
+  const importPack = async () => {
+    setPackBusy(true)
+    try {
+      const r = await proseApi.importPack(dir)
+      if (r.cancelled) return
+      if (!r.ok) { showToast(r.error || '导入语料包失败', 'error'); return }
+      const extra = [r.skippedDup ? `跳过重复 ${r.skippedDup}` : '', r.skippedInvalid ? `无效 ${r.skippedInvalid}` : ''].filter(Boolean).join('、')
+      showToast(`已从 ${r.source || '语料包'} 导入 ${r.imported ?? 0} 张${extra ? `（${extra}）` : ''}`, 'success')
+      setDups(null)
+      reload()
+    } finally { setPackBusy(false) }
+  }
+
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   return (
@@ -140,8 +183,39 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
         <Button variant="secondary" size="sm" onClick={() => { void proseApi.reindex(dir).then(r => { if (r.ok) { showToast(`索引已重建：${r.count ?? 0} 张`, 'success'); reload() } else showToast(r.error || '重建索引失败', 'error') }) }}>
           <RefreshCw size={11} /> 重建索引
         </Button>
+        <Button variant="secondary" size="sm" disabled={dupBusy} onClick={() => void checkDuplicates()}>
+          <Copy size={11} /> {dupBusy ? '查重中…' : '查重'}
+        </Button>
+        <Button variant="secondary" size="sm" disabled={packBusy} onClick={() => void exportPack()}>
+          <FileUp size={11} /> 导出语料包
+        </Button>
+        <Button variant="secondary" size="sm" disabled={packBusy} onClick={() => void importPack()}>
+          <FileDown size={11} /> 导入语料包
+        </Button>
         <span className="text-11 text-ink-500">共 {total} 张</span>
       </div>
+
+      {dups !== null && (
+        <div className="rounded border border-amber/40 bg-amber/5 px-2.5 py-2 text-11">
+          <div className="flex items-center gap-2">
+            <span className="text-ink-200">相似卡片 {dups.length} 对（正文相似度 ≥ {Math.round(LIMITS.dedupeSimilarity * 100)}%）</span>
+            <span className="flex-1" />
+            <Button variant="bare" size="xs" className="text-ink-400" onClick={() => setDups(null)}><X size={11} /> 收起</Button>
+          </div>
+          {dups.length === 0 && <div className="mt-1 text-ink-500">全库没有发现内容高度相似的卡片。</div>}
+          <ul className="mt-1 space-y-1">
+            {dups.map(p => (
+              <li key={`${p.aId}-${p.bId}`} className="flex flex-wrap items-center gap-2">
+                <span className="text-ink-300">《{p.aTitle}》 ↔ 《{p.bTitle}》</span>
+                <span className="text-amber/90">相似度 {Math.round(p.similarity * 100)}%</span>
+                <span className="flex-1" />
+                <Button variant="secondary" size="xs" onClick={() => void openEditor(p.aId)}>编辑 A</Button>
+                <Button variant="secondary" size="xs" onClick={() => void openEditor(p.bId)}>编辑 B</Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {error && <div className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-11 text-red-300">{error}</div>}
       {loading && <div className="text-11 text-ink-500 py-3">读取中…</div>}
@@ -159,7 +233,9 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
               {c.allowExternal && <span className="text-10 text-amber/90">允许外发</span>}
               <span className="text-10 text-ink-500">{c.words} 字 · {(c.techniques || []).join('、')}</span>
               {c.source && <span className="text-10 text-ink-500">来源：{c.source}</span>}
+              {typeof c.usedCount === 'number' && c.usedCount > 0 && <span className="text-10 text-ink-500">用过 {c.usedCount} 次</span>}
               <span className="flex-1" />
+              <Button variant="bare" size="xs" className="text-ink-400" title="复制正文" onClick={() => void copyBody(c)}><Copy size={11} /> 复制</Button>
               <Button variant="secondary" size="xs" onClick={() => void openEditor(c.id)}>编辑</Button>
               <Button variant="secondary" size="xs" onClick={() => void toggleEnabled(c)}>{c.enabled === false ? '启用' : '停用'}</Button>
               <Button variant="bare" size="xs" onClick={() => void removeCard(c.id)}
@@ -200,18 +276,21 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
               </select>
             </label>
             <label className="text-11 text-ink-400">手法标签（逗号分隔，1–{LIMITS.techniquesMax} 个）
-              <input value={(draft.techniques || []).join('、')} className={`${INPUT_CLS} mt-0.5 w-full`}
+              <input value={(draft.techniques || []).join('、')} list="prose-tech-suggest" className={`${INPUT_CLS} mt-0.5 w-full`}
                 onChange={e => setDraft({ ...draft, techniques: splitTags(e.target.value) })} />
+              <datalist id="prose-tech-suggest">{CONTRACT.techniqueVocabulary.map(t => <option key={t} value={t} />)}</datalist>
             </label>
             <label className="text-11 text-ink-400">场景 / 情绪 / 题材（逗号分隔）
               <span className="flex gap-1 mt-0.5">
-                <input value={(draft.scene || []).join('、')} placeholder="场景" className={`${INPUT_CLS} w-full`}
+                <input value={(draft.scene || []).join('、')} placeholder="场景" list="prose-scene-suggest" className={`${INPUT_CLS} w-full`}
                   onChange={e => setDraft({ ...draft, scene: splitTags(e.target.value) })} />
-                <input value={(draft.mood || []).join('、')} placeholder="情绪" className={`${INPUT_CLS} w-full`}
+                <input value={(draft.mood || []).join('、')} placeholder="情绪" list="prose-mood-suggest" className={`${INPUT_CLS} w-full`}
                   onChange={e => setDraft({ ...draft, mood: splitTags(e.target.value) })} />
                 <input value={(draft.genres || []).join('、')} placeholder="题材" className={`${INPUT_CLS} w-full`}
                   onChange={e => setDraft({ ...draft, genres: splitTags(e.target.value) })} />
               </span>
+              <datalist id="prose-scene-suggest">{CONTRACT.sceneVocabulary.map(t => <option key={t} value={t} />)}</datalist>
+              <datalist id="prose-mood-suggest">{CONTRACT.moodVocabulary.map(t => <option key={t} value={t} />)}</datalist>
             </label>
             <label className="text-11 text-ink-400">视角
               <select value={draft.pov} className={`${INPUT_CLS} mt-0.5 w-full`}

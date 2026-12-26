@@ -72,8 +72,9 @@ import { PROSE_LIBRARY_ARTICLES } from '@/lib/help/articles/prose-library'
 //   70（同日审计零散项）：搜索替换「.* 正则」按钮文案补齐为「.* 正则匹配」，帮助同步。
 // 71（2026-12-26 · 4.1.1）：新增 prose-library（语料库使用篇）与 whats-new-411 接入 version-index，发版口径同步至 4.1.1；
 //   72（同日）：功能定名「语料库」（原规划名与内置设定素材库冲突），并补充 AI 伴写（1 张 / 120 字）接入说明；
-//   73（同日）：语料库从「模型设置」迁入「素材资料」页签第三段，帮助内容同步入口位置与页内直览 / 筛选说明。
-export const CONTENT_VERSION = 73
+//   73（同日）：语料库从「模型设置」迁入「素材资料」页签第三段，帮助内容同步入口位置与页内直览 / 筛选说明；
+//   74（同日）：语料库增强——全库查重、复制正文、导出 / 导入语料包（yfe-prose-pack）、使用次数统计与召回轻加权、编辑词表建议。
+export const CONTENT_VERSION = 74
 
 /** 这套内容核对时对应的软件版本 */
 export const SUPPORTED_APP_VERSION = '4.1.1'
