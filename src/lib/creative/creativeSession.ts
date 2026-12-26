@@ -44,6 +44,7 @@ import { CreativeCheckpointError, flushCreativeCheckpoint, persistCreativeSnapsh
 import { deAiPromptOf } from '@/lib/creative/inputHelpers'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 import { storageWriteContext } from '@/lib/storage/writeOwner'
+import { onProjectChanged } from '@/lib/app/projectChangeBus'
 import type { DraftBundle, DraftRow, FlowProgress } from '@/lib/flow/types'
 import { type OutlineResult } from '@/lib/ai/aiTasks'
 import { noteCandidate } from '@/lib/ai/aiRunLedger'
@@ -738,6 +739,8 @@ export function abortRunIfProjectChanged(nextPid: string): boolean {
   cancelScheduledPersist()
   return true
 }
+
+onProjectChanged(nextPid => { abortRunIfProjectChanged(nextPid) })
 
 /** 闸门决策：把作者的选择交回编排器 */
 export function resolveGate(v: unknown) {

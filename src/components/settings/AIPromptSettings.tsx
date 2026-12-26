@@ -22,6 +22,15 @@ import {
 export default function AIPromptSettings({ refreshKey = 0 }: { refreshKey?: number }) {
   const [entries, setEntries] = useState<PromptEntry[]>(() => listPrompts())
   const [drafts, setDrafts] = useState<Record<string, string>>({})
+
+  // aiTasks 已移出冷启动首屏；打开「AI 提示词」设置页时按需触发登记并刷新列表
+  useEffect(() => {
+    let alive = true
+    void import('@/lib/ai/aiTasks').then(() => {
+      if (alive) setEntries(listPrompts())
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [])
   // 仍走 prompt-expanded 集合键（兼容 uiPrefs 约定：空集合 = 全部收起；单选时集合最多 1 个 id）
   const [expandedPrompts, updateExpandedPrompts] = usePersistedSet('prompt-expanded')
   const [busy, setBusy] = useState(false)

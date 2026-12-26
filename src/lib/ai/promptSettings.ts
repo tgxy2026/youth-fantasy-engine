@@ -93,6 +93,10 @@ export function registerPrompt(meta: PromptMeta, read: () => string, write: (t: 
     return
   }
   registry.set(meta.id, { meta, read, write, defaultText: read() })
+  // 支持提示词模块懒加载：若启动阶段已读过覆写表，登记瞬间立即写回
+  if (Object.prototype.hasOwnProperty.call(overrides, meta.id) && typeof overrides[meta.id] === 'string') {
+    write(overrides[meta.id])
+  }
 }
 
 /** 一次性提示词：有覆写用覆写，没有就用调用方给的 fallback（不登记进界面） */

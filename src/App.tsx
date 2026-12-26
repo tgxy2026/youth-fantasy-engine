@@ -14,7 +14,7 @@ import { useAppLevelGuide } from '@/components/help/usePageGuideHost'
 import { startSelfGuide } from '@/lib/help/selfGuideRegistry'
 import WebUpdateBanner from '@/components/app/WebUpdateBanner'
 import { checkUpdate, isAutoCheckOn, type LatestRelease } from '@/lib/app/versionCheck'
-import { abortRunIfProjectChanged } from '@/lib/creative/creativeSession'
+import { emitProjectChanged } from '@/lib/app/projectChangeBus'
 import { getTab, tabVisible, refreshVolumeTabs, LOCKED_IDS, type VisCtx } from '@/lib/schema'
 import { readActivePieceId, useActivePieceId } from '@/lib/collection/activePiece'
 import { migrateAliasesToFieldDefinitions } from '@/lib/templates/fieldDefinition'
@@ -398,7 +398,7 @@ export default function App() {
     //    它的读写全走 db.*（隐式取当前项目），切过去就会把上个项目的产出写进这个项目。
     //    放在 setCurrentProject **之前**：比较的是"即将切到的项目"，没有时间窗。
     //    同项目重开（lastProjectRef 相同）不会触发，与上面 resetTaskCenter 的语义一致。
-    abortRunIfProjectChanged(id)
+    emitProjectChanged(id)
     lastProjectRef.current = id
     navEpoch.current++
     db.setCurrentProject(id)
@@ -465,7 +465,7 @@ export default function App() {
     abortAllTasks()
     // 🔴 3.2.2：创意写作不在任务中心里，单独停 —— 退出后 currentProjectId 变 ''，
     //    再往下走它的落库会带着空 projectId 写进库。
-    abortRunIfProjectChanged('')
+    emitProjectChanged('')
     backupStop.current?.()
     backupStop.current = null
     db.setMeta('lastProject', '')
