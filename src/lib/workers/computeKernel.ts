@@ -384,11 +384,17 @@ export function scanTableHealthKernel(input: HealthScanInput): HealthIssueDraft[
     issues.push({ severity, category, title, detail, location })
   }
 
+  const refCache = new Map<string, Set<string>>()
   const refValues = (tabId: string, col: string) => {
-    const set = new Set<string>()
-    for (const r of cache.get(tabId) ?? []) {
-      const v = (r.data[col] || '').trim()
-      if (v) set.add(v)
+    const key = `${tabId}\0${col}`
+    let set = refCache.get(key)
+    if (!set) {
+      set = new Set<string>()
+      for (const r of cache.get(tabId) ?? []) {
+        const v = (r.data[col] || '').trim()
+        if (v) set.add(v)
+      }
+      refCache.set(key, set)
     }
     return set
   }
@@ -466,7 +472,8 @@ export function scanTableHealthKernel(input: HealthScanInput): HealthIssueDraft[
       for (const row of rows) {
         const raw = (row.data[col.name] || '').trim()
         if (!raw) continue
-        for (const token of raw.split(/[,，、;\s]+/).map(s => s.trim()).filter(Boolean)) {
+        for (const token of raw.split(/[,，、;\s]+/)) {
+          if (!token) continue
           const m = token.match(CODE_RE)
           if (!m) continue
           const target = PREFIX_TAB[(m[1] ?? '').toUpperCase()]
