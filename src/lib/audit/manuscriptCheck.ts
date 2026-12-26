@@ -16,6 +16,7 @@
  * 所以只报**密度**（每千字命中几次）并给宽松参考值，不逐条标红、不建议替换。
  */
 import { countWords } from '@/lib/editor/textStats'
+import { scanPatternCounts } from '@/lib/editor/ahoCorasick'
 
 /** 句子切分：中英文句末标点 + 换行（保留标点，空串剔除） */
 export function splitSentences(text: string): string[] {
@@ -42,10 +43,18 @@ export function variance(nums: number[]): number {
 
 /** 变异系数（标准差 / 均值）—— 跨量级可比的"离散程度"，比方差更适合给作者看 */
 export function cv(nums: number[]): number {
-  if (nums.length === 0) return 0
-  const mean = nums.reduce((a, b) => a + b, 0) / nums.length
+  const n = nums.length
+  if (n === 0) return 0
+  let sum = 0
+  for (let i = 0; i < n; i++) sum += nums[i]
+  const mean = sum / n
   if (mean <= 0) return 0
-  return Math.sqrt(variance(nums)) / mean
+  let sq = 0
+  for (let i = 0; i < n; i++) {
+    const d = nums[i] - mean
+    sq += d * d
+  }
+  return Math.sqrt(sq / n) / mean
 }
 
 /**
@@ -102,13 +111,14 @@ export function analyzeStyle(text: string): StyleFingerprint {
   const sentenceLens = sents.map(s => countWords(s))
   const paraLens = paras.map(p => countWords(p))
 
-  const clicheHits: Array<{ word: string; count: number }> = []
-  for (const w of CLICHE_WORDS) {
-    let c = 0, idx = 0
-    while ((idx = body.indexOf(w, idx)) !== -1) { c++; idx += w.length }
-    if (c > 0) clicheHits.push({ word: w, count: c })
+  const rawClicheHits = scanPatternCounts(body, CLICHE_WORDS)
+  const clicheHits: Array<{ word: string; count: number }> = new Array(rawClicheHits.length)
+  let clicheTotal = 0
+  for (let i = 0; i < rawClicheHits.length; i++) {
+    const h = rawClicheHits[i]
+    clicheTotal += h.count
+    clicheHits[i] = { word: h.pattern, count: h.count }
   }
-  const clicheTotal = clicheHits.reduce((s, x) => s + x.count, 0)
 
   return {
     words,
