@@ -310,13 +310,11 @@ export async function getProjectsStats(ids: string[]): Promise<Record<string, Pr
     const ordered = flattenAll(volsByProject.get(pid) ?? [], projChs)
     let best: Chapter | undefined
     let bestTime = -1
-    let bestIdx = -1
-    ordered.forEach((c, idx) => {
+    ordered.forEach(c => {
       const t = c.updatedAt ?? 0
-      if (!best || t > bestTime || (t === bestTime && idx >= bestIdx)) {
+      if (!best || t > bestTime) {
         best = c
         bestTime = t
-        bestIdx = idx
       }
     })
     if (best) {

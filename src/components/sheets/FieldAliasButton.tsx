@@ -47,7 +47,7 @@ export default function FieldAliasButton({
           : '给这一页的字段起你自己看得懂的名字：只改显示与 AI 的理解，不动已填内容与存储键'}
         className="gap-1.5"
       >
-        <Type size={12} /> 字段名
+        <Type size={12} /> 字段设置
         {renamedCount > 0 && <span className="text-amber">{renamedCount}</span>}
         {pendingCount > 0 && (
           <span className="px-1 py-px text-10 rounded bg-amber/15 text-amber border border-amber/30" title="有待确认含义的改名">

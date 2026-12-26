@@ -12,7 +12,7 @@ import { copyText, showToast } from '@/components/dialogs/dialogs'
 import { proseApi, type ProseCard, type ProseCardSummary, type ProseDraft, type ProseDraftCandidate, type ProseDuplicatePair } from '@/lib/prose/bridge'
 import { validateCandidates, reviewCardToCard, type ReviewCard } from '@/lib/prose/validate'
 import { chunkText, listLocalModelOptions, runExtractBatch, resolveLocalModel } from '@/lib/prose/extract'
-import { CONTRACT, LIMITS } from '../../../shared/proseLibrary.mjs'
+import { CONTRACT, LIMITS, countWords } from '../../../shared/proseLibrary.mjs'
 import type { ProseSettings } from '@/lib/prose/settings'
 
 type TabKey = 'cards' | 'organize' | 'review'
@@ -55,6 +55,7 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
   const [dups, setDups] = useState<ProseDuplicatePair[] | null>(null)
   const [dupBusy, setDupBusy] = useState(false)
   const [packBusy, setPackBusy] = useState(false)
+  const [reindexing, setReindexing] = useState(false)
 
   useEffect(() => {
     const t = setTimeout(() => { setAppliedQuery(query.trim()); setOffset(0) }, 250)
@@ -82,6 +83,7 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
   const reload = useCallback(() => { setSeq(s => s + 1); setDups(null); onChanged() }, [onChanged])
 
   const openEditor = async (id: string) => {
+    setConfirmDeleteId(null)
     const r = await proseApi.readCard(dir, id)
     if (!r.ok || !r.card) { showToast(r.error || '读取卡片失败', 'error'); return }
     setEditing({ card: r.card, updatedAt: r.updatedAt || 0 })
@@ -113,6 +115,7 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
     const r = await proseApi.deleteCard(dir, id)
     setConfirmDeleteId(null)
     if (!r.ok) { showToast(r.error || '删除失败', 'error'); return }
+    if (editing?.card.id === id) { setEditing(null); setDraft(null) }
     showToast('已移入语料库的 trash 回收目录', 'success')
     reload()
   }
@@ -181,8 +184,14 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
           <option value="摘录">摘录</option>
           <option value="本地模型辅助">本地模型辅助</option>
         </select>
-        <Button variant="secondary" size="sm" onClick={() => { void proseApi.reindex(dir).then(r => { if (r.ok) { showToast(`索引已重建：${r.count ?? 0} 张`, 'success'); reload() } else showToast(r.error || '重建索引失败', 'error') }) }}>
-          <RefreshCw size={11} /> 重建索引
+        <Button variant="secondary" size="sm" disabled={reindexing} onClick={() => {
+          setReindexing(true)
+          void proseApi.reindex(dir).then(r => {
+            if (r.ok) { showToast(`索引已重建：${r.count ?? 0} 张`, 'success'); reload() }
+            else showToast(r.error || '重建索引失败', 'error')
+          }).finally(() => setReindexing(false))
+        }}>
+          <RefreshCw size={11} /> {reindexing ? '重建中…' : '重建索引'}
         </Button>
         <Button variant="secondary" size="sm" disabled={dupBusy} onClick={() => void checkDuplicates()}>
           <Copy size={11} /> {dupBusy ? '查重中…' : '查重'}
@@ -330,7 +339,7 @@ function CardsTab({ dir, onChanged, refreshKey = 0 }: { dir: string; onChanged: 
                 onChange={e => setDraft({ ...draft, source: e.target.value })} />
             </label>
           </div>
-          <label className="block text-11 text-ink-400">正文（{LIMITS.bodyMinWords}–{LIMITS.bodyMaxWords} 字）
+          <label className="block text-11 text-ink-400">正文（{LIMITS.bodyMinWords}–{LIMITS.bodyMaxWords} 字 · 当前 {countWords(draft.body)} 字）
             <textarea value={draft.body} rows={6} className={`${INPUT_CLS} mt-0.5 w-full leading-relaxed`}
               onChange={e => setDraft({ ...draft, body: e.target.value })} />
           </label>
@@ -362,6 +371,7 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
   const [progress, setProgress] = useState({ done: 0, total: 0 })
   const [lastNote, setLastNote] = useState('')
   const abortRef = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
 
   useEffect(() => {
     let cancelled = false
@@ -375,7 +385,7 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
   }, [])
 
   // 关闭弹窗（组件卸载）时中止还在跑的整理：已完成的块仍会走到「保存草稿」，不会白跑，也不会留后台孤儿任务
-  useEffect(() => () => { abortRef.current?.abort() }, [])
+  useEffect(() => () => { mountedRef.current = false; abortRef.current?.abort() }, [])
 
   const pickFile = async () => {
     const r = await proseApi.pickTextFile()
@@ -396,12 +406,14 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
     setRunning(true); setLastNote(''); setProgress({ done: 0, total: chunkText(text).length })
     abortRef.current = new AbortController()
     try {
+      const minCount = wholeMode ? effMin : Math.min(candMin, candMax)
+      const maxCount = wholeMode ? effMax : Math.max(candMin, candMax)
       const results = await runExtractBatch(provider, text, {
-        candidatesMin: effMin, candidatesMax: effMax, tone: tone.trim() || undefined,
-        onProgress: (done, total) => setProgress({ done, total }),
+        candidatesMin: minCount, candidatesMax: maxCount, tone: tone.trim() || undefined,
+        onProgress: (done, total) => { if (mountedRef.current) setProgress({ done, total }) },
         signal: abortRef.current.signal,
       })
-      if (abortRef.current.signal.aborted) { setLastNote('已取消（已完成的块仍可进入审核）'); }
+      const aborted = abortRef.current.signal.aborted
       // 现有卡片（标题 + 正文）用于 V7 查重：分页取全库（每页 50 张带正文），不只查最近 30 张
       const existing: { title: string; body: string }[] = []
       for (let off = 0; off < 10000; off += 50) {
@@ -426,6 +438,8 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
         uidSeq += reviewed.length
         for (const rc of reviewed) {
           const c = rc.card as ReviewCard | null
+          // 同批跨块去重：把前序块已通过的候选加入 existing，避免重复段落多块入草稿
+          if (rc.ok && c) existing.push({ title: c.title, body: c.body })
           candidates.push({
             uid: rc.uid, ok: rc.ok, errors: rc.errors, warnings: rc.warnings,
             status: 'pending',
@@ -437,7 +451,13 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
         }
       }
       if (!candidates.length) {
-        setLastNote(failedChunks ? `${failedChunks} 个块未能生成候选${firstChunkError ? `：${firstChunkError}` : ''}` : '模型没有给出候选（可换一段描写更密的文本再试）')
+        if (mountedRef.current) {
+          setLastNote(aborted
+            ? '已取消（没有已完成的候选）'
+            : failedChunks
+              ? `${failedChunks} 个块未能生成候选${firstChunkError ? `：${firstChunkError}` : ''}`
+              : '模型没有给出候选（可换一段描写更密的文本再试）')
+        }
         return
       }
       const draft: ProseDraft = {
@@ -446,14 +466,19 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
         candidates,
       }
       const saved = await proseApi.saveDraft(dir, draftId, draft)
-      if (!saved.ok) { showToast(saved.error || '草稿保存失败', 'error'); return }
+      if (!saved.ok) { if (mountedRef.current) showToast(saved.error || '草稿保存失败', 'error'); return }
+      if (!mountedRef.current) return
       onDraftReady(draft)
-      setLastNote(`已生成 ${candidates.length} 条候选（${failedChunks ? `另有 ${failedChunks} 块失败` : '全部块完成'}${retriedChunks ? `；${retriedChunks} 块输出无法解析、重试后成功` : ''}）—— 已存为草稿，请到「审核」页逐条确认`)
-      goReview()
+      if (aborted) {
+        setLastNote(`已取消（已完成的块共生成 ${candidates.length} 条候选，已存为草稿，可到「审核」页查看）`)
+      } else {
+        setLastNote(`已生成 ${candidates.length} 条候选（${failedChunks ? `另有 ${failedChunks} 块失败` : '全部块完成'}${retriedChunks ? `；${retriedChunks} 块输出无法解析、重试后成功` : ''}）—— 已存为草稿，请到「审核」页逐条确认`)
+        goReview()
+      }
     } catch (e) {
-      showToast('整理失败：' + (e instanceof Error ? e.message : String(e)), 'error')
+      if (mountedRef.current) showToast('整理失败：' + (e instanceof Error ? e.message : String(e)), 'error')
     } finally {
-      setRunning(false)
+      if (mountedRef.current) setRunning(false)
     }
   }
 
@@ -497,11 +522,19 @@ function OrganizeTab({ dir, onDraftReady, goReview }: { dir: string; onDraftRead
         </label>
         <label className="text-11 text-ink-400">每块候选数
           <span className="flex items-center gap-1 mt-0.5">
-            <NumberField value={wholeMode ? effMax : candMin} ariaLabel="每块最少候选数" min={wholeMode ? 0 : LIMITS.candidatesPerChunkMin} max={wholeMode ? LIMITS.wholeCandidatesPerChunkMax : LIMITS.candidatesPerChunkMax} step={1} disabled={running || wholeMode}
-              onChange={v => setCandMin(v ?? LIMITS.candidatesPerChunkMin)} className={`${INPUT_CLS} w-14`} />
+            <NumberField value={wholeMode ? effMin : candMin} ariaLabel="每块最少候选数" min={wholeMode ? 0 : LIMITS.candidatesPerChunkMin} max={wholeMode ? LIMITS.wholeCandidatesPerChunkMax : LIMITS.candidatesPerChunkMax} step={1} disabled={running || wholeMode}
+              onChange={v => {
+                const next = v ?? LIMITS.candidatesPerChunkMin
+                setCandMin(next)
+                if (next > candMax) setCandMax(next)
+              }} className={`${INPUT_CLS} w-14`} />
             <span className="text-ink-500">–</span>
-            <NumberField value={effMax} ariaLabel="每块最多候选数" min={wholeMode ? 0 : LIMITS.candidatesPerChunkMin} max={wholeMode ? LIMITS.wholeCandidatesPerChunkMax : LIMITS.candidatesPerChunkMax} step={1} disabled={running}
-              onChange={v => setCandMax(v ?? LIMITS.candidatesPerChunkMax)} className={`${INPUT_CLS} w-14`} />
+            <NumberField value={effMax} ariaLabel="每块最多候选数" min={wholeMode ? 0 : LIMITS.candidatesPerChunkMin} max={wholeMode ? LIMITS.wholeCandidatesPerChunkMax : LIMITS.candidatesPerChunkMax} step={1} disabled={running || wholeMode}
+              onChange={v => {
+                const next = v ?? LIMITS.candidatesPerChunkMax
+                setCandMax(next)
+                if (next < candMin) setCandMin(next)
+              }} className={`${INPUT_CLS} w-14`} />
           </span>
         </label>
         <label className="text-11 text-ink-400">本地模型（仅本机模型参与整理）
@@ -532,6 +565,7 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
   const [allowExternal, setAllowExternal] = useState<Record<string, boolean>>({})
   const [busyUid, setBusyUid] = useState<string | null>(null)
   const [edits, setEdits] = useState<Record<string, { title: string; body: string }>>({})
+  const [confirmDeleteDraftId, setConfirmDeleteDraftId] = useState<string | null>(null)
 
   const refreshDrafts = useCallback(async () => {
     const r = await proseApi.listDrafts(dir)
@@ -539,7 +573,7 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
   }, [dir])
 
   useEffect(() => { void refreshDrafts() }, [refreshDrafts])
-  useEffect(() => { if (incoming) { setDraft(incoming); setEdits({}) } }, [incoming])
+  useEffect(() => { if (incoming) { setDraft(incoming); setEdits({}); setConfirmDeleteDraftId(null) } }, [incoming])
 
   const persist = useCallback(async (next: ProseDraft) => {
     setDraft(next)
@@ -547,9 +581,20 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
   }, [dir])
 
   const loadDraft = async (id: string) => {
+    setConfirmDeleteDraftId(null)
     const r = await proseApi.readDraft(dir, id)
     if (!r.ok || !r.draft) { showToast(r.error || '读取草稿失败', 'error'); return }
     setDraft(r.draft); setEdits({})
+  }
+
+  const removeDraft = async (id: string) => {
+    if (confirmDeleteDraftId !== id) { setConfirmDeleteDraftId(id); return }
+    const r = await proseApi.deleteDraft(dir, id)
+    setConfirmDeleteDraftId(null)
+    if (!r.ok) { showToast(r.error || '删除草稿失败', 'error'); return }
+    setDraft(null)
+    showToast('已删除该草稿', 'success')
+    void refreshDrafts()
   }
 
   const approveOne = async (c: ProseDraftCandidate): Promise<boolean> => {
@@ -634,8 +679,8 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
             <Button variant="secondary" size="sm" disabled={busyUid !== null || bulkPending === 0} onClick={() => void approveAllOk()}>
               <Check size={12} /> 全部通过（跳过带警告项）
             </Button>
-            <Button variant="bare" size="sm" className="text-ink-400" onClick={() => void proseApi.deleteDraft(dir, draft.batchId).then(() => { setDraft(null); void refreshDrafts() })}>
-              <Trash2 size={11} /> 删除该草稿
+            <Button variant="bare" size="sm" className={confirmDeleteDraftId === draft.batchId ? 'text-red-400' : 'text-ink-400'} onClick={() => void removeDraft(draft.batchId)}>
+              <Trash2 size={11} /> {confirmDeleteDraftId === draft.batchId ? '再点一次确认删除' : '删除该草稿'}
             </Button>
           </>
         )}
@@ -680,7 +725,7 @@ function ReviewTab({ dir, incoming, onApproved }: { dir: string; incoming: Prose
                 <textarea value={edit.body} rows={4} aria-label="候选正文"
                   onChange={e => setEdits(m => ({ ...m, [c.uid]: { ...edit, body: e.target.value } }))}
                   className={`${INPUT_CLS} mt-1 w-full leading-relaxed`} />
-                <div className="mt-0.5 text-10 text-ink-500">出处原句：「{c.quote.slice(0, 40)}{c.quote.length > 40 ? '…' : ''}」 · {edit.body.length} 字符</div>
+                <div className="mt-0.5 text-10 text-ink-500">出处原句：「{c.quote.slice(0, 40)}{c.quote.length > 40 ? '…' : ''}」 · {countWords(edit.body)} 字（要求 {LIMITS.bodyMinWords}–{LIMITS.bodyMaxWords} 字）</div>
               </>
             )}
             {!c.ok && (

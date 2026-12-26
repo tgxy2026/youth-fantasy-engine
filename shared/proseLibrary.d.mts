@@ -117,10 +117,7 @@ export declare function applyReplacements(quote: string, replacements: ProseCand
 }
 export declare function validateCandidateShape(c: unknown): { ok: boolean; errors: string[]; warnings: string[] }
 export declare function similarity(a: string, b: string): number
-export declare function fingerprint(text: string): string
 export declare function nextCardId(existingIds: string[], dateStr: string): string
-export declare function resolveInsideDir(root: string, rel: string): string | null
-export declare function checkDirAllowed(dir: string, forbiddenRoots: string[]): { ok: boolean; error?: string }
 export declare function cardRelPath(card: ProseCard): string
 export declare function extractTerms(text: string): string[]
 export declare function selectForRecall(p: {

@@ -69,7 +69,9 @@ export default function RunPanel() {
 
   const load = useCallback(async () => {
     try {
-      setList(await listRuns())
+      const items = await listRuns()
+      setList(items)
+      setSelId(prev => (prev && items.some(x => x.id === prev) ? prev : (items[0]?.id ?? '')))
       setWorlds(await db.listWorlds())
     } catch (e) { showToast('读取跑团互动列表失败：' + errText(e)) }
   }, [])
@@ -310,7 +312,7 @@ export default function RunPanel() {
           {!session ? (
             // 与左栏空态盒同款（OPT-009）：等高 + 居中，详见左栏注释
             <div className="rounded-lg border border-ink-700 bg-ink-850/30 p-4 text-12 leading-relaxed text-ink-400 h-full flex items-center justify-center text-center">
-              从左边选一局，或新建一局。跑团互动的每一步都记在「行动流水」里，可存档、可回滚。
+              在列表中选一局，或新建一局。跑团互动的每一步都记在「行动流水」里，可存档、可回滚。
             </div>
           ) : (
             <div className="flex flex-col gap-3 xl:flex-row xl:items-start">

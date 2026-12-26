@@ -125,7 +125,7 @@ const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'ut
   ok('侧栏删卷也有自由卷拦截', rmAt > 0 && gAt > rmAt, `rm=${rmAt} g=${gAt}`)
   ok('侧栏拦截写在 deleteVolume 之前', gAt > 0 && dAt > gAt, `g=${gAt} d=${dAt}`)
   ok('侧栏建卷 order 走 nextVolumeOrder', side.includes('order: nextVolumeOrder(vols)'))
-  ok('侧栏建卷序号走 nextVolumeNo', side.includes('const n = nextVolumeNo(vols)'))
+  ok('侧栏建卷序号走 nextVolumeNo / nextVolumeTitle', side.includes('const n = nextVolumeNo(vols)') || side.includes('nextVolumeTitle(vols, false)'))
 
   const persist = read('src/lib/bookbreak/persist.ts')
   ok('拆书建卷走 nextVolumeOrder', persist.includes('let volOrder = nextVolumeOrder(volumes)'))

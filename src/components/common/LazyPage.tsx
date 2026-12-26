@@ -17,6 +17,7 @@
  *   ③ 不动布局契约：外壳仍是 `w-full`，交给既有 `main > .workspace-content` 排版。
  */
 import { Component, Suspense, lazy, useState, type ComponentType, type ErrorInfo, type FunctionComponent, type ReactNode } from 'react'
+import { Loader2 } from 'lucide-react'
 import FailureNotice from '@/components/common/FailureNotice'
 import { Button } from '@/components/common/Button'
 import { foldVh } from '@/lib/settings/theme'
@@ -72,7 +73,7 @@ export function lazyPage<P extends object>(loader: Loader<P>, name: string): Com
     const Page = slot.Page
     return <ModuleBoundary key={slot.attempt} name={name}
       onRetry={() => setSlot(current => ({ attempt: current.attempt + 1, Page: create(loader) }))}>
-      <Suspense fallback={<div role="status" className="w-full flex items-center justify-center text-ink-500 text-sm" style={{ minHeight: foldVh('50vh') }}>加载中…</div>}>
+      <Suspense fallback={<div role="status" className="w-full flex items-center justify-center gap-2 text-ink-400 text-sm" style={{ minHeight: foldVh('50vh') }}><Loader2 size={14} className="animate-spin text-amber/80 shrink-0" /><span>加载中…</span></div>}>
         <Page {...props} />
       </Suspense>
     </ModuleBoundary>

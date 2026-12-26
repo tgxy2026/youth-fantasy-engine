@@ -210,7 +210,7 @@ export default function TavernScriptEditor({
         />
       ) : (
         <div className="rounded-lg border border-dashed border-ink-700 p-6 text-center text-12 text-ink-500">
-          左边选一个故事看它的设定，或展开它选一份剧本。
+          在列表中选一个故事看它的设定，或展开它选一份剧本。
           <p className="mt-2 text-11 leading-relaxed text-ink-600">
             故事管「世界」，剧本管「这一场」。人物的身世与性格放角色卡 —— 三处别互相抄。
           </p>

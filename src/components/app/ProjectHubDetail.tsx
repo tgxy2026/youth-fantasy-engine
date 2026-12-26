@@ -128,8 +128,8 @@ export default function ProjectHubDetail({
 
   return (
     <div key={selected.id} data-project-card={selected.id} className="flex-1 min-h-0 flex flex-col">
-      {/* ① 顶部 Bento 双列：左侧 Hero 展示卡 + 右侧四卡工作区 */}
-      <section className="shrink-0 grid grid-cols-1 xl:grid-cols-[minmax(490px,540px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(520px,580px)_minmax(0,1fr)] gap-4 mb-4 items-stretch">
+      {/* ① 顶部 Bento 双列：1280px–1440px 下上下排布防右侧三卡挤压；≥1536px(2xl) 才并排 */}
+      <section className="shrink-0 grid grid-cols-1 2xl:grid-cols-[minmax(520px,580px)_minmax(0,1fr)] gap-4 mb-4 items-stretch">
         {/* 左侧：Hero 展示卡（实体书封 + 作品名/元信息/简介引文框/主操作） */}
         <div className="rounded-2xl border border-ink-700/75 yfe-surface-2 backdrop-blur-md p-5 ws-surface relative overflow-hidden flex flex-col sm:flex-row items-stretch gap-5 min-w-0">
           <div
@@ -245,20 +245,20 @@ export default function ProjectHubDetail({
                 <span>作品概览</span>
               </h3>
               <div className="grid grid-cols-2 gap-2 flex-1">
-                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-3 py-2 flex flex-col justify-center transition-colors hover:border-amber/35">
-                  <div className="text-[20px] leading-tight font-bold text-ink-50 ws-num">{selected.stats?.volumes ?? 0}</div>
+                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-2.5 py-2 flex flex-col justify-center min-w-0 transition-colors hover:border-amber/35">
+                  <div className="text-[18px] leading-tight font-bold text-ink-50 ws-num whitespace-nowrap">{selected.stats?.volumes ?? 0}</div>
                   <div className="mt-0.5 text-10 text-ink-500">{isCollection ? '篇目' : '卷'}</div>
                 </div>
-                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-3 py-2 flex flex-col justify-center transition-colors hover:border-amber/35">
-                  <div className="text-[20px] leading-tight font-bold text-ink-50 ws-num">{selected.stats?.chapters ?? 0}</div>
+                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-2.5 py-2 flex flex-col justify-center min-w-0 transition-colors hover:border-amber/35">
+                  <div className="text-[18px] leading-tight font-bold text-ink-50 ws-num whitespace-nowrap">{selected.stats?.chapters ?? 0}</div>
                   <div className="mt-0.5 text-10 text-ink-500">{isCollection ? '小节' : '章'}</div>
                 </div>
-                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-3 py-2 flex flex-col justify-center transition-colors hover:border-amber/35">
-                  <div className="text-[20px] leading-tight font-bold text-amber ws-num">{((selected.stats?.words ?? 0) / 10000).toFixed(1)}</div>
+                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-2.5 py-2 flex flex-col justify-center min-w-0 transition-colors hover:border-amber/35">
+                  <div className="text-[18px] leading-tight font-bold text-amber ws-num whitespace-nowrap">{((selected.stats?.words ?? 0) / 10000).toFixed(1)}</div>
                   <div className="mt-0.5 text-10 text-ink-500">万字</div>
                 </div>
-                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-3 py-2 flex flex-col justify-center min-w-0 transition-colors hover:border-amber/35">
-                  <div className="text-13 leading-tight font-bold text-ink-100 truncate">{genreName}</div>
+                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-2.5 py-2 flex flex-col justify-center min-w-0 transition-colors hover:border-amber/35">
+                  <div className="text-13 leading-tight font-bold text-ink-100 truncate" title={genreName}>{genreName}</div>
                   <div className="mt-0.5 text-10 text-ink-500">作品题材</div>
                 </div>
               </div>
@@ -355,7 +355,7 @@ export default function ProjectHubDetail({
               <Button
                 variant="danger"
                 size="sm"
-                className="relative mt-auto w-full"
+                className="relative mt-auto w-full whitespace-nowrap"
                 onClick={() => onDelete(selected)}
                 title="删除项目"
                 aria-label="删除项目"

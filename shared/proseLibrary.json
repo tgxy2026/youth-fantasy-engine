@@ -50,6 +50,7 @@
     "overlapThreshold": 12,
     "cooldownRecentUses": 3,
     "dedupeSimilarity": 0.8,
+    "recallDedupeSimilarity": 0.85,
     "duplicatesMaxPairs": 30,
     "packMaxCards": 200,
     "packFileMaxBytes": 2097152,

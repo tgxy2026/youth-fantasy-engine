@@ -12,7 +12,7 @@ import { GROUPS, TABS, EDITOR_TAB, tabVisible, getVolumeTabs, getVolumeLedgerTab
 import type { TabDef } from '@/lib/types'
 import * as db from '@/lib/db'
 import { uid } from '@/lib/app/id'
-import { nextVolumeNo, nextVolumeOrder, isFreeVolume } from '@/lib/outline/freeVolume'
+import { nextVolumeTitle, nextVolumeOrder, isFreeVolume } from '@/lib/outline/freeVolume'
 import { THEMES, applyTheme, applyZoom, getStoredTheme, getStoredZoom, autoZoom, isZoomAuto, getStoredCustomTheme, foldVh } from '@/lib/settings/theme'
 import { DESKTOP } from '@/lib/app/desktop'
 import { useAppFullscreen } from '@/lib/app/useAppFullscreen'
@@ -182,8 +182,7 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
     // 🔴 序号 / order 只数真卷：自由卷不占卷号，且它 order 是哨兵值（恒排最前），
     //    拿 volumeTabs.length 当基准会让新卷排到自由卷后面（见 lib/freeVolume.ts）
     const vols = await db.getAllVolumes()
-    const n = nextVolumeNo(vols)
-    const vol = { id: uid(), projectId: db.getCurrentProjectId(), order: nextVolumeOrder(vols), title: `第${n}卷`, description: '', createdAt: Date.now() }
+    const vol = { id: uid(), projectId: db.getCurrentProjectId(), order: nextVolumeOrder(vols), title: nextVolumeTitle(vols, false), description: '', createdAt: Date.now() }
     await db.saveVolume(vol)
     await refreshVolumeTabs()
     setVolumeTabs(getVolumeTabs())
@@ -367,9 +366,11 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
           </div>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
-          <Button onClick={onExitProject} title="返回项目中心" aria-label="返回项目中心" variant="ghost" iconOnly size="xs">
-            <ArrowLeft size={13} />
-          </Button>
+          {overlay && (
+            <Button onClick={onExitProject} title="返回项目中心" aria-label="返回项目中心" variant="ghost" iconOnly size="xs">
+              <ArrowLeft size={13} />
+            </Button>
+          )}
           <Button onClick={onExport} title="导出项目包（.json）" aria-label="导出项目包" variant="ghost" iconOnly size="xs">
             <Upload size={13} />
           </Button>

@@ -13,6 +13,13 @@
  * 它们排版/语义确实不一样，强行统一会制造抽象泄漏（参见 MEMORY 中「抽象泄漏判据」）。
  * 需要那些排版请继续各自内联，不要往本组件堆 variant。
  */
+import { Loader2 } from 'lucide-react'
+
 export function LoadingState({ text = '加载中…' }: { text?: string } = {}) {
-  return <div className="p-8 text-ink-400 text-sm">{text}</div>
+  return (
+    <div role="status" className="p-8 flex items-center gap-2 text-ink-400 text-sm">
+      <Loader2 size={14} className="animate-spin text-amber/80 shrink-0" />
+      <span>{text}</span>
+    </div>
+  )
 }

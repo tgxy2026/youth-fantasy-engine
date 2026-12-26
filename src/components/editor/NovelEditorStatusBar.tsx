@@ -79,7 +79,7 @@ export function NovelEditorStatusBar({
         onClose={() => setTtsOpen(false)}
       />
     )}
-    <div className="h-10 shrink-0 border-t border-ink-700/60 bg-ink-900/80 flex items-center gap-2.5 px-4 text-11 text-ink-400 overflow-x-auto overflow-y-hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+    <div className="h-10 shrink-0 border-t border-ink-700/60 bg-ink-900/80 flex items-center gap-1.5 px-2.5 text-11 text-ink-400 overflow-x-auto overflow-y-hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       <span className="flex items-center gap-1" title={`本章字数（${withPunct ? '文字＋标点' : '文字'}口径 · 约需阅读 ${readMins} 分钟）`}>
         <Hash size={10} />
         {selectedWords > 0 ? (

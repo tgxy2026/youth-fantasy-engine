@@ -156,8 +156,13 @@ const SUB_ITEM_LABELS: Record<string, Partial<Record<GenrePack, string>>> = {
   },
 }
 
-/** 四个制度页签下的子项默认称谓（历史门外的题材较少用，给通用兜底） */
-const INSTITUTION_SUB_FALLBACK = '政权'
+/** 四个制度页签下的子项默认称谓（未按题材细分的页签按自身语义兜底，不再一律叫「政权」） */
+const INSTITUTION_SUB_FALLBACK: Record<string, string> = {
+  politics: '政权',
+  economy: '经济体',
+  belief: '教派',
+  justice: '律法',
+}
 
 /**
  * 「新增」按钮的文案分档（2026-10-02 主人定案）。
@@ -186,7 +191,7 @@ export function subItemLabel(tabId: string, pack: GenrePack): string {
   if (tabId === 'worldbase') return '子世界'
   if (tabId === 'power') return '子体系'
   if (tabId === 'politics' || tabId === 'economy' || tabId === 'belief' || tabId === 'justice') {
-    return INSTITUTION_SUB_FALLBACK
+    return INSTITUTION_SUB_FALLBACK[tabId] ?? '条目'
   }
   return '子项'
 }

@@ -109,8 +109,8 @@ export function renderAuthPage({ mode = 'invite', notice = '', error = '' } = {}
 
         <div id="inviteBox" style="display:none">
           <label for="invite">邀请码${optionalInvite ? '（可选）' : ''}</label>
-          <input id="invite" name="invite" maxlength="32" autocapitalize="none" spellcheck="false" aria-describedby="invite-note invite-error" placeholder="${optionalInvite ? '有邀请码可同时开通云端同步，没有可留空' : '输入站主发放的邀请码'}">
-          <p class="field-note" id="invite-note">${optionalInvite ? '没有邀请码也能注册并参与投稿广场；邀请码用于开通云端作品同步与找回密码，请妥善保管。' : '邀请码也是找回密码的凭证，请妥善保管。'}</p>
+          <input id="invite" name="invite" maxlength="32" autocapitalize="none" spellcheck="false" aria-describedby="invite-note invite-error" placeholder="${optionalInvite ? '如有邀请码可填写，没有可留空' : '输入站主发放的邀请码'}">
+          <p class="field-note" id="invite-note">${optionalInvite ? '没有邀请码也能注册并参与投稿广场；邀请码用于找回密码或配合服务端开通云同步资格，请妥善保管。' : '邀请码也是找回密码的凭证，请妥善保管。'}</p>
           <p class="field-error" id="invite-error" hidden></p>
         </div>
 

@@ -228,6 +228,7 @@ export function NovelEditorOverlays(p: Props) {
       <PromptModal
         open={!!namePrompt}
         title={namePrompt?.title ?? ''}
+        label={namePrompt ? `请输入${namePrompt.title.replace(/^新建|^修改|^重命名/, '').trim() || '名称'}` : undefined}
         defaultValue={namePrompt?.def ?? ''}
         onSubmit={submitNamePrompt}
         onCancel={() => setNamePrompt(null)}

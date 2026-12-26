@@ -388,11 +388,15 @@ export function adviseCapacity(
       overWindow,
       suggest: recommendTuning(budget, effectiveCtx),
       approxPromptTokens: budget,
-      headline: `本地 Ollama · 窗口 ${effectiveCtx} 词元（${userWindow ? '按你手填的' : '面板现值'}）· 预算 ${current.contextBudget} 字`
+      headline: (p
+        ? `本地 Ollama · 窗口 ${effectiveCtx} 词元（${userWindow ? '按你手填的' : '面板现值'}）· 预算 ${current.contextBudget} 字`
+        : `未配置模型 · 窗口 ${effectiveCtx} 词元（面板现值）· 预算 ${current.contextBudget} 字`)
         + (overWindow ? `（超窗口承载，建议 ${budget}）` : (budget !== current.contextBudget ? ` · 建议 ${budget}` : '')),
-      note: `本地部署：${userWindow
-        ? `窗口以你在模型配置里手填的 ${effectiveCtx} 为准（酒馆的窗口长度、上下文预算与记忆档都跟着它变）。`
-        : `窗口取面板现值 ${effectiveCtx}（模型配置里还没手填）；想让预算跟着模型放大，去那里填上窗口。`}` +
+      note: (!p
+        ? `当前尚未配置可用模型，先按面板现值 ${effectiveCtx} 词元估算。去「模型设置」配置后，这里会按真实模型窗口自动重算。`
+        : `本地部署：${userWindow
+          ? `窗口以你在模型配置里手填的 ${effectiveCtx} 为准（酒馆的窗口长度、上下文预算与记忆档都跟着它变）。`
+          : `窗口取面板现值 ${effectiveCtx}（模型配置里还没手填）；想让预算跟着模型放大，去那里填上窗口。`}`) +
         `预算按窗口承载上限给出 ${budget} 字 —— 窗口放大它也放大，显存占用同步上升，` +
         `加载失败就把窗口调小（模型标称 ${claim} 只作参考）。记忆档按 ${budget} 字同比推荐。`
         + (overWindow

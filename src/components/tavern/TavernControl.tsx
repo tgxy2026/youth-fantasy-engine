@@ -100,6 +100,7 @@ export default function TavernControl() {
             // 🔴 判据是 protocolOf(...)==='ollama'，**不是** cap.local —— 本地 OpenAI 兼容（LM Studio 等）
             //    也是「本地」，但它走 openaiChat 白名单，这三个键会被静默丢弃（审计修）。
             ollamaNative={protocolOf(m.activeProvider) === 'ollama'}
+            providerKind={!m.activeProvider ? 'none' : protocolOf(m.activeProvider) === 'ollama' ? 'ollama' : m.activeProvider.local ? 'local-openai' : 'cloud'}
           />
         </div>
       </div>

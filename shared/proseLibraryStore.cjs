@@ -16,6 +16,7 @@ const fs = require('fs')
 const fsp = require('fs/promises')
 const path = require('path')
 const P = require('./proseLibrary.mjs')
+const { resolveInsideDir } = require('./proseLibraryNode.cjs')
 
 const CONTRACT = P.CONTRACT
 const DIRS = CONTRACT.dirs
@@ -96,13 +97,6 @@ async function loadCardsFromDisk(dir) {
   return { ok: true, cards, errors }
 }
 
-function openDb(file) {
-  const sqlite = loadSqlite()
-  if (!sqlite) return null
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  return new sqlite.DatabaseSync(file)
-}
-
 function createSchema(conn) {
   conn.exec(`
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -117,12 +111,6 @@ function createSchema(conn) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, project_hash TEXT, card_ids TEXT, used_at REAL
     );
   `)
-}
-
-function insertCardStmt(conn) {
-  return conn.prepare(`INSERT INTO cards
-    (id, title, type, techniques, scene, mood, actions, genres, pov, strength, source, allowExternal, enabled, body, words, rel_path, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 }
 
 function cardTags(card) {
@@ -145,6 +133,30 @@ function insertCard(conn, card, rel, updatedAt) {
     card.body || '', words, rel, Number(updatedAt) || Date.now(),
   )
   conn.prepare('INSERT INTO cards_fts (id, title, body, tags) VALUES (?, ?, ?, ?)').run(card.id, card.title || '', card.body || '', cardTags(card))
+}
+
+function syncMetaCounts(conn) {
+  const count = Number((conn.prepare('SELECT COUNT(*) AS n FROM cards').get() || {}).n || 0)
+  const enabledCount = Number((conn.prepare('SELECT COUNT(*) AS n FROM cards WHERE enabled = 1').get() || {}).n || 0)
+  const meta = conn.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
+  meta.run('count', String(count))
+  meta.run('enabledCount', String(enabledCount))
+  meta.run('builtAt', String(Date.now()))
+}
+
+function latestCardsMtimeMs(root) {
+  let latest = 0
+  try { latest = fs.statSync(root).mtimeMs } catch { return 0 }
+  try {
+    for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue
+      try {
+        const m = fs.statSync(path.join(root, ent.name)).mtimeMs
+        if (m > latest) latest = m
+      } catch {}
+    }
+  } catch {}
+  return latest
 }
 
 function deleteCardRows(conn, id) {
@@ -205,8 +217,20 @@ async function reindex(dir) {
       try { conn.close() } catch {}
       throw e
     }
-    try { fs.rmSync(target, { force: true }) } catch {}
-    fs.renameSync(tmp, target)
+    // Windows 下先备份旧索引再 rename 新索引，避免 rename 失败时提前删掉旧索引丢失 usage 记录
+    const bak = `${target}.${process.pid}.${++tmpSeq}.bak`
+    let movedOld = false
+    try {
+      if (fs.existsSync(target)) {
+        fs.renameSync(target, bak)
+        movedOld = true
+      }
+      fs.renameSync(tmp, target)
+      if (movedOld) { try { fs.rmSync(bak, { force: true }) } catch {} }
+    } catch (e) {
+      if (movedOld && !fs.existsSync(target)) { try { fs.renameSync(bak, target) } catch {} }
+      throw e
+    }
     return { ok: true, count, enabledCount, builtAt, parseErrors: loaded.errors.slice(0, 20) }
   } catch (e) {
     try { fs.rmSync(tmp, { force: true }) } catch {}
@@ -281,9 +305,9 @@ async function openIndexReady(dir, opts = {}) {
       || Number(idx.meta?.schema || 0) !== P.SCHEMA_VERSION
       || Number(idx.meta?.indexVersion || 0) !== INDEX_VERSION) needs = true
     else if (opts.checkMtime !== false) {
-      // 对外部新增 / 删除卡片做快速失效判断（只看 cards 目录 mtime，不逐文件扫盘）
+      // 对外部新增 / 删除卡片做快速失效判断：检查 cards 根目录及各类型子目录 mtime（不逐文件扫盘）
       try {
-        const cardsM = fs.statSync(cardsDir(dir)).mtimeMs
+        const cardsM = latestCardsMtimeMs(cardsDir(dir))
         if (cardsM > Number(idx.meta?.builtAt || 0) + 1000) needs = true
       } catch {}
     }
@@ -434,7 +458,7 @@ async function saveCard(dir, card, opts = {}) {
       return { ok: false, error: `卡片文件超过 ${P.LIMITS.cardFileMaxBytes} 字节上限` }
     }
     const rel = P.cardRelPath(v.card)
-    const abs = P.resolveInsideDir(cardsDir(dir), rel)
+    const abs = resolveInsideDir(cardsDir(dir), rel)
     if (!abs) return { ok: false, error: '卡片路径越界' }
     // 修改时若类型变了：新路径与原路径不同 → 写新路径后移除旧文件
     await atomicWrite(abs, text)
@@ -449,7 +473,7 @@ async function saveCard(dir, card, opts = {}) {
         const conn = ready.conn
         deleteCardRows(conn, v.card.id)
         insertCard(conn, v.card, rel, st.mtimeMs)
-        conn.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('builtAt', String(Date.now()))
+        syncMetaCounts(conn)
       } catch { /* 索引失败不阻断保存：status 会按数量不一致自动重建 */ } finally { try { ready.conn.close() } catch {} }
     }
     return { ok: true, card: v.card, created: !isUpdate, updatedAt: st.mtimeMs, warnings: v.warnings, relPath: rel }
@@ -467,7 +491,7 @@ async function deleteCard(dir, id) {
   try {
     ensureLayout(dir)
     const trashRel = path.join(DIRS.trash, `${id}-${Date.now()}.md`)
-    const trashAbs = P.resolveInsideDir(dir, trashRel)
+    const trashAbs = resolveInsideDir(dir, trashRel)
     if (!trashAbs) return { ok: false, error: '回收站路径越界' }
     await fsp.rename(found.abs, trashAbs)
     const ready = await openIndexReady(dir, { checkMtime: false }).catch(() => null)
@@ -475,6 +499,7 @@ async function deleteCard(dir, id) {
       try {
         const conn = ready.conn
         deleteCardRows(conn, id)
+        syncMetaCounts(conn)
       } catch {} finally { try { ready.conn.close() } catch {} }
     }
     return { ok: true, trashedTo: trashAbs }
@@ -605,7 +630,7 @@ async function markUsed(dir, projectHash, cardIds) {
 function draftIdSafe(id) { return /^[A-Za-z0-9_-]{1,80}$/.test(String(id || '')) }
 function draftAbs(dir, id) {
   if (!draftIdSafe(id)) return null
-  return P.resolveInsideDir(inboxDir(dir), `candidates-${id}.json`)
+  return resolveInsideDir(inboxDir(dir), `candidates-${id}.json`)
 }
 
 async function saveDraft(dir, id, draft) {
@@ -702,18 +727,18 @@ async function importPack(dir, input) {
       prepared.schema = P.SCHEMA_VERSION
       if (typeof prepared.allowExternal !== 'boolean') prepared.allowExternal = false
       if (typeof prepared.enabled !== 'boolean') prepared.enabled = true
-      const body = P.normalizeText(prepared.body).trim()
-      // 与库内 / 本批已导入卡片正文重复 → 跳过，不产生重复卡
-      if (body && accepted.some(x => P.similarity(body, x.body) >= P.LIMITS.dedupeSimilarity)) { skippedDup++; continue }
       if (!prepared.id || usedIds.has(prepared.id)) prepared.id = P.nextCardId([...usedIds], dateStr)
+      // 先校验字段再查重：避免非法卡片因正文相似被误记为「重复跳过」
       const v = P.validateCard(prepared)
       if (!v.ok) {
         skippedInvalid++
         if (errors.length < 5) errors.push(`${String(raw.title || raw.id || '未命名')}：${v.errors[0] || '字段不合法'}`)
         continue
       }
+      // 与库内 / 本批已导入卡片正文重复 → 跳过，不产生重复卡
+      if (accepted.some(x => P.similarity(v.card.body, x.body) >= P.LIMITS.dedupeSimilarity)) { skippedDup++; continue }
       const rel = P.cardRelPath(v.card)
-      const abs = P.resolveInsideDir(cardsDir(dir), rel)
+      const abs = resolveInsideDir(cardsDir(dir), rel)
       if (!abs) {
         skippedInvalid++
         if (errors.length < 5) errors.push(`${v.card.title}：路径越界`)

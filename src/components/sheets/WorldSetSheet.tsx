@@ -409,7 +409,7 @@ export default function WorldSetSheet({ tab }: Props) {
               onClick={() => void flush()} className="flex items-center gap-1.5 px-3.5 h-9 rounded-lg text-13 font-medium hover:bg-amber/25"
               title={dirty ? '保存（先落库再切换层，不怕丢）' : '无未保存的改动'}
             >
-              <Save size={13} /> {saving ? '提交中…' : !dirty && saveState.submitted ? '已提交' : '保存'}
+              <Save size={13} /> {saving ? '保存中…' : !dirty && saveState.submitted ? '已保存' : '保存'}
             </Button>
             <Button variant="secondary" onClick={() => setShowFill(true)} disabled={!writingReady}
               className="flex items-center gap-1.5 px-3.5 h-9 rounded-lg text-13 font-medium disabled:opacity-40"
@@ -502,7 +502,8 @@ export default function WorldSetSheet({ tab }: Props) {
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
             {subs.length === 0 && (
               <div className="px-3 py-3 text-11 text-ink-600 leading-relaxed">
-                还没有{subLabel}。<br />如果这本书只在一个世界里发生，就不用建。
+                还没有{subLabel}。<br />
+                {tab.id === 'worldbase' ? '如果这本书只在一个世界里发生，就不用建。' : `如果全书只有一套${subLabel}，就不用建。`}
               </div>
             )}
             {subs.map(s => {

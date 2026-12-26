@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Clock, Columns2, FilePlus2, FolderPlus
 import type { Chapter, ChapterStatus, Volume } from '@/lib/types'
 import { Button } from '@/components/common/Button'
 import HelpPopover from '@/components/common/HelpPopover'
-import { nextVolumeNo } from '@/lib/outline/freeVolume'
+import { nextVolumeTitle } from '@/lib/outline/freeVolume'
 import type { RecentChapterEntry } from '@/lib/editor/recentChapters'
 
 const STATUS_META: Record<ChapterStatus, { label: string; cls: string }> = {
@@ -151,7 +151,7 @@ export function NovelEditorEmptyState({
       <div className="text-sm">{pieceMode ? '选择左侧篇目，或新建篇目开始创作' : '选择左侧章节，或新建一卷开始创作'}</div>
       {volumes.length === 0 && (
         <div className="flex items-center gap-2">
-          <Button variant="primary" onClick={() => onAddVolume(pieceMode ? `第${nextVolumeNo(volumes)}篇` : `第${nextVolumeNo(volumes)}卷`)} className="transition-colors">
+          <Button variant="primary" onClick={() => onAddVolume(nextVolumeTitle(volumes, pieceMode))} className="transition-colors">
             <FolderPlus size={14} className="inline mr-1.5" />{pieceMode ? '新建第一篇目' : '新建第一卷'}
           </Button>
           <Button variant="secondary" onClick={() => onAddFreeChapter(`第${nextChapterNo}章`)} className="transition-colors">

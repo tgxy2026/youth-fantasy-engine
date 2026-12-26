@@ -148,7 +148,7 @@ export default function FactionGraph({ rows, onNavigate }: Props) {
       const p = nationMeta.get(n)?.parent
       if (p && names.includes(p) && p !== n) extraLinks.push({ a: n, b: p, strength: 0.3 })
     }
-    return forceLayout(names, edges, { w: W, h: H, pad: 30, extraLinks })
+    return forceLayout(names, edges, { w: W, h: H, pad: 64, extraLinks })
   }, [nodes, edges, nationMeta])
 
   const nodesWithMeta = useMemo(
@@ -253,9 +253,34 @@ export default function FactionGraph({ rows, onNavigate }: Props) {
   const hoverNodeMeta = hoverName?.kind === 'node' ? nationMeta.get(hoverName.name) : undefined
 
   return (
-    <div className="relative w-full bg-ink-900 rounded-xl border border-ink-700 overflow-hidden" style={{ height: foldVh('68vh') }}>
+    <div className="flex flex-col w-full bg-ink-900 rounded-xl border border-ink-700 overflow-hidden" style={{ height: foldVh('68vh') }}>
+      {/* 顶部图例与操作提示条：独立于画布之外，避免遮挡边缘节点 */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b border-ink-700/70 yfe-surface-4">
+        <div className="flex flex-wrap gap-2">
+          {(() => {
+            const present = [...new Set(edges.map(e => e.type))]
+            const ordered = [
+              ...REL_ORDER.filter(t => present.includes(t)),
+              ...present.filter(t => !REL_COLORS[t]),
+            ]
+            return ordered.map(t => (
+              <span key={t} className="flex items-center gap-1 text-11 text-ink-300">
+                {mono
+                  ? <svg width="16" height="8" aria-hidden="true"><line x1="1" y1="4" x2="15" y2="4" style={{ stroke: monoInk }} strokeWidth="2" strokeDasharray={monoDash(t) || undefined} /></svg>
+                  : <span className="w-2.5 h-2.5 rounded-full" style={{ background: colorOf(t) }} />}
+                {t}
+                {!REL_COLORS[t] && <span className="text-9 text-ink-500 bg-ink-900 px-1 rounded leading-none">自定义</span>}
+              </span>
+            ))
+          })()}
+        </div>
+        <span className="text-10 text-ink-500 whitespace-nowrap">滚轮缩放 · 拖拽平移/移动节点</span>
+      </div>
+      <div className="relative flex-1 min-h-0">
       <svg
         ref={svgRef}
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="xMidYMid meet"
         className="w-full h-full touch-none cursor-grab active:cursor-grabbing select-none"
         onPointerDown={e => onPointerDown(e, 'pan')}
         onPointerMove={onPointerMove}
@@ -360,26 +385,6 @@ export default function FactionGraph({ rows, onNavigate }: Props) {
         </g>
       </svg>
 
-      {/* 图例：关系类型（边色） */}
-      <div className="absolute left-3 top-3 flex flex-wrap gap-2 max-w-[60%] yfe-surface-4 backdrop-blur rounded-lg px-2.5 py-1.5 border border-ink-700">
-        {(() => {
-          const present = [...new Set(edges.map(e => e.type))]
-          const ordered = [
-            ...REL_ORDER.filter(t => present.includes(t)),
-            ...present.filter(t => !REL_COLORS[t]),
-          ]
-          return ordered.map(t => (
-            <span key={t} className="flex items-center gap-1 text-11 text-ink-300">
-              {mono
-                ? <svg width="16" height="8" aria-hidden="true"><line x1="1" y1="4" x2="15" y2="4" style={{ stroke: monoInk }} strokeWidth="2" strokeDasharray={monoDash(t) || undefined} /></svg>
-                : <span className="w-2.5 h-2.5 rounded-full" style={{ background: colorOf(t) }} />}
-              {t}
-              {!REL_COLORS[t] && <span className="text-9 text-ink-500 bg-ink-900 px-1 rounded leading-none">自定义</span>}
-            </span>
-          ))
-        })()}
-      </div>
-
       {/* 悬停详情（边 → 关系现状；节点 → 类别 / 上级） */}
       {(hoverEdge || hoverName?.kind === 'node') && (
         <div className="absolute left-3 bottom-3 right-3 flex items-center gap-3 flex-wrap yfe-surface-4 backdrop-blur rounded-lg px-2.5 py-1.5 border border-ink-700">
@@ -398,14 +403,9 @@ export default function FactionGraph({ rows, onNavigate }: Props) {
         </div>
       )}
 
-      {/* 缩放提示 */}
-      <div className="absolute right-3 top-3 text-10 text-ink-500 bg-ink-850/70 rounded px-2 py-0.5">
-        滚轮缩放 · 拖拽平移/移动节点
-      </div>
-
       {/* 右侧成员面板 */}
       {selected && (
-        <div className="absolute right-3 top-12 bottom-3 w-64 yfe-surface-4 backdrop-blur rounded-xl border border-ink-700 p-3 overflow-y-auto">
+        <div className="absolute right-3 top-3 bottom-3 w-64 yfe-surface-4 backdrop-blur rounded-xl border border-ink-700 p-3 overflow-y-auto">
           <div className="flex items-center justify-between mb-2">
             <div className="text-13 font-semibold text-amber">{selected}</div>
                 <Button variant="icon-muted" onClick={() => setSelected(null)} title="关闭详情" aria-label="关闭详情">
@@ -438,6 +438,7 @@ export default function FactionGraph({ rows, onNavigate }: Props) {
           )}
         </div>
       )}
+      </div>
     </div>
   )
 }

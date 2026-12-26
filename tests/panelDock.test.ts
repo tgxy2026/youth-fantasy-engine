@@ -163,6 +163,10 @@ function main() {
       && hook.includes("'absolute left-3 top-14 bottom-[7.5rem] w-[360px]'")
       && hook.includes('GHOST_BAR_RESERVE = 120')
       && hook.includes('hasGhostBar ? dockedClassGhost : dockedClass'))
+    ok('源码闸：浮动避让贴底时同步上移 top 且拖动沿用 baseFloatingRect（不永久缩高度）',
+      hook.includes('const baseFloatingRect = useMemo')
+      && hook.includes('const top = Math.max(0, maxBottom - height)')
+      && hook.includes('if (mode === \'floating\' && hasGhostBar && baseFloatingRect) return baseFloatingRect'))
     ok('源码闸：hasGhostBar 从编辑器 → Overlays → 颉文姬逐层传入',
       readFileSync(path.join(process.cwd(), 'src/components/editor/NovelEditor.tsx'), 'utf8').includes('hasGhostBar={companion && !!ghost}')
       && readFileSync(path.join(process.cwd(), 'src/components/editor/NovelEditorOverlays.tsx'), 'utf8').includes('hasGhostBar={hasGhostBar}')

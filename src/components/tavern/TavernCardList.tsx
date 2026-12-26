@@ -123,7 +123,7 @@ export default function TavernCardList({
   )
 
   return (
-    <aside className="w-56 shrink-0 flex flex-col min-h-0">
+    <aside data-guide="tavern-card-list" className="w-56 shrink-0 flex flex-col min-h-0">
       {/* 固定头：按钮 + 搜索，不参与滚动 */}
       <div className="shrink-0 space-y-2">
       {/* 同栏其余按钮都是 sm（2026-09-19 六维审计 P2-15）：面板主操作取 sm 基线，别单独高一档 */}

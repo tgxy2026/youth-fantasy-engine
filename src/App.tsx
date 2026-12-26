@@ -5,6 +5,7 @@ import { AppTabContent, CommunitySquare } from '@/components/app/AppTabContent'
 import { usePlatformRuntime } from '@/components/app/usePlatformRuntime'
 import { useAppWindowEvents } from '@/components/app/useAppWindowEvents'
 import { useState, useCallback, useEffect, useRef, Suspense, lazy } from 'react'
+import { Loader2 } from 'lucide-react'
 import { Z } from '@/lib/app/zLayer'
 import WorkspaceSidebar from '@/components/app/WorkspaceSidebar'
 import ProjectHub from '@/components/app/ProjectHub'
@@ -685,9 +686,8 @@ export default function App() {
           {migrationProbe && <MigrationWizard probe={migrationProbe} onClose={() => setMigrationProbe(null)} />}
           {/* 2.6.3 · 启动自动检查到的新版本（在首页这一支挂载即可：启动默认停在这里） */}
           {updateOpen && <UpdateDialog open={updateOpen} latest={updateLatest} onClose={() => setUpdateOpen(false)} selfInstall={!PORTABLE} />}
-          {/* 左下角统一「数据坞」：本机存储 + 云盘文件同步 + 网页版同步三合一（#032）。
-              此前三者各画一个 fixed 浮层，定位/层级/圆角都不一致，桌面版会互相遮挡。 */}
-          <DataDock />
+          {/* 左下角统一「数据坞」：新手引导态下隐藏，避免遮挡表单与底部跳过按钮并重复本地存储提示 */}
+          {!needWelcome && <DataDock />}
         </Suspense>
         <IllustrationStudio />
         {bossOverlay}
@@ -754,7 +754,7 @@ export default function App() {
               132% 时会溢出视口）；这也是全项目唯一残留的内联 vh 任意值类。 */}
           <ErrorBoundary key={projectId + ':' + activeTab} fallback={error => <WorkspacePageFailure error={error}
             returnToEditor={activeTab === 'dashboard'} onReturn={() => navigate(activeTab === 'dashboard' ? 'editor' : 'dashboard')} />}>
-          <Suspense fallback={<div className="w-full flex items-center justify-center text-ink-500 text-sm" style={{ minHeight: foldVh('50vh') }}>加载中…</div>}>
+          <Suspense fallback={<div role="status" className="w-full flex items-center justify-center gap-2 text-ink-400 text-sm" style={{ minHeight: foldVh('50vh') }}><Loader2 size={14} className="animate-spin text-amber/80 shrink-0" /><span>加载中…</span></div>}>
             {activeTab === 'task-center'
               ? <TaskCenterPanel onNavigate={navigate} />
               : (

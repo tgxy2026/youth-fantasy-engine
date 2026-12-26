@@ -21,9 +21,9 @@ import { TABS } from '@/lib/schema'
 import type { TavernReport as Report, TavernFinding, TavernReportIndexItem } from '@/lib/tavern/types'
 
 const LEVEL_STYLE: Record<TavernFinding['level'], string> = {
-  矛盾: 'text-danger border-danger/30 bg-danger/10',
-  漏洞: 'text-amber border-amber/30 bg-amber/10',
-  存疑: 'text-ink-400 border-ink-600 bg-ink-800',
+  矛盾: 'text-danger border-danger/35 bg-danger/10',
+  漏洞: 'text-orange-400 border-orange-400/35 bg-orange-400/10',
+  存疑: 'text-info border-info/35 bg-info/10',
 }
 const LEVELS: TavernFinding['level'][] = ['矛盾', '漏洞', '存疑']
 
@@ -48,7 +48,9 @@ export default function TavernReport() {
 
   const refresh = useCallback(async () => {
     try {
-      setList(await store.listReports())
+      const items = await store.listReports()
+      setList(items)
+      setActiveId(prev => (prev && items.some(x => x.id === prev) ? prev : (items[0]?.id ?? null)))
     } catch {
       showToast('读取报告列表失败', 'error')
     }
@@ -175,7 +177,7 @@ export default function TavernReport() {
           {/* 右栏：详情 */}
           <div data-guide="tavern-report-detail" className="flex-1 min-w-0 overflow-y-auto rounded-lg border border-ink-700 p-4">
             {!report ? (
-              <div className="text-center text-12 text-ink-500 py-10">从左边选一份报告</div>
+              <div className="text-center text-12 text-ink-500 py-10">在列表中选一份报告</div>
             ) : (
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-3">

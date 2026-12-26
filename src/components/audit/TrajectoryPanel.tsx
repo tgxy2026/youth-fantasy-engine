@@ -265,7 +265,7 @@ export default function TrajectoryPanel() {
         <StatCard label="总字数" value={`${overview.totalWords.toLocaleString()}`} unit="字" />
         <StatCard label="章节" value={`${overview.writtenChapters}`} unit={`/ ${overview.totalChapters} 章已有正文`} />
         <StatCard label="写作天数" value={`${overview.activeDays}`} unit={`/ 跨度 ${overview.spanDays} 天`} />
-        <StatCard label="最近动笔" value={overview.lastAt ? shortDate(new Date(overview.lastAt).toISOString().slice(0, 10)) : '—'} unit="" />
+        <StatCard label="最近动笔" value={overview.lastAt ? shortDate(`${new Date(overview.lastAt).getFullYear()}-${String(new Date(overview.lastAt).getMonth() + 1).padStart(2, '0')}-${String(new Date(overview.lastAt).getDate()).padStart(2, '0')}`) : '—'} unit="" />
       </div>
 
       {/* 🔴 B3：AI 辅助占比 —— 如实申报的入口。

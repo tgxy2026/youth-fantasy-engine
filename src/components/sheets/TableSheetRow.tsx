@@ -235,7 +235,7 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
           {chapterLink && (
             <Button variant="bare" iconOnly size="xs"
               onClick={() => onNavigate?.('editor', chapterLink)}
-              className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
+              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-all"
               title="打开本章正文编辑"
             >
               <PenLine size={12} />
@@ -244,7 +244,7 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
           {mentionName && (
             <Button variant="bare" iconOnly size="xs"
               onClick={() => onOpenMentions?.(mentionName, readAliases(tab.id, row.data))}
-              className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
+              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-all"
               title={`查看「${mentionName}」在正文中的提及`}
             >
               <Search size={12} />
@@ -253,14 +253,14 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
           {onConvert && (
             <Button variant="bare" iconOnly size="xs"
               onClick={() => onConvert(row)}
-              className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
+              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-all"
               title="把这条灵感转为目标条目（伏笔 / 支线 / 爽点）：先预览，确认后才建行"
             >
               <ArrowUpRight size={12} />
             </Button>
           )}
           {!isMaster && (
-          <Button variant="icon-danger" size="xs" onClick={() => removeRow(row.id)} className="opacity-40 group-hover:opacity-100 transition-all" aria-label="删除此行" title="删除此行">
+          <Button variant="icon-danger" size="xs" onClick={() => removeRow(row.id)} className="opacity-70 group-hover:opacity-100 transition-all" aria-label="删除此行" title="删除此行">
             <Trash2 size={12} />
           </Button>
           )}
@@ -268,7 +268,7 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
             <Button variant="bare" iconOnly size="xs"
               onClick={() => setFillRow(row)}
               disabled={!writingReady}
-              className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-all disabled:opacity-30 disabled:cursor-not-allowed"
               title="AI 补全本行空白：只填这一行未填写的字段，不影响其他行 / 表"
             >
               <Sparkles size={12} />
@@ -277,7 +277,7 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
           {parentCol && tree && (
             <Button variant="bare" iconOnly size="xs"
               onClick={() => addChild(tree.nameOf(row))}
-              className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
+              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-all"
               title={`在「${tree.nameOf(row) || '该项'}」下新增子条目`}
             >
               <GitBranch size={12} />
@@ -314,13 +314,17 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
           }
           if (isMaster) {
             const fh = (tab.id !== 'foreshadow' && tab.id !== 'history' && val.match(/[FH]\d+/g)) || null
+            // 若整格只由 F/H 编号与分隔符构成，直接渲染胶囊避免「纯文本编号 + 下方胶囊」重复展示
+            const onlyCodes = !!fh && val.replace(/[FH]\d+|[\s,，、;/|]+/g, '') === ''
             return (
               <td key={col.name} className="px-1 py-1 align-middle" style={{ width: widthOf(col.name) }}>
-                <div className="px-2 py-1 text-12 text-ink-200 whitespace-pre-wrap break-words leading-relaxed">
-                  {val ? val : <span className="text-ink-600">—</span>}
-                </div>
+                {!onlyCodes && (
+                  <div className="px-2 py-1 text-12 text-ink-200 whitespace-pre-wrap break-words leading-relaxed">
+                    {val ? val : <span className="text-ink-600">—</span>}
+                  </div>
+                )}
                 {fh && (
-                  <div className="flex flex-wrap gap-1 mt-0.5 px-2">
+                  <div className={`flex flex-wrap gap-1 px-2 ${onlyCodes ? 'py-1' : 'mt-0.5'}`}>
                     {fh.map(code => (
                       <Button variant="bare"
                         key={code}
@@ -420,13 +424,13 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
                 />
               ) : (
                 col.name === tab.displayCol && parentCol ? (
-                  <div className="flex items-start gap-1" style={{ paddingLeft: depth * 14 }}>
+                  <div className="flex items-center gap-1" style={{ paddingLeft: depth * 14 }}>
                     {hasChildren ? (
-                      <Button variant="icon-amber" type="button" onClick={() => toggleCollapse(row.id)} className="mt-1 shrink-0" title={collapsed.has(row.id) ? '展开子条目' : '折叠子条目'}>
+                      <Button variant="icon-amber" size="xs" type="button" onClick={() => toggleCollapse(row.id)} className="shrink-0" title={collapsed.has(row.id) ? '展开子条目' : '折叠子条目'}>
                         {collapsed.has(row.id) ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                       </Button>
                     ) : (
-                      <span className="mt-1 w-11px shrink-0" />
+                      <span className="w-6 shrink-0" />
                     )}
                     <div className="flex-1 min-w-0">
                       <CellTextarea

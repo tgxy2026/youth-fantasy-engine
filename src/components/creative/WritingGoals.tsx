@@ -7,6 +7,7 @@ import {
   CHAPTER_GOAL_EVENT, DEFAULT_CHAPTER_GOAL, MAX_CHAPTER_GOAL, normalizeChapterGoal,
 } from '@/lib/editor/writingSpeed'
 import NumberField from '@/components/common/NumberField'
+import CalendarPicker from '@/components/common/CalendarPicker'
 import { GOAL_ACTUAL_COLOR } from '@/lib/settings/palette'
 import { useMonoTheme } from '@/lib/settings/useMonoTheme'
 import { usePersistedBool } from '@/lib/settings/uiPrefs'
@@ -148,11 +149,7 @@ export default function WritingGoals({ totalWords, dailyStats }: Props) {
         </label>
         <label className="block min-w-0">
           <div className="text-10 text-ink-400 mb-1 truncate">完稿截止</div>
-          <input
-            type="date" value={deadline}
-            onChange={e => save({ deadline: e.target.value })}
-            className="w-full h-8 bg-ink-800 border border-ink-700 rounded-lg px-1.5 text-11 text-ink-100 outline-none focus:border-amber/50 tabular-nums"
-          />
+          <CalendarPicker value={deadline} onChange={v => save({ deadline: v })} />
         </label>
       </div>
 

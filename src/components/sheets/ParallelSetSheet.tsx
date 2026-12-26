@@ -193,6 +193,19 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
     if (!storageOwner.current()) return
     setSubs(s)
     setActiveIds(Array.isArray(a) ? a.filter(id => typeof id === 'string') : [])
+    // 4.1.2 (G-03)：有条目且未选过时默认选中第 1 条，避免首屏大面积空白
+    setSel(prev => {
+      if (prev && s.some(x => x.id === prev)) return prev
+      const first = s[0]
+      if (first) {
+        setDraft({ ...(first.data ?? {}) })
+        setDirty(false)
+        return first.id
+      }
+      setDraft({})
+      setDirty(false)
+      return ''
+    })
     setLoading(false)
   }, [tab.id, storageOwner])
   useEffect(() => { void load() }, [load])
@@ -560,7 +573,7 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
                     </button>
                     <button onClick={() => void delSub(s.id)}
                       title={`删除「${s.name}」`}
-                      className="rounded p-0.5 text-ink-500 hover:text-red-400"
+                      className="rounded p-0.5 text-ink-500 hover:text-danger"
                     >
                       <Trash2 size={11} />
                     </button>
@@ -606,7 +619,7 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
                   >
                     <Pencil size={11} /> 改名
                   </Button>
-                  <Button size="xs" variant="secondary"
+                  <Button size="xs" variant="danger"
                     onClick={() => void delSub()}
                     title="删除这一条"
                   >

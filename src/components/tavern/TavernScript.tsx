@@ -400,8 +400,8 @@ export default function TavernScript() {
         >
           ＋ 新建剧本
         </Button>
-        <Button variant="secondary" size="md" disabled={!dirty || saving} onClick={() => void save()}>
-          {saving ? '保存中…' : dirty ? '保存' : '已保存'}
+        <Button variant="secondary" size="md" disabled={!kind || !dirty || saving} onClick={() => void save()}>
+          {!kind ? '保存' : saving ? '保存中…' : dirty ? '保存' : '已保存'}
         </Button>
         <Button
           variant="secondary" size="md"

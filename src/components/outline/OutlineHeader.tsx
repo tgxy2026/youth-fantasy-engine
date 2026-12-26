@@ -92,7 +92,7 @@ export default function OutlineHeader({
           <span className="text-11 text-ink-500">{recordCount} 个{noun}</span>
           {/* Narrow toolbars already show the save button state; don't reserve another invisible status slot. */}
           <span className={`hidden @min-[64rem]/workspace:inline text-11 transition-opacity ${saved ? 'opacity-100 text-success' : 'opacity-0'}`}>
-            <Check size={11} className="inline -mt-0.5 mr-0.5" />已提交
+            <Check size={11} className="inline -mt-0.5 mr-0.5" />已保存
           </span>
           <FieldAliasButton
             tabId={tab.id}
@@ -114,7 +114,7 @@ export default function OutlineHeader({
             className="font-medium hover:bg-amber/25"
             title={dirty ? '保存（Ctrl+S）' : '本页无待提交修改；实际存储状态见存储区'}
           >
-            <Save size={13} /> {saving ? '提交中…' : (dirty ? '保存' : '无待提交修改')}
+            <Save size={13} /> {saving ? '保存中…' : (dirty ? '保存' : '无待提交修改')}
           </Button>
           <Button variant="secondary" onClick={onOpenTemplates} className="flex items-center gap-1.5 font-medium transition-colors" title="套用经典结构模板快速搭建大纲">
             <Layers size={14} /> 模板库

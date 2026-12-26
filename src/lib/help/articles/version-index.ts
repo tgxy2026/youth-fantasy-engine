@@ -39,7 +39,7 @@ import { VERSION_411_ARTICLES } from '@/lib/help/articles/version-411'
  * `VERSION_ARTICLES` 内部已含 `VERSION_373_ARTICLES`（version.ts 末尾拼接），
  * 这里不再重复列 3.7.3，在其后追加 3.7.4、3.7.5、3.7.6、3.8.0、3.8.1、3.8.2、3.8.3、3.8.4、3.8.5、3.9.0。
  */
-export const ALL_VERSION_NOTES: HelpArticle[] = [
+export const ALL_VERSION_NOTES: HelpArticle[] = ([
   ...VERSION_ARTICLES,
   ...VERSION_374_ARTICLES,
   ...VERSION_375_ARTICLES,
@@ -65,4 +65,4 @@ export const ALL_VERSION_NOTES: HelpArticle[] = [
   ...VERSION_406_ARTICLES,
   ...VERSION_410_ARTICLES,
   ...VERSION_411_ARTICLES,
-]
+] as HelpArticle[]).map(a => ({ ...a, group: '更新日志' as const, tabIds: a.tabIds.filter(id => id !== 'guide') }))

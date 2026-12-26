@@ -259,14 +259,14 @@ export default function HelpCenter({ onNavigate, ctx, currentTabId, projectOpen 
           ))}
         </div>
         {mode === 'manual' && !article && (
-          <div className="flex h-8 items-center gap-1 rounded-lg border border-ink-700 bg-ink-900/60 px-2">
-            <Search size={12} className="text-ink-500" />
+          <div className="flex h-8 items-center gap-1 rounded-lg border border-ink-700 bg-ink-900/60 px-2 focus-within:border-amber/60 focus-within:ring-1 focus-within:ring-amber/30">
+            <Search size={12} className="shrink-0 text-ink-500" />
             <input
               aria-label="搜索使用指南内容"
               value={query}
               onChange={event => { setQuery(event.target.value); setOpenId(null) }}
               placeholder="搜一句：字太小怎么放大 / 校对怎么定位原文"
-              className="w-64 max-w-full bg-transparent text-11 text-ink-100 placeholder:text-ink-600 outline-none"
+              className="w-64 max-w-full border-0 bg-transparent px-1 py-0 text-11 text-ink-100 placeholder:text-ink-600 outline-none focus:ring-0 focus:border-transparent"
             />
           </div>
         )}

@@ -7,7 +7,7 @@ import HelpPopover from '@/components/common/HelpPopover'
 import type { Volume, Chapter, ChapterStatus } from '@/lib/types'
 import { BookMarked, Upload, FileDown, FolderPlus, GripVertical, ChevronDown, ChevronRight, FilePlus, FilePlus2, FileText, Trash2, Hash, Inbox } from 'lucide-react'
 import type { Dispatch, SetStateAction } from 'react'
-import { isFreeVolume, realVolumes, nextVolumeNo } from '@/lib/outline/freeVolume'
+import { isFreeVolume, realVolumes, nextVolumeTitle } from '@/lib/outline/freeVolume'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { foldVh } from '@/lib/settings/theme'
 import { flattenChapters } from '@/lib/outline/chapterSeq'
@@ -383,8 +383,8 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
             />
             <Button variant="icon-amber" size="xs"
               onClick={() => pieceMode
-                ? setNamePrompt({ kind: 'addPiece', title: '新建篇目', def: `第${nextVolumeNo(volumes)}篇` })
-                : setNamePrompt({ kind: 'addVol', title: '新建卷', def: `第${nextVolumeNo(volumes)}卷` })}
+                ? setNamePrompt({ kind: 'addPiece', title: '新建篇目', def: nextVolumeTitle(volumes, true) })
+                : setNamePrompt({ kind: 'addVol', title: '新建卷', def: nextVolumeTitle(volumes, false) })}
               title={pieceMode ? '新建篇目（同时创建首节正文）' : '新建卷'} className="shrink-0">
               <FolderPlus size={13} />
             </Button>
@@ -557,7 +557,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                   >
                     <GripVertical size={12} />
                   </span>
-                  <Button variant="icon-muted"
+                  <Button variant="icon-muted" size="xs"
                     title={open ? (pieceMode ? '收起本篇小节' : '收起本卷章节') : (pieceMode ? '展开本篇小节' : '展开本卷章节')}
                     aria-label={open ? (pieceMode ? '收起本篇小节' : '收起本卷章节') : (pieceMode ? '展开本篇小节' : '展开本卷章节')}
                     onClick={() => {
@@ -570,41 +570,43 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                   {free && <Inbox size={11} className="text-ink-500 shrink-0" />}
                   <span
                     onClick={() => setNamePrompt({ kind: 'renVol', title: pieceMode ? '修改篇目名' : '修改卷名', def: vol.title, payload: vol })}
-                    className={`text-12 font-semibold cursor-pointer hover:text-amber transition-colors flex-1 truncate ${free ? 'text-ink-400' : 'text-ink-100'}`}
-                    title={free ? '「自由章节」：托管未归类章节的系统保留卷（可改名，不可删除）' : (pieceMode ? '点击改篇目名' : '点击改卷名')}
+                    className={`text-12 font-semibold cursor-pointer hover:text-amber transition-colors flex-1 min-w-0 truncate ${free ? 'text-ink-400' : 'text-ink-100'}`}
+                    title={free ? '「自由章节」：托管未归类章节的系统保留卷（可改名，不可删除）' : vol.title}
                   >
                     {vol.title}
                   </span>
                   {pieceMode && vol.pieceStatus && (
                     <span className="shrink-0 rounded px-1 text-9 text-amber bg-amber/10" title="篇目状态">{vol.pieceStatus}</span>
                   )}
-                  <span className="text-9 text-ink-600">{chs.length}{pieceMode ? '节' : '章'}·{(volWords / 10000).toFixed(1)}万</span>
+                  <span className="shrink-0 text-9 text-ink-600 group-hover:hidden">{chs.length}{pieceMode ? '节' : '章'}·{(volWords / 10000).toFixed(1)}万</span>
+                  <div className="hidden group-hover:flex group-focus-within:flex items-center shrink-0 gap-0.5">
                   {pieceMode && !free && (
-                    <Button variant="bare" iconOnly size="sm"
+                    <Button variant="bare" iconOnly size="xs"
                       onClick={() => setProfileVol(vol)}
-                      className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
+                      className="text-ink-400 hover:text-amber transition-all"
                       title="篇目档案（状态 / 目标字数 / 标签 / 备注）"
                       aria-label="篇目档案"
                     >
                       <FileText size={12} />
                     </Button>
                   )}
-                  <Button variant="bare" iconOnly size="sm"
+                  <Button variant="bare" iconOnly size="xs"
                     onClick={() => setNamePrompt({ kind: 'addCh', title: pieceMode ? '新建小节' : '新建章节', def: pieceMode ? `第${nextChapterNo}节` : `第${nextChapterNo}章`, payload: vol.id })}
-                    className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
+                    className="text-ink-400 hover:text-amber transition-all"
                     title={pieceMode ? '新建小节' : '新建章'}
                   >
                     <FilePlus2 size={12} />
                   </Button>
                   {!free && (
-                    <Button variant="icon-danger"
+                    <Button variant="icon-danger" size="xs"
                       title={pieceMode ? '删除该篇目' : '删除该卷'}
                       aria-label={pieceMode ? '删除该篇目' : '删除该卷'}
                       onClick={() => removeVolume(vol)}
-                      className="opacity-40 group-hover:opacity-100 p-0.5 transition-all">
+                      className="p-0.5 transition-all">
                       <Trash2 size={12} />
                     </Button>
                   )}
+                  </div>
                 </div>
                 {open && (
                   <div className="ml-3 border-l border-ink-700 pl-1 mt-0.5 space-y-0.5">

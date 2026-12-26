@@ -10,10 +10,10 @@
 //   ④ 查询文本只在内存用，不落盘、不写日志。
 'use strict'
 
-const fs = require('fs')
 const fsp = require('fs/promises')
 const path = require('path')
 const P = require('../shared/proseLibrary.mjs')
+const { checkDirAllowed } = require('../shared/proseLibraryNode.cjs')
 const store = require('../shared/proseLibraryStore.cjs')
 
 function createProseLibraryIpc({ ipcMain, app, dialog, dataFile }) {
@@ -28,7 +28,7 @@ function createProseLibraryIpc({ ipcMain, app, dialog, dataFile }) {
   }
 
   function guardDir(dir) {
-    const r = P.checkDirAllowed(dir, forbiddenRoots())
+    const r = checkDirAllowed(dir, forbiddenRoots())
     if (!r.ok) return r
     return { ok: true, dir: path.resolve(String(dir)) }
   }

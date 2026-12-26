@@ -127,25 +127,23 @@ export default function TavernCard() {
         /* 🔴 2026-10-05：去掉外层共享滚动容器，改为两栏各自滚（左栏见 TavernCardList，
            右栏见下方 overflow-y-auto）—— 原先两栏共用一个滚动条，左栏卡一多就带动右栏滑走。 */
         <div data-conversation-layout data-tavern-card-layout className="flex gap-4 min-h-0 flex-1 pt-3">
-          {/* 左：角色列表（已抽成独立组件，见 TavernCardList.tsx；自带独立滚动） */}
-          <div data-guide="tavern-card-list" className="contents">
-            <TavernCardList
-              list={list}
-              stories={stories}
-              draft={draft}
-              openIds={openIds}
-              setOpenIds={setOpenIds}
-              onOpenCard={open}
-              onNewCard={openCreatePicker}
-              onAiDraft={() => setAiDraftOpen(true)}
-              onInterview={() => setInterviewOpen(true)}
-              onImportNovel={() => void openNovelPicker()}
-              fileRef={fileRef}
-              onExportCard={exportCard}
-              onExportAll={() => void exportAll()}
-              onImportCards={p => void importCards(p)}
-            />
-          </div>
+          {/* 左：角色列表（已抽成独立组件，见 TavernCardList.tsx；data-guide 直接挂在 aside 上以命中直系子选择器） */}
+          <TavernCardList
+            list={list}
+            stories={stories}
+            draft={draft}
+            openIds={openIds}
+            setOpenIds={setOpenIds}
+            onOpenCard={open}
+            onNewCard={openCreatePicker}
+            onAiDraft={() => setAiDraftOpen(true)}
+            onInterview={() => setInterviewOpen(true)}
+            onImportNovel={() => void openNovelPicker()}
+            fileRef={fileRef}
+            onExportCard={exportCard}
+            onExportAll={() => void exportAll()}
+            onImportCards={p => void importCards(p)}
+          />
 
           {/* 右：编辑区（独立滚动） */}
           <div data-guide="tavern-card-editor" className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain pr-1">

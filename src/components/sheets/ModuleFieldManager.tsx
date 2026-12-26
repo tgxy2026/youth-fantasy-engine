@@ -41,7 +41,7 @@ export default function ModuleFieldManagerButton({ tab, config, readOnly, onSave
         title="自定义字段：为本页追加、调整或归档自定义字段（不改动内置字段与已填内容）"
       >
         <Settings2 size={12} />
-        自定义字段{activeCount > 0 ? ` (${activeCount})` : ''}
+        字段设置{activeCount > 0 ? ` (${activeCount})` : ''}
       </Button>
       {open && (
         <ModuleFieldManagerModal

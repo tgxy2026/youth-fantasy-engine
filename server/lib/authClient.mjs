@@ -50,6 +50,8 @@ export function authClient({ reset = false, canRegister = false, needInvite = fa
     }
     const invite = document.getElementById('invite')
     inviteBox.style.display = next === 'register' && (needInvite || optionalInvite) ? 'block' : 'none'
+    const forgot = form.querySelector('.forgot')
+    if (forgot) forgot.hidden = next === 'register'
     // 🔴 只有 invite 模式才把邀请码设成必填；开放注册下留空是合法选择
     invite.required = next === 'register' && needInvite
     btn.textContent = title(); pwd.autocomplete = next === 'register' ? 'new-password' : 'current-password'

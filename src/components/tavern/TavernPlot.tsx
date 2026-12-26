@@ -110,7 +110,9 @@ export default function TavernPlot() {
 
   const refreshList = useCallback(async () => {
     try {
-      setList(await store.listSessions())
+      const items = await store.listSessions()
+      setList(items)
+      setActiveId(prev => (prev && items.some(x => x.id === prev) ? prev : (items[0]?.id ?? null)))
     } catch {
       showToast('读取推演列表失败', 'error')
     }
@@ -551,7 +553,7 @@ export default function TavernPlot() {
           </>
         )}
       </div>
-        <p className={PAGE_DESCRIPTION_CLASS}>左栏选场次，右边看对话；只试戏，不写回小说。</p>
+        <p className={PAGE_DESCRIPTION_CLASS}>在列表中选场次并查看对话；只试戏，不写回小说。</p>
       </header>
 
       {/* 元指令速查：**必须留在 header 外面** —— 放进输入区的话，没有会话 / 没选中推演时
@@ -575,7 +577,7 @@ export default function TavernPlot() {
               <p className="mt-2 text-12 text-ink-500 leading-relaxed">
                 {list.length === 0
                   ? '先「新建推演」：选一个叙事锚点、分配角色（你演谁 / AI 演谁），就能开演。'
-                  : '从左栏点一场继续，或新建一场。'}
+                  : '在列表中点一场继续，或新建一场。'}
               </p>
             </div>
           </div>

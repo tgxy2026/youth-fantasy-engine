@@ -358,10 +358,12 @@ export default function CommunitySquare({ onClose, mode = 'overlay', forceLayout
         <Notice kind="warn">{notice}</Notice>
       ) : profileStatus === 'unauthorized' && tab === 'feed' ? (
         <Notice>
-          {(endpointReady || !!cloudAccountId)
-            ? '社区会话已失效：可以继续浏览广场，重新登录后即可投稿、评论或参与排行。'
-            : '你现在未登录：可以浏览广场，但不能投稿、评论或参与排行。'}
-          {(endpointReady || !!cloudAccountId) && (
+          {guest
+            ? '当前为游客模式：可以浏览广场，登录后即可投稿、评论或参与排行。'
+            : (endpointReady || !!cloudAccountId)
+              ? '社区会话已失效：可以继续浏览广场，重新登录后即可投稿、评论或参与排行。'
+              : '你现在未登录：可以浏览广场，但不能投稿、评论或参与排行。'}
+          {!guest && (endpointReady || !!cloudAccountId) && (
             <Button size="sm" variant="secondary" className="ml-2" disabled={checking} onClick={() => void loadHeader()}>
               {checking ? '检测中…' : '重新检测'}
             </Button>

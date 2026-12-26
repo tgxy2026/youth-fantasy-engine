@@ -8,6 +8,7 @@ import type { PromptDef } from '@/lib/ai/promptSettings'
 import { activeFingerprintNote } from '@/lib/ai/styleFingerprint'
 // 4.1.1 · 语料库：伴写接入（动作 inline，预算 1 张 / ≤120 字）；块在文风档之后、去 AI 味纪律之前
 import { proseRef } from '@/lib/ai/proseRef'
+import { proseBudgetFor } from '@/lib/ai/proseLibrary'
 import { isLocalProvider } from '@/lib/ai/modelCapacity'
 
 // ---------- 颉文姬⑦：AI 伴写（inline ghost 逐句续写 · 2.2.0） ----------
@@ -168,6 +169,8 @@ export async function aiInlineSuggest(contextBefore: string, opts: InlineSuggest
   if (fpNote) layers.push(fpNote)
   // 4.1.1 · 语料库：伴写按需参考（动作 inline，预算 1 张 / ≤120 字）。ACP 一律按非本地处理；
   //   开关关 / 未选目录 / 服务超时熔断 / 云端模型且仅本地开启时 recall 返回空块，不进入 layers。
+  // 4.1.2：伴写预算不放宽；若本次确实参考了语料库，生成限制与截断上限仍严格不超过伴写字数预算。
+  let inlineMaxChars = limit.chars
   try {
     const proseReceipt = await proseRef().recall({
       action: 'inline',
@@ -175,6 +178,11 @@ export async function aiInlineSuggest(contextBefore: string, opts: InlineSuggest
       local: !opts.acpText && !!cfg && isLocalProvider(cfg),
     })
     if (proseReceipt.block) layers.push(proseReceipt.block)
+    if (proseReceipt.block) {
+      const proseCap = proseBudgetFor('inline').maxChars
+      inlineMaxChars = proseCap > 0 ? Math.min(limit.chars, proseCap) : limit.chars
+      layers.push(`【伴写语料生成限制】本次参考了语料库，仍只能输出紧接着前文的一小段伴写正文，严格不超过 ${inlineMaxChars} 字（不超过伴写字数预算），写完立刻停，不要照搬或扩写成整段素材。`)
+    }
   } catch { /* 语料库不可用不打扰伴写 */ }
   // 「换一句」：上一句必须**整段**给出来，模型才认得出要避开什么。
   // ⚠️ 位置在去 AI 味规则**之前** —— 那条纪律必须钉在 system 末尾才有效（见文件头第 1 条依据）。
@@ -190,7 +198,7 @@ export async function aiInlineSuggest(contextBefore: string, opts: InlineSuggest
     // 🔴 2026-11-15：伴写在 ACP 下会复用同一会话（省 4 秒/句），历史里会积累多份近似的前文；
     //    末尾这句「以本次为准」是社区同款做法（toolnexus ADR-0031 也用它压住"回答陈旧副本"）。
     const raw = await opts.acpText(`${layers.join('\n\n')}\n\n${user}\n\n（本次给的是最新正文，此前对话里的旧正文已过期；只依据本次内容往下写。）`)
-    return trimInlineSuggestion(raw, limit.chars)
+    return trimInlineSuggestion(raw, inlineMaxChars)
   }
   const text = await chat(
     cfg!,
@@ -221,7 +229,7 @@ export async function aiInlineSuggest(contextBefore: string, opts: InlineSuggest
       },
     },
   )
-  return trimInlineSuggestion(text, limit.chars)
+  return trimInlineSuggestion(text, inlineMaxChars)
 }
 
 /**

@@ -10,13 +10,12 @@
 //   parseCard / serializeCard  卡片 Markdown 格式 v1 读写
 //   validateCard          主进程 saveCard 的权威校验
 //   checkQuoteInSource / applyReplacements / validateCandidateShape  自动整理候选的共享校验原语
-//   similarity / fingerprint   查重（字符 n-gram Dice）
+//   similarity            查重（字符 n-gram Dice）
 //   nextCardId            编号生成 pm-YYYYMMDD-NNN
-//   resolveInsideDir / checkDirAllowed  路径安全
 //   selectForRecall       召回打分 / 多样性 / 冷却 / 预算整张装入
+// 注：涉及 node:path / node:crypto 的工具（fingerprint / resolveInsideDir / checkDirAllowed）
+//     拆在 shared/proseLibraryNode.cjs，保证本文件对浏览器构建零 Node 依赖。
 
-import path from 'node:path'
-import crypto from 'node:crypto'
 import CONTRACT from './proseLibrary.json' with { type: 'json' }
 
 const LIMITS = CONTRACT.limits
@@ -108,8 +107,6 @@ function serializeCard(card) {
       lines.push(`${k}: ${String(v == null ? '' : v).replace(/\n/g, ' ')}`)
     } else if (k === 'allowExternal' || k === 'enabled') {
       lines.push(`${k}: ${v === true ? 'true' : 'false'}`)
-    } else if (k === 'schema') {
-      lines.push(`${k}: ${Number(v)}`)
     } else {
       lines.push(`${k}: [${(Array.isArray(v) ? v : []).join(', ')}]`)
     }
@@ -291,11 +288,6 @@ function similarity(a, b) {
   return (2 * inter) / (A.size + B.size)
 }
 
-function fingerprint(text) {
-  const s = normalizeText(text).replace(/\s+/g, ' ').trim()
-  return crypto.createHash('sha256').update(s).digest('hex').slice(0, 16)
-}
-
 // ---------- 编号 ----------
 function nextCardId(existingIds, dateStr) {
   // dateStr: YYYYMMDD
@@ -308,44 +300,6 @@ function nextCardId(existingIds, dateStr) {
     }
   }
   return `${prefix}${String(max + 1).padStart(3, '0')}`
-}
-
-// ---------- 路径安全 ----------
-/** 把相对路径解析到 root 内；越界 / 绝对路径 / `..` 一律返回 null */
-function resolveInsideDir(root, rel) {
-  if (typeof root !== 'string' || !root.trim()) return null
-  if (typeof rel !== 'string') return null
-  const clean = rel.replace(/\\/g, '/').trim()
-  if (!clean || clean.includes('\u0000')) return null
-  if (clean.startsWith('/') || /^[A-Za-z]:/.test(clean)) return null
-  if (clean.split('/').some(seg => seg === '..')) return null
-  const normRoot = path.resolve(root)
-  const abs = path.resolve(normRoot, clean)
-  const back = path.relative(normRoot, abs)
-  if (!back || back.startsWith('..') || path.isAbsolute(back)) return null
-  return abs
-}
-
-function normForCompare(p) {
-  const resolved = path.resolve(String(p || ''))
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
-}
-
-/** 目标目录是否落在任一禁区（源码仓库 / 引擎数据目录 / 作品目录）之内 */
-function checkDirAllowed(dir, forbiddenRoots) {
-  if (typeof dir !== 'string' || !dir.trim()) return { ok: false, error: '未选择素材库目录' }
-  if (!path.isAbsolute(dir)) return { ok: false, error: '素材库目录必须是绝对路径' }
-  const target = normForCompare(dir)
-  for (const root of forbiddenRoots || []) {
-    if (!root) continue
-    const r = normForCompare(root)
-    if (!r) continue
-    const rel = path.relative(r, target)
-    if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
-      return { ok: false, error: '不能把素材库放在引擎源码仓库、引擎数据目录或作品数据目录之内' }
-    }
-  }
-  return { ok: true }
 }
 
 /** 卡片在库内的相对路径（按类型分文件夹） */
@@ -450,7 +404,7 @@ function selectForRecall(p) {
     const src = String(it.card.source || '').slice(0, 4)
     if ((groupCounts.get(group) || 0) >= 2) continue
     if ((sourceCounts.get(src) || 0) >= 2) continue
-    if (picked.some(x => similarity(x.card.body, it.card.body) >= 0.85)) continue
+    if (picked.some(x => similarity(x.card.body, it.card.body) >= LIMITS.recallDedupeSimilarity)) continue
     picked.push(it)
     groupCounts.set(group, (groupCounts.get(group) || 0) + 1)
     sourceCounts.set(src, (sourceCounts.get(src) || 0) + 1)
@@ -562,10 +516,7 @@ export {
   applyReplacements,
   validateCandidateShape,
   similarity,
-  fingerprint,
   nextCardId,
-  resolveInsideDir,
-  checkDirAllowed,
   cardRelPath,
   extractTerms,
   selectForRecall,
@@ -593,10 +544,7 @@ export default {
   applyReplacements,
   validateCandidateShape,
   similarity,
-  fingerprint,
   nextCardId,
-  resolveInsideDir,
-  checkDirAllowed,
   cardRelPath,
   extractTerms,
   selectForRecall,

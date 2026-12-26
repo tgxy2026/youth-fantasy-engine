@@ -389,7 +389,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
       })).filter(g => g.items.length > 0)
 
   return (
-    <div data-project-hub className="min-h-screen lg:h-[calc(100vh/var(--ui-zoom,1))] bg-transparent overflow-y-auto lg:overflow-hidden relative flex flex-col">
+    <div data-project-hub className="min-h-screen lg:h-[calc(100vh/var(--ui-zoom,1))] bg-transparent overflow-x-hidden overflow-y-auto lg:overflow-hidden relative flex flex-col">
       {/* 与项目内页一致：金色线稿背景，透明底、置于最底层从半透明面板后透出（2.6.1 起受侧栏「背景」开关控制） */}
       {!bgHidden && (
         <div

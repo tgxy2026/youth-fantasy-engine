@@ -56,6 +56,27 @@ export function nextVolumeNo(vols: Volume[]): number {
   return realVolumes(vols).length + 1
 }
 
+function toChineseNum(n: number): string {
+  const digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九']
+  if (n >= 1 && n <= 9) return digits[n]
+  if (n === 10) return '十'
+  if (n > 10 && n < 20) return `十${digits[n - 10]}`
+  if (n >= 20 && n < 100) {
+    const tens = Math.floor(n / 10)
+    const ones = n % 10
+    return `${digits[tens]}十${ones ? digits[ones] : ''}`
+  }
+  return String(n)
+}
+
+/** 建卷 / 建篇默认标题：若已有真卷使用中文大写序号（如「第一卷」），自动沿用（如「第四卷」） */
+export function nextVolumeTitle(vols: Volume[], pieceMode = false): string {
+  const n = nextVolumeNo(vols)
+  const unit = pieceMode ? '篇' : '卷'
+  const usesChinese = realVolumes(vols).some(v => new RegExp(`^第[一二三四五六七八九十]+${unit}`).test(v.title.trim()))
+  return `第${usesChinese ? toChineseNum(n) : n}${unit}`
+}
+
 /**
  * 新卷该用的 order：只数真卷的最大 order + 1。
  * 🔴 不能拿「全部卷的最大 order」当基准 —— 那会取到自由卷的哨兵值，新卷直接排到 100 万位。

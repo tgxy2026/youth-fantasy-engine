@@ -260,8 +260,10 @@ const moduleMap = (mods: FormModule[]) =>
   ok('历史古代 · 力量 → 势力', subItemLabel('power', '历史古代') === '势力')
   ok('武侠江湖 · 力量 → 门派', subItemLabel('power', '武侠江湖') === '门派')
   ok('默认子世界 / 子体系', subItemLabel('worldbase', '东方修真') === '子世界' && subItemLabel('power', '西方奇幻') === '子体系')
-  ok('制度页签缺省兜底为「政权」', subItemLabel('politics', '游戏竞技') === '政权'
-    && subItemLabel('justice', '科幻末世') === '政权')
+  ok('制度页签缺省兜底按页签语义细分（不再一律「政权」）', subItemLabel('politics', '游戏竞技') === '政权'
+    && subItemLabel('economy', '东方修真') === '经济体'
+    && subItemLabel('belief', '东方修真') === '教派'
+    && subItemLabel('justice', '科幻末世') === '律法')
 }
 
 // ---------- 13. 当前包状态机 ----------

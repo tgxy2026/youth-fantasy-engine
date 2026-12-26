@@ -75,10 +75,11 @@ import { PROSE_LIBRARY_ARTICLES } from '@/lib/help/articles/prose-library'
 //   73（同日）：语料库从「模型设置」迁入「素材资料」页签第三段，帮助内容同步入口位置与页内直览 / 筛选说明；
 //   74（同日）：语料库增强——全库查重、复制正文、导出 / 导入语料包（yfe-prose-pack）、使用次数统计与召回轻加权、编辑词表建议；
 //   75（同日）：自动整理提示词与工作流优化——筛选标准 / 七类边界 / few-shot 正反例 / 输出前自检、解析失败自动重试 1 次、候选按原文顺序排序。
-export const CONTENT_VERSION = 75
+// 76（2026-12-26 · 4.1.2）：版本更新日志从「快速开始」拆出至独立「更新日志」分组（FE-P1-08）。
+export const CONTENT_VERSION = 76
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '4.1.1'
+export const SUPPORTED_APP_VERSION = '4.1.2'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [
@@ -119,6 +120,7 @@ export const HELP_GROUPS: HelpGroup[] = [
   '酒馆模式',
   '模型与 AI',
   '数据与界面',
+  '更新日志',
   '常见问题与任务教程',
 ]
 

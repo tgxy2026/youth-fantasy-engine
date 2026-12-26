@@ -25,6 +25,10 @@ import { formatProseBlock, formatProseReceipt, resolveProseBudget, proseBudgetFo
 const here = path.dirname(fileURLToPath(import.meta.url))
 const req = createRequire(import.meta.url)
 type Res = { ok: boolean; error?: string; [k: string]: unknown }
+const { resolveInsideDir, checkDirAllowed } = req('../shared/proseLibraryNode.cjs') as {
+  resolveInsideDir(root: string, rel: string): string | null
+  checkDirAllowed(dir: string, forbiddenRoots: string[]): { ok: boolean; error?: string }
+}
 const store = req('../shared/proseLibraryStore.cjs') as {
   ensureLayout(dir: string): void
   status(dir: string): Promise<Res & { cardCount?: number; enabledCount?: number; exists?: boolean }>
@@ -109,13 +113,13 @@ async function main() {
 
   // ---------- ③ 路径安全 ----------
   {
-    ok('正常相对路径解析在 root 内', P.resolveInsideDir('D:\\lib', '场景环境/pm-20261226-001.md') !== null)
-    ok('.. 越界返回 null', P.resolveInsideDir('D:\\lib', '../evil.md') === null)
-    ok('绝对路径返回 null', P.resolveInsideDir('D:\\lib', 'C:\\Windows\\a.md') === null)
-    ok('仓库目录被禁区拦截', !P.checkDirAllowed(path.join(here, '..', 'shared'), [path.join(here, '..')]).ok)
-    ok('仓库内子目录被禁区拦截', !P.checkDirAllowed(path.join(here, '..', 'src', 'lib'), [path.join(here, '..')]).ok)
-    ok('仓库外目录放行', P.checkDirAllowed(path.join(os.tmpdir(), 'yfe-prose-test'), [path.join(here, '..')]).ok)
-    ok('相对路径目录被拒', !P.checkDirAllowed('prose-lib', []).ok)
+    ok('正常相对路径解析在 root 内', resolveInsideDir('D:\\lib', '场景环境/pm-20261226-001.md') !== null)
+    ok('.. 越界返回 null', resolveInsideDir('D:\\lib', '../evil.md') === null)
+    ok('绝对路径返回 null', resolveInsideDir('D:\\lib', 'C:\\Windows\\a.md') === null)
+    ok('仓库目录被禁区拦截', !checkDirAllowed(path.join(here, '..', 'shared'), [path.join(here, '..')]).ok)
+    ok('仓库内子目录被禁区拦截', !checkDirAllowed(path.join(here, '..', 'src', 'lib'), [path.join(here, '..')]).ok)
+    ok('仓库外目录放行', checkDirAllowed(path.join(os.tmpdir(), 'yfe-prose-test'), [path.join(here, '..')]).ok)
+    ok('相对路径目录被拒', !checkDirAllowed('prose-lib', []).ok)
   }
 
   // ---------- ④ 候选校验 V1–V7 ----------
@@ -474,8 +478,28 @@ async function main() {
         const badPack = { format: 'yfe-prose-pack', schema: 1, cards: [{ title: '坏卡', type: '不存在类', body: '太短', actions: [] }] }
         const imp4 = await store.importPack(dir2, badPack)
         ok('导入时非法卡片被跳过并返回原因', imp4.ok && imp4.imported === 0 && imp4.skippedInvalid === 1 && (imp4.errors || []).length === 1, JSON.stringify(imp4))
+        const dupBadPack = { format: 'yfe-prose-pack', schema: 1, cards: [{ title: '坏但撞正文', type: '不存在类', body: (changed.cards[0].body as string), actions: ['润色'] }] }
+        const imp5 = await store.importPack(dir2, dupBadPack)
+        ok('导入时非法卡片即使正文重复也计入 skippedInvalid 而非 skippedDup', imp5.ok && imp5.imported === 0 && imp5.skippedInvalid === 1 && imp5.skippedDup === 0, JSON.stringify(imp5))
         ok('格式不对的包整体拒绝', !(await store.importPack(dir2, '{"x":1}')).ok)
       } finally { await fsp.rm(dir2, { recursive: true, force: true }).catch(() => {}) }
+
+      // 4.1.2 回归：saveCard / deleteCard 同步 meta.count / enabledCount；子目录新增卡片时 listCards 自动重建索引
+      {
+        const { DatabaseSync } = req('node:sqlite') as { DatabaseSync: new (file: string) => { prepare(sql: string): { all(): Array<{ key: string; value: string }>; run(...args: unknown[]): void }; close(): void } }
+        const dbFile = store._internal.indexFile(dir)
+        const conn1 = new DatabaseSync(dbFile)
+        const metaMap1 = Object.fromEntries(conn1.prepare('SELECT key, value FROM meta').all().map(r => [r.key, r.value]))
+        // 模拟把 builtAt 拨早，验证子目录 mtime 变化（而非仅 cards 根目录）能触发自动重建
+        conn1.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('builtAt', String(Date.now() - 10_000))
+        conn1.close()
+        ok('saveCard/deleteCard 增量更新同步了 meta.count 与 meta.enabledCount', Number(metaMap1.count) === 4 && Number(metaMap1.enabledCount) === 4, JSON.stringify(metaMap1))
+        const subCard = { id: 'pm-20261226-099', schema: 1, title: '子目录新卡', type: '心理描写', techniques: ['心理外化'], scene: [], mood: [], actions: ['润色'], genres: ['通用'], pov: '不限', strength: '中', source: '自写', allowExternal: false, enabled: true, body: makeBody(100, '窗外风声一阵紧似一阵，他捏着茶盏的手指慢慢凉了下来，却仍盯着桌角。') }
+        const subPath = path.join(dir, 'cards', '心理描写', 'pm-20261226-099.md')
+        fs.writeFileSync(subPath, P.serializeCard(subCard), 'utf-8')
+        const listAfterSub = await store.listCards(dir, { limit: 50 })
+        ok('cards/<类型>/ 子目录外部新增文件 → listCards 自动重建索引可见', listAfterSub.ok && listAfterSub.total === 5, JSON.stringify({ total: listAfterSub.total }))
+      }
 
       // 读失败 ≠ 空库：目录被删后 status 返回不存在（exists:false），不重建
       const gone = path.join(os.tmpdir(), 'yfe-prose-not-exist-' + Date.now())
@@ -507,6 +531,16 @@ async function main() {
     const ilDeAi = inlineSrc.indexOf('layers.push(DEAI_INLINE_RULE)')
     ok('伴写注入顺序：文风档 → 语料库 → 去 AI 味钉最末', ilFp > 0 && ilProse > ilFp && ilDeAi > ilProse)
     ok('伴写按 inline 动作召回，ACP 按非本地处理', inlineSrc.includes("action: 'inline'") && inlineSrc.includes('local: !opts.acpText && !!cfg && isLocalProvider(cfg)'))
+    ok('伴写语料预算不放宽（仍为 120 字）且生成限制不超过伴写字数预算',
+      P.CONTRACT.actionBudgets.inline.maxChars === 120
+      && inlineSrc.includes('proseBudgetFor(\'inline\').maxChars')
+      && inlineSrc.includes('inlineMaxChars = proseCap > 0 ? Math.min(limit.chars, proseCap) : limit.chars')
+      && inlineSrc.includes('【伴写语料生成限制】')
+      && inlineSrc.includes('trimInlineSuggestion(raw, inlineMaxChars)')
+      && inlineSrc.includes('trimInlineSuggestion(text, inlineMaxChars)'))
+    const sharedMjsSrc = fs.readFileSync(path.join(here, '..', 'shared', 'proseLibrary.mjs'), 'utf-8')
+    ok('shared/proseLibrary.mjs 零 Node 内置模块依赖（避免 Vite 外置警告）', !/from\s+['"]node:(?:path|crypto)['"]/.test(sharedMjsSrc))
+    ok('shared/proseLibrary.json 定义 recallDedupeSimilarity（去硬编码）', P.LIMITS.recallDedupeSimilarity === 0.85 && !sharedMjsSrc.includes('>= 0.85'))
 
     const mainSrc = fs.readFileSync(path.join(here, '..', 'electron', 'main.cjs'), 'utf-8')
     const preloadSrc = fs.readFileSync(path.join(here, '..', 'electron', 'preload.cjs'), 'utf-8')
@@ -518,6 +552,7 @@ async function main() {
     }
     const ipcSrc = fs.readFileSync(path.join(here, '..', 'electron', 'proseLibraryIpc.cjs'), 'utf-8')
     ok('17 个 IPC 通道全部接线（含查重 / 导出导入语料包）', PROSE_CHANNELS.every(c => preloadSrc.includes(`invoke('prose:${c}'`) && ipcSrc.includes(`ipcMain.handle('prose:${c}'`)))
+    ok('主进程 IPC 无未使用 fs 引入且复用 proseLibraryNode.cjs', !ipcSrc.includes("const fs = require('fs')") && ipcSrc.includes("require('../shared/proseLibraryNode.cjs')"))
 
     ok('整章改写召回查询保留头 2000 + 尾 600（不再被 3000 字上限截掉尾段）', rewriteSrc.includes('text.slice(0, 2000)') && rewriteSrc.includes('text.slice(-600)'))
     const selfRefineSrc = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'outline', 'selfRefine.ts'), 'utf-8')
@@ -537,6 +572,11 @@ async function main() {
     ok('列表变更（保存 / 删除 / 导入）时收起查重面板，不留已删卡旧卡片对', /const reload = useCallback\(\(\) => \{ setSeq\(s => s \+ 1\); setDups\(null\); onChanged\(\) \}/.test(dialogSrc))
     ok('卡片行：复制正文走统一 copyText（禁裸 navigator.clipboard）+ 显示使用次数', dialogSrc.includes('copyText(') && dialogSrc.includes('已复制卡片正文') && !dialogSrc.includes('navigator.clipboard') && dialogSrc.includes('用过 {c.usedCount} 次'))
     ok('编辑表单：手法 / 场景 / 情绪带词表 datalist 建议', dialogSrc.includes('list="prose-tech-suggest"') && dialogSrc.includes('prose-scene-suggest') && dialogSrc.includes('prose-mood-suggest'))
+    ok('4.1.2 修复：整篇自动挑候选框显示 effMin（0）并禁用上限框', dialogSrc.includes('value={wholeMode ? effMin : candMin}') && dialogSrc.includes('ariaLabel="每块最多候选数"') && dialogSrc.includes('disabled={running || wholeMode}'))
+    ok('4.1.2 修复：删正在编辑的卡片关闭编辑器、删草稿需二次确认并检 r.ok', dialogSrc.includes('if (editing?.card.id === id) { setEditing(null); setDraft(null) }') && dialogSrc.includes('confirmDeleteDraftId === draft.batchId') && dialogSrc.includes('if (!r.ok) { showToast(r.error || \'删除草稿失败\''))
+    ok('4.1.2 修复：跨块查重更新 existing、取消不覆盖提示、字数口径统一 countWords', dialogSrc.includes('if (rc.ok && c) existing.push({ title: c.title, body: c.body })') && dialogSrc.includes('已取消（没有已完成的候选）') && dialogSrc.includes('countWords(edit.body)') && dialogSrc.includes('countWords(draft.body)'))
+    const helpProseSrc = fs.readFileSync(path.join(here, '..', 'src', 'lib', 'help', 'articles', 'prose-library.ts'), 'utf-8')
+    ok('4.1.2 修复：手册按钮文案与界面一致', helpProseSrc.includes('全部通过（跳过带警告项）'))
   }
 
   console.log(`\nproseLibrary: ${pass} passed, ${fail} failed`)

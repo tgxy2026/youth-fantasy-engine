@@ -12,7 +12,7 @@ import { getStorageContextEpoch, subscribeStorageContext } from '@/lib/storage/c
 import { captureStorageWriteOwner } from '@/lib/storage/writeOwner'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 import { cardLeaseKey, registerFormEditor, waitForAgentForm, withFormSave } from '@/lib/agentHost/formLease'
-import { Plus, Trash2, UserRound, Save, EyeOff, Search, Sparkles, Wand2, ScrollText } from 'lucide-react'
+import { Plus, Trash2, UserRound, Layers, Save, EyeOff, Search, Sparkles, Wand2, ScrollText } from 'lucide-react'
 import { useCardDraftSave } from './useCardDraftSave'
 import DraftSaveFeedback from '@/components/common/DraftSaveFeedback'
 import PageInfoNotes from '@/components/common/PageInfoNotes'
@@ -685,7 +685,7 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
             className="font-medium hover:bg-amber/25"
             title={dirty ? '保存（Ctrl+S）' : '无未保存的改动'}
           >
-            <Save size={12} /> {manualSave.saving ? '提交中…' : (dirty ? '保存' : '已提交')}
+            <Save size={12} /> {manualSave.saving ? '保存中…' : (dirty ? '保存' : '已保存')}
           </Button>
           <Button onClick={addCard} variant="primary" size="md" className="flex items-center">
             <Plus size={14} /> 新建{noun}
@@ -819,7 +819,7 @@ function CharacterSheetWorkspace({ tab, focusRowId, onFocusConsumed, onNavigate,
                     <BatchCheckbox checked={isChecked} onToggle={shift => batch.toggle(rec.id, shift)} label={`选择「${current.name}」`} />
                   )}
                   <Button variant="bare" className="min-w-0 flex-1 !justify-start" data-master-choice={rec.id} onKeyDown={event => onDirectoryKey(event, rec.id)} onClick={event => { event.stopPropagation(); if (batch.batchMode) batch.toggle(rec.id, event.shiftKey); else void selectCard(rec.id) }} aria-pressed={isActive} aria-label={'选择'+noun+'：'+current.name}>
-                    <UserRound size={13} className="shrink-0" />
+                    {isCharTab ? <UserRound size={13} className="shrink-0" /> : <Layers size={13} className="shrink-0" />}
                     <span className="text-13 font-medium truncate">{current.name}</span>
                   </Button>
                   {isDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber shrink-0" title={UNSAVED_CHANGES_HINT} />}

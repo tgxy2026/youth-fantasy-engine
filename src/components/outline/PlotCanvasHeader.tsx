@@ -1,4 +1,4 @@
-import { GitBranch, Move } from 'lucide-react'
+import { GitBranch, Move, LocateFixed } from 'lucide-react'
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS } from '@/components/common/PageHeader'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
@@ -20,6 +20,7 @@ interface PlotCanvasHeaderProps {
   ink: string
   connectMode: boolean
   onToggleConnectMode: () => void
+  onResetView?: () => void
 }
 
 /** 情节推演页顶部通栏操作区与图例（包在外层 data-guide="page-header" 容器内） */
@@ -32,6 +33,7 @@ export function PlotCanvasHeader({
   ink,
   connectMode,
   onToggleConnectMode,
+  onResetView,
 }: PlotCanvasHeaderProps) {
   return (
     <>
@@ -65,6 +67,17 @@ export function PlotCanvasHeader({
           <span className="flex items-center gap-1 text-10 text-ink-500 border border-ink-700 rounded-md px-1.5 py-1" title="按住鼠标左键拖动空白处即可平移画布">
             <Move size={10} /> 左键拖动平移
           </span>
+          {onResetView && cardCount > 0 && (
+            <Button
+              variant="bare"
+              data-touch-control="1"
+              onClick={onResetView}
+              className="flex items-center gap-1 px-2 py-1 rounded-md border border-ink-700 text-11 text-ink-400 hover:text-amber hover:border-amber/40 transition-colors"
+              title="回到首个推演卡片附近"
+            >
+              <LocateFixed size={11} /> 定位起点
+            </Button>
+          )}
           <Button
             variant="bare"
             data-touch-control="1"

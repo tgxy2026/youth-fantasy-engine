@@ -574,6 +574,14 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
           ink={ink}
           connectMode={connectMode}
           onToggleConnectMode={() => { setConnectMode(v => !v); setPendingConn(null) }}
+          onResetView={() => {
+            const el = scrollRef.current
+            if (!el) return
+            if (!cards.length) { el.scrollTo({ left: 0, top: 0, behavior: 'smooth' }); return }
+            const minX = Math.min(...cards.map(c => c.x))
+            const minY = Math.min(...cards.map(c => c.y))
+            el.scrollTo({ left: Math.max(0, minX - CARD_W / 2 - 24), top: Math.max(0, minY - 64), behavior: 'smooth' })
+          }}
         />
       </div>
 
@@ -640,7 +648,7 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
               <LayoutGrid size={11} /> 按模板铺节点
             </Button>
 
-            {!writingReady && <div className="text-10 text-ink-500 text-center">未配置模型、也没有可用的 ACP 连接，生成按钮已禁用</div>}
+            {!writingReady && <div className="text-10 text-ink-500 text-center whitespace-pre-line">{'未配置模型或 ACP 连接，\n生成按钮已禁用'}</div>}
           </div>
         </div>
 
@@ -683,7 +691,7 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
                     className={`group absolute w-[260px] -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-ink-850 shadow-lg select-none ${connectMode ? 'cursor-pointer' : 'cursor-grab'}`}
                     style={{ left: px, top: py, borderColor: isPending ? (mono ? ink : meta.color) : 'rgb(var(--graph-grid))', boxShadow: isPending ? `0 0 0 2px ${mono ? ink : meta.color}` : undefined, ...(mono ? monoBorder : {}) }}
                   >
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-ink-700" style={mono ? { borderTopWidth: monoBorder.borderWidth, borderTopStyle: monoBorder.borderStyle, borderTopColor: ink } : { borderTopColor: meta.color }}>
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-ink-700 group-hover:pr-12 group-focus-within:pr-12 transition-[padding]" style={mono ? { borderTopWidth: monoBorder.borderWidth, borderTopStyle: monoBorder.borderStyle, borderTopColor: ink } : { borderTopColor: meta.color }}>
                       {mono
                         ? <span className="w-2.5 h-2.5 shrink-0 inline-block rounded-sm" style={{ borderStyle: monoBorder.borderStyle, borderWidth: monoBorder.borderWidth, borderColor: ink }} />
                         : <span className="w-2 h-2 rounded-full inline-block shrink-0" style={{ background: meta.color }} />}
@@ -746,14 +754,14 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
                       onPointerDown={e => e.stopPropagation()}
                       onClick={e => { e.stopPropagation(); beginCardEdit(c, 'body') }}
                       onDoubleClick={e => e.stopPropagation()}
-                      className="absolute -top-2 right-5 w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-400 hover:text-amber hover:border-amber/50 items-center justify-center hidden group-hover:flex group-focus-within:flex"
+                      className="absolute -top-2.5 right-4 w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-400 hover:text-amber hover:border-amber/50 items-center justify-center hidden group-hover:flex group-focus-within:flex"
                       title="编辑标题与要点"
                       aria-label="编辑卡片"
                     ><Pencil size={10} /></Button>
                     <Button variant="bare"
                       onPointerDown={e => e.stopPropagation()}
                       onClick={e => { e.stopPropagation(); removeCard(c.id) }}
-                      className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-400 hover:text-danger hover:border-red-400 items-center justify-center hidden group-hover:flex group-focus-within:flex"
+                      className="absolute -top-2.5 -right-2 w-5 h-5 rounded-full bg-ink-800 border border-ink-600 text-ink-400 hover:text-danger hover:border-red-400 items-center justify-center hidden group-hover:flex group-focus-within:flex"
                       title="删除该卡"
                       aria-label="删除卡片"
                     ><X size={11} /></Button>

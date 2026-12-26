@@ -429,7 +429,7 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <span className={`text-11 transition-opacity ${saved ? 'opacity-100 text-success' : 'opacity-0'}`}>
-            <Check size={11} className="inline -mt-0.5 mr-0.5" />已提交
+            <Check size={11} className="inline -mt-0.5 mr-0.5" />已保存
           </span>
           <span className="text-10 text-ink-500">
             {tab.id === 'relations'
@@ -489,6 +489,7 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
               危险色常驻会压住整页的重点，且它与「导入 / 导出」一起把工具条挤到折行） */}
           <TableMoreMenu items={moreItems} />
           {/* A4：破坏性操作不留裸图标 —— 可见文字「清空」+ tooltip；常态中性、hover 才红（危险色不常驻） */}
+          {/* A4：破坏性操作不留裸图标 —— 可见文字「清空」+ tooltip；常态中性、hover 才红（既有测试 visualToolbarA2G / atlasFields 锁定「危险色不常驻」） */}
           {canClear && (
             <Button variant="bare" onClick={() => void clearAll()}
               aria-label={`清空「${tab.name}」中所有 ${rows.length} 条记录`}
@@ -533,6 +534,13 @@ export default function TableSheet({ tab, onNavigate, ctx = { type: 'full', feat
           {/* 设定变更：影响面分析（4.0 Phase D）—— 只读扫描正文与关联设定，只提示不改稿 */}
           {tab.id === 'changelog' && (
             <ChangelogImpactEntry rows={rows} drafts={model.drafts} onNavigate={onNavigate} />
+          )}
+          {/* 知情权限语义底色图例（避免与 AI 标识混淆） */}
+          {tab.id === 'secrets' && (
+            <span className="inline-flex items-center gap-1.5 text-10 text-ink-500">
+              <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-danger/40" />高风险</span>
+              <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-amber/40" />中风险</span>
+            </span>
           )}
           {/* AI 来源汇总胶囊：统一固定在工具栏最右侧（截图反馈：原在 AI 新增前，倒数第二） */}
           {model.aiOriginRowCount > 0 && (

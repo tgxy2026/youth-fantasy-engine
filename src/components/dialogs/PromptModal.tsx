@@ -67,7 +67,7 @@ export default function PromptModal({
             {cancelText}
           </Button>
           <Button onClick={submit}
-            disabled={!allowEmpty && !val.trim()} variant="primary" size="md">
+            disabled={!allowEmpty && !val.trim()} variant="primary" solid size="md">
             {confirmText}
           </Button>
         </>

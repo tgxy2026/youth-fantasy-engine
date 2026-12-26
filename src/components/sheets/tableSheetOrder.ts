@@ -73,6 +73,16 @@ export function sortRows(tab: TabDef, rows: TableRow[]): TableRow[] {
       if (!kb) return -1
       return ka.localeCompare(kb)
     })
+  } else if (tab.displayCol === '日期' || tab.id === 'feedback') {
+    // 反馈记录等以「日期」为主列的表格：默认按日期倒序，避免编辑旧条目后被顶到最前
+    const key = (r: TableRow) => String(r.data['日期'] ?? '').trim()
+    list.sort((a, b) => {
+      const ka = key(a), kb = key(b)
+      if (ka && kb && ka !== kb) return kb.localeCompare(ka)
+      if (ka && !kb) return -1
+      if (!ka && kb) return 1
+      return (b.updatedAt ?? b.order ?? 0) - (a.updatedAt ?? a.order ?? 0)
+    })
   } else {
     list.sort((a, b) => (b.updatedAt ?? b.order ?? 0) - (a.updatedAt ?? a.order ?? 0))
   }

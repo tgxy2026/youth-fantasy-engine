@@ -17,7 +17,7 @@
  */
 import { useState } from 'react'
 import {
-  Cpu, Globe, Loader2, CheckCircle2, AlertCircle, FlaskConical, RefreshCw, Lightbulb,
+  Cpu, Globe, Loader2, CheckCircle2, AlertCircle, FlaskConical, RefreshCw,
 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import AIDisabledNotice from '@/components/ai/AIDisabledNotice'
@@ -152,20 +152,25 @@ export default function WelcomeAISetup({ onDone, onSkip, onBack }: Props) {
   const proto = draft ? protocolOf(draft) : 'openai-chat'
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       <div>
         <h2 className="text-16 font-semibold text-ink-50">顺手配一个模型</h2>
-        <p className="mt-1.5 text-12 text-ink-400 leading-relaxed">
+        <p className="mt-1 text-12 text-ink-400 leading-relaxed">
           配好后，AI 续写、校对、取名这些按钮才会亮起来。
           <span className="text-ink-300">不配也不影响写正文</span>
           —— 手动写作从来不用等 AI，随时可以在「模型设置 → 模型配置」里补上。
         </p>
       </div>
 
-      {/* 无 AI 时「哪些入口会灰、为什么灰」的完整清单（A1 遗留补全）。
-          向导里原先只有一句笼统说明；这里把确切范围摆出来，作者才知道"不配到底少什么"。
-          AI 就绪后组件自己返回 null，不用额外判断。 */}
-      <AIDisabledNotice />
+      {/* 默认折叠：避免 2 列功能清单把「上一步 / 跳过」挤出 1280×720 首屏 */}
+      <details className="rounded-lg border border-ink-700/70 bg-ink-850/40 px-3 py-2">
+        <summary className="cursor-pointer select-none text-11 text-ink-400 hover:text-ink-200">
+          展开查看：未配置模型时哪些 AI 功能会暂不可用
+        </summary>
+        <div className="mt-2">
+          <AIDisabledNotice />
+        </div>
+      </details>
 
       {/* ── 第一步：本地还是云端 ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -337,17 +342,6 @@ export default function WelcomeAISetup({ onDone, onSkip, onBack }: Props) {
               )}
             </div>
           )}
-        </div>
-      )}
-
-      {/* 未配置时的一句兜底说明：避免新用户以为「没配就什么都干不了」 */}
-      {!enabled && (
-        <div className="flex items-start gap-2 rounded-lg border border-ink-700 bg-ink-850/40 px-3.5 py-2.5 text-11 text-ink-400 leading-relaxed">
-          <Lightbulb size={13} className="mt-0.5 shrink-0 text-amber/70" />
-          <span>
-            没有 AI 也能正常写作：正文、设定表、大纲、角色卡全是本地保存、手动可填。
-            AI 只是把重复劳动变快，你随时可以在「模型设置 → 模型配置」里补上。
-          </span>
         </div>
       )}
 

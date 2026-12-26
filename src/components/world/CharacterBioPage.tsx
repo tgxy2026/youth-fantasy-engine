@@ -121,11 +121,10 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
     setTagOptionsPayload(tagOpts)
     setLoaded(true)
     setActiveId(prev => {
-      if (focusRowId && allCards.some(c => c.id === focusRowId)) return focusRowId
-      if (prev && allCards.some(c => c.id === prev) && (prev in bioMap)) return prev
+      if (prev && allCards.some(c => c.id === prev)) return prev
       return allCards.find(c => c.id in bioMap)?.id ?? null
     })
-  }, [focusRowId])
+  }, [])
 
   useEffect(() => { void loadAll() }, [loadAll])
 
@@ -468,6 +467,11 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
                 </div>
 
                 {/* 上层：人物生平小传正文 */}
+                {!(selectedCard.id in bios) && (
+                  <div className="rounded-lg border border-amber/30 bg-amber/8 px-3 py-2 text-11 text-amber">
+                    该角色暂无小传 —— 直接在下方输入或用 AI 起草后保存，即可创建小传。
+                  </div>
+                )}
                 <section className="rounded-xl border border-ink-700/75 yfe-surface-2 p-4 space-y-3 ws-surface">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -495,7 +499,7 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
                     value={proseDraft}
                     onChange={setProseDraft}
                     minRows={5}
-                    maxHeight={380}
+                    maxHeight={0}
                     placeholder={`为「${selectedCard.name}」撰写人物生平小传（支持自由分段）…`}
                     className="w-full rounded-lg border border-ink-700 yfe-surface-1 px-3 py-2.5 text-13 text-ink-100 leading-relaxed outline-none focus:border-amber/50"
                   />

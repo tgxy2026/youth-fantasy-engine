@@ -44,7 +44,7 @@ export default function Avatar({ src, name, size = 24, className = '', title }: 
   // 兜底显示**名字**（不是姓氏）：同姓的两个角色只取首字会长得一模一样，分不清谁在说。
   // 字号按字数自适应 —— 1 字给足，2 字缩小一点塞得下（更长由 avatarLabel 截到 2 字）。
   const label = avatarLabel(name)
-  const fontPx = Math.max(9, Math.round(size * (label.length <= 1 ? 0.43 : 0.36)))
+  const fontPx = Math.max(8, Math.round(size * (label.length <= 1 ? 0.43 : 0.31)))
   return (
     <span
       title={title ?? name}

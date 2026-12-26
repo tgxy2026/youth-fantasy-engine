@@ -177,8 +177,8 @@ export function buildMapLabelLayouts(args: {
     const candidates: [number, number][] = isNorthBanner
       ? [[0, 0]]
       : (isPoint
-          ? [[0, 0], [0, -25], [26, -13], [-26, -13], [0, 16]]
-          : [[0, 0], [0, -20], [0, 20], [28, 0], [-28, 0]])
+          ? [[0, 0], [0, -28], [34, -14], [-34, -14], [0, 22], [34, 16], [-34, 16]]
+          : [[0, 0], [0, -26], [0, 26], [36, 0], [-36, 0], [0, -48], [0, 48]])
 
     let picked: [number, number] | null = null
     for (const [ox, oy] of candidates) {
@@ -190,7 +190,8 @@ export function buildMapLabelLayouts(args: {
       }
     }
 
-    if (!picked && (active || isNorthBanner || depth === 0)) {
+    // 仅当前选中或北端横幅在全候选碰撞时强制兜底显示；普通顶层区域碰撞时避让隐藏，防止默认视野堆叠
+    if (!picked && (active || isNorthBanner)) {
       picked = [0, 0]
       occupied.push({ x0: sx - hw, y0: sy - th, x1: sx + hw, y1: sy + bh })
     }

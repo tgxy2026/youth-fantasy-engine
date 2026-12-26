@@ -71,7 +71,7 @@ export default function TavernFree() {
             <div className="text-center">
               <p className="text-13 text-ink-300">还没有选择对话</p>
               <p className="mt-2 text-12 text-ink-500 leading-relaxed">
-                从左栏点一场继续，或「＋ 新建对话」开一场 —— 新建时要先选一个故事，
+                在列表中点一场继续，或「＋ 新建对话」开一场 —— 新建时要先选一个故事，
                 再从这个故事的角色里挑人（可以单角色聊，也能让两三个角色同场）。
               </p>
             </div>

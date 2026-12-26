@@ -11,19 +11,27 @@ import { useEffect, useState } from 'react'
 import { usePageGuide } from '@/components/help/usePageGuide'
 import { guideHostedAtAppLevel } from '@/lib/help/guides'
 
-/** 页签 / 项目变化后连续两帧视为「页面挂上来了」 */
+/** 页签 / 项目变化后等待页面稳定（跳过加载占位并连续两帧），避免引导气泡抢在异步页渲染前弹出 */
 export function usePageMounted(key: string): boolean {
   const [mounted, setMounted] = useState(false)
   useEffect(() => {
     setMounted(false)
-    let second = 0
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => setMounted(true))
-    })
-    return () => {
-      cancelAnimationFrame(first)
-      cancelAnimationFrame(second)
+    let frame = 0
+    let stable = 0
+    const deadline = performance.now() + 2500
+    const tick = () => {
+      const loading = !!document.querySelector('main [role="status"]')
+      if (loading && performance.now() < deadline) {
+        stable = 0
+        frame = requestAnimationFrame(tick)
+        return
+      }
+      stable++
+      if (stable >= 2) { setMounted(true); return }
+      frame = requestAnimationFrame(tick)
     }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
   }, [key])
   return mounted
 }

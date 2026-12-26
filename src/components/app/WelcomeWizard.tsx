@@ -143,7 +143,7 @@ export default function WelcomeWizard({ onDone }: Props) {
   }
 
   return (
-    <div className="min-h-screen bg-transparent overflow-y-auto relative">
+    <div className="min-h-screen bg-transparent overflow-x-hidden overflow-y-auto relative">
       {/* 2.6.1 起受侧栏「背景」开关控制（首启向导通常还没关过，默认显示） */}
       {!bgHidden && (
       <div
@@ -152,10 +152,10 @@ export default function WelcomeWizard({ onDone }: Props) {
         aria-hidden
       />
       )}
-      <div className="relative w-full max-w-[860px] mx-auto px-6 py-12 page-enter" style={{ zIndex: Z.pageHandle }}>
-        <header className="mb-9 text-center">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-amber/15 border border-amber/30 mb-4">
-            <BrandMark size={26} className="text-amber" />
+      <div className="relative w-full max-w-[860px] mx-auto px-6 py-6 page-enter" style={{ zIndex: Z.pageHandle }}>
+        <header className="mb-5 text-center">
+          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-amber/15 border border-amber/30 mb-3">
+            <BrandMark size={24} className="text-amber" />
           </div>
           <h1 className="text-2xl font-bold text-ink-50 tracking-wide flex items-baseline justify-center gap-2">
             青春幻想引擎

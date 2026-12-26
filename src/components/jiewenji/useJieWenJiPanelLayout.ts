@@ -119,17 +119,25 @@ export function useJieWenJiPanelLayout(hasGhostBar = false): JieWenJiPanelLayout
   const mode = effectiveMode(prefs, local)
   const canFloat = local.width >= PANEL_FLOAT_MIN_VIEWPORT
 
-  const floatingRect = useMemo<PanelRect | null>(() => {
+  const baseFloatingRect = useMemo<PanelRect | null>(() => {
     if (mode !== 'floating') return null
     const base = prefs.rect ?? initialFloatingRect(dockedRect(prefs, local), prefs, local)
-    const rect = clampFloatingRect(base, local)
-    if (!hasGhostBar) return rect
+    return clampFloatingRect(base, local)
+  }, [mode, prefs, local])
+
+  const floatingRect = useMemo<PanelRect | null>(() => {
+    if (!baseFloatingRect) return null
+    if (!hasGhostBar) return baseFloatingRect
     // 浮窗也要给底部伴写操作条让位：底边不超过操作条上沿，否则「采纳 / 换一句 / 忽略」会被盖住
     const maxBottom = local.height - GHOST_BAR_RESERVE
-    if (rect.top + rect.height <= maxBottom) return rect
-    const height = Math.max(120, Math.min(rect.height, maxBottom - rect.top))
-    return { ...rect, height }
-  }, [mode, prefs, local, hasGhostBar])
+    if (baseFloatingRect.top + baseFloatingRect.height <= maxBottom) return baseFloatingRect
+    const avail = maxBottom - baseFloatingRect.top
+    if (avail >= 120) return { ...baseFloatingRect, height: Math.min(baseFloatingRect.height, avail) }
+    // 面板已贴近底部且剩余高度不足 120px 时：同步上移 top，确保底边仍不压住操作条
+    const height = Math.min(baseFloatingRect.height, Math.max(120, maxBottom))
+    const top = Math.max(0, maxBottom - height)
+    return { ...baseFloatingRect, top, height }
+  }, [baseFloatingRect, local, hasGhostBar])
 
   const dockedClass = prefs.side === 'left'
     ? 'absolute left-3 top-14 bottom-10 w-[360px]'
@@ -152,6 +160,8 @@ export function useJieWenJiPanelLayout(hasGhostBar = false): JieWenJiPanelLayout
 
   /** 当前面板在视口里的真实矩形（切换模式与拖动的统一起点） */
   const currentRect = useCallback((): PanelRect => {
+    // 伴写操作条可见时 floatingRect 会被临时压缩避让，拖动 / 切换时仍沿用未避让的基础矩形，避免永久缩高度
+    if (mode === 'floating' && hasGhostBar && baseFloatingRect) return baseFloatingRect
     const el = panelRef.current
     if (el) {
       const box = el.getBoundingClientRect()
@@ -163,8 +173,8 @@ export function useJieWenJiPanelLayout(hasGhostBar = false): JieWenJiPanelLayout
         }
       }
     }
-    return floatingRect ?? dockedRect(prefs, local)
-  }, [floatingRect, prefs, local, zoom])
+    return baseFloatingRect ?? floatingRect ?? dockedRect(prefs, local)
+  }, [mode, hasGhostBar, baseFloatingRect, floatingRect, prefs, local, zoom])
 
   const toggleMode = useCallback(() => {
     setPrefs(previous => {

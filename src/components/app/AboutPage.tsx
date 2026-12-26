@@ -198,7 +198,7 @@ export default function AboutPage() {
             {/* 联系方式 */}
             <section className="rounded-xl yfe-surface-2 border border-ink-700/75 p-6 ws-surface">
               <SectionTitle icon={<Globe size={15} className="text-amber" />}>联系方式</SectionTitle>
-              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-6 lg:items-start">
+              <div className="flex flex-col">
                 <ul className="space-y-3">
                   {CONTACT_LINKS.map(l => (
                     <li key={l.label} className="flex flex-col">
@@ -209,14 +209,14 @@ export default function AboutPage() {
                 </ul>
 
                 {/* 诊断信息（2026-10-06 补；3.6.2 拆成两个出口）：反馈问题时附上这段，
-                    省去来回问「什么系统 / 多少章 / 哪个版本」 */}
-                <div className="mt-4 pt-4 border-t border-ink-700 lg:mt-0 lg:pt-0 lg:border-t-0 lg:border-l lg:pl-6">
+                    省去来回问「什么系统 / 多少章 / 哪个版本」；左列较窄，改为上下堆叠避免按钮折行挤压 */}
+                <div className="mt-4 pt-4 border-t border-ink-700">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="secondary" size="sm" disabled={diagBusy} onClick={() => void copyDiag()} className="gap-1.5">
+                  <Button variant="secondary" size="sm" disabled={diagBusy} onClick={() => void copyDiag()} className="gap-1.5 whitespace-nowrap">
                     <Copy size={13} />
                     {diagBusy ? '采集中…' : '复制诊断信息'}
                   </Button>
-                  <Button variant="secondary" size="sm" disabled={diagBusy} onClick={() => void saveDiagPack()} className="gap-1.5">
+                  <Button variant="secondary" size="sm" disabled={diagBusy} onClick={() => void saveDiagPack()} className="gap-1.5 whitespace-nowrap">
                     <Download size={13} />
                     保存诊断包（.json）
                   </Button>

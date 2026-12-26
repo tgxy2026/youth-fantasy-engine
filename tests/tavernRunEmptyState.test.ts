@@ -31,7 +31,7 @@ const BOX = 'rounded-lg border border-ink-700 bg-ink-850/30 p-4 text-12 leading-
   ok('① 左栏空态盒：h-full + items/justify-center + text-center',
     rp.includes(`<div className="${BOX}">\n              <p>还没有跑团互动。`))
   ok('① 右栏空态盒：与左栏逐字同款',
-    rp.includes(`<div className="${BOX}">\n              从左边选一局，或新建一局。`))
+    rp.includes(`<div className="${BOX}">\n              在列表中选一局，或新建一局。`))
 }
 
 // ---------- ② 负向：旧的不等高形态不许复活 ----------

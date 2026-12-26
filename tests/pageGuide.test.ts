@@ -144,6 +144,7 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
     'src/components/tavern/TavernControl.tsx': 'src/components/tavern/TavernControl.tsx',
     'src/components/tavern/TavernWorld.tsx': 'src/components/tavern/TavernWorld.tsx',
     'src/components/tavern/TavernCard.tsx': 'src/components/tavern/TavernCard.tsx',
+    'src/components/tavern/TavernCardList.tsx': 'src/components/tavern/TavernCardList.tsx',
     'src/components/tavern/TavernScript.tsx': 'src/components/tavern/TavernScript.tsx',
     'src/components/tavern/TavernReport.tsx': 'src/components/tavern/TavernReport.tsx',
   }
@@ -219,7 +220,7 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
     // 3.8.4 · C6：其余五个页签补齐专页引导（8 个酒馆页签全覆盖）
     ['tavern-control', 'tavern-overview', ['src/components/tavern/TavernControl.tsx']],
     ['tavern-world', 'tavern-overview', ['src/components/tavern/TavernWorld.tsx']],
-    ['tavern-card', 'tavern-free', ['src/components/tavern/TavernCard.tsx']],
+    ['tavern-card', 'tavern-free', ['src/components/tavern/TavernCard.tsx', 'src/components/tavern/TavernCardList.tsx']],
     ['tavern-script', 'tavern-script', ['src/components/tavern/TavernScript.tsx']],
     ['tavern-report', 'tavern-session', ['src/components/tavern/TavernReport.tsx']],
   ]

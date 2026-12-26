@@ -64,14 +64,20 @@ type Props = {
    *    也是本地，却同样认不了这三个键（2026-10-09 审计修）。
    */
   ollamaNative: boolean
+  providerKind?: 'none' | 'ollama' | 'local-openai' | 'cloud'
 }
 
-/** 云端模型下、Ollama 专有参数的灰显占位（与「上下文窗口长度」同一范式，2.9.2） */
-function CloudOnlyNA({ label }: { label: string }) {
+/** 非 Ollama 原生模型下、Ollama 专有参数的灰显占位（与「上下文窗口长度」同一范式，2.9.2） */
+function CloudOnlyNA({ label, providerKind = 'cloud' }: { label: string; providerKind?: 'none' | 'ollama' | 'local-openai' | 'cloud' }) {
+  const hint = providerKind === 'none'
+    ? '此参数只对本地 Ollama 生效 —— 当前尚未配置可用模型，本项暂不参与调用；去「模型设置」配好本地 Ollama 后可微调。'
+    : providerKind === 'local-openai'
+      ? '此参数只对本地 Ollama 原生接口生效 —— 当前为 OpenAI 兼容本地服务，本项会被服务端忽略，故不提供编辑。'
+      : '此参数只对本地 Ollama 生效 —— 当前接的是云端模型，本项不参与调用，故不提供编辑；需微调请先切到本地模型。'
   return (
     <Field
       label={label}
-      hint="此参数只对本地 Ollama 生效 —— 当前接的是云端模型，本项不参与调用，故不提供编辑；需微调请先切到本地模型。"
+      hint={hint}
     >
       <SamplingUnavailable />
     </Field>
@@ -79,7 +85,7 @@ function CloudOnlyNA({ label }: { label: string }) {
 }
 
 export default function TavernControlModes({
-  plot, free, vars, setPlot, setFree, setVars, toggleVarKey, modelOptions, advice, ollamaNative,
+  plot, free, vars, setPlot, setFree, setVars, toggleVarKey, modelOptions, advice, ollamaNative, providerKind = 'cloud',
 }: Props) {
   const { rec, gSoft, gHard, gLong, gDiary } = advice
   return (
@@ -106,14 +112,14 @@ export default function TavernControlModes({
               hint="每一步只在概率最高的这么多个词里挑，填 0 表示不限制。"
               value={plot.topK} onCommit={v => setPlot('topK', v)}
             />
-          ) : <CloudOnlyNA label="候选词上限" />}
+          ) : <CloudOnlyNA label="候选词上限" providerKind={providerKind} />}
           {ollamaNative ? (
             <NumField
               label="重复惩罚" guide={GUIDE_SAMPLING.repeatPenalty}
               hint="高于 1 会压制重复用词；太高会让句子发硬、用词别扭。"
               value={plot.repeatPenalty} onCommit={v => setPlot('repeatPenalty', v)}
             />
-          ) : <CloudOnlyNA label="重复惩罚" />}
+          ) : <CloudOnlyNA label="重复惩罚" providerKind={providerKind} />}
           <NumField
             label="词频惩罚" guide={GUIDE_SAMPLING.frequencyPenalty}
             hint="同一个词出现得越多扣得越狠。推演里的动作描写也容易「每轮都写手」，管的就是这一类反复。"
@@ -125,7 +131,7 @@ export default function TavernControlModes({
               hint="上面两种惩罚共用的「回看多远」窗口。Ollama 自带只有 64 词元（约半句话）—— 上一轮的复读根本不在射程内，得靠它拉进来。"
               value={plot.repeatLastN} onCommit={v => setPlot('repeatLastN', v)}
             />
-          ) : <CloudOnlyNA label="惩罚射程" />}
+          ) : <CloudOnlyNA label="惩罚射程" providerKind={providerKind} />}
           <NumField
             label="新话题倾向" guide={GUIDE_SAMPLING.presencePenalty}
             hint="正数鼓励引入新内容，负数让它更愿意围着当前话题说。推演要线索连贯，所以默认偏保守（0.5）。"
@@ -193,14 +199,14 @@ export default function TavernControlModes({
               hint="每一步只在概率最高的这么多个词里挑，填 0 表示不限制。"
               value={free.topK} onCommit={v => setFree('topK', v)}
             />
-          ) : <CloudOnlyNA label="候选词上限" />}
+          ) : <CloudOnlyNA label="候选词上限" providerKind={providerKind} />}
           {ollamaNative ? (
             <NumField
               label="重复惩罚" guide={GUIDE_SAMPLING.repeatPenalty}
               hint="角色的口头禅多，所以这一项比剧情模式更值得调。"
               value={free.repeatPenalty} onCommit={v => setFree('repeatPenalty', v)}
             />
-          ) : <CloudOnlyNA label="重复惩罚" />}
+          ) : <CloudOnlyNA label="重复惩罚" providerKind={providerKind} />}
           <NumField
             label="词频惩罚" guide={GUIDE_SAMPLING.frequencyPenalty}
             hint="同一个词出现得越多扣得越狠。角色的口头禅、习惯小动作最容易反复 —— 这一项比「重复惩罚」更对症。"
@@ -212,7 +218,7 @@ export default function TavernControlModes({
               hint="上面两种惩罚共用的「回看多远」窗口。Ollama 自带只有 64 词元（约半句话）—— 上一轮的复读根本不在射程内，得靠它拉进来。"
               value={free.repeatLastN} onCommit={v => setFree('repeatLastN', v)}
             />
-          ) : <CloudOnlyNA label="惩罚射程" />}
+          ) : <CloudOnlyNA label="惩罚射程" providerKind={providerKind} />}
           <NumField
             label="新话题倾向" guide={GUIDE_SAMPLING.presencePenalty}
             hint="正数鼓励引入新内容 —— 日常聊天靠它才有「日子在往前走」的感觉。默认 0.55。"

@@ -361,7 +361,7 @@ export default function FormSheet({ tab }: Props) {
                 }}
               />
             )}
-            <Button onClick={clearAll} variant="bare" className="flex items-center gap-1.5 px-3.5 h-9 rounded-lg text-13 bg-ink-800/75 border border-ink-700 text-ink-400 hover:text-danger hover:border-danger/40 hover:bg-danger/10 ws-control transition-colors">
+            <Button onClick={clearAll} variant="danger" className="flex items-center gap-1.5 px-3.5 h-9 rounded-lg text-13 ws-control transition-colors">
               <RotateCcw size={12} /> 清空
             </Button>
           <Button variant="toggle" selected={dirty}
@@ -371,7 +371,7 @@ export default function FormSheet({ tab }: Props) {
             className="font-medium hover:bg-amber/25"
             title={dirty ? '保存（Ctrl+S）' : '无未保存的改动'}
           >
-            <Save size={13} /> {saving ? '提交中…' : (dirty ? '保存' : saveState.submitted ? '已提交' : '保存')}
+            <Save size={13} /> {saving ? '保存中…' : (dirty ? '保存' : saveState.submitted ? '已保存' : '保存')}
           </Button>
           {aiCap !== 'none' && (
             <>
