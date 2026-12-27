@@ -101,11 +101,11 @@ export default function ProjectHubDetail({
       {items.length === 0 ? (
         <p className="text-11 text-ink-500 my-auto leading-relaxed">{emptyText}</p>
       ) : (
-        <ul className="flex-1 min-h-0 max-h-[120px] overflow-y-auto divide-y divide-ink-700/45 pr-1">
+        <ul className="flex-1 min-h-0 max-h-[120px] overflow-y-auto overflow-x-hidden divide-y divide-ink-700/45 px-1.5 -mx-1.5">
           {items.map(bk => (
             <li
               key={bk.id}
-              className="flex items-center gap-2 py-1.5 first:pt-0 last:pb-0 text-11 text-ink-300 ws-num hover:bg-ink-800/55 rounded-md px-1.5 -mx-1.5 transition-colors"
+              className="flex items-center gap-2 py-1.5 first:pt-0 last:pb-0 text-11 text-ink-300 ws-num hover:bg-ink-800/55 rounded-md transition-colors"
             >
               <Clock size={11} className="text-ink-500 shrink-0" />
               <span
