@@ -732,7 +732,16 @@ export function createAcpRuntime({ root, adapters, appVersion = '', adapterDeps 
             return { options, ready }
           }
           catch (error) {
-            if (error?.acpCode === -32000) throw Object.assign(new Error('ACP Agent 要求登录，请登录 Google 账号后重试。'), { acpCode: -32000 })
+            if (error?.acpCode === -32000) {
+              const raw = typeof error?.acpMessage === 'string' && error.acpMessage.trim()
+                ? error.acpMessage.trim()
+                : (typeof error?.message === 'string' ? error.message.trim() : '')
+              const detail = raw ? `（原始报错：${raw}）` : ''
+              throw Object.assign(
+                new Error(`ACP Agent 要求登录，请登录 Google 账号后重试。${detail}`),
+                { acpCode: -32000, ...(error?.acpMessage ? { acpMessage: error.acpMessage } : {}) },
+              )
+            }
             throw error
           }
         }, authenticate ? 'login' : 'session')

@@ -78,8 +78,13 @@ export function createAcpClient({ input, output, exited, clientVersion }) {
     requests.delete(msg.id)
     if (msg.error) {
       const code = Number.isInteger(msg.error.code) ? msg.error.code : null
+      const acpMessage = typeof msg.error.message === 'string'
+        ? msg.error.message.replace(/\s+/g, ' ').trim().slice(0, 240)
+        : ''
       pending.reject(Object.assign(new Error(`ACP ${pending.method} 失败（${code ?? '未知错误'}）。`), {
-        acpCode: code, sessionFailure: sessionFailureKind(pending.method, msg.error),
+        acpCode: code,
+        ...(acpMessage ? { acpMessage } : {}),
+        sessionFailure: sessionFailureKind(pending.method, msg.error),
       }))
     }
     else if (Object.hasOwn(msg, 'result')) pending.resolve(msg.result)
