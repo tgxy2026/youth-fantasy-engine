@@ -10,6 +10,9 @@ import {
 import HelpPopover from '@/components/common/HelpPopover'
 import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS } from '@/components/common/PageHeader'
 import ManuscriptCheckPanel from '@/components/audit/ManuscriptCheckPanel'
+import { lazyPage } from '@/components/common/LazyPage'
+
+const DialogueVoiceprintPanel = lazyPage(() => import('@/components/audit/DialogueVoiceprintPanel'), '角色对白声纹对比')
 import PaceAnalysisPanel from '@/components/outline/PaceAnalysisPanel'
 import SubmissionReportDialog from '@/components/audit/SubmissionReportDialog'
 import StructurePacePanel from '@/components/outline/StructurePacePanel'
@@ -606,6 +609,9 @@ export default function CheckTools() {
         {/* ============ 投稿前自检（B2 · 2.4.1）：行文分布与节奏，纯本地统计 ============
             独立组件而非继续在本文件堆 —— 本文件已 500+ 行、是既定的「巨型组件收尾」对象。 */}
         <ManuscriptCheckPanel />
+
+        {/* ============ 4.1.4 · M3：角色对白声纹对比（纯本地分布统计，懒加载） ============ */}
+        <DialogueVoiceprintPanel />
 
         {/* ============ 分平台投稿预检（C4 · 2.4.2）：按平台档位看命中与分章事实 ============
             与上面的「本章体检」分工：那个是单章确定性检查，这个按**平台**分档看全书。 */}
