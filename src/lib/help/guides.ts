@@ -109,7 +109,7 @@ export const PAGE_GUIDES: PageGuide[] = [
   },
   {
     id: 'dashboard-basics',
-    revision: 1,
+    revision: 2,
     tabId: 'dashboard',
     articleId: 'dashboard-overview',
     steps: [
@@ -117,7 +117,7 @@ export const PAGE_GUIDES: PageGuide[] = [
         id: 'summary',
         anchor: 'dashboard-summary',
         title: '先看今天写了多少',
-        body: '这一块是当前进度：今日码字、章节状态与接下来能做的事。它只读，不会改动任何数据。',
+        body: '这一块是当前进度：今日码字、章节状态与接下来能做的事。它只读，不会改动任何数据。顶部还有番茄冲刺计时条（15 / 25 / 45 分钟与可选字数目标，按项目独立记录）和「生成打卡分享卡」（只含进度统计与热力图，不含正文与设定）。',
       },
       {
         id: 'stats',
@@ -239,7 +239,7 @@ export const PAGE_GUIDES: PageGuide[] = [
   },
   {
     id: 'tavern-free-basics',
-    revision: 1,
+    revision: 2,
     tabId: 'tavern-free',
     articleId: 'tavern-free',
     steps: [
@@ -259,7 +259,7 @@ export const PAGE_GUIDES: PageGuide[] = [
         id: 'chat',
         anchor: 'free-chat',
         title: '中间对话，工具在消息上',
-        body: '多角色同场时点头像可指定下一位接话，「在场调度」能静音某人或调健谈度。消息悬停可编辑 / 重说 / 隐藏 / 删除；开场白只提供编辑。',
+        body: '多角色同场时点头像可指定下一位接话，「在场调度」能静音某人、调健谈度，还能切换「全量同场（默认）」与「聚焦轮转（SWAP · 省词元）」上下文模式。消息悬停可编辑 / 重说 / 隐藏 / 删除；开场白只提供编辑。',
       },
       {
         id: 'composer',
@@ -271,7 +271,7 @@ export const PAGE_GUIDES: PageGuide[] = [
   },
   {
     id: 'tavern-plot-basics',
-    revision: 1,
+    revision: 2,
     tabId: 'tavern-plot',
     articleId: 'tavern-session',
     steps: [
@@ -279,7 +279,7 @@ export const PAGE_GUIDES: PageGuide[] = [
         id: 'header',
         anchor: 'page-header',
         title: '这是一张试戏的诊断台',
-        body: '你演一个角色、AI 演另一个，只验证「在这个情境下，Ta 的反应是否合理」，不会写回小说正文。顶部可存检查点、收起本场信息、导出或「结束推演」生成合理性报告。',
+        body: '你演一个角色、AI 演另一个，只验证「在这个情境下，Ta 的反应是否合理」，不会写回小说正文。顶部可存检查点、收起本场信息、「转为节拍草稿」（先在预览里核对增删，确认后只写入目标章节的细纲节拍）、导出或「结束推演」生成合理性报告；多角色同场可在「在场调度」切换全量同场 / 聚焦轮转（SWAP）。',
       },
       {
         id: 'sessions',

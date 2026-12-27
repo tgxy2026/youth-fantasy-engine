@@ -159,6 +159,8 @@ export default function TavernFreeDialogs({ model }: { model: TavernFreeModel })
         }}
         onToggleMute={(id, next) => { if (session) void applyDirection(store.setMuted(session, id, next)) }}
         onSetTalkativity={(id, v) => { if (session) void applyDirection(store.setTalkativity(session, id, v)) }}
+        contextMode={session?.castContextMode ?? 'full'}
+        onChangeContextMode={mode => { if (session) void applyDirection({ ...session, castContextMode: mode }) }}
         onClose={() => setDirectorOpen(false)}
         note="只影响这一场的发言安排：不改角色卡，也不删记忆 —— 静音的人依然算在场，只是这一轮不发言。"
       />

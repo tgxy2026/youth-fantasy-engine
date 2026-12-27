@@ -179,9 +179,9 @@ export function PlotInfoPanel({
                   <Button
                     variant="secondary" size="sm" className="mt-1.5 w-full"
                     onClick={() => setDirectorOpen(true)}
-                    title="静音（在场但不发言）与健谈度：只影响提示词怎么写，不改角色卡"
+                    title="多角色上下文模式（全量同场 / 聚焦轮转）、静音（在场但不发言）与健谈度：只影响提示词怎么写，不改角色卡"
                   >
-                    在场调度（静音 / 健谈度）
+                    在场调度（模式 / 静音 / 健谈度）
                   </Button>
                 )}
                 <p className="mt-1.5 text-10 text-ink-500 leading-relaxed">

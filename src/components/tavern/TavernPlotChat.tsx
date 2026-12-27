@@ -167,7 +167,7 @@ export function PlotChat({
                   )
                 })}
                 {onOpenDirector && (
-                  <Button variant="secondary" size="xs" onClick={onOpenDirector} title="静音与健谈度调度">在场调度</Button>
+                  <Button variant="secondary" size="xs" onClick={onOpenDirector} title="上下文模式、静音与健谈度调度">在场调度</Button>
                 )}
               </div>
             )}
