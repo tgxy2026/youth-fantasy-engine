@@ -52,6 +52,7 @@ import { loadProjectIntroTexts } from '@/lib/app/projectIntroForm'
 import { createExecutorReadOps } from '@/lib/agentHost/executorReadOps'
 import { createExecutorWriteOps } from '@/lib/agentHost/executorWriteOps'
 import { createExecutorResourceOps } from '@/lib/agentHost/resourceOps'
+import { createExecutorContextOps } from '@/lib/agentHost/contextOps'
 import { AgentInputError, num, str } from '@/lib/agentHost/executorArgs'
 import { AUTONUM_GROUPS } from '@/lib/ai/autoCode'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
@@ -88,6 +89,7 @@ export interface AgentExecutorDeps {
   getTab(tabId: string): TabDef | undefined
   cardFieldsOf(tab: TabDef): { name: string; path: string; desc: string }[]
   resolveProjectIntroTexts?(projects: Project[]): Promise<Record<string, string>> // 3.7.5 · 缺省退回 p.intro
+  buildProjectContext?: typeof import('@/lib/ai/aiContext').buildProjectContext
 }
 
 export interface AgentExecutor {
@@ -469,6 +471,11 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
   } = createExecutorWriteOps({ deps, projectOf, requireAction, storageBlocked, confirmWrite })
 
   const { listMcpResources, readMcpResource } = createExecutorResourceOps({ deps, projectOf })
+  const { assembleWritingContext, auditVoiceprint, auditRepetition } = createExecutorContextOps({
+    deps,
+    projectOf,
+    buildContext: deps.buildProjectContext,
+  })
 
   async function createChapter(args: Record<string, unknown>, scope: AgentScope): Promise<AgentToolResult> {
     const projectId = str(args, 'projectId', 200)
@@ -651,6 +658,9 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
             case AGENT_TOOL_NAMES.listMapPlaces: return await listMapPlaces(call.args, deps)
             case AGENT_TOOL_NAMES.searchProject: return await searchProject(call.args)
             case AGENT_TOOL_NAMES.readPlotCanvas: return await readPlotCanvas(call.args, deps)
+            case AGENT_TOOL_NAMES.assembleWritingContext: return await assembleWritingContext(call.args, scope)
+            case AGENT_TOOL_NAMES.auditVoiceprint: return await auditVoiceprint(call.args, scope)
+            case AGENT_TOOL_NAMES.auditRepetition: return await auditRepetition(call.args, scope)
             case AGENT_TOOL_NAMES.createSettingCard: return await createSettingCard(call.args, scope)
             case AGENT_TOOL_NAMES.updateSettingCard: return await updateSettingCard(call.args, scope, deps, call.requestId)
             case AGENT_TOOL_NAMES.previewEntityRename: return await previewEntityRename(call.args, deps)

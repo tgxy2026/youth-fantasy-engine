@@ -606,6 +606,58 @@ const READ_TOOLS = [
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
+    name: 'yfe_assemble_writing_context',
+    description: '复用引擎内置上下文装配器（buildProjectContext）按预算拼装当前项目的写作上下文（设定、大纲、伏笔、相关章节召回、实体图谱子图与材料清单 MaterialManifest）；只读且自动过滤 D 级弃用条目、内部字段、疑似密钥与临时附件。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        focusChapterId: { type: 'string', description: '可选；焦点章节 ID，传入后触发人物共现与叙事邻接的相关章节召回与实体图谱子图。' },
+        intent: { type: 'string', maxLength: 120, description: '可选；任务意图标签（默认 mcp-writing），写入 MaterialManifest。' },
+        budget: { type: 'integer', minimum: 2000, maximum: 120000, description: '可选；字符预算上限（2000–120000，默认 32000）。' },
+        onlyTabIds: { type: 'array', items: { type: 'string' }, maxItems: 60 },
+        excludeTabIds: { type: 'array', items: { type: 'string' }, maxItems: 60 },
+        relatedChapterLimit: { type: 'integer', minimum: 0, maximum: 20, description: '可选；相关章节召回条数上限（0–20，默认 8）。' },
+        viewMode: { type: 'string', enum: ['character-view', 'director-view'] },
+        anchorChapterId: { type: 'string', description: '可选；叙事锚点章节 ID，仅保留该章及之前内容以防剧透。' },
+        knowerName: { type: 'string', maxLength: 120, description: '可选；知情者名称，仅带入该角色知情的秘密条目。' },
+        includeChapterList: { type: 'boolean', description: '可选；是否附带章节清单（默认 true）。' },
+      },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'yfe_audit_voiceprint',
+    description: '纯本地零 Token 统计当前项目各角色对白声纹分布（句数、平均句长、标点千字密度、高频口头词组与跨角色高频词重合），如实回报未归属句数，不做打分或评判。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        minQuotes: { type: 'integer', minimum: 1, maximum: 100, description: '可选；进入对比表的最少台词句数阈值（默认 10）。' },
+      },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'yfe_audit_repetition',
+    description: '纯本地零 Token 检查当前章及之前 N 章内的完全重复句/段/高频词组与近似重复候选，返回可定位区间与指纹。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        chapterId: { type: 'string', description: '可选；目标章节 ID，缺省取最新非空章。' },
+        range: { type: 'integer', minimum: 1, maximum: 30, description: '可选；往前追溯章数（1–30，默认 10）。' },
+      },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
     name: 'yfe_list_inspirations',
     description: '列出当前项目已保存的灵感夹条目（文字、时间、可选章节引用）。',
     inputSchema: { type: 'object', properties: { projectId: { type: 'string' } }, required: ['projectId'], additionalProperties: false },
