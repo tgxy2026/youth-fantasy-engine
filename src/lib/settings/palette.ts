@@ -138,3 +138,24 @@ export const FALLBACK_THEME_EXPORT_THEME: MapExportTheme = {
   border: '#948d79', accent: '#e5a93c', panel: '#1b1e26', monoFill: '#ffffff',
   barA: '#e5a93c', barB: '#101116', pinFill: '#e5a93c', pinInk: '#101116',
 }
+
+/** 进度打卡分享卡（4.1.4 M4）标志性护眼抹茶绿色板 */
+export const SHARE_CARD_MATCHA_PALETTE = {
+  bgStart: '#ddebd5',
+  bgEnd: '#c9dec0',
+  cardBg: 'rgba(252, 254, 250, 0.94)',
+  cardBorder: 'rgba(43, 111, 71, 0.18)',
+  brand: '#2b6f47',
+  date: '#5c7564',
+  title: '#182b1e',
+  tagBg: 'rgba(43, 111, 71, 0.12)',
+  statBg: '#f2f7ef',
+  statBorder: 'rgba(43, 111, 71, 0.15)',
+  statLabel: '#536d5b',
+  statValue: '#1f5b38',
+  statUnit: '#4f6d59',
+  heat: ['#e4eee0', '#b8dbb0', '#73b87a', '#2b6f47'] as const,
+  mottoBg: 'rgba(43, 111, 71, 0.06)',
+  mottoText: '#2d4d38',
+  mottoFoot: '#6c8574',
+} as const

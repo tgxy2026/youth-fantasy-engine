@@ -46,7 +46,7 @@ export interface VoiceprintReport {
   rows: VoiceprintCharacterRow[]
 }
 
-const QUOTE_RE = /[“「『"]([^”」』"\n]{2,400})[”」』"]/g
+const QUOTE_RE = /[“「『\u0022]([^”」』\u0022\n]{2,400})[”」』\u0022]/g
 const STOP_PHRASES = new Set([
   '什么', '怎么', '不是', '没有', '已经', '可以', '这个', '那个', '我们', '你们', '他们',
   '知道', '现在', '这里', '那里', '事情', '时候', '一个', '这样', '那样', '不过', '只是',

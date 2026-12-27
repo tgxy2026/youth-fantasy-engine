@@ -5,6 +5,7 @@
  *    严禁渲染任何正文片段、人物设定或敏感信息。
  */
 import type { DailyStat } from '@/lib/db'
+import { SHARE_CARD_MATCHA_PALETTE as P } from '@/lib/settings/palette'
 
 export const DEFAULT_SHARE_MOTTO = '日拱一卒，笔耕不辍。'
 
@@ -110,31 +111,31 @@ export function renderShareCardToCanvas(canvas: HTMLCanvasElement, rawPayload: P
 
   // 1) 低饱和护眼抹茶绿渐变底
   const bg = ctx.createLinearGradient(0, 0, W, H)
-  bg.addColorStop(0, '#ddebd5')
-  bg.addColorStop(1, '#c9dec0')
+  bg.addColorStop(0, P.bgStart)
+  bg.addColorStop(1, P.bgEnd)
   ctx.fillStyle = bg
   ctx.fillRect(0, 0, W, H)
 
   // 2) 居中浅白圆角卡片
   drawRoundedRect(ctx, 44, 36, W - 88, H - 72, 26)
-  ctx.fillStyle = 'rgba(252, 254, 250, 0.94)'
+  ctx.fillStyle = P.cardBg
   ctx.fill()
-  ctx.strokeStyle = 'rgba(43, 111, 71, 0.18)'
+  ctx.strokeStyle = P.cardBorder
   ctx.lineWidth = 2
   ctx.stroke()
 
   // 3) 顶部角标与日期
-  ctx.fillStyle = '#2b6f47'
+  ctx.fillStyle = P.brand
   ctx.font = '600 18px "Microsoft YaHei", "PingFang SC", sans-serif'
   ctx.fillText('青春幻想引擎 · 写作打卡', 88, 92)
 
-  ctx.fillStyle = '#5c7564'
+  ctx.fillStyle = P.date
   ctx.font = '500 17px "Microsoft YaHei", "PingFang SC", sans-serif'
   const dateW = ctx.measureText(p.dateLabel).width
   ctx.fillText(p.dateLabel, W - 88 - dateW, 92)
 
   // 4) 书名大标题 + 题材小标签
-  ctx.fillStyle = '#182b1e'
+  ctx.fillStyle = P.title
   ctx.font = '700 38px "Microsoft YaHei", "PingFang SC", sans-serif'
   ctx.fillText(`《${p.bookTitle}》`, 84, 154)
 
@@ -144,9 +145,9 @@ export function renderShareCardToCanvas(canvas: HTMLCanvasElement, rawPayload: P
     ctx.font = '500 16px "Microsoft YaHei", "PingFang SC", sans-serif'
     const tw = ctx.measureText(p.tagLabel).width
     drawRoundedRect(ctx, bx, 125, tw + 24, 32, 10)
-    ctx.fillStyle = 'rgba(43, 111, 71, 0.12)'
+    ctx.fillStyle = P.tagBg
     ctx.fill()
-    ctx.fillStyle = '#2b6f47'
+    ctx.fillStyle = P.brand
     ctx.fillText(p.tagLabel, bx + 12, 147)
   }
 
@@ -164,27 +165,27 @@ export function renderShareCardToCanvas(canvas: HTMLCanvasElement, rawPayload: P
   stats.forEach((s, idx) => {
     const cx = startX + idx * (cardW + gap)
     drawRoundedRect(ctx, cx, cardY, cardW, cardH, 16)
-    ctx.fillStyle = '#f2f7ef'
+    ctx.fillStyle = P.statBg
     ctx.fill()
-    ctx.strokeStyle = 'rgba(43, 111, 71, 0.15)'
+    ctx.strokeStyle = P.statBorder
     ctx.lineWidth = 1.5
     ctx.stroke()
 
-    ctx.fillStyle = '#536d5b'
+    ctx.fillStyle = P.statLabel
     ctx.font = '500 17px "Microsoft YaHei", "PingFang SC", sans-serif'
     ctx.fillText(s.label, cx + 24, cardY + 38)
 
-    ctx.fillStyle = '#1f5b38'
+    ctx.fillStyle = P.statValue
     ctx.font = '700 40px "Microsoft YaHei", "PingFang SC", sans-serif'
     ctx.fillText(s.value, cx + 24, cardY + 94)
     const vw = ctx.measureText(s.value).width
-    ctx.fillStyle = '#4f6d59'
+    ctx.fillStyle = P.statUnit
     ctx.font = '500 18px "Microsoft YaHei", "PingFang SC", sans-serif'
     ctx.fillText(s.unit, cx + 32 + vw, cardY + 92)
   })
 
   // 6) 近 12 周微缩热力图
-  ctx.fillStyle = '#536d5b'
+  ctx.fillStyle = P.statLabel
   ctx.font = '500 15px "Microsoft YaHei", "PingFang SC", sans-serif'
   ctx.fillText('近 12 周码字节奏', 88, 360)
 
@@ -199,12 +200,12 @@ export function renderShareCardToCanvas(canvas: HTMLCanvasElement, rawPayload: P
       const val = p.heatmap[idx] ?? 0
       const ratio = val <= 0 ? 0 : Math.min(1, val / maxDay)
       ctx.fillStyle = ratio === 0
-        ? '#e4eee0'
+        ? P.heat[0]
         : ratio < 0.25
-          ? '#b8dbb0'
+          ? P.heat[1]
           : ratio < 0.6
-            ? '#73b87a'
-            : '#2b6f47'
+            ? P.heat[2]
+            : P.heat[3]
       drawRoundedRect(ctx, heatX + w * (cellSize + cellGap), heatY + d * (cellSize + cellGap), cellSize, cellSize, 4)
       ctx.fill()
     }
@@ -213,12 +214,12 @@ export function renderShareCardToCanvas(canvas: HTMLCanvasElement, rawPayload: P
   // 7) 底部座右铭（右侧留白呼应热力图）
   const mottoX = 410
   drawRoundedRect(ctx, mottoX, 376, W - 88 - mottoX, 162, 16)
-  ctx.fillStyle = 'rgba(43, 111, 71, 0.06)'
+  ctx.fillStyle = P.mottoBg
   ctx.fill()
-  ctx.fillStyle = '#2d4d38'
+  ctx.fillStyle = P.mottoText
   ctx.font = '500 22px "Microsoft YaHei", "PingFang SC", sans-serif'
   ctx.fillText(`“${p.motto}”`, mottoX + 28, 452)
-  ctx.fillStyle = '#6c8574'
+  ctx.fillStyle = P.mottoFoot
   ctx.font = '400 14px "Microsoft YaHei", "PingFang SC", sans-serif'
   ctx.fillText('仅展示统计进度 · 不含任何作品正文或设定内容', mottoX + 28, 502)
 }
