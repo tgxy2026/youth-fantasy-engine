@@ -566,8 +566,8 @@ export function renderBookToMarkdown(
     if (!chs || chs.length === 0) continue
     parts.push(`${h(2)} ${vol.title}`, '')
     for (const ch of chs) {
-      // 4.1.0 合集：篇目与唯一小节同名时只保留篇目标题，避免导出标题重复
-      const dup = dedupe && (vol.title ?? '').trim() !== '' && (ch.title ?? '').trim() === (vol.title ?? '').trim()
+      // 4.1.0/4.1.5 合集：篇目与唯一小节同名时只保留篇目标题，避免导出标题重复
+      const dup = dedupe && chs.length === 1 && (vol.title ?? '').trim() !== '' && (ch.title ?? '').trim() === (vol.title ?? '').trim()
       if (!dup) parts.push(`${h(3)} ${ch.title}`, '')
       parts.push(mdBody(ch.content), '')
     }
@@ -624,7 +624,7 @@ export function renderBookToPlatformText(
     if (!chs || chs.length === 0) continue
     if (withVolTitle) parts.push(vol.title, '')
     for (const ch of chs) {
-      const dup = dedupe && withVolTitle && (vol.title ?? '').trim() !== '' && (ch.title ?? '').trim() === (vol.title ?? '').trim()
+      const dup = dedupe && withVolTitle && chs.length === 1 && (vol.title ?? '').trim() !== '' && (ch.title ?? '').trim() === (vol.title ?? '').trim()
       emitChapter(parts, ch, dup)
     }
   }

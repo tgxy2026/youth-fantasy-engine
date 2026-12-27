@@ -89,7 +89,7 @@ export function buildBookPdfHtml(
       <div class="toc-list">
         ${validGroups.map(g => {
           const volLabel = g.volume ? (g.volume.title || `第 ${g.volIndex} 卷`) : '未分卷章节'
-          const tocChs = dedupeTitle && g.volume
+          const tocChs = dedupeTitle && g.volume && g.chapters.length === 1
             ? g.chapters.filter(c => (c.title ?? '').trim() !== (g.volume?.title ?? '').trim())
             : g.chapters
           return `
@@ -107,7 +107,7 @@ export function buildBookPdfHtml(
       ? `<div class="vol-page page-break"><div class="vol-title">${escapeHtml(volTitle)}</div>${g.volume?.description ? `<p class="vol-desc">${escapeHtml(g.volume.description)}</p>` : ''}</div>`
       : ''
     const chHtml = g.chapters.map((c, ci) => {
-      const dup = dedupeTitle && !!g.volume && (g.volume.title ?? '').trim() !== '' && (c.title ?? '').trim() === (g.volume.title ?? '').trim()
+      const dup = dedupeTitle && !!g.volume && g.chapters.length === 1 && (g.volume.title ?? '').trim() !== '' && (c.title ?? '').trim() === (g.volume.title ?? '').trim()
       return `
       <article class="chapter${ci > 0 || !includeVolumeTitle ? ' chapter-next' : ''}">
         ${dup ? '' : `<h3 class="ch-title">${escapeHtml(c.title || '未命名章节')}</h3>`}

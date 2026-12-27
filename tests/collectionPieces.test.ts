@@ -130,12 +130,26 @@ async function main() {
   ok('混合召回支持 allowRefIds 白名单', hybrid.includes('allowRefIds'))
   const scopeModule = read('src/lib/collection/scope.ts')
   ok('归属判据集中在单一模块（无公共层函数）', scopeModule.includes('PIECE_SCOPE_KEY') && !/export function .*[Ss]hared/.test(scopeModule) && !/export function .*[Pp]ublic/.test(scopeModule))
-  const essayList = read('src/components/editor/EssayPieceList.tsx')
-  ok('散文篇目列表接入篇目档案弹窗', essayList.includes('PieceProfileDialog') && essayList.includes('篇目档案'))
+  const editorSrc = read('src/components/editor/NovelEditor.tsx')
+  ok('短篇与散文·诗歌合集统一复用篇目/小节树（不再切换扁平 EssayPieceList）',
+    editorSrc.includes('const isCollection = isStoryCollection || ctx.collection === \'essay\'')
+    && editorSrc.includes('pieceMode={isCollection}')
+    && editorSrc.includes('hideNumbers={isCollection}')
+    && editorSrc.includes('collectionKind={ctx.collection ?? null}')
+    && !editorSrc.includes('EssayPieceList'))
   const treeSrc = read('src/components/editor/NovelEditorChapterTree.tsx')
-  ok('短篇章节树篇目模式接入档案与篇目/小节文案',
+  ok('合集章节树篇目模式接入档案与篇目/小节文案，并区分短篇/散文说明',
     treeSrc.includes('PieceProfileDialog') && treeSrc.includes("pieceMode ? '篇目 / 小节'")
-    && treeSrc.includes('新建篇目') && !treeSrc.includes('title="新建卷"'))
+    && treeSrc.includes('新建篇目') && !treeSrc.includes('title="新建卷"')
+    && treeSrc.includes('isStoryPiece') && treeSrc.includes('collectionKind={effectiveCollectionKind}'))
+  const promptOpsSrc = read('src/components/editor/useEditorPromptOps.ts')
+  ok('删除篇目提示区分短篇（保留未归属设定）与散文（无设定）',
+    promptOpsSrc.includes("collectionKind === 'short-story'")
+    && promptOpsSrc.includes('正文将移入回收站（可恢复）。'))
+  const readerSrc = read('src/components/reader/ReaderModal.tsx')
+  ok('散文阅读模式：单节篇目扁平显示，多节篇目展开且支持搜索小节',
+    readerSrc.includes("collectionKind === 'essay' && group.chapters.length === 1")
+    && readerSrc.includes("placeholder={isCollection ? '搜索篇目或小节名…' : '搜索章节或卷名…'}"))
   const switcherSrc = read('src/components/collection/CollectionPieceSwitcher.tsx')
   ok('侧栏接入未归属设定入口', switcherSrc.includes('UnassignedSettingsDialog') && switcherSrc.includes('未归属设定'))
   const unassignedSrc = read('src/components/collection/UnassignedSettingsDialog.tsx')

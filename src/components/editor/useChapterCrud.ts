@@ -133,22 +133,6 @@ export function useChapterCrud(deps: ChapterCrudDeps) {
     await syncChapterMaster(ch, chapterSeqOf(lv, lc, ch.id), undefined, owner)
   }, [volumes, owner, load, setActiveId])
 
-  /** 4.1.0 · 合集重命名篇目：改名卷；其单章标题与旧篇名一致时同步改名（散文/诗歌形态 1 篇 1 节） */
-  const doRenamePiece = useCallback(async (vol: Volume, title: string) => {
-    if (!title || title === vol.title) return
-    await db.saveVolume({ ...vol, title }, owner)
-    const sole = chapters.find(c => c.volumeId === vol.id && c.title === vol.title)
-      ?? (chapters.filter(c => c.volumeId === vol.id).length === 1 ? chapters.find(c => c.volumeId === vol.id) : undefined)
-    if (sole) {
-      const next = { ...sole, title }
-      const { no } = locate(next)
-      await Promise.all([saveChapterWithAi(next), syncChapterMaster(next, no, undefined, owner)])
-      setChapters(prev => prev.map(x => (x.id === sole.id ? next : x)))
-    }
-    await load()
-    window.dispatchEvent(new Event('yfe:volumes-changed'))
-  }, [chapters, owner, locate, saveChapterWithAi, setChapters, load])
-
   const doRenameVolume = useCallback(async (vol: Volume, title: string) => {
     if (!title || title === vol.title) return
     await db.saveVolume({ ...vol, title }, owner)
@@ -167,6 +151,6 @@ export function useChapterCrud(deps: ChapterCrudDeps) {
   }, [setChapters, locate, saveChapterWithAi, owner])
 
   return {
-    doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doAddPiece, doRenameVolume, doRenameChapter, doRenamePiece,
+    doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doAddPiece, doRenameVolume, doRenameChapter,
   }
 }

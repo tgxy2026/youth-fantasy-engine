@@ -4,7 +4,7 @@ import { Button } from '@/components/common/Button'
 import ReaderLaunchButton from '@/components/reader/ReaderLaunchButton'
 import PieceProfileDialog from '@/components/collection/PieceProfileDialog'
 import HelpPopover from '@/components/common/HelpPopover'
-import type { Volume, Chapter, ChapterStatus } from '@/lib/types'
+import type { CollectionKind, Volume, Chapter, ChapterStatus } from '@/lib/types'
 import { BookMarked, Upload, FileDown, FolderPlus, GripVertical, ChevronDown, ChevronRight, FilePlus, FilePlus2, FileText, Trash2, Hash, Inbox } from 'lucide-react'
 import type { Dispatch, SetStateAction } from 'react'
 import { isFreeVolume, realVolumes, nextVolumeTitle } from '@/lib/outline/freeVolume'
@@ -59,7 +59,7 @@ interface Props {
   handleDrop: () => void
   /** UX12 键盘替代入口：Alt+↑/↓ 在同卷内移动章节 / 在真卷之间移动分卷 */
   moveByKeyboard: (kind: 'vol' | 'ch', id: string, dir: -1 | 1) => void
-  setNamePrompt: Dispatch<SetStateAction<null | { kind: 'addVol' | 'addCh' | 'addFreeCh' | 'addLastCh' | 'addPiece' | 'renVol' | 'renCh' | 'renPiece'; title: string; def: string; payload?: unknown }>>
+  setNamePrompt: Dispatch<SetStateAction<null | { kind: 'addVol' | 'addCh' | 'addFreeCh' | 'addLastCh' | 'addPiece' | 'renVol' | 'renCh'; title: string; def: string; payload?: unknown }>>
   nextChapterNo: number
   /**
    * 「新建最新章节」的落点：最新真卷 + 卷内下一序号；没有真卷时为 null（按钮禁用）。
@@ -84,8 +84,10 @@ interface Props {
   onBatchMutated?: () => Promise<void> | void
   /** 4.1.0 合集：不显示全书连续章号与「不计入序号」控件（篇目内标题优先） */
   hideNumbers?: boolean
-  /** 4.1.0 短篇小说合集：把「卷」按篇目文案显示，新建即建篇目 + 首节 */
+  /** 4.1.0/4.1.5 合集（短篇 / 散文·诗歌）：把「卷」按篇目文案显示，新建即建篇目 + 首节 */
   pieceMode?: boolean
+  /** 4.1.5 合集子类型：区分短篇合集（含按篇设定提示）与散文·诗歌合集（无设定页签） */
+  collectionKind?: CollectionKind | null
   /** 篇目档案保存后的刷新（父组件 reload 卷章） */
   onProfileSaved?: () => Promise<void> | void
 }
@@ -102,7 +104,7 @@ function NovelEditorChapterTree({
   overKey, setOverKey, dragKind, setDragKind, setDragId, resetDrag, handleDrop, moveByKeyboard,
   setNamePrompt, nextChapterNo, latestTarget, activeId, openChapter, chapterSeqs,
   removeVolume, removeChapter, toggleExcludeNumbering, runExport,
-  exportOpen, setExportOpen, setExportFormatTab, setImportOpen, onBatchMutated, hideNumbers = false, pieceMode = false,
+  exportOpen, setExportOpen, setExportFormatTab, setImportOpen, onBatchMutated, hideNumbers = false, pieceMode = false, collectionKind = null,
   onProfileSaved,
 }: Props) {
   /** 新建章节菜单开合（提示词弹窗由父组件管，这里只管这一小块 UI） */
@@ -211,8 +213,12 @@ function NovelEditorChapterTree({
     onReload: onBatchMutated,
   })
   const unit = pieceMode ? '节' : '章'
+  const effectiveCollectionKind: CollectionKind | null = collectionKind ?? (pieceMode ? 'short-story' : null)
+  const isStoryPiece = effectiveCollectionKind === 'short-story'
   const pieceHelp = pieceMode
-    ? '篇目 / 小节结构树：一个合集项目装多篇短篇，每篇一个篇目，篇下可建多个小节。\n\n· 右上「新建篇目」建篇目并自动建首节；篇名右侧悬停「＋」在该篇目下新建小节；\n· 顶部「新建章节」菜单：给最后一篇追加小节，或新建「自由章节」（暂不归篇）；\n· 悬停「⋮⋮」可拖动篇目排序、把小节拖到其他篇目；\n· 单击篇名打开该篇，双击小节名可改名；悬停篇名行的「档案」可填状态 / 目标字数 / 标签 / 备注；\n· 删除篇目不会删除其专属设定：设定保留为「未归属」，可在侧栏「未归属设定」改配或删除；\n· 合集内不显示全书连续章号；新增设定自动归属当前篇目（侧栏可切换当前篇目）。'
+    ? (isStoryPiece
+      ? '篇目 / 小节结构树：一个合集项目装多篇短篇，每篇一个篇目，篇下可建多个小节。\n\n· 右上「新建篇目」建篇目并自动建首节；篇名右侧悬停「＋」在该篇目下新建小节；\n· 顶部「新建章节」菜单：给最后一篇追加小节，或新建「自由章节」（暂不归篇）；\n· 悬停「⋮⋮」可拖动篇目排序、把小节拖到其他篇目；\n· 单击篇名改名，展开箭头查看并单击小节打开正文，双击小节名可改名；悬停篇名行的「档案」可填状态 / 目标字数 / 标签 / 备注；\n· 删除篇目不会删除其专属设定：设定保留为「未归属」，可在侧栏「未归属设定」改配或删除；\n· 合集内不显示全书连续章号；新增设定自动归属当前篇目（侧栏可切换当前篇目）。'
+      : '篇目 / 小节结构树：一个散文·诗歌合集可按主题建多个篇目，每个篇目下支持新建多个小节（也可一篇一节直接写）。\n\n· 右上「新建篇目」建篇目并自动建首节；篇名右侧悬停「＋」在该篇目下新建小节；\n· 顶部「新建章节」菜单：给最后一篇追加小节，或新建「自由章节」（暂不归篇）；\n· 悬停「⋮⋮」可拖动篇目排序、把小节拖到其他篇目；\n· 单击篇名改名，展开箭头查看并单击小节打开正文，双击小节名可改名；悬停篇名行的「档案」可填状态 / 目标字数 / 标签 / 备注；\n· 合集内不显示全书连续章号；篇目仅包含一个同名小节时，阅读与导出自动去重标题。')
     : '全书的卷 / 章结构树，也是章节间切换的入口。\n\n· 右上「新建卷」建卷，卷名右侧悬停出现「＋」新建该卷下的章；\n· 右上「新建章节」是二选一：「最新章节」自动挂到**最后一卷的末尾**、正文序号接着上一章往下排；「自由章节」不归入任何卷、收进「自由章节」托管卷（排全书最前、不占正文序号），随时可拖进任意卷；\n· 悬停出现「⋮⋮」拖把，按住可拖动分卷/章节重排，章节可拖到其他卷（拖到空卷的「+ 新建第一章」处可加入该卷）；\n· 单击章节打开正文；双击章名可改名；单击卷名可改卷名；\n· 章前小圆点是状态色：灰=构思、蓝=细纲、黄=草稿、橙=修改、绿=完稿/已发布；\n· 圆点右侧的小数字是「正文序号」：由卷序与章序自动生成，跨卷连续，改名不会影响它，拖拽重排后会自动重算；\n· 悬停出现「＃」可把某章设为「不计入序号」（序章 / 番外 / 后记不占号），设后该图标变琥珀色常驻，再点一次恢复；\n· 悬停出现垃圾桶可删除，删除的卷章进回收站，可在工具栏「回收站」里恢复；\n· 右上「导出」图标是全书导出的唯一入口：本章 / 全本 TXT / Markdown / EPUB / Word（可排版、可导投稿稿）/ 平台粘贴版 / 按卷 / 按章节逐一导出。\n· 右上「导入」图标（导出左侧）可批量导入正文：选文件（.txt / .md / .docx / .json，可多选）或粘贴原文，自动切成卷章，预览里可改卷名/章名、逐章勾选，确认后追加到当前项目（纯本地、不接 AI）。\n\n新建章节会自动登记进该卷的「章节台账」，字数与摘要保存时同步。'
   return (
       <div
@@ -375,7 +381,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
               projectId={activeChapter?.projectId ?? volumes[0]?.projectId ?? ''}
               projectName={projectName}
               initialChapterId={activeChapter?.id ?? null}
-              collectionKind={pieceMode ? 'short-story' : null}
+              collectionKind={effectiveCollectionKind}
               mode="icon"
               variant="bare"
               size="xs"

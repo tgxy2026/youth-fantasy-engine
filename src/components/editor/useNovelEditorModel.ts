@@ -567,7 +567,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
 
   // ---- 卷/章操作 ----
   // v1.6：新建/改名改走应用内 PromptModal（浏览器 prompt 在 Electron 桌面端无实现、点击无反应）
-  const [namePrompt, setNamePrompt] = useState<null | { kind: 'addVol' | 'addCh' | 'addFreeCh' | 'addLastCh' | 'addPiece' | 'renVol' | 'renCh' | 'renPiece'; title: string; def: string; payload?: unknown }>(null)
+  const [namePrompt, setNamePrompt] = useState<null | { kind: 'addVol' | 'addCh' | 'addFreeCh' | 'addLastCh' | 'addPiece' | 'renVol' | 'renCh'; title: string; def: string; payload?: unknown }>(null)
 
   // ============ 颉文姬 · AI 编辑（v1.6 收官功能） ============
   const [jieWenJiOpen, setJieWenJiOpen] = useState(false)

@@ -31,9 +31,7 @@ import { type VisCtx, EDITOR_ID } from '@/lib/schema'
 import { Button } from '@/components/common/Button'
 import { LoadingState } from '@/components/common/LoadingState'
 import NovelEditorChapterTree from '@/components/editor/NovelEditorChapterTree'
-import EssayPieceList from '@/components/editor/EssayPieceList'
 import { writeActivePieceId } from '@/lib/collection/activePiece'
-import { realVolumes } from '@/lib/outline/freeVolume'
 import type { WcpSceneId } from '@/lib/wcp/wcpTypes'
 import { GhostActionBar, NovelEditorCompanionMenu } from '@/components/editor/NovelEditorCompanionMenu'
 import { NovelEditorStatusBar } from '@/components/editor/NovelEditorStatusBar'
@@ -300,8 +298,9 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     setModal: m => setModal(m), typewriter, setTypewriter, openWcpExport, wrapW, showRefs,
   })
 
-  // 4.1.0 短篇小说合集：打开某章即把「当前篇目」同步到该章所在卷（设定页 / 检索据此过滤）
+  // 4.1.0/4.1.5 合集：短篇与散文·诗歌均复用「篇目 / 小节」树；仅短篇合集同步「当前篇目」设定作用域
   const isStoryCollection = ctx.collection === 'short-story'
+  const isCollection = isStoryCollection || ctx.collection === 'essay'
   const activeVolumeId = active?.volumeId ?? ''
   useEffect(() => {
     if (!isStoryCollection || !activeVolumeId) return
@@ -366,48 +365,13 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
       toggleExcludeNumbering={treeToggleExcludeNumbering} runExport={runExport}
       exportOpen={exportOpen} setExportOpen={setExportOpen}
       setExportFormatTab={setExportFormatTab} setImportOpen={setImportOpen}
-      hideNumbers={isStoryCollection}
-      pieceMode={isStoryCollection}
+      hideNumbers={isCollection}
+      pieceMode={isCollection}
+      collectionKind={ctx.collection ?? null}
       onProfileSaved={load}
       onBatchMutated={async () => { await load(); onStatsChange?.() }}
     />
   )
-  const isEssay = ctx.collection === 'essay'
-  const movePiece = async (vol: Volume, dir: -1 | 1) => {
-    const list = realVolumes(volumes).slice().sort((a, b) => a.order - b.order)
-    const i = list.findIndex(v => v.id === vol.id)
-    const j = i + dir
-    if (i < 0 || j < 0 || j >= list.length) return
-    const next = [...list]
-    ;[next[i], next[j]] = [next[j], next[i]]
-    try {
-      // 只重排 realVolumes（自由卷保持哨兵值不动）
-      for (let k = 0; k < next.length; k++) {
-        if (next[k].order !== k) await db.saveVolume({ ...next[k], order: k })
-      }
-      await load()
-      window.dispatchEvent(new Event('yfe:volumes-changed'))
-    } catch {
-      showToast('调整篇目顺序失败，请重试', 'error')
-    }
-  }
-  const essayTree = isEssay ? (
-    <EssayPieceList
-      pane={treePane}
-      projectId={db.getCurrentProjectId()}
-      projectName={projectName}
-      volumes={volumes}
-      chapters={chapters}
-      activeChapterId={activeId}
-      onOpenChapter={treeOpenChapter}
-      onNewPiece={() => setNamePrompt({ kind: 'addPiece', title: '新建篇目', def: '' })}
-      onRenamePiece={vol => setNamePrompt({ kind: 'renPiece', title: '重命名篇目', def: vol.title, payload: vol })}
-      onDeletePiece={vol => treeRemoveVolume(vol)}
-      onMovePiece={(vol, dir) => { void movePiece(vol, dir) }}
-      onProfileSaved={load}
-      onExport={() => setExportFormatTab('platform')}
-    />
-  ) : chapterTree
   const companionTools = (
     <NovelEditorCompanionMenu
       writingReady={writingReady} acpWriting={acpWriting} ghostBusy={ghostBusy}
@@ -455,12 +419,12 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
   return (
     // 🔴 ref 供「正文列保底」测量容器宽度（检索栏压多少、铺满开关显示与否都按它算）
     <div ref={wrapRef} className="flex h-full page-enter overflow-hidden">
-      {!focusMode && !chapterCompact && essayTree}
+      {!focusMode && !chapterCompact && chapterTree}
       <NovelEditorSidePanes
         chapterCompact={chapterCompact}
         chapterDrawer={chapterDrawer}
         setChapterDrawer={setChapterDrawer}
-        chapterTree={essayTree}
+        chapterTree={chapterTree}
         searchFits={searchFits}
         searchDrawer={searchDrawer}
         dirtySearch={dirtySearch}
@@ -789,11 +753,10 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
             onPurgeOrphans={() => void handlePurgeOrphans()}
             onReattachOrphans={() => void handleReattachOrphans()}
             onDismissOrphans={() => setOrphanDismissed(true)}
-            isEssay={ctx.collection === 'essay'}
-            isStoryCollection={isStoryCollection}
+            pieceMode={isCollection}
             volumes={volumes}
             nextChapterNo={nextChapterNo}
-            onAddVolume={def => isStoryCollection
+            onAddVolume={def => isCollection
               ? setNamePrompt({ kind: 'addPiece', title: '新建篇目', def })
               : setNamePrompt({ kind: 'addVol', title: '新建卷', def })}
             onAddFreeChapter={def => setNamePrompt({ kind: 'addFreeCh', title: '新建自由章节', def })}

@@ -21,8 +21,7 @@ interface EmptyPaneProps {
   onPurgeOrphans: () => void
   onReattachOrphans: () => void
   onDismissOrphans: () => void
-  isEssay: boolean
-  isStoryCollection: boolean
+  pieceMode: boolean
   volumes: Volume[]
   nextChapterNo: number
   onAddVolume: (def: string) => void
@@ -37,8 +36,7 @@ export function NovelEditorEmptyPane({
   onPurgeOrphans,
   onReattachOrphans,
   onDismissOrphans,
-  isEssay,
-  isStoryCollection,
+  pieceMode,
   volumes,
   nextChapterNo,
   onAddVolume,
@@ -65,20 +63,13 @@ export function NovelEditorEmptyPane({
           </div>
         </div>
       )}
-      {isEssay ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-2 px-6 text-center" data-guide="essay-empty">
-          <p className="text-13 text-ink-300">在左侧选择一篇篇目开始写，或点右上角「新建篇目」。</p>
-          <p className="text-11 text-ink-500">每篇是一篇独立的散文 / 诗歌；写好后点左侧「阅读」预览，或点「导出」按整本 / 所选篇目成集。</p>
-        </div>
-      ) : (
-        <NovelEditorEmptyState
-          volumes={volumes}
-          nextChapterNo={nextChapterNo}
-          pieceMode={isStoryCollection}
-          onAddVolume={onAddVolume}
-          onAddFreeChapter={onAddFreeChapter}
-        />
-      )}
+      <NovelEditorEmptyState
+        volumes={volumes}
+        nextChapterNo={nextChapterNo}
+        pieceMode={pieceMode}
+        onAddVolume={onAddVolume}
+        onAddFreeChapter={onAddFreeChapter}
+      />
     </div>
   )
 }

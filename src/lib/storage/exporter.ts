@@ -323,7 +323,7 @@ export function buildDocxBody(projectName: string, volumes: Volume[], chapters: 
     if (chs.length === 0) continue
     body.push(docxPara(docxRun(vol.title, headRun)))
     for (const ch of chs) {
-      const dup = dedupe && (vol.title ?? '').trim() !== '' && (ch.title ?? '').trim() === (vol.title ?? '').trim()
+      const dup = dedupe && chs.length === 1 && (vol.title ?? '').trim() !== '' && (ch.title ?? '').trim() === (vol.title ?? '').trim()
       if (!dup) body.push(docxPara(docxRun(ch.title, headRun)))
       // 与 TXT / 平台粘贴版同一口径：保留行首缩进（2.4.0 · A5）
       const paras = splitParagraphs(ch.content)

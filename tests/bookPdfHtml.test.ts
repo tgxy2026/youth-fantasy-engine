@@ -66,4 +66,13 @@ test('buildBookPdfHtml 合集同题去重：篇目与唯一小节同名时目录
   assert.match(dedup, /<div class="toc-vol">秋日<\/div>/)
   assert.match(dedup, /<div class="vol-title">秋日<\/div>/)
   assert.match(dedup, /秋天正文。/)
+
+  // 多小节篇目即使某个小节与篇目同名，也应保留全部小节标题（不能误删目录或正文标题）
+  const cMulti: Chapter[] = [
+    ...cEssay,
+    { id: 'c-b', projectId: 'p1', volumeId: 'p-a', order: 1, title: '晚风', content: '　　晚风正文。', wordCount: 5, summary: '', status: '完稿', createdAt: 2, updatedAt: 2 },
+  ]
+  const multi = buildBookPdfHtml(vEssay, cMulti, { bookTitle: '散文集', includeToc: true, includeVolumeTitle: true, dedupeTitleAcrossVolume: true })
+  assert.equal((multi.match(/class="ch-title"/g) || []).length, 2)
+  assert.equal((multi.match(/<div class="toc-ch">/g) || []).length, 2)
 })

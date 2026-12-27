@@ -33,7 +33,7 @@ export interface CreateFormValue {
 const SHAPES: { value: ProjectShape; label: string; desc: string }[] = [
   { value: 'novel', label: '长篇小说', desc: '一本书一个项目 · 完整 / 自定义功能' },
   { value: 'short-story', label: '短篇小说合集', desc: '一个项目多篇 · 每篇独立角色与世界观设定' },
-  { value: 'essay', label: '散文·诗歌合集', desc: '一个项目多篇 · 只写作与阅读' },
+  { value: 'essay', label: '散文·诗歌合集', desc: '一个项目多篇 · 支持篇下分小节' },
 ]
 
 function collectionOfShape(shape: ProjectShape): CollectionKind | null {
@@ -143,7 +143,7 @@ export default function ProjectCreateForm({
               <p className="mt-2 text-10 text-ink-500 leading-relaxed">
                 {form.shape === 'short-story'
                   ? '短篇小说合集：一个项目里建多个篇目；角色卡、人物关系、世界观等设定只属于当前篇目，篇目之间互不可见，AI 也只读取当前篇目。'
-                  : '散文·诗歌合集：一个项目里建多个篇目，只保留写作、阅读与既有基础功能页签，不提供角色 / 关系 / 世界观等设定页签。'}
+                  : '散文·诗歌合集：一个项目里可按主题建多个篇目，每个篇目下支持新建多个小节（也可单篇直接写），只保留写作、阅读与既有基础功能页签，不提供角色 / 关系 / 世界观等设定页签。'}
               </p>
             )}
           </div>

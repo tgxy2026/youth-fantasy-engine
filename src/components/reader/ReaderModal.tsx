@@ -217,7 +217,8 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
 
   const progressText = flat.length ? `${index + 1} / ${flat.length}` : ''
   const isCollection = !!collectionKind
-  const pieceWord = collectionKind === 'essay' ? '篇' : '节'
+  const hasMultiSectionEssay = collectionKind === 'essay' && groups.some(g => g.chapters.length > 1)
+  const pieceWord = collectionKind === 'essay' && !hasMultiSectionEssay ? '篇' : '节'
   const paragraphs = current ? toParagraphs(current.content) : []
 
   return (
@@ -253,7 +254,7 @@ export default function ReaderModal({ open, onClose, projectId, projectName, ini
                 type="text"
                 value={query}
                 onChange={e => setQuery(e.target.value)}
-                placeholder={collectionKind === 'essay' ? '搜索篇名…' : collectionKind === 'short-story' ? '搜索篇目或小节名…' : '搜索章节或卷名…'}
+                placeholder={isCollection ? '搜索篇目或小节名…' : '搜索章节或卷名…'}
                 aria-label={isCollection ? '搜索篇目或小节' : '搜索章节'}
                 className="w-full h-7 pl-7 pr-6 rounded-md border border-ink-700/70 bg-ink-850/75 text-11 text-ink-100 placeholder:text-ink-500 outline-none focus:border-amber/60 transition-colors"
               />

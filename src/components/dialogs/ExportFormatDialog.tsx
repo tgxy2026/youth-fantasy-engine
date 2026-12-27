@@ -518,7 +518,7 @@ export default function ExportFormatDialog({
               ))}
             </select>
             <span className="text-10 text-ink-500">
-              {collectionKind === 'essay' ? '整本导出按篇目顺序成集；选单篇即只导出这一篇。' : '只导出所选篇目（含其小节）；默认全部篇目。'}
+              {collectionKind === 'essay' ? '整本导出按篇目与小节顺序成集；选单篇即只导出该篇（含其小节）。' : '只导出所选篇目（含其小节）；默认全部篇目。'}
             </span>
           </div>
         )}

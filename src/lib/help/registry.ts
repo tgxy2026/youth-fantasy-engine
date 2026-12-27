@@ -79,7 +79,8 @@ import { PROSE_LIBRARY_ARTICLES } from '@/lib/help/articles/prose-library'
 // 77（2026-12-26 · 4.1.2 发布）：新增 whats-new-412 接入 version-index。
 // 78（2026-12-27 · 4.1.3 发布）：新增 whats-new-413 接入 version-index。
 // 79（2026-12-27 · 4.1.4 升版）：新增 whats-new-414（系列共享库 / 酒馆 SWAP+节拍 / 对白声纹 / 番茄冲刺+打卡分享卡）接入 version-index。
-export const CONTENT_VERSION = 79
+// 80（2026-12-27 · 4.1.5）：新增 whats-new-415（散文·诗歌合集开放篇目+小节、最近自动备份列表去横向滚动条），同步快速开始说明。
+export const CONTENT_VERSION = 80
 
 /** 这套内容核对时对应的软件版本 */
 export const SUPPORTED_APP_VERSION = '4.1.5'

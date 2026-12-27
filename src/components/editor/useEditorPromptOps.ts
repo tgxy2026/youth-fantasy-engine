@@ -43,7 +43,7 @@ export function useEditorPromptOps({
   setDraftContent, setDeferredContent, load, locate, namePrompt, setNamePrompt, onStatsChange, collectionKind, onExternalReplace,
 }: Opts) {
   const {
-    doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doAddPiece, doRenameVolume, doRenameChapter, doRenamePiece,
+    doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doAddPiece, doRenameVolume, doRenameChapter,
   } = useChapterCrud({
     volumes, chapters, saveChapterWithAi, owner: storageOwner, setExpandedPersist, setChapters, setActiveId, load, locate,
     collectionKind,
@@ -61,7 +61,6 @@ export function useEditorPromptOps({
       else if (p.kind === 'addPiece') await doAddPiece(v)
       else if (p.kind === 'renVol') await doRenameVolume(p.payload as Volume, v)
       else if (p.kind === 'renCh') await doRenameChapter(p.payload as Chapter, v)
-      else if (p.kind === 'renPiece') await doRenamePiece(p.payload as Volume, v)
     } catch (e) {
       showToast(saveFailureMessage('保存失败：', e), 'error')
     }
@@ -74,7 +73,9 @@ export function useEditorPromptOps({
     const ok = isCollection
       ? await confirmDialog({
         title: '删除篇目',
-        message: `删除篇目「${vol.title}」及其全部 ${count} 个小节？正文与章节台账将移入回收站（可恢复）。该篇目的专属设定不会删除、也不会变成公共设定，而是保留为「未归属」（不在任何篇目与 AI 资料中出现）。`,
+        message: collectionKind === 'short-story'
+          ? `删除篇目「${vol.title}」及其全部 ${count} 个小节？正文与章节台账将移入回收站（可恢复）。该篇目的专属设定不会删除、也不会变成公共设定，而是保留为「未归属」（不在任何篇目与 AI 资料中出现）。`
+          : `删除篇目「${vol.title}」及其全部 ${count} 个小节？正文将移入回收站（可恢复）。`,
         danger: true,
       })
       : await confirmDialog({ title: '删除分卷', message: `此操作会同时删除【正文编辑 · 章节目录】与【章节总表】两处的分卷「${vol.title}」及其全部 ${count} 章，数据将移入回收站（可恢复）。确定要删除吗？`, danger: true })
