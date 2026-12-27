@@ -22,7 +22,7 @@ interface CliAdapterApi {
 const field = 'w-full rounded-lg border border-ink-700 bg-ink-900 px-2.5 h-8 text-12 text-ink-100 disabled:opacity-50'
 
 const CLI_TEMPLATES = [
-  { id: 'gemini-cli', name: 'Gemini CLI', args: '--experimental-acp', authMethodId: '' },
+  { id: 'gemini-cli', name: 'Gemini CLI', args: '--acp', authMethodId: '' },
   { id: 'qwen-code', name: 'Qwen Code', args: '--acp', authMethodId: '' },
   { id: 'opencode-acp', name: 'OpenCode ACP', args: 'acp', authMethodId: '' },
 ] as const
