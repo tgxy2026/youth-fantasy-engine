@@ -37,6 +37,10 @@ import { flattenAll } from '@/lib/outline/chapterSeq'
 import DashboardWritingCalendar from '@/components/app/DashboardWritingCalendar'
 import DashboardWeekChart from '@/components/app/DashboardWeekChart'
 import DashboardReviewPanel from '@/components/app/DashboardReviewPanel'
+import WordSprintBar from '@/components/common/WordSprintBar'
+import { lazyPage } from '@/components/common/LazyPage'
+
+const ShareCardDialog = lazyPage(() => import('@/components/app/ShareCardDialog'), '打卡分享卡')
 
 interface Props {
   onNavigate: (id: string, chapterId?: string) => void
@@ -61,6 +65,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
   const [progress, setProgress] = useState<TableRow[]>([])
   const [dailyStats, setDailyStats] = useState<db.DailyStat[]>([])
   const [loaded, setLoaded] = useState(false)
+  const [shareCardOpen, setShareCardOpen] = useState(false)
   const mono = useMonoTheme()
   const isLite = ctx.type !== 'full'
   // 完整项目始终展示「未回收伏笔」卡；自定义项目仅在启用了「伏笔追踪」功能时展示
@@ -384,7 +389,22 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
           <HelpPopover title="写作面板怎么用" width="22rem" size={14}>
             {'项目创作概览，数字根据当前项目记录汇总，不需要重复手动维护。\n\n· 继续创作 / 项目起步清单 / 章节规划板：接着上次写、缺什么资料一眼看清、按卷排章规划（每章列出更新时间，并对「状态与正文对不上」的章给出 ⚠ 提示 —— 只提示，不会自动改状态）；每张章卡还显示该章的细纲绑定与固定资料条数（取自正文「本章资料」，不按章节名猜；未绑定写「未绑定细纲」，绑定的卡被删写「已失效」）；\n· 章节收藏集：把跨卷章节收在一起，按原有顺序浏览；删集不删章，失效成员会标出来；\n· 统计卡（最多四张）：累计字数 / 完稿章节 / 未回收伏笔 / 近 7 日产量（自定义项目未启用「伏笔追踪」时不显示「未回收伏笔」，仅三张）；\n· 详细统计与趋势：默认收起，点击展开；开合偏好仅保存在本机，不修改章节或目标。\n· 码字日历：在正文编辑器写作时自动打卡，年度热力图看全年节奏（可切换年份），右侧是全年产量 / 打卡天数 / 最长连续 / 最佳单日；\n· 近 7 日写作字数：来自「写作进度」手工登记的目标与实际；\n· 快捷入口：常用页签一键直达；\n· 分卷进度 / 创作建议：查看进度与可行动事项，普通建议不代表保存或同步故障。\n\n每个区块标题旁的 ? 都有更细的说明。'}
           </HelpPopover>
+      } actions={
+        <Button variant="secondary" size="sm" onClick={() => setShareCardOpen(true)} title="生成不含正文与设定的写作进度打卡图">
+          <Sparkles size={13} /> 生成打卡分享卡
+        </Button>
       } />
+
+      <WordSprintBar currentWords={totalWords} className="mb-3" />
+      {shareCardOpen && (
+        <ShareCardDialog
+          open={shareCardOpen}
+          bookTitle={projectName || '当前项目'}
+          totalWords={totalWords}
+          dailyStats={dailyStats}
+          onClose={() => setShareCardOpen(false)}
+        />
+      )}
 
       {/* 刷新时读失败：保留上次成功读取的内容，但必须说明「这不是最新数据」 */}
       {loadError && <div role="alert" className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-11 text-danger">
