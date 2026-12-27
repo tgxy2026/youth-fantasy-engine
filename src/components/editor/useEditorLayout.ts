@@ -12,8 +12,8 @@ export function useEditorLayout(
   showSearch: boolean,
   scrollRef: RefObject<HTMLDivElement | null>,
 ) {
-  const chapterPane = useResizable({ key: 'yfe-chapter-w', initial: 248, initialWide: 280, min: 200, max: 560, side: 'right' })
-  const searchPane = useResizable({ key: 'yfe-search-w', initial: 320, initialWide: 400, min: 280, max: 760, side: 'right' })
+  const chapterPane = useResizable({ key: 'yfe-chapter-w', initial: 224, initialWide: 256, min: 192, max: 560, side: 'right' })
+  const searchPane = useResizable({ key: 'yfe-search-w', initial: 280, initialWide: 320, min: 280, max: 760, side: 'right' })
   const [wrapW, setWrapW] = useState(0)
   const wrapRef = useRef<HTMLDivElement>(null)
 

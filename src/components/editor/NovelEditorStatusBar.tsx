@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 import type { EditorSurface } from '@/lib/editor/editorSurface'
-import { Activity, AlignCenter, CheckSquare, Eye, Flame, Gauge, Hash, Headphones, PanelsTopLeft, Save, Target } from 'lucide-react'
+import { Activity, AlignCenter, CheckSquare, ChevronDown, Eye, Flame, Gauge, Hash, Headphones, PanelsTopLeft, Save, SlidersHorizontal, Target } from 'lucide-react'
 import HelpPopover from '@/components/common/HelpPopover'
 import { Button } from '@/components/common/Button'
 import { countWords } from '@/lib/editor/textStats'
@@ -79,9 +79,9 @@ export function NovelEditorStatusBar({
         onClose={() => setTtsOpen(false)}
       />
     )}
-    <div className="h-10 shrink-0 border-t border-ink-700/60 bg-ink-900/80 flex items-center gap-1 px-2 text-11 text-ink-400 overflow-x-auto overflow-y-hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+    <div className="@container/statusbar h-10 shrink-0 border-t border-ink-700/60 bg-ink-900/80 flex items-center gap-1 px-2 text-11 text-ink-400 overflow-x-auto overflow-y-hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       <span className="flex items-center gap-1" title={`本章字数（${withPunct ? '文字＋标点' : '文字'}口径 · 约需阅读 ${readMins} 分钟）`}>
-        <Hash size={10} />
+        <Hash size={10} className="hidden @[44rem]/statusbar:inline" />
         {selectedWords > 0 ? (
           <>
             <span className="ws-num text-amber font-medium">已选 {selectedWords}</span>
@@ -89,7 +89,7 @@ export function NovelEditorStatusBar({
             <span className="ws-num text-ink-200 font-medium">{chapterWords}</span> 字
           </>
         ) : (
-          <><span className="ws-num text-ink-200 font-medium">{chapterWords}</span> 字</>
+          <><span className="ws-num text-ink-200 font-medium">{chapterWords}</span>字</>
         )}
         <button
           type="button"
@@ -100,7 +100,7 @@ export function NovelEditorStatusBar({
         >
           {withPunct ? '含标点' : '文字'}
         </button>
-        <span className="hidden 2xl:inline text-11 text-ink-500">· 约 {readMins} 分</span>
+        <span className="hidden @[64rem]/statusbar:inline text-11 text-ink-500">· 约 {readMins} 分</span>
       </span>
 
       <HelpPopover
@@ -124,7 +124,7 @@ export function NovelEditorStatusBar({
             {chapterGoal > 0 ? (
               <span className="flex items-center gap-1 tabular-nums text-11">
                 <span>{chapterWords}/{chapterGoal}</span>
-                <span className="w-8 h-1 rounded-full bg-ink-800 overflow-hidden inline-block">
+                <span className="hidden @[40rem]/statusbar:inline-block w-6 h-1 rounded-full bg-ink-800 overflow-hidden">
                   <span
                     className={`block h-full ${goal.reached ? 'bg-success' : 'bg-amber'}`}
                     style={{ width: `${goal.pct}%` }}
@@ -184,7 +184,7 @@ export function NovelEditorStatusBar({
                 </Button>
               ))}
             </div>
-            <p className="text-10 text-ink-500 leading-relaxed">
+            <p className="text-11 text-ink-500 leading-relaxed">
               与「工作面板 → 写作目标」共享本项目单章目标；当前按状态栏「{withPunct ? '文字+标点' : '文字'}」口径同步计算（0–{MAX_CHAPTER_GOAL}）。
             </p>
           </div>
@@ -199,17 +199,20 @@ export function NovelEditorStatusBar({
       )}
 
       <span className="flex items-center gap-1 text-amber/80" title="今日码字量（按增删自动累计，固定「文字」口径 —— 它记的是当天净增量，换口径也无法重算历史）">
-        <Flame size={10} />今日 <span className="ws-num font-medium">{todayWords}</span> 字
-        <span className="hidden 2xl:inline text-11 text-ink-500">(文字)</span>
+        <Flame size={10} />今日<span className="ws-num font-medium">{todayWords}</span>
+        <span className="hidden @[44rem]/statusbar:inline">字</span>
+        <span className="hidden @[64rem]/statusbar:inline text-11 text-ink-500">(文字)</span>
       </span>
       <span
         className={`flex items-center gap-1 transition-colors ${diskError ? 'text-red-400' : savedFlash ? 'text-success' : ''}`}
         title={diskError ? `尚未写入磁盘：${diskError}` : '自动保存已开启'}
       >
         <Save size={10} />
+        <span className="hidden @[38rem]/statusbar:inline">
         {diskError
           ? '未落盘'
           : saving ? '保存中…' : diskPending ? '写入中…' : savedFlash ? '已保存' : '自动保存'}
+        </span>
       </span>
       <div className="flex-1 min-w-1" />
 
@@ -219,7 +222,7 @@ export function NovelEditorStatusBar({
           width="22rem"
           triggerVariant="bare"
           triggerClassName="flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-ink-700/75 text-ink-400 hover:text-ink-200 transition-colors whitespace-nowrap text-11"
-          trigger={<><Activity size={11} /> 对话 {telemetry.dialogueRatio}%{telemetry.longParagraphs.length > 0 ? ` · 长段 ${telemetry.longParagraphs.length}` : ''}</>}
+          trigger={<><Activity size={11} /> 对话 {telemetry.dialogueRatio}%{telemetry.longParagraphs.length > 0 ? <span className="hidden @[46rem]/statusbar:inline"> · 长段 {telemetry.longParagraphs.length}</span> : null}</>}
         >
           {() => (
             <div className="space-y-2.5 text-11">
@@ -291,9 +294,76 @@ export function NovelEditorStatusBar({
           className="flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-amber/35 bg-amber/10 text-amber hover:bg-amber/20 transition-colors whitespace-nowrap"
           title="完成本章：一键核对保存、篇幅、批注、校对与章后整理五项收尾"
         >
-          <CheckSquare size={11} /> 完成本章
+          <CheckSquare size={11} /> <span className="hidden @[40rem]/statusbar:inline">完成本章</span><span className="@[40rem]/statusbar:hidden">收尾</span>
         </Button>
       )}
+      {/* 窄中栏下将 4 项阅读模式收纳进「体验」弹层，宽中栏（≥54rem）全部平铺展开 */}
+      <span className="@[54rem]/statusbar:hidden">
+        <HelpPopover
+          title="码字体验与模式"
+          width="17rem"
+          pin
+          focusOnOpen
+          triggerVariant="bare"
+          triggerTitle="听书校对 / 段落聚焦 / 铺满或限宽 / 打字机模式"
+          triggerClassName={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition-colors whitespace-nowrap text-11 ${
+            ttsOpen || focusDim || typewriter || (showPageWide && !pageWide)
+              ? 'bg-amber/15 text-amber border-amber/35'
+              : 'text-ink-400 border-ink-700/75 hover:text-ink-200'
+          }`}
+          trigger={<><SlidersHorizontal size={11} /> 模式 <ChevronDown size={10} /></>}
+        >
+          {() => (
+            <div className="space-y-1.5 text-11">
+              <button
+                type="button"
+                aria-pressed={ttsOpen}
+                onClick={() => setTtsOpen(!ttsOpen)}
+                className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md border transition-colors ${
+                  ttsOpen ? 'bg-amber/15 text-amber border-amber/30' : 'border-ink-700/70 text-ink-200 hover:bg-ink-800'
+                }`}
+              >
+                <span className="flex items-center gap-1.5"><Headphones size={12} /> 听书校对</span>
+                <span className="text-ink-500">{ttsOpen ? '开启' : '关闭'}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={focusDim}
+                onClick={() => setFocusDim(!focusDim)}
+                className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md border transition-colors ${
+                  focusDim ? 'bg-amber/15 text-amber border-amber/30' : 'border-ink-700/70 text-ink-200 hover:bg-ink-800'
+                }`}
+              >
+                <span className="flex items-center gap-1.5"><Eye size={12} /> 段落聚焦</span>
+                <span className="text-ink-500">{focusDim ? '开启' : '关闭'}</span>
+              </button>
+              {showPageWide && (
+                <button
+                  type="button"
+                  onClick={() => { const v = !pageWide; setPageWide(v); try { localStorage.setItem('novel-page-wide', v ? '1' : '0') } catch { /* ignore */ } }}
+                  className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md border transition-colors ${
+                    pageWide ? 'bg-amber/15 text-amber border-amber/30' : 'border-ink-700/70 text-ink-200 hover:bg-ink-800'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5"><PanelsTopLeft size={12} /> 正文页宽</span>
+                  <span className="text-ink-500">{pageWide ? '铺满' : '限宽'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => { const v = !typewriter; setTypewriter(v); try { localStorage.setItem('novel-typewriter', v ? '1' : '0') } catch { /* ignore */ } }}
+                className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md border transition-colors ${
+                  typewriter ? 'bg-amber/15 text-amber border-amber/30' : 'border-ink-700/70 text-ink-200 hover:bg-ink-800'
+                }`}
+              >
+                <span className="flex items-center gap-1.5"><AlignCenter size={12} /> 打字机居中</span>
+                <span className="text-ink-500">{typewriter ? '开启' : '关闭'}</span>
+              </button>
+            </div>
+          )}
+        </HelpPopover>
+      </span>
+      <span className="hidden @[54rem]/statusbar:flex items-center gap-1">
       <Button variant="bare" aria-pressed={ttsOpen}
         onClick={() => setTtsOpen(!ttsOpen)}
         className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition-colors whitespace-nowrap
@@ -306,7 +376,7 @@ export function NovelEditorStatusBar({
         className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition-colors whitespace-nowrap
           ${focusDim ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
         title="段落聚焦：仅高亮当前光标所在自然段，淡化其余段落（只改明暗，不居中）">
-        <Eye size={11} /> <span className="hidden 2xl:inline">段落</span>聚焦
+        <Eye size={11} /> <span className="hidden @[62rem]/statusbar:inline">段落</span>聚焦
       </Button>
       {showPageWide && (
         <Button variant="bare"
@@ -326,17 +396,18 @@ export function NovelEditorStatusBar({
       >
         <AlignCenter size={11} /> 打字机
       </Button>
+      </span>
       <div className="flex items-center gap-0.5 px-1 py-0.5 rounded-md border border-ink-700/75 bg-ink-800/70 ws-control">
         <Button variant="bare"
           onClick={() => changeFontSize(-1)}
-          className="w-5 flex items-center justify-center rounded text-ink-400 hover:text-amber transition-colors"
+          className="w-4 flex items-center justify-center rounded text-ink-400 hover:text-amber transition-colors"
           title="减小字号">
           −
         </Button>
-        <span className="w-6 text-center text-ink-300 tabular-nums text-11">{fontSize}</span>
+        <span className="w-5 text-center text-ink-300 tabular-nums text-11">{fontSize}</span>
         <Button variant="bare"
           onClick={() => changeFontSize(1)}
-          className="w-5 flex items-center justify-center rounded text-ink-400 hover:text-amber transition-colors"
+          className="w-4 flex items-center justify-center rounded text-ink-400 hover:text-amber transition-colors"
           title="增大字号">
           +
         </Button>

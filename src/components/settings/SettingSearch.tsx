@@ -560,13 +560,13 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
             <Button variant="bare"
               key={g} data-setting-group={g}
               onClick={() => setTopGroup(g)}
-              className={`flex-1 px-2 py-1 rounded-md text-11 border transition-colors
+              className={`flex-1 min-w-0 flex items-center justify-center gap-1 whitespace-nowrap px-1.5 py-1 rounded-md text-11 border transition-colors
                 ${activeTop === g
                   ? 'bg-amber/15 text-amber border-amber/30 font-medium'
                   : 'text-ink-400 border-ink-700 hover:border-ink-500'}`}
             >
-              {g}
-              <span className="ml-1 text-11 text-ink-500 ws-num">{totalForGroup[g] ?? 0}</span>
+              <span>{g}</span>
+              <span className="text-10 text-ink-500 ws-num">{totalForGroup[g] ?? 0}</span>
             </Button>
           ))}
         </div>

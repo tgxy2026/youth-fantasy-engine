@@ -57,7 +57,19 @@ function buildThemeExtension(fontSize: number, paddingBottom: string): Extension
       letterSpacing: '0.02em',
       color: 'rgb(var(--ink-100))',
       caretColor: 'rgb(var(--amber))',
+      paddingTop: '1.5rem',
+      paddingLeft: '1.5rem',
+      paddingRight: '1.5rem',
       paddingBottom,
+    },
+    '@media (min-width: 768px)': {
+      '.cm-content': {
+        paddingLeft: '2rem',
+        paddingRight: '2rem',
+      },
+    },
+    '.cm-line': {
+      padding: '0',
     },
     '.cm-placeholder': {
       color: 'rgb(var(--ink-400) / 0.6)',
