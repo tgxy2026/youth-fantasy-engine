@@ -23,7 +23,7 @@ export function EditorMentionPopup({ view, onPick, onHover }: Props) {
       className="absolute w-72 rounded-lg border border-ink-700 bg-ink-900/95 backdrop-blur-sm shadow-xl overflow-hidden"
       style={{ left: `${view.left}px`, top: `${view.top}px`, zIndex: Z.pagePanel }}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-ink-700/70 px-2.5 py-1 text-10 text-ink-500">
+      <div className="flex items-center justify-between gap-2 border-b border-ink-700/70 px-2.5 py-1 text-11 text-ink-500">
         <span>{view.trigger === '[[' ? '[[ 实体补全' : '@ 实体补全'}</span>
         <span>↑↓ 选择 · Enter 插入 · Esc 关闭</span>
       </div>
@@ -38,11 +38,11 @@ export function EditorMentionPopup({ view, onPick, onHover }: Props) {
               onMouseEnter={() => onHover(index)}
               onClick={() => onPick(item)}
             >
-              <span className={`shrink-0 rounded px-1 text-10 ${item.type === 'character' ? 'bg-info/15 text-info' : 'bg-success/15 text-success'}`}>
+              <span className={`shrink-0 rounded px-1 text-11 ${item.type === 'character' ? 'bg-info/15 text-info' : 'bg-success/15 text-success'}`}>
                 {item.type === 'character' ? '角色' : '设定'}
               </span>
               <span className="min-w-0 truncate text-13">{item.name}</span>
-              {item.aliasOf && <span className="ml-auto min-w-0 truncate text-10 text-ink-500">别称 · {item.aliasOf}</span>}
+              {item.aliasOf && <span className="ml-auto min-w-0 truncate text-11 text-ink-500">别称 · {item.aliasOf}</span>}
             </button>
           </li>
         ))}

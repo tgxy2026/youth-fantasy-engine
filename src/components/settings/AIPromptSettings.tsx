@@ -127,12 +127,12 @@ export default function AIPromptSettings({ refreshKey = 0 }: { refreshKey?: numb
         </h2>
         <span className="text-11 text-ink-500 ws-num">共 {entries.length} 条</span>
         {changedCount > 0 && (
-          <span className="rounded border border-amber/30 bg-amber/15 px-1.5 py-0.5 text-10 text-amber ws-num">
+          <span className="rounded border border-amber/30 bg-amber/15 px-1.5 py-0.5 text-11 text-amber ws-num">
             已改 {changedCount} 条
           </span>
         )}
         {dirtyCount > 0 && (
-          <span className="rounded border border-amber/40 bg-amber/10 px-1.5 py-0.5 text-10 text-amber ws-num">
+          <span className="rounded border border-amber/40 bg-amber/10 px-1.5 py-0.5 text-11 text-amber ws-num">
             待存 {dirtyCount} 条
           </span>
         )}
@@ -152,7 +152,7 @@ export default function AIPromptSettings({ refreshKey = 0 }: { refreshKey?: numb
           <div key={group} className="flex flex-col sm:flex-row sm:items-start gap-1.5 sm:gap-3">
             <div className="flex items-center gap-1.5 sm:w-28 shrink-0 pt-1">
               <span className="text-11 font-semibold text-ink-200">{group}</span>
-              <span className="text-10 text-ink-500 ws-num">{list.length}</span>
+              <span className="text-11 text-ink-500 ws-num">{list.length}</span>
             </div>
             <div className="flex flex-1 flex-wrap gap-1.5 min-w-0">
               {list.map(e => {
@@ -198,10 +198,10 @@ export default function AIPromptSettings({ refreshKey = 0 }: { refreshKey?: numb
         return (
           <div className="mt-4 rounded-xl border border-amber/30 yfe-surface-3 p-3.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-10 px-1.5 py-0.5 rounded border border-ink-700 bg-ink-800/70 text-ink-300">{e.group}</span>
+              <span className="text-11 px-1.5 py-0.5 rounded border border-ink-700 bg-ink-800/70 text-ink-300">{e.group}</span>
               <span className="text-13 font-semibold text-ink-100">{e.name}</span>
               {e.overridden && (
-                <span className="rounded border border-amber/30 bg-amber/15 px-1.5 py-0.5 text-10 text-amber">已改过</span>
+                <span className="rounded border border-amber/30 bg-amber/15 px-1.5 py-0.5 text-11 text-amber">已改过</span>
               )}
               <Button size="xs" variant="secondary" className="ml-auto" onClick={() => updateExpandedPrompts(() => new Set())}>
                 <X size={11} /> 收起
@@ -223,7 +223,7 @@ export default function AIPromptSettings({ refreshKey = 0 }: { refreshKey?: numb
                 <RotateCcw size={11} /> 还原出厂
               </Button>
               {dirty && <span className="text-11 text-amber">{UNSAVED_CHANGES_HINT}</span>}
-              <span className="ml-auto text-10 text-ink-500 ws-num">
+              <span className="ml-auto text-11 text-ink-500 ws-num">
                 {draft.length} 字 · 出厂 {e.defaultText.length} 字
               </span>
             </div>

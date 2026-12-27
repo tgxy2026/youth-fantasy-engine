@@ -588,12 +588,12 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
                   {providers.map(p => (
                     <div key={p.id} className="rounded-lg bg-ink-800 border border-ink-700">
                       <div className="flex items-center gap-2 px-3 py-2">
-                        <span className={`shrink-0 px-1.5 py-0.5 rounded text-10 ${protocolOf(p) === 'ollama' || p.local ? 'bg-success/15 text-success' : 'bg-info/15 text-info'}`}>
+                        <span className={`shrink-0 px-1.5 py-0.5 rounded text-11 ${protocolOf(p) === 'ollama' || p.local ? 'bg-success/15 text-success' : 'bg-info/15 text-info'}`}>
                           {typeLabel(p)}
                         </span>
                         {/* 🔴 3.3.1 · P9：网页版里这条配置不会被任何功能使用（判据在 aiCore/localModelAccess） */}
                         {isLocalModelBlocked(p) && (
-                          <span className="shrink-0 px-1.5 py-0.5 rounded text-10 bg-amber/15 text-amber"
+                          <span className="shrink-0 px-1.5 py-0.5 rounded text-11 bg-amber/15 text-amber"
                             title={WEB_LOCAL_MODEL_NOTICE}>
                             {WEB_LOCAL_MODEL_BADGE}
                           </span>
@@ -601,7 +601,7 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
                         {/* 3.4.2 · D-3：网页形态下该协议没拿到 CORS 通过结论 ⇒ 行上也要看得见，
                             不能只在编辑表单里说（列表才是作者一眼扫过的地方）。被 P9 禁掉的配置不重复标。 */}
                         {!isLocalModelBlocked(p) && webProtocolCorsBadge(protocolOf(p)) && (
-                          <span className="shrink-0 px-1.5 py-0.5 rounded text-10 bg-amber/15 text-amber"
+                          <span className="shrink-0 px-1.5 py-0.5 rounded text-11 bg-amber/15 text-amber"
                             title={webProtocolCorsNote(WEB, protocolOf(p))}>
                             {webProtocolCorsBadge(protocolOf(p))}
                           </span>
@@ -614,7 +614,7 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
                         {rolesOf(routing, p.id).map(r => (
                           <span
                             key={r}
-                            className="shrink-0 px-1.5 py-0.5 rounded text-10 bg-info/15 text-info"
+                            className="shrink-0 px-1.5 py-0.5 rounded text-11 bg-info/15 text-info"
                             title={`被「${ROLE_LABEL[r]}」用途指定 —— ${ROLE_HINT[r]}`}
                           >
                             {ROLE_LABEL[r]}
@@ -622,7 +622,7 @@ export default function AIConfigPanel({ onChange, refreshSignal = 0 }: { onChang
                         ))}
                         {!checkContextWindow(p.contextWindow).ok && (
                           <span
-                            className="shrink-0 px-1.5 py-0.5 rounded text-10 bg-amber/15 text-amber"
+                            className="shrink-0 px-1.5 py-0.5 rounded text-11 bg-amber/15 text-amber"
                             title="这条配置还没填「上下文窗口」—— 额度与记忆档会按保守值估算。点右侧铅笔补填（1K = 1024 tokens）。"
                           >
                             未填窗口

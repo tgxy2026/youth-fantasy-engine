@@ -455,9 +455,9 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
             <div key={b.id} className="flex items-center gap-3 bg-ink-850 border border-ink-700 rounded-lg px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="text-12 text-ink-100">{b.label}</div>
-                <div className="text-10 text-ink-500">{new Date(b.createdAt).toLocaleString()} · {sizeOf(b)}</div>
+                <div className="text-11 text-ink-500">{new Date(b.createdAt).toLocaleString()} · {sizeOf(b)}</div>
                 {splitOf(b) && (
-                  <div className="text-10 text-ink-600">{splitOf(b)}</div>
+                  <div className="text-11 text-ink-600">{splitOf(b)}</div>
                 )}
               </div>
               <Button variant="bare"
@@ -545,7 +545,7 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
               {quota?.percent !== null && quota !== null && (
                 <span
                   className={
-                    'text-10 ' + (quota.level === 'critical' ? 'text-danger'
+                    'text-11 ' + (quota.level === 'critical' ? 'text-danger'
                       : quota.level === 'warn' ? 'text-amber' : 'text-ink-500')
                   }
                   title="整个存储空间的用量（含同源其它数据），不只是备份"
@@ -594,13 +594,13 @@ export default function BackupManager({ projectId, projectName, onClose, onResto
                     ))}
                   </ul>
                 )}
-                <p className="text-10 text-ink-500 leading-relaxed">
+                <p className="text-11 text-ink-500 leading-relaxed">
                   检查只看数据在不在、结构完不完整，<b className="text-ink-400">不会试跑恢复</b>（试跑会覆盖当前项目）。
                   没列出来的备份是「没检查」，不等于「没问题」。
                 </p>
               </>
             ) : (
-              <p className="text-10 text-ink-500 leading-relaxed">
+              <p className="text-11 text-ink-500 leading-relaxed">
                 检查最近 7 天的备份还能不能读出来 —— 只读，不改任何数据，也不会试跑恢复。
               </p>
             )}

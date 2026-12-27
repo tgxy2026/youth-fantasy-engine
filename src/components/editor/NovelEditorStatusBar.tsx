@@ -79,7 +79,7 @@ export function NovelEditorStatusBar({
         onClose={() => setTtsOpen(false)}
       />
     )}
-    <div className="h-10 shrink-0 border-t border-ink-700/60 bg-ink-900/80 flex items-center gap-1.5 px-2.5 text-11 text-ink-400 overflow-x-auto overflow-y-hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+    <div className="h-10 shrink-0 border-t border-ink-700/60 bg-ink-900/80 flex items-center gap-1 px-2 text-11 text-ink-400 overflow-x-auto overflow-y-hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       <span className="flex items-center gap-1" title={`本章字数（${withPunct ? '文字＋标点' : '文字'}口径 · 约需阅读 ${readMins} 分钟）`}>
         <Hash size={10} />
         {selectedWords > 0 ? (
@@ -96,11 +96,11 @@ export function NovelEditorStatusBar({
           onClick={onToggleWithPunct}
           disabled={!onToggleWithPunct}
           title="点击切换字数口径（文字 / 文字＋标点）；与数据看板同步"
-          className="px-1 py-0.5 rounded border border-ink-700/75 text-9 text-ink-400 hover:text-amber hover:border-amber/40 transition-colors"
+          className="px-1 py-0.5 rounded border border-ink-700/75 text-11 text-ink-400 hover:text-amber hover:border-amber/40 transition-colors"
         >
-          {withPunct ? '文字+标点' : '文字'}
+          {withPunct ? '含标点' : '文字'}
         </button>
-        <span className="text-10 text-ink-500">· 约 {readMins} 分</span>
+        <span className="hidden 2xl:inline text-11 text-ink-500">· 约 {readMins} 分</span>
       </span>
 
       <HelpPopover
@@ -122,9 +122,9 @@ export function NovelEditorStatusBar({
           <>
             <Target size={10} />
             {chapterGoal > 0 ? (
-              <span className="flex items-center gap-1.5 tabular-nums text-10">
+              <span className="flex items-center gap-1 tabular-nums text-11">
                 <span>{chapterWords}/{chapterGoal}</span>
-                <span className="w-10 h-1 rounded-full bg-ink-800 overflow-hidden inline-block">
+                <span className="w-8 h-1 rounded-full bg-ink-800 overflow-hidden inline-block">
                   <span
                     className={`block h-full ${goal.reached ? 'bg-success' : 'bg-amber'}`}
                     style={{ width: `${goal.pct}%` }}
@@ -132,7 +132,7 @@ export function NovelEditorStatusBar({
                 </span>
               </span>
             ) : (
-              <span className="text-10">目标</span>
+              <span className="text-11">目标</span>
             )}
           </>
         )}
@@ -192,7 +192,7 @@ export function NovelEditorStatusBar({
       </HelpPopover>
 
       {wordsPerHour !== null && (
-        <span className="flex items-center gap-1 text-10 text-ink-300 tabular-nums"
+        <span className="flex items-center gap-1 text-11 text-ink-300 tabular-nums"
           title={`最近 10 分钟活跃码字时速（本会话净增 ${sessionNetWords >= 0 ? `+${sessionNetWords}` : sessionNetWords} 字）`}>
           <Gauge size={10} className="text-amber/80" /> {wordsPerHour} 字/时
         </span>
@@ -200,25 +200,25 @@ export function NovelEditorStatusBar({
 
       <span className="flex items-center gap-1 text-amber/80" title="今日码字量（按增删自动累计，固定「文字」口径 —— 它记的是当天净增量，换口径也无法重算历史）">
         <Flame size={10} />今日 <span className="ws-num font-medium">{todayWords}</span> 字
-        <span className="text-9 text-ink-500">(文字)</span>
+        <span className="hidden 2xl:inline text-11 text-ink-500">(文字)</span>
       </span>
       <span
         className={`flex items-center gap-1 transition-colors ${diskError ? 'text-red-400' : savedFlash ? 'text-success' : ''}`}
-        title={diskError ? `尚未写入磁盘：${diskError}` : undefined}
+        title={diskError ? `尚未写入磁盘：${diskError}` : '自动保存已开启'}
       >
         <Save size={10} />
         {diskError
-          ? '未写入磁盘'
-          : saving ? '保存中…' : diskPending ? '正在写入…' : savedFlash ? '已保存' : '自动保存已开启'}
+          ? '未落盘'
+          : saving ? '保存中…' : diskPending ? '写入中…' : savedFlash ? '已保存' : '自动保存'}
       </span>
-      <div className="flex-1" />
+      <div className="flex-1 min-w-1" />
 
       {telemetry && telemetry.totalChars > 0 && (
         <HelpPopover
           title="实时文体遥测（零 AI 消耗）"
           width="22rem"
           triggerVariant="bare"
-          triggerClassName="flex items-center gap-1 px-2 py-0.5 rounded-md border border-ink-700/75 text-ink-400 hover:text-ink-200 transition-colors whitespace-nowrap text-11"
+          triggerClassName="flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-ink-700/75 text-ink-400 hover:text-ink-200 transition-colors whitespace-nowrap text-11"
           trigger={<><Activity size={11} /> 对话 {telemetry.dialogueRatio}%{telemetry.longParagraphs.length > 0 ? ` · 长段 ${telemetry.longParagraphs.length}` : ''}</>}
         >
           {() => (
@@ -235,14 +235,14 @@ export function NovelEditorStatusBar({
               </div>
               {telemetry.habitHits.length > 0 && (
                 <div className="border-t border-ink-700/60 pt-2 space-y-1">
-                  <div className="text-10 text-ink-400">坏习惯词 / 省略号命中</div>
+                  <div className="text-11 text-ink-400">坏习惯词 / 省略号命中</div>
                   <div className="flex flex-wrap gap-1">
                     {telemetry.habitHits.slice(0, 8).map(h => (
                       <button
                         key={h.word}
                         type="button"
                         onClick={() => h.ranges[0] && onLocateRange?.(h.ranges[0].start, h.ranges[0].end)}
-                        className="px-1.5 py-0.5 rounded border border-amber/30 bg-amber/10 text-10 text-amber hover:bg-amber/20"
+                        className="px-1.5 py-0.5 rounded border border-amber/30 bg-amber/10 text-11 text-amber hover:bg-amber/20"
                         title="点击跳至第一处"
                       >
                         {h.word} ×{h.count}
@@ -253,14 +253,14 @@ export function NovelEditorStatusBar({
               )}
               {telemetry.longParagraphs.length > 0 && (
                 <div className="border-t border-ink-700/60 pt-2 space-y-1">
-                  <div className="text-10 text-ink-400">超长段提示（&gt;180 字，点击定位）</div>
+                  <div className="text-11 text-ink-400">超长段提示（&gt;180 字，点击定位）</div>
                   <div className="max-h-28 overflow-y-auto space-y-1">
                     {telemetry.longParagraphs.slice(0, 8).map(p => (
                       <button
                         key={p.index}
                         type="button"
                         onClick={() => onLocateRange?.(p.start, p.end)}
-                        className="w-full text-left px-1.5 py-1 rounded hover:bg-ink-800 text-10 text-ink-300 flex items-center gap-1.5"
+                        className="w-full text-left px-1.5 py-1 rounded hover:bg-ink-800 text-11 text-ink-300 flex items-center gap-1.5"
                       >
                         <span className="text-amber shrink-0">第{p.index}段({p.length}字)</span>
                         <span className="truncate text-ink-500">{p.preview}</span>
@@ -271,8 +271,8 @@ export function NovelEditorStatusBar({
               )}
               {telemetry.repeatedPhrases.length > 0 && (
                 <div className="border-t border-ink-700/60 pt-2">
-                  <div className="text-10 text-ink-400 mb-1">高频重复短语（≥5 次）</div>
-                  <div className="flex flex-wrap gap-1 text-10 text-ink-300">
+                  <div className="text-11 text-ink-400 mb-1">高频重复短语（≥5 次）</div>
+                  <div className="flex flex-wrap gap-1 text-11 text-ink-300">
                     {telemetry.repeatedPhrases.map(r => (
                       <span key={r.phrase} className="px-1.5 py-0.5 rounded bg-ink-800">{r.phrase} ×{r.count}</span>
                     ))}
@@ -288,7 +288,7 @@ export function NovelEditorStatusBar({
         <Button
           variant="bare"
           onClick={onOpenFinishCheck}
-          className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber/35 bg-amber/10 text-amber hover:bg-amber/20 transition-colors whitespace-nowrap"
+          className="flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-amber/35 bg-amber/10 text-amber hover:bg-amber/20 transition-colors whitespace-nowrap"
           title="完成本章：一键核对保存、篇幅、批注、校对与章后整理五项收尾"
         >
           <CheckSquare size={11} /> 完成本章
@@ -296,22 +296,22 @@ export function NovelEditorStatusBar({
       )}
       <Button variant="bare" aria-pressed={ttsOpen}
         onClick={() => setTtsOpen(!ttsOpen)}
-        className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
+        className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition-colors whitespace-nowrap
           ${ttsOpen ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
         title="听书校对：用本机系统语音离线朗读本章，支持朗读段高亮与居中跟随">
         <Headphones size={11} /> 听书
       </Button>
       <Button variant="bare" aria-pressed={focusDim}
         onClick={() => setFocusDim(!focusDim)}
-        className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
+        className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition-colors whitespace-nowrap
           ${focusDim ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
         title="段落聚焦：仅高亮当前光标所在自然段，淡化其余段落（只改明暗，不居中）">
-        <Eye size={11} /> 段落聚焦
+        <Eye size={11} /> <span className="hidden 2xl:inline">段落</span>聚焦
       </Button>
       {showPageWide && (
         <Button variant="bare"
           onClick={() => { const v = !pageWide; setPageWide(v); try { localStorage.setItem('novel-page-wide', v ? '1' : '0') } catch { /* ignore */ } }}
-          className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
+          className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition-colors whitespace-nowrap
             ${pageWide ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
           title={pageWide ? '当前：码字区铺满窗口（点击改为限宽阅读）' : '当前：限宽阅读（点击改为铺满窗口）'}
         >
@@ -320,7 +320,7 @@ export function NovelEditorStatusBar({
       )}
       <Button variant="bare"
         onClick={() => { const v = !typewriter; setTypewriter(v); try { localStorage.setItem('novel-typewriter', v ? '1' : '0') } catch { /* ignore */ } }}
-        className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition-colors whitespace-nowrap
+        className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border transition-colors whitespace-nowrap
           ${typewriter ? 'bg-amber/15 text-amber border-amber/30' : 'text-ink-400 border-ink-700/75 hover:text-ink-200'}`}
         title="打字机模式：输入行自动保持在屏幕中部（只改滚动，不改明暗）"
       >

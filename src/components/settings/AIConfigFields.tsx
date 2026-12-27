@@ -57,14 +57,14 @@ export function SamplingTransportField({ providerId, model, checked, onChange }:
         />
         <span>
           不发送采样参数（温度 / top_p / 惩罚项）
-          <span className="block text-10 text-ink-600 mt-0.5 leading-relaxed">
+          <span className="block text-11 text-ink-600 mt-0.5 leading-relaxed">
             推理型模型（Kimi k2/k3、o1/o3、gpt-5、deepseek-r1 等）会把采样参数锁死，传了就报 400。
             勾上后请求里彻底不带这些字段，写作、校对都不受影响。
           </span>
         </span>
       </label>
       {rejected && !checked && (
-        <p className="mt-1 text-10 text-amber/90 leading-relaxed">
+        <p className="mt-1 text-11 text-amber/90 leading-relaxed">
           上次调用时这个端点拒绝了自定义采样参数（本次已自动跳过）。勾上上面这一项，之后就不用每次多试一次。
         </p>
       )}
@@ -157,13 +157,13 @@ export function ContextWindowField({ value, local, onChange }: {
       />
       {kSlip && (
         <div className="mt-1 flex flex-wrap items-center gap-2 rounded border border-amber/40 bg-amber/10 px-2 py-1">
-          <span className="text-10 text-amber">看着像把「K」写成了词元数？{cwText}K 应为 {sug}</span>
+          <span className="text-11 text-amber">看着像把「K」写成了词元数？{cwText}K 应为 {sug}</span>
           <Button variant="secondary" size="xs" onClick={() => onChange(sug)}>
             按 ×1024 换算为 {sug}
           </Button>
         </div>
       )}
-      <p className={`text-10 mt-1 leading-relaxed ${check.ok ? 'text-ink-500' : 'text-amber'}`}>{hint}</p>
+      <p className={`text-11 mt-1 leading-relaxed ${check.ok ? 'text-ink-500' : 'text-amber'}`}>{hint}</p>
     </div>
   )
 }
@@ -218,12 +218,12 @@ export function StructureCapabilityField({ structured, reasoningWithStructure, p
           />
           <span>已确认「思考 + 结构输出」可以同时使用（打开后，要求推理的结构化任务才不会被降级为不推理）</span>
         </label>
-        <p className="text-10 leading-relaxed text-ink-600">
+        <p className="text-11 leading-relaxed text-ink-600">
           不确定就保持关闭：关闭时只靠提示词约束，请求体与升级前完全一致。
           打开后若端点返回 400，会自动撤掉这个可选参数重试一次；老式的 JSON 任务不受影响。
         </p>
         {isAnthropic && (
-          <p className="text-10 leading-relaxed text-ink-500">
+          <p className="text-11 leading-relaxed text-ink-500">
             Anthropic 只支持带 schema 的格式：本项只声明端点能力，实际下发仍取决于任务是否提供 schema；只要求 JSON 对象的任务不会下发结构字段。
           </p>
         )}
@@ -264,12 +264,12 @@ export function TemperatureField({ value, local, onChange, model }: {
             {tier.label}
           </Button>
         ))}
-        <span className="text-10 text-ink-500">
+        <span className="text-11 text-ink-500">
           {TEMPERATURE_TIERS.find(x => x.value === value)?.hint
             ?? `当前未设：创意生成按平台初值 ${local ? LOCAL_DEFAULT_TEMPERATURE : CLOUD_DEFAULT_TEMPERATURE}`}
         </span>
       </div>
-      <p className="text-10 text-ink-600 mt-1 leading-relaxed">
+      <p className="text-11 text-ink-600 mt-1 leading-relaxed">
         校对、抽取这类结构化任务固定用 0.3 低温，不受这一项影响。
       </p>
       {fixed && (
@@ -277,7 +277,7 @@ export function TemperatureField({ value, local, onChange, model }: {
          * 固定采样模型（Kimi k2/k3、o1/o3、gpt-5、deepseek-r1…）：请求里**根本不发**采样参数。
          * 必须说出来 —— 否则作者按了「活」却毫无变化，只会以为软件坏了。
          */
-        <p className="text-10 text-amber/90 mt-1 leading-relaxed">
+        <p className="text-11 text-amber/90 mt-1 leading-relaxed">
           这个模型固定了采样参数（服务端只接受默认值）：上面三档对它不生效，请求也不会发送温度。
           用别的模型时才需要调。
         </p>

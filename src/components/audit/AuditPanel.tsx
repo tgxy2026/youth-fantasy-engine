@@ -52,12 +52,12 @@ export default function AuditPanel({ issues, emptyText, onNavigateTab, onOpenCha
                   <div className="text-12 font-medium text-ink-100">{issue.title}</div>
                   <div className="text-11 text-ink-300 leading-relaxed whitespace-pre-wrap mt-0.5">{issue.detail}</div>
                   {loc && onJump && (
-                    <Button variant="bare" onClick={onJump} className="mt-1.5 inline-flex items-center gap-1 text-10 text-amber hover:text-amber-soft">
+                    <Button variant="bare" onClick={onJump} className="mt-1.5 inline-flex items-center gap-1 text-11 text-amber hover:text-amber-soft">
                       <ArrowRight size={10} /> 跳转{loc.hint ? `「${loc.hint}」` : ''}
                     </Button>
                   )}
                 </div>
-                <span className="shrink-0 text-9 px-1.5 py-px rounded bg-ink-800 text-ink-500 border border-ink-700">{SEVERITY_LABEL[issue.severity]}</span>
+                <span className="shrink-0 text-11 px-1.5 py-px rounded bg-ink-800 text-ink-500 border border-ink-700">{SEVERITY_LABEL[issue.severity]}</span>
               </div>
             </div>
           )

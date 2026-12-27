@@ -178,6 +178,6 @@ const SEV_BADGE: Record<string, string> = {
 
 export function SevBadge({ s }: { s: string }) {
   const cls = SEV_BADGE[s] ?? 'bg-ink-700 text-ink-300 border-ink-600'
-  return <span className={`inline-block px-1.5 py-px rounded text-9 border ${cls}`}>{s}</span>
+  return <span className={`inline-block px-1.5 py-px rounded text-11 border ${cls}`}>{s}</span>
 }
 

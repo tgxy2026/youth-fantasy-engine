@@ -122,7 +122,7 @@ export default function OutlineWorkspace({
               data-workspace-record={rec.id}
               onClick={e => { if (batch?.batchMode) batch.toggle(rec.id, e.shiftKey); else onSelect(rec.id) }}
               title={rec.name}
-              className={`group cursor-pointer rounded-lg border px-2.5 py-2.5 transition-all duration-150
+              className={`group cursor-pointer rounded-lg border px-2.5 py-2.5 transition-[border-color,background-color] duration-150
                 ${isChecked
                   ? 'bg-amber/15 border-amber/50 text-amber'
                   : isActive

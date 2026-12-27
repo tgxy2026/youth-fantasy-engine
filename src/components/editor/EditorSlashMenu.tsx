@@ -27,7 +27,7 @@ export function EditorSlashMenu({ view, onPick, onHover }: SlashPopupProps) {
       className="absolute w-72 rounded-xl border border-ink-600 bg-ink-900/95 backdrop-blur-md shadow-2xl overflow-hidden"
       style={{ left: view.left, top: view.top, zIndex: Z.pagePanelTop }}
     >
-      <div className="px-2.5 py-1.5 border-b border-ink-700 flex items-center gap-1.5 text-10 text-ink-400">
+      <div className="px-2.5 py-1.5 border-b border-ink-700 flex items-center gap-1.5 text-11 text-ink-400">
         <Command size={11} className="text-amber" />
         <span>快捷命令（↑↓ 选择 · Enter 执行 · Esc 关闭）</span>
       </div>
@@ -45,7 +45,7 @@ export function EditorSlashMenu({ view, onPick, onHover }: SlashPopupProps) {
             }`}
           >
             <span className="text-11 font-medium">{item.label}</span>
-            <span className="text-9 text-ink-500">{item.hint}</span>
+            <span className="text-11 text-ink-500">{item.hint}</span>
           </button>
         ))}
       </div>
@@ -132,7 +132,7 @@ export function OfflineNameGenPopover({ open, existingNames, onInsert, onClose }
             key={g}
             type="button"
             onClick={() => { setGenre(g); reroll(g, category) }}
-            className={`flex-1 py-1 rounded text-10 border transition-colors ${
+            className={`flex-1 py-1 rounded text-11 border transition-colors ${
               genre === g ? 'border-amber/50 bg-amber/15 text-amber' : 'border-ink-700 text-ink-400 hover:text-ink-200'
             }`}
           >
@@ -147,7 +147,7 @@ export function OfflineNameGenPopover({ open, existingNames, onInsert, onClose }
             key={c}
             type="button"
             onClick={() => { setCategory(c); reroll(genre, c) }}
-            className={`flex-1 py-1 rounded text-10 border transition-colors ${
+            className={`flex-1 py-1 rounded text-11 border transition-colors ${
               category === c ? 'border-ink-500 bg-ink-800 text-ink-100' : 'border-ink-700/70 text-ink-500 hover:text-ink-300'
             }`}
           >
@@ -182,7 +182,7 @@ export function OfflineNameGenPopover({ open, existingNames, onInsert, onClose }
       </div>
 
       <div className="flex items-center justify-between pt-1 border-t border-ink-700">
-        <span className="text-9 text-ink-500">点击名字上屏；可撤销</span>
+        <span className="text-11 text-ink-500">点击名字上屏；可撤销</span>
         <Button variant="secondary" size="xs" onClick={() => reroll()}>
           <RefreshCw size={10} className="mr-1" /> 换一批
         </Button>

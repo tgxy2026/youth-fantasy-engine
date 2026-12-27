@@ -157,9 +157,9 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
           className="flex-col items-stretch w-full text-left rounded-lg bg-ink-800 border border-ink-700 px-3 py-2 hover:border-amber/40 transition-colors">
           <div className="flex items-center gap-1.5">
             <span className="text-11 font-semibold text-ink-100">{hit.articleTitle}</span>
-            <span className="text-9 text-amber/80">{hit.heading}</span>
+            <span className="text-11 text-amber/80">{hit.heading}</span>
           </div>
-          <div className="text-10 text-ink-400 mt-0.5 leading-relaxed line-clamp-2">{hit.excerpt}</div>
+          <div className="text-11 text-ink-400 mt-0.5 leading-relaxed line-clamp-2">{hit.excerpt}</div>
         </Button>
       ))}
     </div>
@@ -170,7 +170,7 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
    * 否则作者看不出这句「那…」是在接哪一问。只在真的借用了上一问主题时出现。
    */
   const topicChip = (topic?: AskTopic | null) => (topic ? (
-    <div data-help-topic className="flex items-start gap-1 text-10 text-ink-500 leading-relaxed">
+    <div data-help-topic className="flex items-start gap-1 text-11 text-ink-500 leading-relaxed">
       <CornerDownRight size={10} className="mt-0.5 shrink-0" />
       <span>接着上一问：{topic.titles.join('、')}</span>
     </div>
@@ -184,7 +184,7 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
           <div className="text-12 text-ink-200 leading-relaxed whitespace-pre-wrap">{result.answer}</div>
           {result.sources.length > 0 && (
             <div className="space-y-1 border-t border-ink-700/60 pt-2">
-              <div className="text-10 text-ink-500">依据（点开看原文那一段）</div>
+              <div className="text-11 text-ink-500">依据（点开看原文那一段）</div>
               {result.sources.map(source => (
                 <Button key={`${source.articleId}-${source.sectionId}`} variant="bare"
                   onClick={() => {
@@ -197,16 +197,16 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
                     onOpenArticle(source.articleId, source.sectionId)
                   }}
                   className="flex-col items-stretch w-full text-left rounded-md border border-ink-700 bg-ink-800/60 px-2 py-1.5 hover:border-amber/40 transition-colors">
-                  <div className="text-10 text-amber/80">
+                  <div className="text-11 text-amber/80">
                     《{getHelpArticle(source.articleId)?.title ?? source.articleId}》· {sectionOf(source.articleId, source.sectionId)}
                   </div>
-                  <div className="text-10 text-ink-400 mt-0.5 line-clamp-2">「{source.quote}」</div>
+                  <div className="text-11 text-ink-400 mt-0.5 line-clamp-2">「{source.quote}」</div>
                 </Button>
               ))}
             </div>
           )}
           {staleSourceTurn === turnId && <div role="status" className="text-11 text-amber">这条回答所依据的手册内容已变化，请重新提问后查看新原文。</div>}
-          <div className="text-9 text-ink-600">
+          <div className="text-11 text-ink-600">
             回答只依据内置手册（v{result.contentVersion}），不读取你的稿件内容。
             {result.contentVersion !== CONTENT_VERSION && (
               <span className="text-amber/80"> 这条回答基于手册 v{result.contentVersion}，当前为 v{CONTENT_VERSION}：点开依据看到的是当时的原文快照，若已更新请重新提问。</span>
@@ -234,7 +234,7 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
           {/* 🔴 这里原有一个「换用本地手册检索」按钮，已去掉：混版本闸在 askHelpOnce 最前面，
               再怎么问都会同样返回混版本 —— 那个按钮点下去只会多一条一模一样的提示。
               手册文章本来就不受影响，说明白即可，不做一个点不出结果的按钮。 */}
-          <div className="text-10 text-ink-500">手册文章不受影响：切到「查手册」仍可正常翻阅，界面也可以继续用。</div>
+          <div className="text-11 text-ink-500">手册文章不受影响：切到「查手册」仍可正常翻阅，界面也可以继续用。</div>
         </div>
       )
     }
@@ -279,7 +279,7 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
         </div>
         {result.hits.length > 0 && hitList(result.hits)}
         {result.kind === 'fallback' && (
-          <div className="text-10 text-ink-500">下面的片段仍可当答案用，只是没有经过模型改写。</div>
+          <div className="text-11 text-ink-500">下面的片段仍可当答案用，只是没有经过模型改写。</div>
         )}
       </div>
     )
@@ -301,7 +301,7 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
             className="flex items-center gap-1 text-11">
             <RefreshCw size={11} /> {HELP_RELOAD_LABEL}
           </Button>
-          <div className="text-10 text-amber/70">外壳 {build.shell ?? '（未标注）'} · 内容包 {build.bundle}</div>
+          <div className="text-11 text-amber/70">外壳 {build.shell ?? '（未标注）'} · 内容包 {build.bundle}</div>
         </div>
       )}
       <div className="rounded-lg bg-ink-800/60 border border-ink-700/60 px-3 py-2 text-11 text-ink-400 leading-relaxed">
@@ -381,7 +381,7 @@ export default function AskPanel({ currentTabId, onOpenArticle }: Props) {
         )}
       </div>
 
-      <div className="flex items-center gap-1.5 text-10 text-ink-600">
+      <div className="flex items-center gap-1.5 text-11 text-ink-600">
         <BookOpen size={10} /> 想自己找？切到「查手册」按功能翻阅
         <ArrowRight size={10} />
       </div>

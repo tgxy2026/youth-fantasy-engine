@@ -280,7 +280,7 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1" data-continue-target={recent.id}>
               <span className="text-11 text-content-muted">{recentSource}{recentVolume?.title ? ` · ${recentVolume.title}` : ''}</span>
               <h3 className="min-w-0 text-15 font-semibold leading-snug text-content-primary [overflow-wrap:anywhere]">{recent.title || '未命名章'}</h3>
-              <span className="rounded border border-line-subtle px-1.5 py-0.5 text-10 text-content-secondary">{recent.status}</span>
+              <span className="rounded border border-line-subtle px-1.5 py-0.5 text-11 text-content-secondary">{recent.status}</span>
               <span className="text-11 text-content-secondary ws-num">{Number.isFinite(recent.wordCount) ? `${recent.wordCount.toLocaleString()} 字` : '字数待统计'}</span>
               <time className="text-11 text-content-muted" dateTime={recentTimestamp ? new Date(recentTimestamp).toISOString() : undefined} title={recentTimestamp ? new Date(recentTimestamp).toLocaleString() : undefined}>
                 {recentTimestamp ? `更新于 ${humanAgo(recentTimestamp)}` : '更新时间未知'}
@@ -301,7 +301,7 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
               <div key={item.key} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-ink-700/75 bg-ink-800/55 py-1 pl-2 pr-1 hover:border-ink-600 transition-colors">
                 <Button variant="bare" className="min-w-0 !justify-start text-left text-11 text-ink-200 hover:text-amber" onClick={() => onNavigate(item.tab, item.chapterId)}>
                   <span className="truncate">{item.title}</span>
-                  <span className="hidden sm:inline shrink-0 text-10 text-content-muted">· {item.detail}</span>
+                  <span className="hidden sm:inline shrink-0 text-11 text-content-muted">· {item.detail}</span>
                 </Button>
                 <Button variant="secondary" size="xs" onClick={() => postpone(item.key)} aria-label={`稍后处理：${item.title}`} title="24 小时后再显示">稍后</Button>
                 <Button variant="secondary" size="xs" onClick={() => dismiss(item.key)} aria-label={`忽略建议：${item.title}`} title="仅在本机隐藏这条建议">忽略</Button>
@@ -359,11 +359,11 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
           </Button>
           <Button variant="toggle" size="sm" selected={openPanel === 'guide'} aria-expanded={openPanel === 'guide'} aria-controls="work-panel-guide"
             className="w-full flex items-center !justify-start text-left" onClick={() => togglePanel('guide')}>
-            <span className="text-12 font-semibold text-ink-100 flex items-center gap-1.5"><Compass size={13} className="text-amber shrink-0" /> 项目起步清单 <span className="text-10 font-normal text-ink-400 rounded bg-ink-800/80 px-1.5 py-0.5 ws-num">{guideDone}/3</span>{openPanel === 'guide' ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
+            <span className="text-12 font-semibold text-ink-100 flex items-center gap-1.5"><Compass size={13} className="text-amber shrink-0" /> 项目起步清单 <span className="text-11 font-normal text-ink-400 rounded bg-ink-800/80 px-1.5 py-0.5 ws-num">{guideDone}/3</span>{openPanel === 'guide' ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
           </Button>
           <Button variant="toggle" size="sm" selected={boardOpen} aria-expanded={boardOpen} aria-controls="work-panel-board"
             className="w-full flex items-center !justify-start text-left" onClick={() => togglePanel('board')}>
-            <span className="text-12 font-semibold text-ink-100 flex items-center gap-1.5 min-w-0"><FileText size={13} className="text-amber shrink-0" /> 章节规划板 <span className="text-10 font-normal text-ink-400 truncate">{boardView === 'outlines' && visible('chapter-outline') ? `${chapterOutlines.length} 张细纲卡` : `${chapters.length} 章`} · 只读视图</span>{boardOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
+            <span className="text-12 font-semibold text-ink-100 flex items-center gap-1.5 min-w-0"><FileText size={13} className="text-amber shrink-0" /> 章节规划板 <span className="text-11 font-normal text-ink-400 truncate">{boardView === 'outlines' && visible('chapter-outline') ? `${chapterOutlines.length} 张细纲卡` : `${chapters.length} 章`} · 只读视图</span>{boardOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
           </Button>
         </div>
 
@@ -422,12 +422,12 @@ export default function WritingWorkflow({ projectId, chapters, chapterOutlines, 
               return <Button key={c.id} variant="bare" data-board-card={c.id} className="min-w-0 rounded-lg border border-ink-700/75 bg-ink-800/45 p-3 text-left hover:border-amber/40 ws-control" onClick={() => openChapterFromBoard(c.id)}>
                 <span className="flex justify-between gap-2 text-12 text-ink-100"><span className="truncate">{c.title || '未命名章'}</span><span className="shrink-0 text-amber">{c.status}</span></span>
                 <span className="mt-1 block text-11 text-ink-400 line-clamp-2">{c.summary.trim() || '暂无章节摘要'}</span>
-                <span className="mt-2 flex items-center gap-1 text-10 text-ink-500"><History size={10} /> {c.wordCount} 字 · {chapterHasContent(c) ? '已有正文' : '尚无正文'} · 更新于 {humanAgo(c.updatedAt)}</span>
+                <span className="mt-2 flex items-center gap-1 text-11 text-ink-500"><History size={10} /> {c.wordCount} 字 · {chapterHasContent(c) ? '已有正文' : '尚无正文'} · 更新于 {humanAgo(c.updatedAt)}</span>
                 {contextLine && <span
-                  className={`mt-1 flex items-center gap-1 text-10 ${contextLine.kind === 'stale' ? 'text-amber' : contextLine.kind === 'unbound' ? 'text-ink-600' : 'text-ink-400'}`}
+                  className={`mt-1 flex items-center gap-1 text-11 ${contextLine.kind === 'stale' ? 'text-amber' : contextLine.kind === 'unbound' ? 'text-ink-600' : 'text-ink-400'}`}
                   title={contextLine.title}
                 ><BookOpen size={10} className="shrink-0" /> {contextLine.text}</span>}
-                {mismatch && <span className="mt-1 flex items-center gap-1 text-10 text-amber"><AlertTriangle size={10} className="shrink-0" /> {mismatch}</span>}
+                {mismatch && <span className="mt-1 flex items-center gap-1 text-11 text-amber"><AlertTriangle size={10} className="shrink-0" /> {mismatch}</span>}
               </Button>
             })}</div>
           </section>)}

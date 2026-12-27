@@ -100,7 +100,7 @@ export default function SelectionCaptureMenu({ text, chapterId, onClose, onDone 
       className="rounded-lg border border-ink-600/90 bg-ink-900/95 backdrop-blur-sm shadow-xl p-2 text-11 max-w-[24rem]">
       {step === 'menu' && (
         <div className="flex flex-wrap items-center gap-1">
-          <span className="px-1 text-10 text-ink-500">选区 {textLen} 字 · 存为</span>
+          <span className="px-1 text-11 text-ink-500">选区 {textLen} 字 · 存为</span>
           <Button variant="secondary" size="xs" onClick={() => setStep('idea')}>灵感素材</Button>
           <Button variant="secondary" size="xs" onClick={() => setStep('kb')}>参考资料</Button>
           <Button variant="bare" size="xs" className="text-ink-500" onClick={onClose}>取消</Button>
@@ -112,15 +112,15 @@ export default function SelectionCaptureMenu({ text, chapterId, onClose, onDone 
           <div className="flex items-center gap-2">
             <Button variant="bare" size="xs" className="text-ink-400" onClick={() => { setStep('menu'); setError('') }}>← 返回</Button>
             <span className="text-11 font-medium text-ink-200">{step === 'idea' ? '存为灵感素材' : '存为参考资料'}</span>
-            <span className="ml-auto text-10 text-ink-500">{textLen} 字</span>
+            <span className="ml-auto text-11 text-ink-500">{textLen} 字</span>
           </div>
           {ctxError && <div role="alert" className="text-11 text-danger leading-relaxed">{ctxError}</div>}
-          {!ctx && !ctxError && <div className="text-10 text-ink-500">读取章节信息…</div>}
+          {!ctx && !ctxError && <div className="text-11 text-ink-500">读取章节信息…</div>}
           {ctx && (
-            <div className="text-10 text-ink-500 break-words">来源：{ctx.sourceLabel}</div>
+            <div className="text-11 text-ink-500 break-words">来源：{ctx.sourceLabel}</div>
           )}
           {previewText && (
-            <div className="line-clamp-2 rounded border border-ink-700/70 bg-ink-950/60 px-2 py-1 text-10 text-ink-300 leading-relaxed">
+            <div className="line-clamp-2 rounded border border-ink-700/70 bg-ink-950/60 px-2 py-1 text-11 text-ink-300 leading-relaxed">
               {previewText}
             </div>
           )}
@@ -134,7 +134,7 @@ export default function SelectionCaptureMenu({ text, chapterId, onClose, onDone 
               <Button variant="primary" size="xs" disabled={!ctx || saving || textLen === 0} onClick={() => void saveIdea()}>
                 {saving ? '保存中…' : '保存为灵感'}
               </Button>
-              <span className="text-10 text-ink-500">状态记为「未用」</span>
+              <span className="text-11 text-ink-500">状态记为「未用」</span>
             </div>
           )}
 
@@ -151,7 +151,7 @@ export default function SelectionCaptureMenu({ text, chapterId, onClose, onDone 
                   {saving ? '保存中…' : '保存为资料'}
                 </Button>
               </div>
-              <div className="text-10 text-ink-500">默认不启用（不自动注入），到「素材资料 → 我的资料」勾选后才参与召回。</div>
+              <div className="text-11 text-ink-500">默认不启用（不自动注入），到「素材资料 → 我的资料」勾选后才参与召回。</div>
             </div>
           )}
 

@@ -181,7 +181,7 @@ export default function WritingGoals({ totalWords, dailyStats }: Props) {
             <span className="text-ink-200 ws-num">{totalPct}%</span>
           </div>
           <div className="h-1.5 bg-ink-700 rounded-full overflow-hidden">
-            <div className="h-full bg-amber/70 rounded-full transition-all duration-500" style={{ width: `${totalPct}%` }} />
+            <div className="h-full bg-amber/70 rounded-full transition-[width] duration-500" style={{ width: `${totalPct}%` }} />
           </div>
         </div>
       )}

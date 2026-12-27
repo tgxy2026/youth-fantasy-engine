@@ -102,7 +102,7 @@ export function PlotCanvasConnHandles({
                 onPointerDown={e => e.stopPropagation()}
                 onClick={e => { e.stopPropagation(); onCycleConnKind(i) }}
                 title="点击切换连线逻辑关系（因果 → 分支 → 回环）"
-                className="px-1.5 py-0.5 rounded bg-ink-850/95 border border-ink-600 text-9 text-ink-200 hover:border-amber/60 whitespace-nowrap shadow-sm"
+                className="px-1.5 py-0.5 rounded bg-ink-850/95 border border-ink-600 text-11 text-ink-200 hover:border-amber/60 whitespace-nowrap shadow-sm"
                 style={{ color: meta.color }}
               >
                 {meta.label}

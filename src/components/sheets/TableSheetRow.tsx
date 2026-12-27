@@ -235,7 +235,7 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
           {chapterLink && (
             <Button variant="bare" iconOnly size="xs"
               onClick={() => onNavigate?.('editor', chapterLink)}
-              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-all"
+              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-[opacity,color] duration-150"
               title="打开本章正文编辑"
             >
               <PenLine size={12} />
@@ -244,7 +244,7 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
           {mentionName && (
             <Button variant="bare" iconOnly size="xs"
               onClick={() => onOpenMentions?.(mentionName, readAliases(tab.id, row.data))}
-              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-all"
+              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-[opacity,color] duration-150"
               title={`查看「${mentionName}」在正文中的提及`}
             >
               <Search size={12} />
@@ -253,14 +253,14 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
           {onConvert && (
             <Button variant="bare" iconOnly size="xs"
               onClick={() => onConvert(row)}
-              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-all"
+              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-[opacity,color] duration-150"
               title="把这条灵感转为目标条目（伏笔 / 支线 / 爽点）：先预览，确认后才建行"
             >
               <ArrowUpRight size={12} />
             </Button>
           )}
           {!isMaster && (
-          <Button variant="icon-danger" size="xs" onClick={() => removeRow(row.id)} className="opacity-70 group-hover:opacity-100 transition-all" aria-label="删除此行" title="删除此行">
+          <Button variant="icon-danger" size="xs" onClick={() => removeRow(row.id)} className="opacity-70 group-hover:opacity-100 transition-[opacity,color] duration-150" aria-label="删除此行" title="删除此行">
             <Trash2 size={12} />
           </Button>
           )}
@@ -268,7 +268,7 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
             <Button variant="bare" iconOnly size="xs"
               onClick={() => setFillRow(row)}
               disabled={!writingReady}
-              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-[opacity,color] duration-150 disabled:opacity-30 disabled:cursor-not-allowed"
               title="AI 补全本行空白：只填这一行未填写的字段，不影响其他行 / 表"
             >
               <Sparkles size={12} />
@@ -277,7 +277,7 @@ function TableSheetRow({ tab, model, entry, index, onNavigate, onOpenMentions, d
           {parentCol && tree && (
             <Button variant="bare" iconOnly size="xs"
               onClick={() => addChild(tree.nameOf(row))}
-              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-all"
+              className="opacity-70 group-hover:opacity-100 text-ink-400 hover:text-amber transition-[opacity,color] duration-150"
               title={`在「${tree.nameOf(row) || '该项'}」下新增子条目`}
             >
               <GitBranch size={12} />

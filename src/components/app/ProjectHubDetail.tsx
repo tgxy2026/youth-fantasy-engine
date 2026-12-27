@@ -133,7 +133,7 @@ export default function ProjectHubDetail({
       {/* ① 顶部 Bento 双列：1280px–1440px 下上下排布防右侧三卡挤压；≥1536px(2xl) 才并排 */}
       <section className="shrink-0 grid grid-cols-1 2xl:grid-cols-[minmax(520px,580px)_minmax(0,1fr)] gap-4 mb-4 items-stretch">
         {/* 左侧：Hero 展示卡（实体书封 + 作品名/元信息/简介引文框/主操作） */}
-        <div className="rounded-2xl border border-ink-700/75 yfe-surface-2 backdrop-blur-md p-5 ws-surface relative overflow-hidden flex flex-col sm:flex-row items-stretch gap-5 min-w-0">
+        <div className="rounded-2xl border border-ink-700/75 yfe-surface-2 p-5 ws-surface relative overflow-hidden flex flex-col sm:flex-row items-stretch gap-5 min-w-0">
           <div
             aria-hidden
             className="absolute inset-0 pointer-events-none"
@@ -174,19 +174,19 @@ export default function ProjectHubDetail({
             </h2>
 
             <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-11 text-ink-400 ws-num">
-              <span className={`px-2 py-0.5 text-10 rounded-md border font-medium ${
+              <span className={`px-2 py-0.5 text-11 rounded-md border font-medium ${
                 shapeHighlighted
                   ? 'border-amber/35 bg-amber/12 text-amber'
                   : 'border-ink-700 bg-ink-900/70 text-ink-200'
               }`}>
                 {shapeLabel}
               </span>
-              <span className="px-2 py-0.5 text-10 rounded-md border border-ink-700/75 bg-ink-900/55 text-ink-300">
+              <span className="px-2 py-0.5 text-11 rounded-md border border-ink-700/75 bg-ink-900/55 text-ink-300">
                 {genreName}
               </span>
               {selected.series?.role === 'member' && (
                 <span
-                  className="px-2 py-0.5 text-10 rounded-md border border-amber/35 bg-amber/12 text-amber font-medium"
+                  className="px-2 py-0.5 text-11 rounded-md border border-amber/35 bg-amber/12 text-amber font-medium"
                   title={`继承自系列母库「${selected.series.seriesName}」；在本书修改将自动转为本书覆写，不影响母库。`}
                 >
                   系列母库 · {selected.series.seriesName}
@@ -243,39 +243,39 @@ export default function ProjectHubDetail({
           </div>
         </div>
 
-        {/* 右侧：4 张卡（上排：作品概览 / 导出与备份 / 危险操作；下排：整宽两列最近自动备份） */}
+        {/* 右侧：双栏（作品概览 / 导出与备份）+ 最近自动备份 */}
         <div className="flex flex-col gap-3 min-w-0">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-stretch">
-            {/* 1) 作品概览 */}
-            <div className="rounded-2xl border border-ink-700/75 yfe-surface-2 backdrop-blur-md p-3.5 ws-surface flex flex-col">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+            {/* 1) 作品概览（去套娃：单层容器 + 细线分割） */}
+            <div className="rounded-2xl border border-ink-700/75 yfe-surface-2 p-3.5 ws-surface flex flex-col">
               <h3 className="text-12 font-semibold text-ink-200 flex items-center gap-2 mb-2.5">
                 <span className="w-6 h-6 rounded-lg bg-amber/12 text-amber flex items-center justify-center shrink-0">
                   <Layers size={13} />
                 </span>
                 <span>作品概览</span>
               </h3>
-              <div className="grid grid-cols-2 gap-2 flex-1">
-                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-2.5 py-2 flex flex-col justify-center min-w-0 transition-colors hover:border-amber/35">
-                  <div className="text-[18px] leading-tight font-bold text-ink-50 ws-num whitespace-nowrap">{selected.stats?.volumes ?? 0}</div>
-                  <div className="mt-0.5 text-10 text-ink-500">{isCollection ? '篇目' : '卷'}</div>
+              <div className="grid grid-cols-2 flex-1 rounded-xl border border-ink-700/50 bg-ink-900/25 overflow-hidden">
+                <div className="px-3 py-2.5 flex flex-col justify-center min-w-0 border-r border-b border-ink-700/50">
+                  <div className="text-[20px] leading-tight font-bold text-ink-50 ws-num whitespace-nowrap">{selected.stats?.volumes ?? 0}</div>
+                  <div className="mt-0.5 text-11 text-ink-400">{isCollection ? '篇目' : '卷'}</div>
                 </div>
-                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-2.5 py-2 flex flex-col justify-center min-w-0 transition-colors hover:border-amber/35">
-                  <div className="text-[18px] leading-tight font-bold text-ink-50 ws-num whitespace-nowrap">{selected.stats?.chapters ?? 0}</div>
-                  <div className="mt-0.5 text-10 text-ink-500">{isCollection ? '小节' : '章'}</div>
+                <div className="px-3 py-2.5 flex flex-col justify-center min-w-0 border-b border-ink-700/50">
+                  <div className="text-[20px] leading-tight font-bold text-ink-50 ws-num whitespace-nowrap">{selected.stats?.chapters ?? 0}</div>
+                  <div className="mt-0.5 text-11 text-ink-400">{isCollection ? '小节' : '章'}</div>
                 </div>
-                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-2.5 py-2 flex flex-col justify-center min-w-0 transition-colors hover:border-amber/35">
-                  <div className="text-[18px] leading-tight font-bold text-amber ws-num whitespace-nowrap">{((selected.stats?.words ?? 0) / 10000).toFixed(1)}</div>
-                  <div className="mt-0.5 text-10 text-ink-500">万字</div>
+                <div className="px-3 py-2.5 flex flex-col justify-center min-w-0 border-r border-ink-700/50">
+                  <div className="text-[20px] leading-tight font-bold text-amber ws-num whitespace-nowrap">{((selected.stats?.words ?? 0) / 10000).toFixed(1)}</div>
+                  <div className="mt-0.5 text-11 text-ink-400">万字</div>
                 </div>
-                <div className="rounded-xl border border-ink-700/55 yfe-surface-3 px-2.5 py-2 flex flex-col justify-center min-w-0 transition-colors hover:border-amber/35">
-                  <div className="text-13 leading-tight font-bold text-ink-100 truncate" title={genreName}>{genreName}</div>
-                  <div className="mt-0.5 text-10 text-ink-500">作品题材</div>
+                <div className="px-3 py-2.5 flex flex-col justify-center min-w-0">
+                  <div className="text-14 leading-tight font-bold text-ink-100 truncate" title={genreName}>{genreName}</div>
+                  <div className="mt-0.5 text-11 text-ink-400">作品题材</div>
                 </div>
               </div>
             </div>
 
             {/* 2) 导出与备份 */}
-            <div className="rounded-2xl border border-ink-700/75 yfe-surface-2 backdrop-blur-md p-3.5 ws-surface flex flex-col">
+            <div className="rounded-2xl border border-ink-700/75 yfe-surface-2 p-3.5 ws-surface flex flex-col">
               <h3 className="text-12 font-semibold text-ink-200 flex items-center gap-2 mb-2.5">
                 <span className="w-6 h-6 rounded-lg bg-amber/12 text-amber flex items-center justify-center shrink-0">
                   <FileUp size={13} />
@@ -296,7 +296,7 @@ export default function ProjectHubDetail({
                       <FileUp size={13} className="text-amber shrink-0" />
                       <span className="truncate">导出项目包</span>
                     </span>
-                    <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
+                    <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-[color,transform] duration-150 shrink-0" />
                   </Button>
                 </Tooltip>
                 <Tooltip label="汇总全部世界观 / 人物 / 设定表" className="w-full">
@@ -312,7 +312,7 @@ export default function ProjectHubDetail({
                       <BookText size={13} className="text-amber shrink-0" />
                       <span className="truncate">导出设定集</span>
                     </span>
-                    <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
+                    <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-[color,transform] duration-150 shrink-0" />
                   </Button>
                 </Tooltip>
                 <Tooltip label="导出单文件 HTML 设定百科（可离线分享 / 打印）" className="w-full">
@@ -328,7 +328,7 @@ export default function ProjectHubDetail({
                       <BookText size={13} className="text-amber shrink-0" />
                       <span className="truncate">导出 HTML 设定百科</span>
                     </span>
-                    <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
+                    <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-[color,transform] duration-150 shrink-0" />
                   </Button>
                 </Tooltip>
                 {onOpenSeriesCodex && (
@@ -345,7 +345,7 @@ export default function ProjectHubDetail({
                         <Layers size={13} className="text-amber shrink-0" />
                         <span className="truncate">系列母库</span>
                       </span>
-                      <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
+                      <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-[color,transform] duration-150 shrink-0" />
                     </Button>
                   </Tooltip>
                 )}
@@ -362,39 +362,16 @@ export default function ProjectHubDetail({
                       <History size={13} className="text-amber shrink-0" />
                       <span className="truncate">备份与恢复</span>
                     </span>
-                    <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-all shrink-0" />
+                    <ChevronRight size={12} className="text-ink-500 group-hover:text-amber group-hover:translate-x-0.5 transition-[color,transform] duration-150 shrink-0" />
                   </Button>
                 </Tooltip>
               </div>
             </div>
 
-            {/* 3) 危险操作 */}
-            <div className="rounded-2xl border border-danger/30 bg-ink-850/88 backdrop-blur-md p-3.5 ws-surface relative overflow-hidden flex flex-col">
-              <div aria-hidden className="absolute inset-0 bg-danger/[0.03] pointer-events-none" />
-              <h3 className="relative text-12 font-semibold text-danger flex items-center gap-2 mb-2">
-                <span className="w-6 h-6 rounded-lg bg-danger/12 text-danger flex items-center justify-center shrink-0">
-                  <Trash2 size={13} />
-                </span>
-                <span>危险操作</span>
-              </h3>
-              <p className="relative text-11 text-ink-400 leading-relaxed mb-3">
-                删除后《{selected.name}》的设定、大纲、正文与统计将一并移除且不可撤销，建议先导出项目包。
-              </p>
-              <Button
-                variant="danger"
-                size="sm"
-                className="relative mt-auto w-full whitespace-nowrap"
-                onClick={() => onDelete(selected)}
-                title="删除项目"
-                aria-label="删除项目"
-              >
-                <Trash2 size={13} /> 删除项目
-              </Button>
-            </div>
           </div>
 
-          {/* 4) 最近自动备份（占满右上整宽，双列展示 5 分钟定时与每日备份） */}
-          <div className="rounded-2xl border border-ink-700/75 yfe-surface-2 backdrop-blur-md p-3.5 ws-surface flex-1 min-h-[164px] flex flex-col">
+          {/* 3) 最近自动备份（占满右上整宽，双列展示 5 分钟定时与每日备份） */}
+          <div className="rounded-2xl border border-ink-700/75 yfe-surface-2 p-3.5 ws-surface flex-1 min-h-[140px] flex flex-col">
             <div className="flex items-center justify-between gap-2 mb-2.5 shrink-0">
               <h3 className="text-12 font-semibold text-ink-200 flex items-center gap-2">
                 <span className="w-6 h-6 rounded-lg bg-amber/12 text-amber flex items-center justify-center shrink-0">
@@ -423,7 +400,7 @@ export default function ProjectHubDetail({
       </section>
 
       {/* ② 下半部分：最后编辑的章节（拉高填满剩余可视高度，仅内部框滚动） */}
-      <section className="flex-1 min-h-[240px] flex flex-col rounded-2xl border border-ink-700/75 yfe-surface-2 backdrop-blur-md p-4 ws-surface">
+      <section className="flex-1 min-h-[240px] flex flex-col rounded-2xl border border-ink-700/75 yfe-surface-2 p-4 ws-surface">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 shrink-0">
           <h3 className="text-12 font-semibold text-ink-200 flex items-center gap-2">
             <span className="w-6 h-6 rounded-lg bg-amber/12 text-amber flex items-center justify-center shrink-0">
@@ -474,6 +451,23 @@ export default function ProjectHubDetail({
           </div>
         )}
       </section>
+
+      {/* ③ 危险操作下沉至底部克制分隔行（保留完整风险提示与删除入口，避免占满主视线） */}
+      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-700/60 pt-3 px-1 shrink-0">
+        <p className="min-w-0 flex-1 text-11 text-ink-400 leading-relaxed">
+          危险操作：删除后《{selected.name}》的设定、大纲、正文与统计将一并移除且不可撤销，建议先导出项目包。
+        </p>
+        <Button
+          variant="danger"
+          size="xs"
+          className="shrink-0 whitespace-nowrap"
+          onClick={() => onDelete(selected)}
+          title="删除项目"
+          aria-label="删除项目"
+        >
+          <Trash2 size={12} /> 删除项目
+        </Button>
+      </footer>
     </div>
   )
 }

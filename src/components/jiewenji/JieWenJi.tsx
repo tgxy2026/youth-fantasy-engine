@@ -118,7 +118,7 @@ export default function JieWenJi(props: Props) {
           className={`relative w-8 h-4 rounded-full transition-colors shrink-0 ${spriteOn ? 'bg-amber' : 'bg-ink-600'}`}
           title={spriteOn ? '点击隐藏右侧精灵' : '点击显示右侧精灵'}
         >
-          <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-ink-50 shadow transition-all ${spriteOn ? 'left-[18px]' : 'left-0.5'}`} />
+          <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-ink-50 shadow transition-[left] duration-150 ${spriteOn ? 'left-[18px]' : 'left-0.5'}`} />
         </Button>
       </div>
       {/* 底部状态 */}

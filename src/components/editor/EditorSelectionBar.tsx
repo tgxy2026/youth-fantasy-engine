@@ -39,7 +39,7 @@ export function EditorSelectionBar({
       style={{ left: bar.left, top: bar.top, zIndex: Z.pagePanel, maxWidth: 'calc(100% - 16px)' }}
     >
       <div className="flex flex-wrap items-center gap-0.5 px-1.5 py-1 rounded-lg border border-ink-600/90 bg-ink-900/95 backdrop-blur-sm shadow-xl text-11">
-      <span className="px-1.5 text-10 text-amber font-medium tabular-nums select-none">
+      <span className="px-1.5 text-11 text-amber font-medium tabular-nums select-none">
         {bar.words} 字
       </span>
       <span className="w-px h-3.5 bg-ink-700 mx-0.5" />

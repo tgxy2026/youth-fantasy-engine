@@ -55,7 +55,7 @@ export default function QuickInspiration({ projectId, onOpen, chapters }: { proj
         <h2 className="text-13 font-semibold text-ink-100 flex items-center gap-1.5">
           <Lightbulb size={14} className="text-amber" />随手记灵感
         </h2>
-        <label className="ml-auto flex min-w-0 items-center gap-1 text-10 text-ink-400">关联章节
+        <label className="ml-auto flex min-w-0 items-center gap-1 text-11 text-ink-400">关联章节
           <select
             aria-label="关联章节"
             disabled={busy}
@@ -91,7 +91,7 @@ export default function QuickInspiration({ projectId, onOpen, chapters }: { proj
       <div className="flex items-center gap-2 flex-wrap">
         <Button size="xs" onClick={() => void save()} disabled={busy || !text.trim()}>{busy ? '保存中…' : '保存到灵感夹'}</Button>
         <Button size="xs" variant="secondary" onClick={onOpen}>打开灵感启发</Button>
-        {notice[projectId] && <span role="status" className="text-10 text-ink-300 truncate">{notice[projectId]}</span>}
+        {notice[projectId] && <span role="status" className="text-11 text-ink-300 truncate">{notice[projectId]}</span>}
       </div>
     </section>
   )

@@ -62,7 +62,7 @@ export default function ProjectCreateForm({
   onPickCover: (file: File) => void
 }) {
   return (
-    <div className="mb-6 rounded-2xl border border-amber/30 bg-ink-850/92 backdrop-blur-md p-6 ws-surface page-enter">
+    <div className="mb-6 rounded-2xl border border-amber/30 bg-ink-850/92 p-6 ws-surface page-enter">
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-14 font-semibold text-ink-100">新建项目</h3>
         <Button variant="icon-muted" onClick={onClose} title="关闭" aria-label="关闭"><X size={16} /></Button>
@@ -89,7 +89,7 @@ export default function ProjectCreateForm({
             ) : (
               <div className="flex flex-col items-center gap-1.5 text-ink-500 group-hover:text-amber/70 transition-colors">
                 <ImageIcon size={20} />
-                <span className="text-10">上传封面</span>
+                <span className="text-11">上传封面</span>
               </div>
             )}
           </Button>
@@ -134,13 +134,13 @@ export default function ProjectCreateForm({
                     title={opt.desc}
                   >
                     <div className="text-12 font-medium">{opt.label}</div>
-                    <div className="text-10 text-ink-500 mt-0.5">{opt.desc}</div>
+                    <div className="text-11 text-ink-500 mt-0.5">{opt.desc}</div>
                   </Button>
                 )
               })}
             </div>
             {form.shape !== 'novel' && (
-              <p className="mt-2 text-10 text-ink-500 leading-relaxed">
+              <p className="mt-2 text-11 text-ink-500 leading-relaxed">
                 {form.shape === 'short-story'
                   ? '短篇小说合集：一个项目里建多个篇目；角色卡、人物关系、世界观等设定只属于当前篇目，篇目之间互不可见，AI 也只读取当前篇目。'
                   : '散文·诗歌合集：一个项目里可按主题建多个篇目，每个篇目下支持新建多个小节（也可单篇直接写），只保留写作、阅读与既有基础功能页签，不提供角色 / 关系 / 世界观等设定页签。'}
@@ -177,13 +177,13 @@ export default function ProjectCreateForm({
                     title={opt.desc}
                   >
                     <div className="text-12 font-medium">{opt.label}</div>
-                    <div className="text-10 text-ink-500 mt-0.5">{opt.desc}</div>
+                    <div className="text-11 text-ink-500 mt-0.5">{opt.desc}</div>
                   </Button>
                 )
               })}
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <span className="text-10 text-ink-500">快捷预设：</span>
+              <span className="text-11 text-ink-500">快捷预设：</span>
               {PROJECT_PRESETS.filter(preset => preset.projectType === 'custom').map(preset => (
                 <Button
                   key={preset.id}
@@ -196,7 +196,7 @@ export default function ProjectCreateForm({
                   {preset.name}
                 </Button>
               ))}
-              <span className="text-10 text-ink-600">套用后仍可点「选择功能模块」微调</span>
+              <span className="text-11 text-ink-600">套用后仍可点「选择功能模块」微调</span>
             </div>
             {form.projectType === 'custom' && (
               <div className="mt-2 flex items-center gap-2 flex-wrap">

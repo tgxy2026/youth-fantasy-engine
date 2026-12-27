@@ -238,7 +238,7 @@ export default function GuidePage({ onNavigate, ctx }: Props) {
                   <Button variant="secondary" size="xs" onClick={() => onNavigate(id)} className="px-2.5 rounded-lg hover:border-amber/50 hover:text-amber transition-colors">
                     {i + 1}. {tab.name}
                   </Button>
-                  {i < FILL_ORDER.length - 1 && <span className="text-ink-600 text-10">→</span>}
+                  {i < FILL_ORDER.length - 1 && <span className="text-ink-600 text-11">→</span>}
                 </div>
               )
             })}
@@ -253,7 +253,7 @@ export default function GuidePage({ onNavigate, ctx }: Props) {
         defaultOpen={false}
         title="全部功能页签"
         icon={<BookOpen size={14} />}
-        badge={<span className="text-10 px-1.5 py-0.5 rounded bg-ink-800 text-ink-300 border border-ink-700 ws-num">{allTabCount} 项</span>}
+        badge={<span className="text-11 px-1.5 py-0.5 rounded bg-ink-800 text-ink-300 border border-ink-700 ws-num">{allTabCount} 项</span>}
         summary="按分组浏览所有页签职责并直达"
         extra={
           <HelpPopover title="全部功能页签" width="21rem">
@@ -276,7 +276,7 @@ export default function GuidePage({ onNavigate, ctx }: Props) {
                 <div className="flex items-center gap-2 mb-2 px-1">
                   <span className="w-1 h-3 rounded-full bg-amber/70" />
                   <span className="text-12 font-semibold text-ink-200">{group}</span>
-                  <span className="text-10 text-ink-600">{items.length} 项</span>
+                  <span className="text-11 text-ink-600">{items.length} 项</span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-x-6 gap-y-1">
                   {items.map(item => {
@@ -290,7 +290,7 @@ export default function GuidePage({ onNavigate, ctx }: Props) {
                       >
                         <div className="flex items-center gap-2">
                           <span className={`flex-1 min-w-0 text-13 font-medium transition-colors ${enabled ? 'text-ink-100 group-hover:text-amber' : 'text-ink-500'}`}>{item.name}</span>
-                          {!enabled && <span className="shrink-0 text-9 px-1 py-0.5 rounded bg-ink-700 text-ink-400">未启用</span>}
+                          {!enabled && <span className="shrink-0 text-11 px-1 py-0.5 rounded bg-ink-700 text-ink-400">未启用</span>}
                         </div>
                         <div className={`text-11 mt-0.5 line-clamp-1 ${enabled ? 'text-ink-400' : 'text-ink-600'}`}>{item.description}</div>
                       </Button>
@@ -324,7 +324,7 @@ export default function GuidePage({ onNavigate, ctx }: Props) {
         defaultOpen={false}
         title="核心创作方法论"
         icon={<Lightbulb size={14} />}
-        badge={<span className="text-10 px-1.5 py-0.5 rounded bg-ink-800 text-ink-300 border border-ink-700 ws-num">{TIPS.length} 条</span>}
+        badge={<span className="text-11 px-1.5 py-0.5 rounded bg-ink-800 text-ink-300 border border-ink-700 ws-num">{TIPS.length} 条</span>}
         summary="12 条网文实操心法，动笔前后随时查阅"
         extra={
           <HelpPopover title="核心创作方法论" width="21rem">

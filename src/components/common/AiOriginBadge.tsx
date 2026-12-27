@@ -40,7 +40,7 @@ export function AiOriginBadge({
   )
   const baseCls =
     `ai-origin-badge inline-flex items-center gap-1 rounded-full border border-info/40 bg-info/12 text-info font-medium leading-none select-none transition-colors shrink-0 ${
-      compact ? 'px-1.5 py-0.5 text-9' : 'px-1.5 py-0.5 text-10'
+      compact ? 'px-1.5 py-0.5 text-11' : 'px-1.5 py-0.5 text-11'
     } ${onRemove ? 'cursor-pointer hover:bg-info/20 hover:border-info/65' : ''} ${className}`
 
   if (onRemove) {

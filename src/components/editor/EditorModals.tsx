@@ -338,7 +338,7 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
       <div className="mb-4">
         <div className="text-12 font-semibold text-ink-100 mb-2 flex items-center gap-2">
           本地错别字词库
-          <span className="text-10 font-normal text-ink-500">（无需模型）</span>
+          <span className="text-11 font-normal text-ink-500">（无需模型）</span>
         </div>
         {!checked ? <div className="text-12 text-ink-400">检测中…</div> : typoHits.length === 0 ? (
           <div className="py-3 text-center text-12 text-success">本章未检出常见错别字 ✓</div>
@@ -366,7 +366,7 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
       <div className="border-t border-ink-700 pt-4">
         <div className="text-12 font-semibold text-ink-100 mb-2 flex items-center gap-2">
           AI 校对
-          <span className="text-10 font-normal text-ink-500">（需模型 · 两块可分别跑）</span>
+          <span className="text-11 font-normal text-ink-500">（需模型 · 两块可分别跑）</span>
         </div>
 
         <div className="flex items-center gap-2 mb-3">
@@ -493,7 +493,7 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
                         className={`flex items-start gap-2 text-12 bg-ink-800 border rounded-lg px-3 py-2 transition-colors ${
                           locateHighlight === key ? 'border-amber/70 ring-1 ring-amber/40' : 'border-ink-700'}`}
                       >
-                        <span className={`px-1.5 py-0.5 rounded border shrink-0 whitespace-nowrap text-10 ${badgeOf(iss.type)}`}>{iss.type}</span>
+                        <span className={`px-1.5 py-0.5 rounded border shrink-0 whitespace-nowrap text-11 ${badgeOf(iss.type)}`}>{iss.type}</span>
                         <div className="flex-1 min-w-0">
                           <div className="text-ink-200">
                             「<span className="text-amber/90">{iss.quote}</span>」

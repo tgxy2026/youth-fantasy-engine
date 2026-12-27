@@ -40,7 +40,7 @@ function fmtMs(ms: number): string {
 function Stat({ label, value, danger }: { label: string; value: string; danger?: boolean }) {
   return (
     <div className="rounded-lg border border-ink-700 yfe-surface-3 px-3 py-2">
-      <div className="text-10 text-ink-500">{label}</div>
+      <div className="text-11 text-ink-500">{label}</div>
       <div className={`text-15 font-semibold tabular-nums ${danger ? 'text-danger' : 'text-ink-100'}`}>{value}</div>
     </div>
   )
@@ -184,7 +184,7 @@ export default function AIUsagePanel() {
         </>
       )}
 
-      <p className="mt-3 text-10 leading-relaxed text-ink-500">
+      <p className="mt-3 text-11 leading-relaxed text-ink-500">
         口径：每次模型调用记一条（实际模型 / 耗时 / 首字耗时 / 是否被内容政策拒绝）。
         费用由服务商按其价目收取，本页只记用量、不折算金额。
         token 与速度只在厂商返回真实用量时记录（流式多数不回 usage，缺失时留空而不估算）。
@@ -207,7 +207,7 @@ export default function AIUsagePanel() {
               <p>只记事件与功能名，<b>不记任何正文</b>；数据只在本机，不上传、不进备份。</p>
             </div>
           </HelpPopover>
-          <span className="text-10 text-ink-500">仅存本机</span>
+          <span className="text-11 text-ink-500">仅存本机</span>
           <div className="ml-auto">
             <Button variant="bare" size="xs" onClick={() => void clearMetrics()} className="gap-1 text-11 text-ink-400 hover:text-danger">
               <Trash2 size={11} /> 清空

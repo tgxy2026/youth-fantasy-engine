@@ -153,7 +153,7 @@ export default function TableRelationGroups({ tab, model, ctx, onOpenMentions, s
                           {!rOpen && status && <span className="text-11 text-ink-500 truncate">{status}</span>}
                           {dirty && <span className="w-1.5 h-1.5 rounded-full bg-amber shrink-0" title={UNSAVED_CHANGES_HINT} />}
                         </Button>
-                        <Button variant="icon-danger" onClick={() => removeRow(row.id)} className="opacity-40 group-hover:opacity-100 transition-all p-1 shrink-0" aria-label="删除此条关系" title="删除此条关系">
+                        <Button variant="icon-danger" onClick={() => removeRow(row.id)} className="opacity-40 group-hover:opacity-100 transition-[opacity,color] duration-150 p-1 shrink-0" aria-label="删除此条关系" title="删除此条关系">
                           <Trash2 size={12} />
                         </Button>
                         {/* 资料提及（3.1 P1）：目标取**所在文件夹的人物** —— 文件夹视图里这行关系
@@ -162,7 +162,7 @@ export default function TableRelationGroups({ tab, model, ctx, onOpenMentions, s
                         {onOpenMentions && !g.unnamed && (
                           <Button variant="bare" iconOnly size="xs"
                             onClick={() => onOpenMentions(g.name, readAliases(tab.id, row.data))}
-                            className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all shrink-0"
+                            className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-[opacity,color] duration-150 shrink-0"
                             title={`查看「${g.name}」在正文中的提及`}
                           >
                             <Search size={12} />
@@ -172,7 +172,7 @@ export default function TableRelationGroups({ tab, model, ctx, onOpenMentions, s
                           <Button variant="bare" iconOnly size="xs"
                             onClick={() => setFillRow(row)}
                             disabled={!writingReady}
-                            className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all shrink-0 disabled:opacity-30 disabled:cursor-not-allowed"
+                            className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-[opacity,color] duration-150 shrink-0 disabled:opacity-30 disabled:cursor-not-allowed"
                             title="AI 补全本行空白：只填这一行未填写的字段，不影响其他行 / 表"
                           >
                             <Sparkles size={12} />

@@ -149,7 +149,7 @@ export default function OutlineHeader({
         <div className="mt-3 flex items-center gap-3">
           <div className="flex-1 h-1 bg-ink-700/60 rounded-full overflow-hidden">
             <div
-              className="h-full bg-amber/70 rounded-full transition-all duration-500"
+              className="h-full bg-amber/70 rounded-full transition-[width] duration-500"
               style={{ width: `${totalFields ? (filledCount / totalFields) * 100 : 0}%` }}
             />
           </div>

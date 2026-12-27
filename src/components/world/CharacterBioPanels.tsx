@@ -354,7 +354,7 @@ export function BatchScanPanel({
                   <div className="min-w-0 flex-1 text-11">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-amber font-medium">{c.node.chapterNo > 0 ? `第${c.node.chapterNo}章` : '未标章'}</span>
-                      <span className="px-1.5 py-px rounded text-9 bg-ink-800 border border-ink-700 text-ink-300">{c.node.tag}</span>
+                      <span className="px-1.5 py-px rounded text-11 bg-ink-800 border border-ink-700 text-ink-300">{c.node.tag}</span>
                       <span className="text-ink-100 font-medium">{c.node.title}</span>
                       {c.duplicate && <span className="text-10 text-ink-500">（事件轴已有相似节点）</span>}
                     </div>

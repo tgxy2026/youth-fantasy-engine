@@ -328,7 +328,7 @@ style={{ maxHeight: foldVh('60vh') }}>
             if (entry.kind === 'header') {
               const Icon = entry.docType ? TYPE_ICON[entry.docType] : Zap
               return (
-                <div key={entry.key} className="flex items-center gap-1.5 px-4 py-1 text-10 text-ink-500 sticky top-0 bg-ink-850/95">
+                <div key={entry.key} className="flex items-center gap-1.5 px-4 py-1 text-11 text-ink-500 sticky top-0 bg-ink-850/95">
                   <Icon size={11} className="text-amber/70" />
                   {entry.label} · {entry.count}
                 </div>
@@ -346,7 +346,7 @@ style={{ maxHeight: foldVh('60vh') }}>
                   className={`w-full text-left !justify-start px-4 py-2 flex items-start gap-2.5 transition-colors
                     ${active ? 'bg-amber/15' : 'hover:bg-ink-800/60'}`}
                 >
-                  <span className="mt-0.5 text-10 px-1.5 py-px rounded shrink-0 border border-amber/35 text-amber">
+                  <span className="mt-0.5 text-11 px-1.5 py-px rounded shrink-0 border border-amber/35 text-amber">
                     跳转
                   </span>
                   <span className="min-w-0 flex-1">
@@ -368,7 +368,7 @@ style={{ maxHeight: foldVh('60vh') }}>
                 className={`w-full text-left !justify-start px-4 py-2 flex items-start gap-2.5 transition-colors
                   ${active ? 'bg-amber/15' : 'hover:bg-ink-800/60'}`}
               >
-                <span className={`mt-0.5 text-10 px-1.5 py-px rounded shrink-0 border
+                <span className={`mt-0.5 text-11 px-1.5 py-px rounded shrink-0 border
                   ${type === 'chapter' ? 'border-info/30 text-info' : type === 'character' ? 'border-violet-400/30 text-violet-300' : 'border-success/30 text-success'}`}>
                   {r.source}
                   {r.hitCount != null && r.hitCount > 1 && (
@@ -387,7 +387,7 @@ style={{ maxHeight: foldVh('60vh') }}>
         </div>
 
         {/* 底部提示 */}
-        <div className="flex items-center gap-3 px-4 h-9 border-t border-ink-700 text-10 text-ink-600 bg-ink-900/60">
+        <div className="flex items-center gap-3 px-4 h-9 border-t border-ink-700 text-11 text-ink-600 bg-ink-900/60">
           <span className="flex items-center gap-1"><Hash size={10} />{flat.length} 条结果</span>
           <span className="flex-1" />
           <span>↑↓ 选择 · 回车打开 · Esc 关闭</span>

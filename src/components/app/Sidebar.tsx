@@ -354,10 +354,10 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="text-13 font-semibold text-ink-50 truncate tracking-tight" title={projectName}>{projectName}</span>
-            <span className="text-10 text-ink-500 shrink-0 ws-num">{APP_VERSION_LABEL}</span>
+            <span className="text-11 text-ink-500 shrink-0 ws-num">{APP_VERSION_LABEL}</span>
             {ctx.collection && (
               <span
-                className="text-9 leading-none px-1 py-0.5 rounded border border-amber/25 bg-amber/15 text-amber shrink-0 whitespace-nowrap"
+                className="text-11 leading-none px-1 py-0.5 rounded border border-amber/25 bg-amber/15 text-amber shrink-0 whitespace-nowrap"
                 title="合集项目"
               >
                 {collectionShortLabelOf(ctx.collection)}
@@ -426,10 +426,10 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
                     const active = activeTab === tab.id
                     const subPadLeft = focusActive ? 'pl-8' : 'pl-9'
                     const tabClass = focusActive
-                      ? `group w-full text-left !justify-start px-2.5 py-2.5 rounded-xl transition-all duration-150 flex items-center gap-2.5 border ${active
+                      ? `group w-full text-left !justify-start px-2.5 py-2.5 rounded-xl transition-[background-color,border-color,color] duration-150 flex items-center gap-2.5 border ${active
                         ? 'bg-amber/12 text-amber border-amber/35 shadow-sm'
                         : 'text-ink-200 hover:text-ink-50 hover:bg-ink-800/75 border-ink-700/35 hover:border-ink-700/70'}`
-                      : `group w-full text-left !justify-start px-2.5 py-1.5 pl-4 rounded-lg text-13 transition-all duration-150 flex items-center gap-2 border ${active
+                      : `group w-full text-left !justify-start px-2.5 py-1.5 pl-4 rounded-lg text-13 transition-[background-color,border-color,color] duration-150 flex items-center gap-2 border ${active
                         ? 'bg-amber/12 text-amber font-medium border-amber/30'
                         : 'text-ink-300 hover:text-ink-100 hover:bg-ink-800/70 border-transparent'}`
                     const renderTabBody = (trailing: React.ReactNode) => (focusActive ? (
@@ -486,7 +486,7 @@ export default function Sidebar({ activeTab, onNavigate, focusGroup, navMode = '
                                     onClick={() => onNavigate(v.id)}
                                     aria-current={v.id === activeTab ? 'page' : undefined}
                                     aria-label={v.name}
-                                    className={`flex-1 text-left !justify-start px-2.5 py-1.5 ${subPadLeft} rounded-lg text-13 transition-all duration-150 flex items-center gap-1.5
+                                    className={`flex-1 text-left !justify-start px-2.5 py-1.5 ${subPadLeft} rounded-lg text-13 transition-[background-color,border-color,color] duration-150 flex items-center gap-1.5
                                       ${v.id === activeTab
                                         ? 'bg-amber/12 text-amber font-medium border border-amber/30'
                                         : 'text-ink-300 hover:text-ink-100 hover:bg-ink-800/70 border border-transparent'}`}

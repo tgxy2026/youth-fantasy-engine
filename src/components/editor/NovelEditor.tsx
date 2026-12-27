@@ -447,7 +447,7 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
         {active ? (
           <>
             {/* 标题/状态/保存常驻；次工具按用途收纳，行高随实际内容分配。 */}
-            <div className="shrink-0 border-b border-ink-700/70 bg-ink-900/75 backdrop-blur-sm" data-editor-toolbar data-guide="editor-toolbar">
+            <div className="shrink-0 border-b border-ink-700/70 bg-ink-900/95" data-editor-toolbar data-guide="editor-toolbar">
             <NovelEditorPrimaryBar
               chapterCompact={chapterCompact} onOpenChapterDrawer={() => setChapterDrawer(true)}
               flat={flat} activeIdx={activeIdx} active={active}

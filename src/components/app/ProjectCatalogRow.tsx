@@ -56,7 +56,7 @@ export default function ProjectCatalogRow({
             {project.name}
           </div>
           {collectionLabel && (
-            <span className="shrink-0 rounded px-1 py-px text-9 leading-tight text-amber bg-amber/12 border border-amber/25">
+            <span className="shrink-0 rounded px-1 py-px text-11 leading-tight text-amber bg-amber/12 border border-amber/25">
               {collectionLabel}
             </span>
           )}

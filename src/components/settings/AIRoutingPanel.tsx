@@ -66,13 +66,13 @@ export default function AIRoutingPanel({
                 </select>
               </div>
               <div className="mt-1 flex items-center gap-1.5 pl-[3.75rem]">
-                <span className="shrink-0 text-10 text-ink-600">备用</span>
+                <span className="shrink-0 text-11 text-ink-600">备用</span>
                 {Array.from({ length: MAX_FALLBACKS }, (_, i) => {
                   const value = usable.some(p => p.id === fb[i]) ? fb[i] : ''
                   return (
                     <select
                       key={i}
-                      className="min-w-0 flex-1 bg-ink-800 border border-ink-700 rounded-md text-ink-300 text-10 px-2 py-1 outline-none focus:border-amber/40 disabled:opacity-40"
+                      className="min-w-0 flex-1 bg-ink-800 border border-ink-700 rounded-md text-ink-300 text-11 px-2 py-1 outline-none focus:border-amber/40 disabled:opacity-40"
                       value={value}
                       disabled={i > 0 && !fb[i - 1]}
                       onChange={e => onFallback(role, i, e.target.value)}

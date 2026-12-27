@@ -196,7 +196,7 @@ export default function ChapterContextPanel({
       <header className="flex items-center gap-2 px-3 h-10 border-b border-ink-700 shrink-0">
         <BookOpen size={14} className="text-amber" />
         <span className="shrink-0 whitespace-nowrap text-12 font-semibold text-ink-200">本章资料</span>
-        <span className="min-w-0 flex-1 text-10 text-ink-500 truncate" title={chapterTitle}>
+        <span className="min-w-0 flex-1 text-11 text-ink-500 truncate" title={chapterTitle}>
           {chapterNo > 0 ? `第${chapterNo}章 · ` : ''}{chapterTitle}
         </span>
         <Button variant="icon-muted" onClick={onClose} className="p-1" title="收起"><X size={16} /></Button>
@@ -215,7 +215,7 @@ export default function ChapterContextPanel({
         ))}
       </nav>
       {/* 3.4.0 · B：读取/保存失败分条说明 —— 不能把「没读出来」混成「没绑定」，更不能允许在失败态写覆盖 */}
-      {(bindingError || outlineError || catalogError) && <div role="status" className="px-3 py-1.5 space-y-1 text-10 text-danger border-b border-ink-700/60">
+      {(bindingError || outlineError || catalogError) && <div role="status" className="px-3 py-1.5 space-y-1 text-11 text-danger border-b border-ink-700/60">
         {bindingError && <div className="flex items-start gap-1">
           <span className="min-w-0 flex-1">{bindingError}</span>
           <Button variant="secondary" size="xs" onClick={retryBinding}><RefreshCw size={11} className="mr-0.5" />重试</Button>
@@ -223,13 +223,13 @@ export default function ChapterContextPanel({
         {outlineError && <div>{outlineError}；稍后重新打开本章资料可再试。</div>}
         {catalogError && <div>{catalogError}；已固定条目是否仍存在暂时无法确认。</div>}
       </div>}
-      {loadingError && !(bindingError || outlineError || catalogError) && <div role="status" className="px-3 py-1.5 text-10 text-danger">{loadingError}</div>}
+      {loadingError && !(bindingError || outlineError || catalogError) && <div role="status" className="px-3 py-1.5 text-11 text-danger">{loadingError}</div>}
 
       {activeTab === 'outline' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
-              <span className="text-10 text-ink-400 shrink-0">绑定细纲</span>
+              <span className="text-11 text-ink-400 shrink-0">绑定细纲</span>
               <button
                 id="chapter-outline-binding"
                 type="button"
@@ -269,18 +269,18 @@ export default function ChapterContextPanel({
             )}
 
             {suggestedOutline && (
-              <div className="flex items-center justify-between gap-2 rounded-md border border-amber/30 bg-amber/10 px-2 py-1 text-10 text-amber">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-amber/30 bg-amber/10 px-2 py-1 text-11 text-amber">
                 <span className="truncate">按章号匹配到「{suggestedOutline.name}」</span>
                 <Button variant="secondary" size="xs" onClick={() => selectOutline(suggestedOutline.id)}>确认绑定</Button>
               </div>
             )}
 
             <div className="flex items-center justify-between gap-2">
-              <p className="text-9 text-ink-500 leading-relaxed flex-1">
+              <p className="text-11 text-ink-500 leading-relaxed flex-1">
                 绑定与固定只作用于<b className="text-ink-400">当前这一章</b>；共用的细纲内容仍在「章节细纲」页编辑。
               </p>
               {chapters.length > 0 && outlineCards.length > 0 && (
-                <Button variant="secondary" size="xs" disabled={!bindingLoaded} onClick={() => void openBatchModal()} className="shrink-0 text-10 text-amber">
+                <Button variant="secondary" size="xs" disabled={!bindingLoaded} onClick={() => void openBatchModal()} className="shrink-0 text-11 text-amber">
                   <Sparkles size={10} className="mr-0.5" /> 批量补绑
                 </Button>
               )}
@@ -289,13 +289,13 @@ export default function ChapterContextPanel({
           {bindingStatus === 'loading' && <p className="text-11 text-ink-500">正在读取本章绑定…</p>}
           {outline ? (
             <>
-              <div className="flex items-center justify-between gap-2 text-10 text-ink-500">
+              <div className="flex items-center justify-between gap-2 text-11 text-ink-500">
                 <span className="truncate">资料来源：章节细纲 · {outline.name}</span>
                 <button type="button" className="text-amber hover:text-amber/80 shrink-0" onClick={() => onOpenRecord({ kind: 'outline', projectId, tabId: 'chapter-outline', id: outline.id })}>打开原卡 →</button>
               </div>
               <div className="rounded-lg border border-ink-700/80 yfe-surface-3 p-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-10 text-ink-300">正文与细纲对照</span>
+                  <span className="text-11 text-ink-300">正文与细纲对照</span>
                   <Button
                     variant="secondary"
                     size="xs"
@@ -327,7 +327,7 @@ export default function ChapterContextPanel({
                     {planBusy ? '对照中…' : '开始核对'}
                   </Button>
                 </div>
-                <p className="mt-1 text-9 text-ink-500 leading-relaxed">
+                <p className="mt-1 text-11 text-ink-500 leading-relaxed">
                   用本章细纲里已填的计划逐条对照正文，判定「已体现 / 部分体现 / 未找到体现 / 与计划不同 / 证据不足」。引文必须逐字来自正文，摘不出原句就判证据不足。
                 </p>
                 {planReview && (
@@ -342,10 +342,10 @@ export default function ChapterContextPanel({
                           : it.status === 'different' ? 'text-amber'
                             : it.status === 'partial' ? 'text-amber' : 'text-ink-500'
                       return (
-                        <li key={it.planFieldId} className="border-t border-ink-700/60 pt-1 text-10 leading-relaxed">
+                        <li key={it.planFieldId} className="border-t border-ink-700/60 pt-1 text-11 leading-relaxed">
                           <span className={`${tone} mr-1`}>{label}</span>
                           <span className="text-ink-300">{it.planQuote.slice(0, 40)}{it.planQuote.length > 40 ? '…' : ''}</span>
-                          <div className="text-9 text-ink-500">
+                          <div className="text-11 text-ink-500">
                             {it.reason}
                             {it.bodyQuotes.length > 0 && (
                               <span className="ml-1 text-ink-400">· 正文依据：{it.bodyQuotes[0].slice(0, 30)}</span>
@@ -359,12 +359,12 @@ export default function ChapterContextPanel({
               </div>
               {groups.length ? groups.map((group, index) => (
                 <div key={`${group.label}-${index}`} className="rounded-lg border border-ink-700/80 yfe-surface-3 p-2">
-                  <div className="text-10 font-medium text-amber/90 mb-1">{group.label}</div>
+                  <div className="text-11 font-medium text-amber/90 mb-1">{group.label}</div>
                   <dl className="space-y-2">
                     {group.values.map(item => <div key={item.label}>
-                      <dt className="flex items-center gap-1.5 text-10 text-ink-500">
+                      <dt className="flex items-center gap-1.5 text-11 text-ink-500">
                         {item.label}
-                        {item.purpose && <span className="rounded bg-amber/10 px-1 py-0.5 text-9 text-amber">{item.purpose}</span>}
+                        {item.purpose && <span className="rounded bg-amber/10 px-1 py-0.5 text-11 text-amber">{item.purpose}</span>}
                       </dt>
                       <dd className="text-11 text-ink-200 whitespace-pre-wrap break-words leading-relaxed">{item.value}</dd>
                     </div>)}
@@ -373,11 +373,11 @@ export default function ChapterContextPanel({
               )) : <p className="text-11 text-ink-500">这张细纲卡目前没有已填写的字段。</p>}
               {outlineSuggestions.length > 0 && (
                 <div className="rounded-lg border border-ink-700 yfe-surface-3 p-2 space-y-2">
-                  <div className="text-10 font-medium text-ink-300">细纲中提到的登记资料</div>
-                  <p className="text-9 text-ink-500 leading-relaxed">按名称、别称或编号做字面匹配。唯一匹配可直接固定；同名资料会列出候选供你选择。固定只方便本章查看，不会自动加入 AI 续写请求；导出 WCP 网页资料包时会自动带入。</p>
+                  <div className="text-11 font-medium text-ink-300">细纲中提到的登记资料</div>
+                  <p className="text-11 text-ink-500 leading-relaxed">按名称、别称或编号做字面匹配。唯一匹配可直接固定；同名资料会列出候选供你选择。固定只方便本章查看，不会自动加入 AI 续写请求；导出 WCP 网页资料包时会自动带入。</p>
                   {outlineSuggestions.map(suggestion => (
                     <div key={`${suggestion.fieldKey}|${suggestion.term}`} className="border-t border-ink-700/60 pt-1.5">
-                      <div className="mb-1 text-9 text-ink-500">
+                      <div className="mb-1 text-11 text-ink-500">
                         <span className="text-ink-300">{suggestion.fieldLabel}</span>
                         {suggestion.purpose && <span className="ml-1 text-amber">· {suggestion.purpose}</span>}
                         <span className="ml-1">· 命中“{suggestion.term}”{suggestion.ambiguous ? '，同名多条，请选择' : '，唯一匹配'}</span>
@@ -386,7 +386,7 @@ export default function ChapterContextPanel({
                         {suggestion.candidates.map(candidate => (
                           <button key={chapterContextRefKey(candidate.ref)} type="button"
                             disabled={!bindingLoaded || candidate.pinned} onClick={() => pin(candidate.ref)}
-                            className="w-full flex items-center gap-1.5 rounded px-1.5 py-1 text-left text-10 text-ink-300 hover:bg-ink-800 disabled:cursor-default disabled:opacity-60">
+                            className="w-full flex items-center gap-1.5 rounded px-1.5 py-1 text-left text-11 text-ink-300 hover:bg-ink-800 disabled:cursor-default disabled:opacity-60">
                             <Pin size={11} className="text-amber shrink-0" />
                             <span className="min-w-0 flex-1 truncate">{candidate.pinned ? '已固定：' : '固定：'}{candidate.name} · {candidate.source}</span>
                           </button>
@@ -427,18 +427,18 @@ export default function ChapterContextPanel({
             <button key={chapterContextRefKey(item.ref)} type="button" disabled={!bindingLoaded} onClick={() => pin(item.ref)}
               className="w-full text-left rounded-lg px-2 py-1.5 hover:bg-ink-800 flex items-center gap-2">
               <Pin size={12} className="text-amber shrink-0" />
-              <span className="min-w-0 flex-1"><span className="block truncate text-11 text-ink-100">{item.name}</span><span className="block truncate text-10 text-ink-500">{item.source}{item.value ? ` · ${item.value}` : ''}</span></span>
-              <span className="text-10 text-amber">固定</span>
+              <span className="min-w-0 flex-1"><span className="block truncate text-11 text-ink-100">{item.name}</span><span className="block truncate text-11 text-ink-500">{item.source}{item.value ? ` · ${item.value}` : ''}</span></span>
+              <span className="text-11 text-amber">固定</span>
             </button>
-          )) : <p className="px-2 py-1 text-10 text-ink-500">{catalogError ? '资料目录读取失败，暂时无法搜索；可稍后重新打开本章资料。' : '没有找到可固定的资料。'}</p> : <p className="px-2 py-1 text-10 text-ink-500">正在读取资料…</p>)}
+          )) : <p className="px-2 py-1 text-11 text-ink-500">{catalogError ? '资料目录读取失败，暂时无法搜索；可稍后重新打开本章资料。' : '没有找到可固定的资料。'}</p> : <p className="px-2 py-1 text-11 text-ink-500">正在读取资料…</p>)}
           <div>
-            <div className="px-1 py-1 text-10 text-ink-500">固定资料 · {pinned.length}</div>
+            <div className="px-1 py-1 text-11 text-ink-500">固定资料 · {pinned.length}</div>
             {pinned.length === 0 ? <p className="px-2 py-2 text-11 text-ink-500">暂时没有固定资料。固定只方便本章查看，不会自动加入 AI 续写请求；导出 WCP 网页资料包时会自动带入。</p> : pinned.map(({ ref, item, unavailable }) => (
               <div key={chapterContextRefKey(ref)} className="rounded-lg px-2 py-1.5 hover:bg-ink-800 flex items-start gap-2">
                 <Users size={12} className="text-amber mt-0.5 shrink-0" />
                 <button type="button" disabled={!item} onClick={() => onOpenRecord(ref)} className="text-left min-w-0 flex-1 disabled:cursor-default">
                   <span className="block truncate text-11 text-ink-100">{item?.name ?? ref.id}</span>
-                  <span className="block text-10 text-ink-500">{item ? `${item.source}${item.value ? ` · ${item.value}` : ''}` : unavailable}</span>
+                  <span className="block text-11 text-ink-500">{item ? `${item.source}${item.value ? ` · ${item.value}` : ''}` : unavailable}</span>
                 </button>
                 <button type="button" disabled={!bindingLoaded} onClick={() => unpin(ref)} className="text-ink-500 hover:text-danger p-0.5 disabled:opacity-40" title="移除固定资料"><PinOff size={12} /></button>
               </div>
@@ -449,15 +449,15 @@ export default function ChapterContextPanel({
 
       {activeTab === 'quotes' && (
         <div className="flex-1 overflow-y-auto p-2">
-          <p className="px-1 pb-2 text-10 text-ink-500">正文命中已登记的资料名称；“正文提及”只表示文本命中，不代表作者指定了出场安排。</p>
+          <p className="px-1 pb-2 text-11 text-ink-500">正文命中已登记的资料名称；“正文提及”只表示文本命中，不代表作者指定了出场安排。</p>
           {referenced.length === 0 ? <p className="p-3 text-11 text-ink-500">当前正文没有命中已登记的角色或世界设定。</p> : referenced.map((item, index) => {
             const quote = locateBodyQuote(item.name, bodyText)
             return <button key={`${chapterContextRefKey(item.ref)}|${item.name}|${index}`} type="button" onClick={() => onOpenRecord(item.ref)}
               className="w-full rounded-lg px-2 py-1.5 text-left hover:bg-ink-800 flex items-start gap-2">
               <FileText size={12} className="text-amber mt-0.5 shrink-0" />
               <span className="min-w-0 flex-1"><span className="block truncate text-11 text-ink-100">{item.name}{item.aliasOf ? `（${item.aliasOf}的别称）` : ''}</span>
-                <span className="block text-10 text-ink-500">正文提及 · {tabLabel(item.tabId)}{quote.located ? ` · 第 ${quote.paragraphIndex + 1} 段` : ''}</span></span>
-              <span className="text-9 text-ink-500">→</span>
+                <span className="block text-11 text-ink-500">正文提及 · {tabLabel(item.tabId)}{quote.located ? ` · 第 ${quote.paragraphIndex + 1} 段` : ''}</span></span>
+              <span className="text-11 text-ink-500">→</span>
             </button>
           })}
         </div>
@@ -495,7 +495,7 @@ export default function ChapterContextPanel({
         />
       )}
 
-      <footer className="px-3 py-2 border-t border-ink-700 text-10 text-ink-500 leading-relaxed shrink-0">
+      <footer className="px-3 py-2 border-t border-ink-700 text-11 text-ink-500 leading-relaxed shrink-0">
         跟随当前章：切换章节会换成那一章自己的绑定与固定项，正文草稿与光标留在编辑区。
         <span className="mt-1 block">固定只方便本章查看；续写是否带入固定资料，仍按「颉文姬 · 编辑 → 续写 → 给 AI 的资料」里你勾选的来源，不因打开这个抽屉而改变；导出 WCP 网页资料包时会自动带入这些固定资料。</span>
         {!docked && <span className="mt-1 block text-ink-600">窄窗口下抽屉浮在正文右侧，按 Esc 或右上角 × 收起，快捷键与工具栏都仍可用。</span>}

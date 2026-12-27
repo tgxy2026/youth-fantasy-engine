@@ -205,22 +205,22 @@ export default function DraftReviewPanel({
                             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                               <input value={r.name} onChange={e => editField(r.key, r.nameKey, e.target.value)}
                                 className={`${EDIT_INPUT} min-w-[6rem] flex-1`} />
-                              <span className={`shrink-0 rounded border px-1 py-px text-10 ${tag.cls}`}>{tag.text}</span>
-                              <span className={`shrink-0 text-10 tabular-nums ${confCls(r.confidence)}`}
+                              <span className={`shrink-0 rounded border px-1 py-px text-11 ${tag.cls}`}>{tag.text}</span>
+                              <span className={`shrink-0 text-11 tabular-nums ${confCls(r.confidence)}`}
                                 title="置信度：原文有据 +0.2，多章一致 +0.2，冲突 −0.3">
                                 {r.confidence.toFixed(2)}
                               </span>
                               {r.matched && (
-                                <span className="shrink-0 text-10 text-ink-500">已有「{r.matched.name}」</span>
+                                <span className="shrink-0 text-11 text-ink-500">已有「{r.matched.name}」</span>
                               )}
                               {!!r.foldedNames?.length && (
-                                <span className="shrink-0 text-10 text-ink-500"
+                                <span className="shrink-0 text-11 text-ink-500"
                                   title={`已把同一对象的其他写法并入本行：${r.foldedNames.join('、')}（都进了别称，未丢弃）`}>
                                   已并入 {r.foldedNames.length} 个写法
                                 </span>
                               )}
                               {r.variantOf && (
-                                <span className="shrink-0 text-10 text-amber"
+                                <span className="shrink-0 text-11 text-amber"
                                   title={`疑似与「${r.variantOf}」为同一对象（名称是同一核心词的另一种写法）——默认不勾，若确为两个对象请直接勾上`}>
                                   疑似同物「{r.variantOf}」
                                 </span>
@@ -238,35 +238,35 @@ export default function DraftReviewPanel({
                           <div className="mx-2 mb-2 rounded border border-ink-700 bg-ink-900/60 px-2 py-1.5">
                             {r.fields.map(f => (
                               <div key={f.key} className="flex items-start gap-2 py-0.5">
-                                <span className="w-20 shrink-0 pt-0.5 text-10 text-ink-500">{f.label}</span>
+                                <span className="w-20 shrink-0 pt-0.5 text-11 text-ink-500">{f.label}</span>
                                 <input value={f.value} onChange={e => editField(r.key, f.key, e.target.value)}
                                   className={EDIT_INPUT} />
                               </div>
                             ))}
                             {r.quotes.length > 0 && (
                               <div className="mt-1.5 border-t border-ink-700/60 pt-1">
-                                <div className="text-10 text-ink-500">原文引用</div>
+                                <div className="text-11 text-ink-500">原文引用</div>
                                 {r.quotes.slice(0, 3).map((q, i) => (
-                                  <div key={i} className="text-10 leading-relaxed text-ink-400">「{q}」</div>
+                                  <div key={i} className="text-11 leading-relaxed text-ink-400">「{q}」</div>
                                 ))}
                               </div>
                             )}
                             {r.chapters.length > 1 && (
-                              <div className="mt-1 text-10 text-ink-500">出现在第 {r.chapters.join('、')} 章（已合并为一条）</div>
+                              <div className="mt-1 text-11 text-ink-500">出现在第 {r.chapters.join('、')} 章（已合并为一条）</div>
                             )}
                             {!!r.foldedNames?.length && (
-                              <div className="mt-1 text-10 text-ink-400">
+                              <div className="mt-1 text-11 text-ink-400">
                                 已并入同一对象的其他写法：{r.foldedNames.join('、')}（都写进了别称，没有丢弃任何名字）
                               </div>
                             )}
                             {r.variantOf && (
-                              <div className="mt-1 text-10 leading-relaxed text-amber">
+                              <div className="mt-1 text-11 leading-relaxed text-amber">
                                 疑似与「{r.variantOf}」为同一对象（名称是同一核心词的另一种写法），默认不勾选 ——
                                 若两者确实是不同对象，直接勾上即可。
                               </div>
                             )}
                             {r.matched && (
-                              <div className="mt-1 text-10 text-amber">
+                              <div className="mt-1 text-11 text-amber">
                                 项目里已有「{r.matched.name}」——若不是同一对象，请改名后再写入。
                               </div>
                             )}
@@ -276,7 +276,7 @@ export default function DraftReviewPanel({
                               //  · 字段值冲突（B2：同一字段在不同章给出互不包含的值）→ 问「哪个值对」
                               //    且**不能写「默认不勾选」** —— 字段冲突只扣置信度、未必掉到阈值以下，
                               //    写成不勾是误导（2026-09-18 实机验收时发现文案照搬了上面那套）
-                              <div key={i} className="mt-1 text-10 leading-relaxed text-amber">
+                              <div key={i} className="mt-1 text-11 leading-relaxed text-amber">
                                 {c.field === '实体类型'
                                   ? `注意：${c.field}不一致：这条按「${c.incoming}」抽出，但同名实体已按「${c.existing}」抽出过。默认不勾选 —— 请确认它们是不是同一个对象，再二选一。`
                                   : `注意：${c.field}前后不一致：一处写「${c.existing}」、一处写「${c.incoming}」。本行暂取更完整的那份，写入前请确认哪个对。`}

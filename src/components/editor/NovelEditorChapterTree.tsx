@@ -281,7 +281,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       <Upload size={11} className="text-amber" /> {pieceMode ? '导出全书（合集）' : '导出全本（一卷一章）'}
                     </Button>
                     <div className="my-1 mx-2 border-t border-ink-700" />
-                    <div className="px-3 py-1 text-10 text-ink-500">导出全文（多格式）</div>
+                    <div className="px-3 py-1 text-11 text-ink-500">导出全文（多格式）</div>
                     <Button variant="bare"
                       onClick={() => { setExportOpen(false); setExportFormatTab('markdown') }}
                       className="w-full text-left !justify-start px-3 py-1.5 text-12 text-ink-100 hover:bg-ink-700 flex items-center gap-2"
@@ -316,7 +316,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       <Upload size={11} className="text-amber" /> 导出全书（平台粘贴版）
                     </Button>
                     <div className="my-1 mx-2 border-t border-ink-700" />
-                    <div className="px-3 py-1 text-10 text-ink-500">{pieceMode ? '按篇目导出' : '按卷导出'}</div>
+                    <div className="px-3 py-1 text-11 text-ink-500">{pieceMode ? '按篇目导出' : '按卷导出'}</div>
                     {volumes.length === 0 ? (
                       <div className="px-3 py-1.5 text-11 text-ink-500">{pieceMode ? '暂无篇目' : '暂无分卷'}</div>
                     ) : volumes.map(vol => (
@@ -332,7 +332,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       </Button>
                     ))}
                     <div className="my-1 mx-2 border-t border-ink-700" />
-                    <div className="px-3 py-1 text-10 text-ink-500">{pieceMode ? '按小节导出' : '按章节导出'}</div>
+                    <div className="px-3 py-1 text-11 text-ink-500">{pieceMode ? '按小节导出' : '按章节导出'}</div>
                     <Button variant="bare"
                       disabled={allChapters.length === 0}
                       onClick={async () => {
@@ -431,7 +431,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       <FilePlus size={11} className="text-amber" />
                       <span className="flex-1 min-w-0 text-left whitespace-nowrap">新建最新章节</span>
                       {/* 卷名可能很长（作者会写「第一卷 · 少年出山」这种）：截断而不是把菜单撑破 */}
-                      <span className="shrink min-w-0 max-w-[92px] truncate text-10 text-ink-500">
+                      <span className="shrink min-w-0 max-w-[92px] truncate text-11 text-ink-500">
                         {latestTarget ? latestTarget.volumeTitle : (pieceMode ? '暂无篇目' : '暂无分卷')}
                       </span>
                     </Button>
@@ -443,7 +443,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                     >
                       <FilePlus2 size={11} className="text-amber" />
                       <span className="flex-1 min-w-0 text-left whitespace-nowrap">新建自由章节</span>
-                      <span className="shrink-0 text-10 text-ink-500">{pieceMode ? '不归篇' : '不归卷'}</span>
+                      <span className="shrink-0 text-11 text-ink-500">{pieceMode ? '不归篇' : '不归卷'}</span>
                     </Button>
                   </div>
                 </>
@@ -473,7 +473,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                   e.target.value = ''
                   if (v) void batch.batchSetStatus(v)
                 }}
-                className="h-6 rounded-lg border border-ink-700 bg-ink-800 px-1 text-10 text-ink-200 outline-none focus:border-amber/50"
+                className="h-6 rounded-lg border border-ink-700 bg-ink-800 px-1 text-11 text-ink-200 outline-none focus:border-amber/50"
               >
                 <option value="">状态…</option>
                 {CHAPTER_STATUS_OPTIONS.map(s => (
@@ -490,7 +490,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                     e.target.value = ''
                     if (v) void batch.batchMoveToVolume(v)
                   }}
-                  className="h-6 max-w-[96px] rounded-lg border border-ink-700 bg-ink-800 px-1 text-10 text-ink-200 outline-none focus:border-amber/50"
+                  className="h-6 max-w-[96px] rounded-lg border border-ink-700 bg-ink-800 px-1 text-11 text-ink-200 outline-none focus:border-amber/50"
                 >
                   <option value="">{pieceMode ? '移篇目…' : '移卷…'}</option>
                   {volumes.map(v => (
@@ -518,7 +518,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
           )}
           {visibleChapterIds && hiddenBefore > 0 && (
             <Button variant="bare" onClick={() => setWindowExtra(n => n + 1)}
-              className="w-full mb-1 px-2 py-1.5 rounded-md text-10 text-ink-500 hover:text-amber transition-colors"
+              className="w-full mb-1 px-2 py-1.5 rounded-md text-11 text-ink-500 hover:text-amber transition-colors"
               title={pieceMode ? '展开篇目后同时渲染的行数有上限；点这里向上放出一屏' : '展开卷后同时渲染的行数有上限；点这里向上放出一屏'}>
               上方还有 {hiddenBefore} {unit} · 显示更多
             </Button>
@@ -582,14 +582,14 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                     {vol.title}
                   </span>
                   {pieceMode && vol.pieceStatus && (
-                    <span className="shrink-0 rounded px-1 text-9 text-amber bg-amber/10" title="篇目状态">{vol.pieceStatus}</span>
+                    <span className="shrink-0 rounded px-1 text-10 text-amber bg-amber/10" title="篇目状态">{vol.pieceStatus}</span>
                   )}
-                  <span className="shrink-0 text-9 text-ink-600 group-hover:hidden">{chs.length}{pieceMode ? '节' : '章'}·{(volWords / 10000).toFixed(1)}万</span>
+                  <span className="shrink-0 text-10 text-ink-600 group-hover:hidden">{chs.length}{pieceMode ? '节' : '章'}·{(volWords / 10000).toFixed(1)}万</span>
                   <div className="hidden group-hover:flex group-focus-within:flex items-center shrink-0 gap-0.5">
                   {pieceMode && !free && (
                     <Button variant="bare" iconOnly size="xs"
                       onClick={() => setProfileVol(vol)}
-                      className="text-ink-400 hover:text-amber transition-all"
+                      className="text-ink-400 hover:text-amber transition-colors duration-150"
                       title="篇目档案（状态 / 目标字数 / 标签 / 备注）"
                       aria-label="篇目档案"
                     >
@@ -598,7 +598,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                   )}
                   <Button variant="bare" iconOnly size="xs"
                     onClick={() => setNamePrompt({ kind: 'addCh', title: pieceMode ? '新建小节' : '新建章节', def: pieceMode ? `第${nextChapterNo}节` : `第${nextChapterNo}章`, payload: vol.id })}
-                    className="text-ink-400 hover:text-amber transition-all"
+                    className="text-ink-400 hover:text-amber transition-colors duration-150"
                     title={pieceMode ? '新建小节' : '新建章'}
                   >
                     <FilePlus2 size={12} />
@@ -608,7 +608,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       title={pieceMode ? '删除该篇目' : '删除该卷'}
                       aria-label={pieceMode ? '删除该篇目' : '删除该卷'}
                       onClick={() => removeVolume(vol)}
-                      className="p-0.5 transition-all">
+                      className="p-0.5 transition-colors duration-150">
                       <Trash2 size={12} />
                     </Button>
                   )}
@@ -667,7 +667,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                             {writeState.map.get(ch.id)?.length ? (
                               <span
                                 data-chapter-write-issue
-                                className="shrink-0 text-9 leading-none text-amber"
+                                className="shrink-0 text-10 leading-none text-amber"
                                 title={`这章正文已保存，但还没收尾：${writeState.map.get(ch.id)!.join('；')}`
                                   + (writeState.writtenCount.get(ch.id)
                                     ? `（本轮设定已登记 ${writeState.writtenCount.get(ch.id)} 条，可在设定表核对）`
@@ -679,7 +679,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                             {/* 系统派生的正文序号：与章名无关，改名字它也不会变（合集内不显示全书连号） */}
                             {!hideNumbers && (
                             <span
-                              className="text-9 text-ink-600 shrink-0 tabular-nums w-4 text-right"
+                              className="text-10 text-ink-600 shrink-0 tabular-nums min-w-[1.25rem] text-right"
                               title={ch.excludeFromNumbering ? '不计入序号（序章 / 番外 / 后记）' : (pieceMode ? '正文序号' : '正文序号（由卷序与章序派生）')}
                             >
                               {chapterSeqs.get(ch.id) || ''}
@@ -734,7 +734,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                       </Button>
                     )}
                     {chs.length > 0 && visibleChs.length === 0 && (
-                      <div className="px-2 py-1 text-10 text-ink-500">
+                      <div className="px-2 py-1 text-11 text-ink-500">
                         {pieceMode ? '本篇' : '本卷'} {chs.length} {unit}在当前窗口外，可点上/下方「显示更多」
                       </div>
                     )}
@@ -745,7 +745,7 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
           })}
           {visibleChapterIds && hiddenAfter > 0 && (
             <Button variant="bare" onClick={() => setWindowExtra(n => n + 1)}
-              className="w-full mt-1 px-2 py-1.5 rounded-md text-10 text-ink-500 hover:text-amber transition-colors"
+              className="w-full mt-1 px-2 py-1.5 rounded-md text-11 text-ink-500 hover:text-amber transition-colors"
               title={pieceMode ? '展开篇目后同时渲染的行数有上限；点这里向下放出一屏' : '展开卷后同时渲染的行数有上限；点这里向下放出一屏'}>
               下方还有 {hiddenAfter} {unit} · 显示更多
             </Button>

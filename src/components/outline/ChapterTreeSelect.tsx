@@ -110,7 +110,7 @@ export default function ChapterTreeSelect({ volumes, chapters, value, onChange, 
           {open ? <ChevronDown size={12} className="shrink-0 text-ink-500" /> : <ChevronRight size={12} className="shrink-0 text-ink-500" />}
           {opts?.free && <Inbox size={11} className="shrink-0 text-ink-500" />}
           <span className={`min-w-0 flex-1 truncate text-12 font-semibold ${opts?.free ? 'text-ink-400' : 'text-ink-100'}`}>{title}</span>
-          <span className="shrink-0 text-9 text-ink-600">
+          <span className="shrink-0 text-11 text-ink-600">
             {keyword ? `${shown.length}/${list.length}` : list.length}章
           </span>
         </div>
@@ -135,7 +135,7 @@ export default function ChapterTreeSelect({ volumes, chapters, value, onChange, 
                   <span className="min-w-0 flex-1 truncate text-11" title={c.title || '（未命名）'}>
                     {c.title || '（未命名）'}
                   </span>
-                  {c.excludeFromNumbering && <span className="shrink-0 text-9 text-ink-600">不计号</span>}
+                  {c.excludeFromNumbering && <span className="shrink-0 text-11 text-ink-600">不计号</span>}
                 </button>
               )
             })}

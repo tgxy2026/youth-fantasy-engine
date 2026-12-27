@@ -50,16 +50,16 @@ export default function DashboardWeekChart({
             // 整列撑满 h-32：列本身若靠内容撑高，柱子的百分比高度就没有可参照的确定高度 → 塌成 0
             <div key={d.date} className="flex-1 h-full flex flex-col items-center gap-1.5 group">
               {/* 字数常显：原先 opacity-0 要悬停才出现，配合柱子塌陷会被误判为"没数据" */}
-              <span className="text-9 text-ink-400 group-hover:text-amber transition-colors">{d.words}</span>
+              <span className="text-11 text-ink-400 group-hover:text-amber transition-colors ws-num">{d.words}</span>
               {/* 图表区撑满剩余高度，给柱子的百分比高度一个确定的参照父级 */}
-              <div className="w-full flex-1 flex items-end">
+              <div className="w-full flex-1 flex items-end border-b border-ink-700/60">
                 {/* 柱子用实心 amber：amber/40 在浅色主题（护眼/羊皮卷）下对比度仅约 1.5:1 */}
                 <div
-                  className="w-full rounded-t bg-amber group-hover:bg-amber-soft transition-all duration-300"
+                  className="w-full rounded-t bg-amber group-hover:bg-amber-soft transition-[height,background-color] duration-300"
                   style={{ height: `${Math.max((d.words / maxDay) * 100, 2)}%` }}
                 />
               </div>
-              <span className="text-9 text-ink-500">{d.date.slice(5)}</span>
+              <span className="text-11 text-ink-500 ws-num">{d.date.slice(5)}</span>
             </div>
           ))}
         </div>

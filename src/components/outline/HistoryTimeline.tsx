@@ -342,7 +342,7 @@ export default function HistoryTimeline({ rows, calendars, calendarRule = DEFAUL
                   >
                     <div
                       onClick={() => setSelected(d)}
-                      className={`bg-ink-850 border border-l-0 rounded-lg p-2.5 cursor-pointer transition-all
+                      className={`bg-ink-850 border border-l-0 rounded-lg p-2.5 cursor-pointer transition-[border-color,background-color,box-shadow] duration-150
                         ${active && color ? `${color.ring} ring-2 border-amber/40` : 'border-ink-700 hover:border-ink-600'}`}
                     >
                       <div className={`text-10 ${textCls} font-semibold mb-0.5 flex items-center gap-1`}>
@@ -370,7 +370,7 @@ export default function HistoryTimeline({ rows, calendars, calendarRule = DEFAUL
                       )}
                       {d.status && (
                         <div className="mt-1.5">
-                          <span className={`text-9 px-1.5 py-0.5 rounded ${STATUS_STYLE[d.status] ?? 'bg-ink-700 text-ink-300'}`}>{d.status}</span>
+                          <span className={`text-11 px-1.5 py-0.5 rounded ${STATUS_STYLE[d.status] ?? 'bg-ink-700 text-ink-300'}`}>{d.status}</span>
                         </div>
                       )}
                     </div>
@@ -386,7 +386,7 @@ export default function HistoryTimeline({ rows, calendars, calendarRule = DEFAUL
             return (
               <div
                 key={`dot-${gi}-${g.key}`}
-                className={`absolute rounded-full bg-amber ring-4 ring-ink-900 transition-all ${active ? 'scale-125' : ''}`}
+                className={`absolute rounded-full bg-amber ring-4 ring-ink-900 transition-[transform,background-color] duration-150 ${active ? 'scale-125' : ''}`}
                 style={{ left: groupX(gi) - POINT_R, top: axisY - POINT_R, width: POINT_R * 2, height: POINT_R * 2, zIndex: 11 }}
               />
             )

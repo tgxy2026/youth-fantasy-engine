@@ -127,7 +127,7 @@ export function ChapterNotesPane({
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       {status === 'failed' && (
-        <div role="status" className="px-3 py-2 text-10 text-danger border-b border-ink-700/60 flex items-center gap-2">
+        <div role="status" className="px-3 py-2 text-11 text-danger border-b border-ink-700/60 flex items-center gap-2">
           <span className="flex-1 min-w-0">{error || '读取批注失败，已停用编辑防止覆盖。'}</span>
           <Button variant="secondary" size="xs" onClick={onRetry}><RefreshCw size={11} className="mr-0.5" />重试</Button>
         </div>
@@ -140,7 +140,7 @@ export function ChapterNotesPane({
               key={cat}
               type="button"
               onClick={() => setDraftCategory(cat)}
-              className={`px-2 py-0.5 rounded text-10 border transition-colors ${
+              className={`px-2 py-0.5 rounded text-11 border transition-colors ${
                 draftCategory === cat
                   ? 'border-amber/50 bg-amber/15 text-amber'
                   : 'border-ink-700 text-ink-400 hover:text-ink-200'
@@ -149,10 +149,10 @@ export function ChapterNotesPane({
               {CAT_LABEL[cat]}
             </button>
           ))}
-          <span className="ml-auto text-9 text-ink-500">锚定当前选区/光标</span>
+          <span className="ml-auto text-11 text-ink-500">锚定当前选区/光标</span>
         </div>
         {selPreview && (
-          <div className="rounded border border-ink-700/70 bg-ink-950/60 px-2 py-1 text-10 text-ink-400 truncate" title={selQuote}>
+          <div className="rounded border border-ink-700/70 bg-ink-950/60 px-2 py-1 text-11 text-ink-400 truncate" title={selQuote}>
             将锚定选区：「{selPreview}」
           </div>
         )}
@@ -183,7 +183,7 @@ export function ChapterNotesPane({
               key={key}
               type="button"
               onClick={() => setFilter(key)}
-              className={`px-1.5 py-0.5 rounded text-9 ${
+              className={`px-1.5 py-0.5 rounded text-11 ${
                 filter === key ? 'bg-ink-700 text-amber' : 'text-ink-500 hover:text-ink-200'
               }`}
             >
@@ -203,13 +203,13 @@ export function ChapterNotesPane({
             note.resolved ? 'border-ink-700/50 bg-ink-900/40 opacity-65' : 'border-ink-700 yfe-surface-3'
           }`}>
             <div className="flex items-center gap-1.5">
-              <span className="rounded bg-ink-800 px-1.5 py-0.5 text-9 text-amber shrink-0">
+              <span className="rounded bg-ink-800 px-1.5 py-0.5 text-11 text-amber shrink-0">
                 {CAT_LABEL[note.category]}
               </span>
               {locStatus === 'orphaned' ? (
-                <span className="text-9 text-danger">原句已改（位置待确认）</span>
+                <span className="text-11 text-danger">原句已改（位置待确认）</span>
               ) : locStatus === 'reanchored' ? (
-                <span className="text-9 text-amber">已按上下文重锚定</span>
+                <span className="text-11 text-amber">已按上下文重锚定</span>
               ) : null}
               <div className="ml-auto flex items-center gap-1">
                 <button type="button" onClick={() => void onToggleResolved(note.id)} disabled={status !== 'ready'}
@@ -224,7 +224,7 @@ export function ChapterNotesPane({
             </div>
             <div className="text-ink-100 leading-relaxed break-words">{note.body}</div>
             {note.quote && (
-              <div className="rounded bg-ink-950/60 px-2 py-1 text-10 text-ink-400 line-clamp-2">
+              <div className="rounded bg-ink-950/60 px-2 py-1 text-11 text-ink-400 line-clamp-2">
                 “{note.quote}”
               </div>
             )}

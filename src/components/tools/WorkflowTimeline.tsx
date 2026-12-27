@@ -90,7 +90,7 @@ export default function WorkflowTimeline({ progress, running, summaries = {}, cl
       <div className="flex items-center gap-2">
         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-ink-700">
           <div
-            className={`h-full transition-all ${progress.status === 'error' ? 'bg-red-400' : progress.status === 'cancelled' ? 'bg-ink-500' : 'bg-amber'}`}
+            className={`h-full transition-[width,background-color] duration-200 ${progress.status === 'error' ? 'bg-red-400' : progress.status === 'cancelled' ? 'bg-ink-500' : 'bg-amber'}`}
             style={{ width: `${pct}%` }}
           />
         </div>

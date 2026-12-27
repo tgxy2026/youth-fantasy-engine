@@ -610,7 +610,7 @@ export default function ParallelSetSheet({ tab }: { tab: TabDef }) {
                 <Globe2 size={12} className="text-ink-300" />
                 <span className="text-12 text-ink-200">正在填：{selSub.name}</span>
                 {!activeIds.includes(selSub.id) && (
-                  <span className="rounded border border-ink-600 px-1 text-9 text-ink-400">已完结 · 不发 AI</span>
+                  <span className="rounded border border-ink-600 px-1 text-11 text-ink-400">已完结 · 不发 AI</span>
                 )}
                 <span className="ml-auto flex items-center gap-1.5">
                   <Button size="xs" variant="secondary"

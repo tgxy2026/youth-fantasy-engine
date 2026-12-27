@@ -164,7 +164,7 @@ style={{ zIndex: Z.pageTip }}
 
       {/* 收边提示 */}
       {tucked && (
-        <div className="absolute -top-6 right-2 text-9 text-ink-500 whitespace-nowrap pointer-events-none">双击展开</div>
+        <div className="absolute -top-6 right-2 text-11 text-ink-500 whitespace-nowrap pointer-events-none">双击展开</div>
       )}
     </div>
   )

@@ -475,12 +475,12 @@ export default function StoryTimeline({ rows, calendars, calendarRule = DEFAULT_
                         >
                           <div
                             onClick={() => setSelected(d)}
-                            className={`bg-ink-850 border border-l-0 rounded-lg p-2.5 cursor-pointer transition-all relative
+                            className={`bg-ink-850 border border-l-0 rounded-lg p-2.5 cursor-pointer transition-[border-color,background-color,box-shadow] duration-150 relative
                               ${regressed.includes(d.id) ? 'border-rose-500/60 ring-2 ring-rose-500/30'
                                 : active && color ? `${color.ring} ring-2 border-amber/40` : 'border-ink-700 hover:border-ink-600'}`}
                           >
                             {regressed.includes(d.id) && (
-                              <span className="absolute -top-1.5 -right-1.5 flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-rose-500 text-white text-9 font-bold shadow" title="时间倒流：发生时间早于前序事件">
+                              <span className="absolute -top-1.5 -right-1.5 flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-rose-500 text-white text-11 font-bold shadow" title="时间倒流：发生时间早于前序事件">
                                 <AlertTriangle size={8} /> 倒流
                               </span>
                             )}
@@ -502,7 +502,7 @@ export default function StoryTimeline({ rows, calendars, calendarRule = DEFAULT_
                             )}
                             {d.check && (
                               <div className="mt-1.5">
-                                <span className={`text-9 px-1.5 py-0.5 rounded ${CHECK_STYLE[d.check] ?? 'bg-ink-700 text-ink-300'}`}>{d.check}</span>
+                                <span className={`text-11 px-1.5 py-0.5 rounded ${CHECK_STYLE[d.check] ?? 'bg-ink-700 text-ink-300'}`}>{d.check}</span>
                               </div>
                             )}
                           </div>
@@ -521,7 +521,7 @@ export default function StoryTimeline({ rows, calendars, calendarRule = DEFAULT_
                 return (
                   <div
                     key={`dot-${gi}-${t}`}
-                    className={`absolute rounded-full bg-amber ring-4 ring-ink-900 transition-all ${active ? 'scale-125' : ''}`}
+                    className={`absolute rounded-full bg-amber ring-4 ring-ink-900 transition-[transform,background-color] duration-150 ${active ? 'scale-125' : ''}`}
                     style={{ left: groupX(gi) - POINT_R, top: laneY(idx) - POINT_R, width: POINT_R * 2, height: POINT_R * 2, zIndex: 11 }}
                   />
                 )

@@ -126,16 +126,16 @@ export function ForeshadowBoard({ onNavigateTab, onClose }: { onNavigateTab: (ta
                     <div key={b.code} className="rounded bg-ink-850 border border-ink-700 px-2 py-1.5">
                       <div className="flex items-center justify-between">
                         <span className="text-11 font-semibold text-amber">{b.code}</span>
-                        <span className="text-9 text-ink-500">{b.importance}</span>
+                        <span className="text-11 text-ink-500">{b.importance}</span>
                       </div>
-                      <div className="text-10 text-ink-300 mt-0.5 truncate" title={b.content}>{b.content}</div>
+                      <div className="text-11 text-ink-300 mt-0.5 truncate" title={b.content}>{b.content}</div>
                       {b.span != null && (
-                        <div className="text-9 text-ink-500 mt-0.5">跨度 {b.span} 章</div>
+                        <div className="text-11 text-ink-500 mt-0.5">跨度 {b.span} 章</div>
                       )}
                     </div>
                   ))}
                   {(byStatus.get(col.status) ?? []).length === 0 && (
-                    <div className="text-10 text-ink-600 text-center py-2">—</div>
+                    <div className="text-11 text-ink-600 text-center py-2">—</div>
                   )}
                 </div>
               </div>
@@ -403,7 +403,7 @@ export function StyleAudit({ content, chapterId, onClose }: { content: string; c
               {aiStyle.map((f, i) => (
                 <div key={i} className="rounded-lg border border-ink-700 yfe-surface-3 px-3 py-2">
                   <div className="flex items-center gap-2 mb-0.5">
-                    <span className={`px-1.5 py-px rounded text-10 ${f.level === '严重' ? 'bg-danger/15 text-danger' : f.level === '中等' ? 'bg-amber/15 text-amber' : 'bg-info/15 text-info'}`}>{f.level}</span>
+                    <span className={`px-1.5 py-px rounded text-11 ${f.level === '严重' ? 'bg-danger/15 text-danger' : f.level === '中等' ? 'bg-amber/15 text-amber' : 'bg-info/15 text-info'}`}>{f.level}</span>
                     <span className="text-11 text-ink-400">{f.type}</span>
                   </div>
                   {f.quote && <div className="text-12 text-ink-200 mb-0.5">「{f.quote}」</div>}

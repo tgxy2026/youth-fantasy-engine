@@ -108,7 +108,7 @@ export default function DashboardWritingCalendar({
           <Zap size={15} className={streak > 0 ? 'text-amber' : 'text-ink-600'} />
           <div>
             <div className="text-15 font-bold text-ink-50 leading-none">{streak} <span className="text-11 font-normal text-ink-400">天连续码字</span></div>
-            <div className="text-10 text-ink-500 mt-0.5">{todayWords > 0 ? '今日已打卡 ✓' : '今天还没动笔，去写两章？'}</div>
+            <div className="text-11 text-ink-500 mt-0.5">{todayWords > 0 ? '今日已打卡 ✓' : '今天还没动笔，去写两章？'}</div>
           </div>
         </div>
       </div>
@@ -126,7 +126,7 @@ export default function DashboardWritingCalendar({
               <ChevronRight size={14} />
             </Button>
             {calYear !== thisYear && (
-              <Button variant="bare" className="ml-1 text-10 text-amber" onClick={() => setCalYear(thisYear)}>回到今年</Button>
+              <Button variant="bare" className="ml-1 text-11 text-amber" onClick={() => setCalYear(thisYear)}>回到今年</Button>
             )}
             {/* 年度统计：横向一行，label + 值 + 备注并列；窄窗口自动换行 */}
             <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-1">
@@ -137,9 +137,9 @@ export default function DashboardWritingCalendar({
                 { k: '最佳单日', v: `${yearGrid.best.words.toLocaleString()} 字`, s: yearGrid.best.date || '暂无记录' },
               ].map(c => (
                 <div key={c.k} className="flex items-baseline gap-1.5" title={c.k + '：' + c.s}>
-                  <span className="text-10 text-ink-500">{c.k}</span>
+                  <span className="text-11 text-ink-500">{c.k}</span>
                   <span className="text-13 font-bold text-ink-50 tabular-nums">{c.v}</span>
-                  <span className="text-9 text-ink-600 hidden sm:inline">{c.s}</span>
+                  <span className="text-11 text-ink-500 hidden sm:inline">{c.s}</span>
                 </div>
               ))}
             </div>
@@ -148,7 +148,7 @@ export default function DashboardWritingCalendar({
           <div className="grid pb-1" style={{ gridTemplateColumns: `repeat(${yearGrid.weeks}, minmax(0, 1fr))` }}>
             {Array.from({ length: yearGrid.weeks }, (_, w) => {
               const lab = yearGrid.months.find(m => m.col === w)
-              return <div key={w} className="text-9 text-ink-600 leading-none truncate">{lab ? lab.label : ''}</div>
+              return <div key={w} className="text-10 text-ink-600 leading-none truncate">{lab ? lab.label : ''}</div>
             })}
           </div>
           {/* 热力网格：列＝周（周一→周日），格子 aspect-square ⇒ 随容器宽度等比方，天然撑满 */}
@@ -169,7 +169,7 @@ export default function DashboardWritingCalendar({
               />
             ))}
           </div>
-          <div className="flex items-center gap-1.5 mt-2 text-9 text-ink-500">
+          <div className="flex items-center gap-1.5 mt-2 text-11 text-ink-500">
             <span>少</span>
             <span data-heat={0} className="w-2.5 h-2.5 rounded-[2px] bg-ink-800 inline-block" />
             <span data-heat={1} className="w-2.5 h-2.5 rounded-[2px] bg-amber/40 inline-block" />

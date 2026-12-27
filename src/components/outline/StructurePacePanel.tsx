@@ -57,7 +57,7 @@ function BandStrip({ alignments, mode }: { alignments: BeatAlignment[]; mode: 'i
             title={`${a.name}：${label}`}
           >
             {w >= 8 && <span className="px-1 text-10" style={{ color: mono ? ink : beatColor(i) }}>{a.name}</span>}
-            {w >= 4 && w < 8 && <span className="text-9" style={{ color: mono ? ink : beatColor(i) }}>·</span>}
+            {w >= 4 && w < 8 && <span className="text-10" style={{ color: mono ? ink : beatColor(i) }}>·</span>}
           </div>
         )
       })}
@@ -85,7 +85,7 @@ function HookStrip({ stats }: { stats: { name: string; count: number; kinds: str
             title={`${s.name}：${s.count} 个爽点${kinds}`}
           >
             {s.pct >= 8 && <span className="px-1 text-10" style={{ color: mono ? ink : beatColor(i) }}>{s.name} ×{s.count}</span>}
-            {s.pct >= 4 && s.pct < 8 && <span className="text-9" style={{ color: mono ? ink : beatColor(i) }}>·</span>}
+            {s.pct >= 4 && s.pct < 8 && <span className="text-10" style={{ color: mono ? ink : beatColor(i) }}>·</span>}
           </div>
         )
       })}

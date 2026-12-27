@@ -123,7 +123,7 @@ export function EditorSplitReferencePane({
               ) : (
                 m.outlineInfo.groups.map(g => (
                   <div key={g.label} className="rounded-lg border border-ink-700/80 yfe-surface-3 p-2">
-                    <div className="text-10 text-amber/90 font-medium mb-1">{g.label}</div>
+                    <div className="text-11 text-amber/90 font-medium mb-1">{g.label}</div>
                     <div className="text-11 text-ink-200 whitespace-pre-wrap break-words leading-relaxed select-text">{g.value}</div>
                   </div>
                 ))
@@ -162,12 +162,12 @@ export function EditorSplitReferencePane({
                 )}
                 {m.sortedBioNodes.length > 0 && (
                   <div className="space-y-1.5">
-                    <div className="text-10 text-ink-500">重要节点 · {m.sortedBioNodes.length}</div>
+                    <div className="text-11 text-ink-500">重要节点 · {m.sortedBioNodes.length}</div>
                     {m.sortedBioNodes.map(node => (
-                      <div key={node.id} className="rounded border border-ink-700/70 bg-ink-900/60 p-2 text-10 space-y-0.5">
+                      <div key={node.id} className="rounded border border-ink-700/70 bg-ink-900/60 p-2 text-11 space-y-0.5">
                         <div className="flex items-center justify-between gap-2 text-amber">
                           <span className="font-medium truncate">{node.title}</span>
-                          <span className="shrink-0 text-9 text-ink-500">
+                          <span className="shrink-0 text-11 text-ink-500">
                             {node.phase === 'prequel' ? '前传' : `第${node.chapterNo}章`}
                           </span>
                         </div>
@@ -182,7 +182,7 @@ export function EditorSplitReferencePane({
         </div>
       )}
 
-      <footer className="px-3 py-2 border-t border-ink-700 text-10 text-ink-500 shrink-0">
+      <footer className="px-3 py-2 border-t border-ink-700 text-11 text-ink-500 shrink-0">
         {docked ? '宽屏停靠模式：正文保持可读宽度；可随时对照或跳转编辑。' : '窄窗浮层模式：可随时收起，避免挤压正文字宽。'}
       </footer>
     </EditorSidePane>

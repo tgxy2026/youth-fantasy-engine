@@ -714,7 +714,7 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
                         />
                       ) : (
                         <span
-                          className="text-9 text-ink-500 ml-auto truncate"
+                          className="text-11 text-ink-500 ml-auto truncate"
                           title="双击编辑标题"
                           onDoubleClick={e => { e.stopPropagation(); beginCardEdit(c, 'title') }}
                         >
@@ -748,7 +748,7 @@ export default function PlotCanvas({ tab }: { tab: TabDef }) {
                     )}
                     {/* 3.7.0 · W2：来源台账已改 ⇒ 只读提示“来源已变化”，不改卡内容、不自动删卡 */}
                     {c.basedOnId && c.basedOnDigest && sourceDigests.get(c.basedOnId) !== undefined && sourceDigests.get(c.basedOnId) !== c.basedOnDigest && (
-                      <div className="px-2.5 pb-1.5 text-9 text-amber">来源已变化（章节台账改过，这张卡仍保留）</div>
+                      <div className="px-2.5 pb-1.5 text-11 text-amber">来源已变化（章节台账改过，这张卡仍保留）</div>
                     )}
                     <Button variant="bare" data-card-edit-btn="1"
                       onPointerDown={e => e.stopPropagation()}

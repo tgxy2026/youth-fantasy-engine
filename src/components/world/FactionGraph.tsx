@@ -269,7 +269,7 @@ export default function FactionGraph({ rows, onNavigate }: Props) {
                   ? <svg width="16" height="8" aria-hidden="true"><line x1="1" y1="4" x2="15" y2="4" style={{ stroke: monoInk }} strokeWidth="2" strokeDasharray={monoDash(t) || undefined} /></svg>
                   : <span className="w-2.5 h-2.5 rounded-full" style={{ background: colorOf(t) }} />}
                 {t}
-                {!REL_COLORS[t] && <span className="text-9 text-ink-500 bg-ink-900 px-1 rounded leading-none">自定义</span>}
+                {!REL_COLORS[t] && <span className="text-11 text-ink-500 bg-ink-900 px-1 rounded leading-none">自定义</span>}
               </span>
             ))
           })()}

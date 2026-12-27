@@ -123,9 +123,9 @@ export default function HelpCenter({ onNavigate, ctx, currentTabId, projectOpen 
             <ChevronLeft size={12} className="inline" /> 返回
           </Button>
           <h2 className="text-13 font-semibold text-ink-100 min-w-0 truncate">{article.title}</h2>
-          <span className="text-10 px-1.5 py-0.5 rounded bg-ink-700 text-ink-300 border border-ink-600 shrink-0">{article.group}</span>
+          <span className="text-11 px-1.5 py-0.5 rounded bg-ink-700 text-ink-300 border border-ink-600 shrink-0">{article.group}</span>
           <div className="flex-1" />
-          <span className="text-10 text-ink-500 shrink-0" title={`内容最近一次人工核对的软件版本：${article.verifiedAgainst}`}>
+          <span className="text-11 text-ink-500 shrink-0" title={`内容最近一次人工核对的软件版本：${article.verifiedAgainst}`}>
             核对于 {article.reviewedAt}
           </span>
         </header>
@@ -242,7 +242,7 @@ export default function HelpCenter({ onNavigate, ctx, currentTabId, projectOpen 
       <header className="px-5 py-3 bg-ink-800 border-b border-ink-700 flex flex-wrap items-center gap-2">
         <BookOpen size={14} className="text-amber" />
         <h2 className="text-13 font-semibold text-ink-100">使用答疑助手</h2>
-        <span className="text-10 text-ink-500">手册 {HELP_ARTICLES.length} 篇 · 覆盖 {coveredCount} 个页签</span>
+        <span className="text-11 text-ink-500">手册 {HELP_ARTICLES.length} 篇 · 覆盖 {coveredCount} 个页签</span>
         <div className="flex-1" />
         {/* 查手册 = 只读本地；问 AI = 用手册内容回答。两者明确分开，不含糊成一个「搜索框」 */}
         <div className="flex items-center gap-1">
@@ -313,7 +313,7 @@ export default function HelpCenter({ onNavigate, ctx, currentTabId, projectOpen 
                     className="flex-col items-stretch w-full text-left rounded-lg bg-ink-800 border border-ink-700 px-4 py-2.5 hover:border-amber/40 transition-colors">
                     <div className="flex items-center gap-2">
                       <span className="text-12 font-semibold text-ink-100">{hit.articleTitle}</span>
-                      <span className="text-10 px-1.5 py-0.5 rounded bg-ink-700 text-ink-300 border border-ink-600">{hit.group}</span>
+                      <span className="text-11 px-1.5 py-0.5 rounded bg-ink-700 text-ink-300 border border-ink-600">{hit.group}</span>
                     </div>
                     <div className="text-11 text-amber/80 mt-0.5">{hit.heading}</div>
                     <div className="text-11 text-ink-400 mt-1 leading-relaxed">{hit.excerpt}</div>
@@ -362,7 +362,7 @@ export default function HelpCenter({ onNavigate, ctx, currentTabId, projectOpen 
                       <div className="flex items-center gap-2 mb-2 px-1">
                         <span className="w-1 h-3 rounded-full bg-amber/70" />
                         <span className="text-12 font-semibold text-ink-200">{group}</span>
-                        <span className="text-10 text-ink-600">{list.length} 篇</span>
+                        <span className="text-11 text-ink-600">{list.length} 篇</span>
                       </div>
                       {catalog(list, '')}
                     </div>

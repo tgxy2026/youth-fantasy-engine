@@ -134,7 +134,7 @@ export default function AboutPage() {
             <section key={art.id} className="rounded-xl border border-ink-700/75 yfe-surface-2 p-4 space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-13 font-semibold text-ink-100">{art.title}</h3>
-                <span className="text-10 px-1.5 py-0.5 rounded bg-amber/15 text-amber border border-amber/30 ws-num">
+                <span className="text-11 px-1.5 py-0.5 rounded bg-amber/15 text-amber border border-amber/30 ws-num">
                   v{art.verifiedAgainst}
                 </span>
               </div>
@@ -221,7 +221,7 @@ export default function AboutPage() {
                     保存诊断包（.json）
                   </Button>
                 </div>
-                <p className="mt-2 text-10 leading-relaxed text-ink-500">
+                <p className="mt-2 text-11 leading-relaxed text-ink-500">
                   反馈问题时附上这份：版本、构建时间、运行形态、系统、数据规模、数据体检与 AI 配置概况。
                   两者内容同源，都不含任何作品内容、密钥与文件路径 —— 复制可直接粘贴，文件可当附件发。
                 </p>
@@ -230,7 +230,7 @@ export default function AboutPage() {
                  * 打开后错误会额外带上堆栈前 3 行（已去路径）。这是**用户自己**的取舍，
                  * 所以做成显式勾选，而不是默默记更多东西。
                  */}
-                <label className="mt-3 flex items-start gap-2 text-10 text-ink-400 cursor-pointer select-none">
+                <label className="mt-3 flex items-start gap-2 text-11 text-ink-400 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     defaultChecked={isDetailedErrorsOn()}
@@ -271,7 +271,7 @@ export default function AboutPage() {
                   >
                     <Download size={13} /> 前往 Gitee 下载 <ExternalLink size={11} />
                   </a>
-                  <p className="mt-3 text-10 leading-relaxed text-ink-500">
+                  <p className="mt-3 text-11 leading-relaxed text-ink-500">
                     换设备前请先在左下角设置中的存储区「导出全部数据」，再按目标版本的导入提示操作。
                   </p>
                 </>
@@ -293,7 +293,7 @@ export default function AboutPage() {
                   >
                     <Globe size={13} /> 打开网页版 <ExternalLink size={11} />
                   </a>
-                  <p className="mt-3 text-10 leading-relaxed text-ink-500">
+                  <p className="mt-3 text-11 leading-relaxed text-ink-500">
                     地址：<span className="font-mono text-ink-400">{WEB_APP_URL}</span>
                   </p>
                 </>
@@ -321,7 +321,7 @@ export default function AboutPage() {
                  * 🔴 「形态」必须由显式标志判断，不能靠取反猜（见 lib/app/env.ts 顶部教训）。
                  *    这里用与全应用一致的两面旗：WEB 优先、其次 PORTABLE、否则桌面。
                  */}
-                <p className="text-10 text-ink-500 leading-relaxed mb-4">
+                <p className="text-11 text-ink-500 leading-relaxed mb-4">
                   构建于 {formatBuildTime(APP_BUILD_TIME)} · {PLATFORM_LABEL[PLATFORM_FORM]}
                   {APP_BUILD_ID ? ` · 构建 ${APP_BUILD_ID.slice(0, 12)}` : ''}
                 </p>

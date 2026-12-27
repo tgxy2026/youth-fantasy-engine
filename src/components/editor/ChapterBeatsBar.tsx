@@ -57,7 +57,7 @@ export function ChapterBeatsBar({ open, setOpen, ctrl, writingReady, onExpandWit
           {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           <ListChecks size={12} className="text-amber/80" />
           <span>场景节拍</span>
-          <span className="text-10 text-ink-500 tabular-nums">
+          <span className="text-11 text-ink-500 tabular-nums">
             {ctrl.beats.length > 0 ? `${doneCount}/${ctrl.beats.length} 已完成` : '未添加'}
           </span>
         </button>
@@ -82,7 +82,7 @@ export function ChapterBeatsBar({ open, setOpen, ctrl, writingReady, onExpandWit
       {open && (
         <div className="mt-2 pb-1 space-y-2">
           {ctrl.status === 'failed' && (
-            <div role="status" className="flex items-center gap-2 text-10 text-danger">
+            <div role="status" className="flex items-center gap-2 text-11 text-danger">
               <span>{ctrl.error || '读取场景节拍失败，已停用修改防止覆盖。'}</span>
               <Button variant="secondary" size="xs" onClick={ctrl.retry}><RefreshCw size={10} className="mr-0.5" />重试</Button>
             </div>
@@ -113,7 +113,7 @@ export function ChapterBeatsBar({ open, setOpen, ctrl, writingReady, onExpandWit
                       size="xs"
                       disabled={!writingReady}
                       onClick={() => onExpandWithAi(b.text)}
-                      className="px-1.5 py-0.5 rounded text-10 text-ink-300 hover:bg-ink-800 hover:text-amber disabled:opacity-40"
+                      className="px-1.5 py-0.5 rounded text-11 text-ink-300 hover:bg-ink-800 hover:text-amber disabled:opacity-40"
                       title={writingReady ? '带入颉文姬续写面板展开成建议段' : '请先配置模型或连接 ACP'}
                     >
                       <Sparkles size={10} className="mr-0.5" /> 展开
@@ -122,7 +122,7 @@ export function ChapterBeatsBar({ open, setOpen, ctrl, writingReady, onExpandWit
                       variant="bare"
                       size="xs"
                       onClick={() => onExpandWithWcp(b.text)}
-                      className="px-1 py-0.5 rounded text-10 text-ink-400 hover:bg-ink-800 hover:text-amber"
+                      className="px-1 py-0.5 rounded text-11 text-ink-400 hover:bg-ink-800 hover:text-amber"
                       title="复制本节拍并打开 WCP 续写导出"
                     >
                       WCP

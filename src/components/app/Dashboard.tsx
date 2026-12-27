@@ -275,7 +275,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
     {
       label: '未回收伏笔',
       value: `${unf.length}`,
-      sub: '创作线索，按剧情计划跟进',
+      sub: '按剧情计划跟进',
       icon: <GitBranch size={16} />, color: 'text-info',
       help: '来自「伏笔追踪」中状态为「未回收」的条目。数量本身不代表错误或作品健康结论，可到伏笔追踪或编辑器的闭环看板逐条点检。',
     },
@@ -331,42 +331,42 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
         </div>
       </div>
 
-      {/* 统计卡：4 张用 2x2 / 4 列，3 张用 3 列，避免孤儿空位 */}
-      <div className={`grid gap-2 ${visibleStatCards.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
+      {/* 统计指标横带：单层容器 + 细线分隔，避免四张套娃小框截断标题 */}
+      <div className={`grid rounded-lg border border-line-subtle/75 bg-surface-panel/80 divide-y sm:divide-y-0 sm:divide-x divide-line-subtle/60 overflow-hidden ${visibleStatCards.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
         {visibleStatCards.map(card => (
-          <div key={card.label} className="bg-surface-panel/95 border border-line-subtle/80 rounded-lg px-3 py-2 ws-surface card-hover min-w-0">
+          <div key={card.label} className="px-3 py-2.5 min-w-0">
             <div className={`flex items-center gap-1 ${card.color}`}>
               {card.icon}
-              <span className="text-11 text-content-secondary truncate">{card.label}</span>
+              <span className="text-12 text-content-secondary whitespace-nowrap">{card.label}</span>
               <HelpPopover title={card.label} width="18rem" size={11}>
                 {card.help}
               </HelpPopover>
             </div>
-            <div className="mt-1 text-18 font-semibold text-content-primary tracking-tight ws-num truncate">{card.value}</div>
-            <div className="mt-0.5 text-10 text-content-muted truncate">{card.sub}</div>
+            <div className="mt-1 text-[20px] leading-tight font-semibold text-content-primary tracking-tight ws-num truncate">{card.value}</div>
+            <div className="mt-0.5 text-11 text-content-muted truncate">{card.sub}</div>
           </div>
         ))}
       </div>
 
-      {/* 近 7 日净增自适应走势图：收起燃尽图时保持紧凑；展开时自动伸展柱体区域，与右侧燃尽图对称无空洞 */}
-      <div className="flex flex-1 min-h-[3.25rem] flex-col gap-1.5 rounded-lg border border-ink-700/60 bg-ink-800/45 px-3 py-2">
-        <div className="flex items-center justify-between gap-2 text-10 text-ink-400 shrink-0">
+      {/* 近 7 日净增自适应走势图：去多余套框，以细底线承载节奏对比 */}
+      <div className="flex flex-1 min-h-[3.5rem] flex-col gap-1.5 pt-1">
+        <div className="flex items-center justify-between gap-2 text-11 text-ink-400 shrink-0">
           <span>近 7 日走势</span>
           <span className="text-ink-500 ws-num">
             峰值 {sparkMax > 1 || last7Days.some(d => d.words > 0) ? Math.max(0, ...last7Days.map(d => d.words)).toLocaleString() : '0'} 字
           </span>
         </div>
-        <div className="flex flex-1 min-h-7 items-end gap-2 min-w-0" role="img" aria-label={`近7日产量：${last7Days.map(d => `${d.label} ${d.words}字`).join('，')}`}>
+        <div className="flex flex-1 min-h-8 items-end gap-2 min-w-0 border-b border-ink-700/60" role="img" aria-label={`近7日产量：${last7Days.map(d => `${d.label} ${d.words}字`).join('，')}`}>
           {last7Days.map(d => {
-            const pct = d.words > 0 ? Math.max(14, Math.round((d.words / sparkMax) * 100)) : 5
+            const pct = d.words > 0 ? Math.max(12, Math.round((d.words / sparkMax) * 100)) : 4
             return (
               <div key={d.label} className="flex-1 flex flex-col items-center justify-end h-full min-w-0" title={`${d.label}：${d.words.toLocaleString()} 字`}>
                 <div
-                  className="w-full max-w-[2.75rem] rounded-t transition-all"
+                  className="w-full max-w-[2.75rem] rounded-t transition-[height,background-color] duration-300"
                   style={{
                     height: `${pct}%`,
                     background: d.words > 0
-                      ? (mono ? 'rgb(var(--ink-100))' : 'rgb(var(--amber) / 0.75)')
+                      ? (mono ? 'rgb(var(--ink-100))' : 'rgb(var(--amber) / 0.78)')
                       : (mono ? 'rgb(var(--ink-700))' : 'rgb(var(--ink-700) / 0.65)'),
                   }}
                 />
@@ -374,7 +374,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
             )
           })}
         </div>
-        <div className="flex items-center gap-2 text-9 text-ink-500 ws-num shrink-0">
+        <div className="flex items-center gap-2 text-11 text-ink-500 ws-num shrink-0">
           {last7Days.map(d => (
             <span key={d.label} className="flex-1 text-center truncate">{d.label}</span>
           ))}
@@ -390,12 +390,13 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
             {'项目创作概览，数字根据当前项目记录汇总，不需要重复手动维护。\n\n· 继续创作 / 项目起步清单 / 章节规划板：接着上次写、缺什么资料一眼看清、按卷排章规划（每章列出更新时间，并对「状态与正文对不上」的章给出 ⚠ 提示 —— 只提示，不会自动改状态）；每张章卡还显示该章的细纲绑定与固定资料条数（取自正文「本章资料」，不按章节名猜；未绑定写「未绑定细纲」，绑定的卡被删写「已失效」）；\n· 章节收藏集：把跨卷章节收在一起，按原有顺序浏览；删集不删章，失效成员会标出来；\n· 统计卡（最多四张）：累计字数 / 完稿章节 / 未回收伏笔 / 近 7 日产量（自定义项目未启用「伏笔追踪」时不显示「未回收伏笔」，仅三张）；\n· 详细统计与趋势：默认收起，点击展开；开合偏好仅保存在本机，不修改章节或目标。\n· 码字日历：在正文编辑器写作时自动打卡，年度热力图看全年节奏（可切换年份），右侧是全年产量 / 打卡天数 / 最长连续 / 最佳单日；\n· 近 7 日写作字数：来自「写作进度」手工登记的目标与实际；\n· 快捷入口：常用页签一键直达；\n· 番茄冲刺计时条：顶部可选 15 / 25 / 45 分钟与可选字数目标，按项目独立存在本机，切换页签不中断，结束时温和提示本轮净增字数；\n· 生成打卡分享卡：用 12 周微缩热力图与自定义座右铭生成 1080×608 打卡图，可复制或下载 PNG，只含进度统计不含正文与设定；\n· 分卷进度 / 创作建议：查看进度与可行动事项，普通建议不代表保存或同步故障。\n\n每个区块标题旁的 ? 都有更细的说明。'}
           </HelpPopover>
       } actions={
-        <Button variant="secondary" size="sm" onClick={() => setShareCardOpen(true)} title="生成不含正文与设定的写作进度打卡图">
-          <Sparkles size={13} /> 生成打卡分享卡
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <WordSprintBar key={`sprint-${projectId}`} projectId={projectId} currentWords={totalWords} compact />
+          <Button variant="secondary" size="sm" onClick={() => setShareCardOpen(true)} title="生成不含正文与设定的写作进度打卡图">
+            <Sparkles size={13} /> 打卡分享卡
+          </Button>
+        </div>
       } />
-
-      <WordSprintBar key={`sprint-${projectId}`} projectId={projectId} currentWords={totalWords} className="mb-3" />
       {shareCardOpen && (
         <ShareCardDialog
           open={shareCardOpen}
@@ -432,7 +433,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
               <Button variant="bare"
                 key={q.id}
                 onClick={() => onNavigate(q.id)}
-                className="flex flex-col items-center justify-center gap-1 py-2.5 px-1.5 rounded-lg bg-ink-800/65 border border-ink-700/75 text-ink-200 hover:border-amber/40 hover:text-amber transition-all ws-control card-hover min-w-0"
+                className="flex flex-col items-center justify-center gap-1 py-2.5 px-1.5 rounded-lg bg-ink-800/65 border border-ink-700/75 text-ink-200 hover:border-amber/40 hover:text-amber transition-[color,border-color,transform,box-shadow] duration-150 ws-control card-hover min-w-0"
               >
                 {q.icon}
                 <span className="text-11 font-medium truncate max-w-full">{q.name}</span>
@@ -476,7 +477,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
                       <span className="text-ink-400 ws-num shrink-0 ml-2">{done}/{chs.length} 章 · {pct}%</span>
                     </div>
                     <div className="h-1.5 bg-ink-700 rounded-full overflow-hidden">
-                      <div className="h-full bg-amber/70 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
+                      <div className="h-full bg-amber/70 rounded-full transition-[width] duration-500" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 )

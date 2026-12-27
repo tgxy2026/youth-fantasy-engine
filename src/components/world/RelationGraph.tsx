@@ -422,7 +422,7 @@ export default function RelationGraph({ rows }: Props) {
                 ? <svg width="16" height="8" aria-hidden="true"><line x1="1" y1="4" x2="15" y2="4" style={{ stroke: monoInk }} strokeWidth="2" strokeDasharray={monoDash(t) || undefined} /></svg>
                 : <span className="w-3 h-3px rounded-full inline-block" style={{ background: colorOf(t) }} />}
               {t}
-              {!TYPE_COLORS[t] && <span className="text-9 text-ink-500 border border-ink-700 rounded px-1 leading-none">自定义</span>}
+              {!TYPE_COLORS[t] && <span className="text-11 text-ink-500 border border-ink-700 rounded px-1 leading-none">自定义</span>}
             </span>
           ))}
           <span className="text-10 text-ink-500 ml-auto">{mono

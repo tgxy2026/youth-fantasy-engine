@@ -277,7 +277,7 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
         <div className="space-y-2 rounded-lg border border-ink-700 bg-ink-800/40 p-3">
           <div className="flex items-baseline gap-1.5">
             <span className="text-ink-200 text-12">从参考文本提炼</span>
-            <span className="text-ink-500 text-10">建议 300 字以上；至少 {MIN_SAMPLE_WORDS} 字</span>
+            <span className="text-ink-500 text-11">建议 300 字以上；至少 {MIN_SAMPLE_WORDS} 字</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -290,7 +290,7 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
             </select>
             <Button variant="secondary" size="xs" onClick={() => fileRef.current?.click()}>导入 txt</Button>
             <input ref={fileRef} type="file" accept=".txt,text/plain" className="hidden" onChange={onFile} />
-            <span className="text-ink-500 text-10">已填 {sampleWords} 字</span>
+            <span className="text-ink-500 text-11">已填 {sampleWords} 字</span>
           </div>
           <AutoTextarea
             value={sample}
@@ -319,7 +319,7 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
         <div className="space-y-1.5">
           <div className="flex items-baseline gap-1.5">
             <span className="text-ink-200 text-12">我的文风档</span>
-            <span className="text-ink-500 text-10">按当前项目保存，换书各用各的；一次只启用一份</span>
+            <span className="text-ink-500 text-11">按当前项目保存，换书各用各的；一次只启用一份</span>
           </div>
           {!list.length && (
             <div className="text-ink-500 text-11 rounded border border-dashed border-ink-700 px-3 py-3 text-center">
@@ -343,12 +343,12 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
                       type="button"
                       disabled={busy}
                       onClick={() => void toggleApplyMode(p)}
-                      className="text-10 px-1.5 py-0.5 rounded border border-ink-700 text-ink-400 hover:border-amber/40 hover:text-amber shrink-0"
+                      className="text-11 px-1.5 py-0.5 rounded border border-ink-700 text-ink-400 hover:border-amber/40 hover:text-amber shrink-0"
                       title="点击切换使用模式：随书启用 / 按需调用"
                     >
                       {(p.applyMode ?? 'always') === 'on-demand' ? '按需调用' : '随书启用'}
                     </button>
-                    <span className="text-ink-500 text-10 shrink-0">
+                    <span className="text-ink-500 text-11 shrink-0">
                       {p.sampleChars ? `${p.sampleChars} 字样本` : '手动档'}
                     </span>
                     <Button
@@ -373,7 +373,7 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
         {cur && (
           <div className="space-y-2 rounded-lg border border-ink-700 bg-ink-800/40 p-3">
             <div className="flex items-center gap-2">
-              <span className="text-ink-500 text-10 shrink-0">档名</span>
+              <span className="text-ink-500 text-11 shrink-0">档名</span>
               <input
                 key={cur.id}
                 defaultValue={cur.name}
@@ -385,14 +385,14 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
             {cur.traits.length > 0 && <ProfileLine label="用词倾向" items={cur.traits} />}
             {cur.dos.length > 0 && <ProfileLine label="宜" items={cur.dos} />}
             {cur.donts.length > 0 && <ProfileLine label="忌" items={cur.donts} />}
-            <div className="text-ink-500 text-10 leading-relaxed">{metricsLine(cur.metrics)}</div>
+            <div className="text-ink-500 text-11 leading-relaxed">{metricsLine(cur.metrics)}</div>
             {cur.metrics.repeatedWords.length > 0 && (
-              <div className="text-ink-500 text-10">高频重复词：{cur.metrics.repeatedWords.join('、')}</div>
+              <div className="text-ink-500 text-11">高频重复词：{cur.metrics.repeatedWords.join('、')}</div>
             )}
             <div className="space-y-1 pt-1 border-t border-ink-700">
               <div className="flex items-baseline gap-1.5">
                 <span className="text-ink-200 text-12">作者补充</span>
-                <span className="text-ink-500 text-10">可编辑；注入时优先级最高（盖过 AI 归纳）</span>
+                <span className="text-ink-500 text-11">可编辑；注入时优先级最高（盖过 AI 归纳）</span>
               </div>
               <AutoTextarea
                 value={noteDraft}
@@ -404,7 +404,7 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
               />
               <div className="flex items-baseline gap-1.5 pt-1">
                 <span className="text-ink-200 text-12">按技能改写指令（可选）</span>
-                <span className="text-ink-500 text-10">在颉文姬选区改写中点击本技能时自动填入</span>
+                <span className="text-ink-500 text-11">在颉文姬选区改写中点击本技能时自动填入</span>
               </div>
               <AutoTextarea
                 value={instructionDraft}
@@ -430,7 +430,7 @@ export function StyleProfileDialog({ open, onClose, ownerTab, onChanged }: {
         )}
 
         <div className="flex items-center justify-between pt-2 border-t border-ink-700">
-          <div className="text-ink-500 text-10 leading-relaxed">
+          <div className="text-ink-500 text-11 leading-relaxed">
             只学风格特征，不会照搬参考文本里的句子；参考文本不写入项目数据。
           </div>
           <Button variant="secondary" size="sm" onClick={onClose}>关闭</Button>

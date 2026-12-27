@@ -1061,7 +1061,9 @@ button:disabled { cursor: not-allowed; }
 
 /* ---------- 卡片悬浮 ---------- */
 .card-hover {
-  @apply transition-all duration-200;
+  transition-property: transform, border-color, box-shadow;
+  transition-duration: 200ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 .card-hover:hover {
   @apply border-amber/40 -translate-y-0.5;
@@ -1095,9 +1097,14 @@ button:focus-visible, a:focus-visible, [tabindex='0']:focus-visible {
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .page-enter { animation: none; }
+  .page-enter,
+  .deco-locate-para,
+  .deco-locate-match,
+  .ws-flyout-right { animation: none; }
   .card-hover { transition: none; }
   .card-hover:hover { transform: none; }
+  [style*='jwj-float'],
+  [style*='jwj-bounce'] { animation: none !important; }
 }
 
 

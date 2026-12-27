@@ -26,9 +26,11 @@ interface Props {
   projectId?: string
   currentWords: number
   className?: string
+  /** 紧凑内联形态：可直接嵌入页头操作区，减少首屏整行高度占用 */
+  compact?: boolean
 }
 
-export default function WordSprintBar({ projectId, currentWords, className = '' }: Props) {
+export default function WordSprintBar({ projectId, currentWords, className = '', compact = false }: Props) {
   const [state, setState] = useState<WordSprintState>(() => loadWordSprintState(projectId))
   const [preset, setPreset] = useState<SprintPresetMin>(() => loadWordSprintState(projectId).durationMin)
   const [targetInput, setTargetInput] = useState<string>(() => {
@@ -84,9 +86,9 @@ export default function WordSprintBar({ projectId, currentWords, className = '' 
   }
 
   return (
-    <div className={`flex flex-wrap items-center gap-2 rounded-lg border border-ink-700/75 yfe-surface-2 px-3 py-1.5 text-12 ${className}`}>
-      <span className="inline-flex items-center gap-1.5 text-amber font-medium shrink-0">
-        <Timer size={13} /> 番茄冲刺
+    <div className={`flex flex-wrap items-center gap-1.5 rounded-lg border border-ink-700/70 ${compact ? 'bg-ink-900/55 px-2.5 py-1' : 'yfe-surface-2 px-3 py-1.5'} text-12 ${className}`}>
+      <span className="inline-flex items-center gap-1 text-amber font-medium shrink-0">
+        <Timer size={13} /> {compact ? '冲刺' : '番茄冲刺'}
       </span>
 
       {state.status === 'idle' ? (
@@ -100,30 +102,32 @@ export default function WordSprintBar({ projectId, currentWords, className = '' 
                 selected={preset === min}
                 onClick={() => setPreset(min)}
               >
-                {min} 分钟
+                {compact ? `${min}分` : `${min} 分钟`}
               </Button>
             ))}
           </div>
-          <input
-            type="number"
-            min={0}
-            max={50000}
-            value={targetInput}
-            onChange={e => setTargetInput(e.target.value)}
-            placeholder="字数目标（可选）"
-            className="w-32 h-7 px-2 rounded-md bg-ink-900/75 border border-ink-700 text-11 text-ink-100 placeholder:text-ink-500 outline-none focus:border-amber/50"
-          />
+          {!compact && (
+            <input
+              type="number"
+              min={0}
+              max={50000}
+              value={targetInput}
+              onChange={e => setTargetInput(e.target.value)}
+              placeholder="字数目标（可选）"
+              className="w-32 h-7 px-2 rounded-md bg-ink-900/75 border border-ink-700 text-11 text-ink-100 placeholder:text-ink-500 outline-none focus:border-amber/50"
+            />
+          )}
           <Button variant="primary" size="xs" onClick={handleStart}>
             <Play size={11} /> 开始
           </Button>
         </>
       ) : (
         <>
-          <span className="text-ink-100 ws-num">
-            {state.status === 'paused' ? '已暂停' : '冲刺中'} · 剩余 {formatSprintClock(remainingMs)} · 本轮净增 +{delta} 字
+          <span className="text-ink-100 ws-num text-11">
+            {state.status === 'paused' ? '已暂停' : '冲刺中'} · {formatSprintClock(remainingMs)} · +{delta} 字
             {state.targetWords > 0 ? ` / ${state.targetWords}` : ''}
           </span>
-          <div className="flex items-center gap-1 ml-auto">
+          <div className="flex items-center gap-1">
             {state.status === 'running' ? (
               <Button variant="secondary" size="xs" onClick={() => persist(pauseSprintState(state))}>
                 <Pause size={11} /> 暂停

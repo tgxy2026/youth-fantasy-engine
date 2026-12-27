@@ -297,7 +297,7 @@ export default function EmbeddingIndexPanel({ providers }: Props) {
             {prog.total > 0 && (
               <div className="h-1 rounded-full bg-ink-800 overflow-hidden">
                 <div
-                  className="h-full bg-amber/70 transition-all"
+                  className="h-full bg-amber/70 transition-[width] duration-200"
                   style={{ width: `${Math.min(100, Math.round((prog.done / prog.total) * 100))}%` }}
                 />
               </div>

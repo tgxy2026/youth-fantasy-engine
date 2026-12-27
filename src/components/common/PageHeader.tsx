@@ -25,12 +25,12 @@ interface Props {
   className?: string
 }
 
-/** 页头容器：与全站卡片语言统一的圆角磨砂条 + 左侧主题色细竖条（各页签共用，不要另写） */
+/** 页头容器：去掉厚重四边卡片套娃，保留当前主题变量与细底线分隔（各页签共用，不要另写） */
 export const PAGE_HEADER_CLASS =
-  'shrink-0 rounded-xl border border-ink-700/70 border-l-[3px] border-l-amber/75 yfe-surface-2 px-4 py-2.5 ws-surface'
+  'shrink-0 border-b border-ink-700/70 pb-3 pt-1'
 
-/** 页签主标题：统一 18px / semibold / 紧凑字距 */
-export const PAGE_TITLE_CLASS = 'text-[18px] font-semibold tracking-tight leading-snug text-ink-50 break-words'
+/** 页签主标题：统一 20px / semibold / 紧凑字距 */
+export const PAGE_TITLE_CLASS = 'text-[20px] font-semibold tracking-tight leading-snug text-ink-50 break-words'
 
 /** 页签说明：统一 12px / 次要色 */
 export const PAGE_DESCRIPTION_CLASS = 'mt-0.5 max-w-full truncate text-12 leading-relaxed text-ink-400'
@@ -46,12 +46,12 @@ export function pageSummary(text: string | null | undefined, fallback = ''): str
   return first || fallback
 }
 
-/** 完整页头（含吸顶与圆角磨砂底色）：复杂工具条页面直接套这个类名，不再手抄 */
-export const PAGE_HEADER_STICKY_CLASS = `${PAGE_HEADER_CLASS} sticky top-0 backdrop-blur-md shadow-sm`
+/** 完整页头（含吸顶与轻底磨砂）：复杂工具条页面直接套这个类名，不再手抄 */
+export const PAGE_HEADER_STICKY_CLASS = `${PAGE_HEADER_CLASS} sticky top-0 bg-ink-950/88 backdrop-blur-md px-1 pt-2`
 
 /** 块状页头（标题行 + 说明上下堆叠）：酒馆角色卡 / 背景设定这类页签使用 */
 export const PAGE_HEADER_BLOCK_CLASS =
-  `${PAGE_HEADER_CLASS} backdrop-blur-md`
+  `${PAGE_HEADER_CLASS} px-1 pt-1.5`
 
 export default function PageHeader({
   title, description, help, status, actions, anchor = 'page-header', sticky = true, className = 'mb-5',

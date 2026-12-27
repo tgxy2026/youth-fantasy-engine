@@ -162,11 +162,11 @@ export default function AtlasFieldMetaSections({
                 {checked && <span className="text-10 text-amber/80">{idx + 1}</span>}
                 {c.label}
                 {badgeKeys.includes(c.key) && !checked && (
-                  <span className="text-9 text-ink-600" title="这一项已经在卡片名称下方作为徽标显示">徽标</span>
+                  <span className="text-11 text-ink-600" title="这一项已经在卡片名称下方作为徽标显示">徽标</span>
                 )}
                 {/* 3.6.0：卡片显示但详情里被「详情里显示」开关挡住的项 —— 两处不一致，先说明 */}
                 {c.detailHidden && (
-                  <span className="text-9 text-amber/80" title="这一项的「详情里显示」是关的：卡片上会出现，点开详情却没有它">详情不显示</span>
+                  <span className="text-11 text-amber/80" title="这一项的「详情里显示」是关的：卡片上会出现，点开详情却没有它">详情不显示</span>
                 )}
               </label>
             )

@@ -112,15 +112,15 @@ export function EntityPeekPopover({ peek, chapterNo, onOpenRecord, onPinRef, onC
             <span className="font-semibold text-12 text-ink-50 truncate">
               {detail?.title ?? (peek.hit.aliasOf || peek.hit.name)}
             </span>
-            <span className="shrink-0 rounded bg-ink-800 px-1.5 py-0.5 text-9 text-ink-400">
+            <span className="shrink-0 rounded bg-ink-800 px-1.5 py-0.5 text-11 text-ink-400">
               {detail?.tabName ?? getTab(peek.hit.ref.tabId)?.name ?? peek.hit.tabId}
             </span>
           </div>
           {peek.hit.aliasOf && (
-            <div className="text-9 text-ink-500 mt-0.5">正文出现别称：{peek.hit.name}</div>
+            <div className="text-11 text-ink-500 mt-0.5">正文出现别称：{peek.hit.name}</div>
           )}
           {detail && detail.aliases.length > 0 && (
-            <div className="text-9 text-ink-500 truncate mt-0.5">别称：{detail.aliases.join('、')}</div>
+            <div className="text-11 text-ink-500 truncate mt-0.5">别称：{detail.aliases.join('、')}</div>
           )}
         </div>
         <Button variant="icon-muted" onClick={onClose} className="p-0.5 shrink-0" title="关闭（Esc）" aria-label="关闭实体速览">
@@ -129,15 +129,15 @@ export function EntityPeekPopover({ peek, chapterNo, onOpenRecord, onPinRef, onC
       </div>
 
       {loading ? (
-        <div className="text-10 text-ink-500 py-2">正在读取设定摘要…</div>
+        <div className="text-11 text-ink-500 py-2">正在读取设定摘要…</div>
       ) : detail?.secrecy === 'D' ? (
-        <div className="rounded border border-ink-700 bg-ink-950/60 px-2 py-1.5 text-10 text-ink-400">
+        <div className="rounded border border-ink-700 bg-ink-950/60 px-2 py-1.5 text-11 text-ink-400">
           该条目当前标为「D 级（弃用/终结）」，速览已隐藏详细设定；如需查看请打开原卡。
         </div>
       ) : (
         <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
           {detail?.state && (
-            <div className="rounded-lg border border-amber/30 bg-amber/10 px-2 py-1.5 text-10">
+            <div className="rounded-lg border border-amber/30 bg-amber/10 px-2 py-1.5 text-11">
               <div className="flex items-center gap-1 text-amber font-medium">
                 <Sparkles size={10} /> 截至第 {detail.state.chapterNo} 章状态
               </div>
@@ -147,14 +147,14 @@ export function EntityPeekPopover({ peek, chapterNo, onOpenRecord, onPinRef, onC
           {detail?.fields.length ? (
             <dl className="space-y-1">
               {detail.fields.map(f => (
-                <div key={f.label} className="text-10 leading-relaxed">
+                <div key={f.label} className="text-11 leading-relaxed">
                   <dt className="inline text-ink-500 mr-1">{f.label}：</dt>
                   <dd className="inline text-ink-200 break-words">{f.value}</dd>
                 </div>
               ))}
             </dl>
           ) : (
-            <div className="text-10 text-ink-500">暂无已填写的公开设定字段。</div>
+            <div className="text-11 text-ink-500">暂无已填写的公开设定字段。</div>
           )}
         </div>
       )}

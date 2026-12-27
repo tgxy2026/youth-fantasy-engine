@@ -131,7 +131,7 @@ export function VersionHistory({ projectId, chapterId, current, onRestore, onClo
           <textarea aria-label="快照备注" maxLength={200} disabled={creatingSnapshot} value={snapshotNote} onChange={e => setSnapshotNote(e.target.value)} rows={2} className="mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1 text-12 text-ink-100" />
         </label>
         <Button size="sm" disabled={creatingSnapshot || restoring || snapshotsLoading || snapshotsReadFailed || !snapshotLabel.trim()} onClick={() => void doCreateSnapshot()}>{creatingSnapshot ? '保存中…' : '保存命名快照'}</Button>
-        <p className="text-10 text-ink-500">命名版本占用本章 12 版额度；手动项目包包含命名版本，自动备份不包含快照。</p>
+        <p className="text-11 text-ink-500">命名版本占用本章 12 版额度；手动项目包包含命名版本，自动备份不包含快照。</p>
       </div>
       {restoreError && <p role="alert" className="mb-2 text-11 text-danger">{restoreError}</p>}
       {snapshotsLoading ? <p role="status" className="text-12 text-ink-400">正在读取版本历史…</p> : snapshotsReadFailed ? null : snaps.length === 0 ? (
@@ -146,7 +146,7 @@ export function VersionHistory({ projectId, chapterId, current, onRestore, onClo
         </div>
       ) : (
         <>
-        <p className="mb-2 text-10 text-ink-500 leading-relaxed">
+        <p className="mb-2 text-11 text-ink-500 leading-relaxed">
           对比基准「当前稿」＝编辑器里正在显示的内容（<b className="text-ink-400">包含尚未落库的草稿</b>）；
           恢复前会自动把这份内容存成一版「恢复前留档」，所以点错了也能找回。
         </p>
@@ -163,7 +163,7 @@ export function VersionHistory({ projectId, chapterId, current, onRestore, onClo
                 >
                   <span className="text-12 text-ink-200 shrink-0">{fmt(s.createdAt)}</span>
                   {s.label && <span className="text-11 text-ink-200 truncate" title={s.label}>{s.label}</span>}
-                  <span className={`shrink-0 px-1.5 py-px rounded text-10 ${isAI ? 'bg-amber/15 text-amber' : 'bg-ink-700/60 text-ink-400'}`}>
+                  <span className={`shrink-0 px-1.5 py-px rounded text-11 ${isAI ? 'bg-amber/15 text-amber' : 'bg-ink-700/60 text-ink-400'}`}>
                     {SNAP_SOURCE_LABEL[src]}
                   </span>
                   <span className="ml-auto text-11 text-ink-500 shrink-0">{s.wordCount} 字</span>
@@ -185,7 +185,7 @@ export function VersionHistory({ projectId, chapterId, current, onRestore, onClo
                 {/* 对比基准可选（A3 遗留补全）：默认当前稿；换成另一版就能比"这两次改动之间动了什么" */}
                 {tab === 'diff' && (
                   <div className="flex items-center gap-1.5 mb-1.5">
-                    <span className="text-10 text-ink-500 shrink-0">对比基准</span>
+                    <span className="text-11 text-ink-500 shrink-0">对比基准</span>
                     <select
                       value={baseId}
                       onChange={e => setBaseId(e.target.value)}
@@ -228,7 +228,7 @@ export function VersionHistory({ projectId, chapterId, current, onRestore, onClo
                 <Button variant="primary" onClick={() => void doRestore()} disabled={restoring || creatingSnapshot} className="mt-3 transition-colors">
                   {restoring ? '恢复中（先留档，再写入）…' : '恢复到此版本（当前内容会先自动留档）'}
                 </Button>
-                <p className="mt-1.5 text-10 text-ink-500 leading-relaxed">
+                <p className="mt-1.5 text-11 text-ink-500 leading-relaxed">
                   只恢复本章正文：不会恢复卷/章结构、设定或大纲，也不等于把整部作品回退到那个时间点。
                   {restoring ? '恢复完成前请不要重复点击。' : ''}
                 </p>
@@ -404,7 +404,7 @@ export function TrashBin({ onChanged, onClose }: { onChanged: () => void; onClos
                 <BatchCheckbox checked={checked} onToggle={shift => sel.toggle(t.id, shift)} label={`选择「${t.title}」`} />
                 <div className="flex-1 min-w-0">
                   <div className="text-12 text-ink-100 truncate">{t.title}</div>
-                  <div className="text-10 text-ink-500">
+                  <div className="text-11 text-ink-500">
                     {t.wordCount} 字 · {fmt(t.deletedAt)}删除
                     {!volumes.some(v => v.id === t.volumeId) && <span className="text-amber ml-1">（原卷已删，恢复后放入「已恢复章节」卷）</span>}
                   </div>
@@ -528,7 +528,7 @@ style={{ maxWidth: foldVh('90vw') }}>
     <div className="fixed inset-0 bg-ink-950 flex flex-col" style={{ zIndex: Z.modal }}>
       {/* 顶部进度条 */}
       <div className="h-1 bg-ink-800 shrink-0">
-        <div className={`h-full transition-all duration-500 ${goalMet ? 'bg-emerald-400' : 'bg-amber'}`} style={{ width: `${progress}%` }} />
+        <div className={`h-full transition-[width,background-color] duration-500 ${goalMet ? 'bg-emerald-400' : 'bg-amber'}`} style={{ width: `${progress}%` }} />
       </div>
       <div className="flex items-center gap-4 px-8 h-14 border-b border-ink-700 shrink-0">
         <span className="text-12 text-ink-300 font-semibold truncate">{chapter.title}</span>

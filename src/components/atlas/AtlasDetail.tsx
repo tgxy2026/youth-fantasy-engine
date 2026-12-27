@@ -650,7 +650,7 @@ export default function AtlasDetail({
                       <div key={field.key} data-workspace-field={field.key} className={isLong ? '' : 'flex gap-2 items-baseline'} title={lockedHint}>
                         <dt className={`text-11 text-ink-500 ${isLong ? 'mb-0.5' : 'shrink-0 w-20'} ${lockedHint ? 'opacity-70' : ''}`}>
                           {field.label}
-                          {lockedHint && <span className="ml-1 text-9 text-ink-600">表格</span>}
+                          {lockedHint && <span className="ml-1 text-11 text-ink-600">表格</span>}
                         </dt>
                         <dd className="text-12 text-ink-200 leading-relaxed whitespace-pre-wrap break-words">
                           {value || <span className="text-ink-600">—</span>}

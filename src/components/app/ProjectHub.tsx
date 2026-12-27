@@ -413,7 +413,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
           <div className="min-w-0">
             <h1 className="text-base font-bold text-ink-50 tracking-tight flex items-center gap-2">
               <span>青春幻想引擎</span>
-              <span className="px-1.5 py-0.5 rounded-md border border-ink-700/70 bg-ink-900/75 text-10 font-normal text-ink-400 ws-num">
+              <span className="px-1.5 py-0.5 rounded-md border border-ink-700/70 bg-ink-900/75 text-11 font-normal text-ink-400 ws-num">
                 {APP_VERSION_LABEL}
               </span>
             </h1>
@@ -545,7 +545,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
             ) : (
               listGroups.map(group => (
                 <div key={group.key} className="mb-1.5">
-                  <div className="px-2 pt-2.5 pb-1.5 text-10 tracking-wider text-ink-500 flex items-center gap-1.5">
+                  <div className="px-2 pt-2.5 pb-1.5 text-11 tracking-wider text-ink-500 flex items-center gap-1.5">
                     <span>{group.label}</span>
                     <span className="px-1.5 py-px rounded bg-ink-800/90 text-ink-400 border border-ink-700/70 ws-num">{group.items.length}</span>
                   </div>

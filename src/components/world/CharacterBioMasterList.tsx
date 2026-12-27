@@ -54,7 +54,7 @@ export default function CharacterBioMasterList({
             key={c.id}
             onClick={() => onSelect(c.id)}
             title={c.name}
-            className={`group cursor-pointer rounded-lg border px-3 py-2.5 transition-all duration-150 ${
+            className={`group cursor-pointer rounded-lg border px-3 py-2.5 transition-[border-color,background-color] duration-150 ${
               isActive
                 ? 'bg-amber/12 border-amber/30 text-amber ws-control'
                 : 'bg-ink-850/90 border-ink-700/75 text-ink-300 hover:border-ink-600 hover:bg-ink-800/60'
@@ -81,7 +81,7 @@ export default function CharacterBioMasterList({
                   e.stopPropagation()
                   onMention({ id: c.id, name: c.name, aliases: readAliases(c.tabId, c.data) })
                 }}
-                className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all"
+                className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-[opacity,color] duration-150"
               >
                 <Search size={12} />
               </Button>
@@ -91,7 +91,7 @@ export default function CharacterBioMasterList({
                 size="xs"
                 title={`删除「${c.name}」的角色小传`}
                 onClick={e => { e.stopPropagation(); onDelete(c) }}
-                className="opacity-40 group-hover:opacity-100 transition-all"
+                className="opacity-40 group-hover:opacity-100 transition-[opacity,color] duration-150"
               >
                 <Trash2 size={12} />
               </Button>

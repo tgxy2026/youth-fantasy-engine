@@ -73,7 +73,7 @@ export default function JieWenJiClinic({ m }: { m: JieWenJiModel }) {
                   <div className="text-10 font-medium text-ink-300">{meta.label}</div>
                   {st.loading && (
                     <div className="h-1 rounded bg-ink-700 overflow-hidden">
-                      <div className="h-full bg-amber transition-all" style={{ width: `${st.progress.total ? (st.progress.done / st.progress.total) * 100 : 0}%` }} />
+                      <div className="h-full bg-amber transition-[width] duration-200" style={{ width: `${st.progress.total ? (st.progress.done / st.progress.total) * 100 : 0}%` }} />
                     </div>
                   )}
                   {st.error && <div className="text-11 text-danger px-1">{st.error}</div>}
@@ -107,7 +107,7 @@ export default function JieWenJiClinic({ m }: { m: JieWenJiModel }) {
                         return (
                           <div key={issueKey} className="rounded bg-ink-850 border border-ink-700/70 px-2 py-1.5" data-proof-issue={issueKey}>
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="inline-block px-1.5 py-px rounded text-9 border bg-ink-700 text-ink-300 border-ink-600">{iss.type}</span>
+                              <span className="inline-block px-1.5 py-px rounded text-11 border bg-ink-700 text-ink-300 border-ink-600">{iss.type}</span>
                               <span className="min-w-0 max-w-full break-words text-11 text-danger line-through">{iss.quote}</span>
                               <span className="text-10 text-ink-500">{repl ? '→' : '建议'}</span>
                               <span className={`min-w-0 max-w-full break-words text-11 ${repl ? 'text-success' : 'text-ink-200'}`}>{repl ? iss.fix : (iss.suggestion || '（无具体建议）')}</span>

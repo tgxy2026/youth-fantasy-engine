@@ -132,7 +132,7 @@ export default function ProjectAutoCover({
 
       <div aria-hidden className={`absolute inset-x-0 flex flex-col items-center ${isLg ? 'bottom-4 gap-1.5' : 'bottom-2 gap-1'}`}>
         <span className={`h-px bg-amber/40 ${isLg ? 'w-10' : 'w-6'}`} />
-        <span className={isLg ? 'text-11 tracking-[0.18em] text-amber/85' : 'text-9 tracking-[0.12em] text-amber/85'}>{pack}</span>
+        <span className={isLg ? 'text-11 tracking-[0.18em] text-amber/85' : 'text-10 tracking-[0.12em] text-amber/85'}>{pack}</span>
       </div>
     </div>
   )

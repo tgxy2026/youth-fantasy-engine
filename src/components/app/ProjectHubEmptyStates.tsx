@@ -21,7 +21,7 @@ export function ProjectHubNoProjects({
 }) {
   return (
     <div className="flex items-center justify-center" style={{ minHeight: foldVh('55vh') }}>
-      <div className="text-center max-w-md rounded-2xl border border-ink-700/75 yfe-surface-2 backdrop-blur-md p-8 ws-surface">
+      <div className="text-center max-w-md rounded-2xl border border-ink-700/75 yfe-surface-2 p-8 ws-surface">
         <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-amber/12 border border-amber/30 flex items-center justify-center text-amber">
           <BookPlus size={26} />
         </div>
@@ -48,7 +48,7 @@ export function ProjectHubNoProjects({
 export function ProjectHubNoSelection({ onReset }: { onReset: () => void }) {
   return (
     <div className="flex items-center justify-center" style={{ minHeight: foldVh('45vh') }}>
-      <div className="text-center rounded-2xl border border-ink-700/75 yfe-surface-2 backdrop-blur-md px-8 py-7 ws-surface">
+      <div className="text-center rounded-2xl border border-ink-700/75 yfe-surface-2 px-8 py-7 ws-surface">
         <div className="w-11 h-11 mx-auto mb-3 rounded-xl bg-ink-900/70 border border-ink-700/70 flex items-center justify-center text-ink-500">
           <Search size={20} />
         </div>

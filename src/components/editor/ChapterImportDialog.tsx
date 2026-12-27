@@ -249,7 +249,7 @@ export default function ChapterImportDialog({ projectName, onDone, onClose, onNa
                   <>
                     <Import size={20} className="mx-auto mb-2 text-ink-500" />
                     <div className="text-12 text-ink-300">点此选择，或把文件拖到这里</div>
-                    <div className="text-10 text-ink-500 mt-1">支持 .txt / .md / .docx / .json，可一次多选（多份首尾相接）</div>
+                    <div className="text-11 text-ink-500 mt-1">支持 .txt / .md / .docx / .json，可一次多选（多份首尾相接）</div>
                   </>
                 )}
             </div>
@@ -303,7 +303,7 @@ export default function ChapterImportDialog({ projectName, onDone, onClose, onNa
                       title="打开「一键拆书」：可填「章节标题示例」，让 AI 照样式识别章节边界">
                       去「一键拆书」用 AI 识别
                     </Button>
-                    <span className="text-10 text-ink-500">在那里照原文标题样式抄几行示例，AI 就能按章节切（会耗 AI 额度）。</span>
+                    <span className="text-11 text-ink-500">在那里照原文标题样式抄几行示例，AI 就能按章节切（会耗 AI 额度）。</span>
                   </div>
                 )}
               </div>
@@ -364,7 +364,7 @@ function VolumeRow({
         <input value={vol.title} onChange={e => onTitle(e.target.value)}
           className="flex-1 min-w-0 bg-transparent border border-transparent hover:border-ink-600 focus:border-amber/50 rounded px-1.5 py-0.5 text-12 font-semibold text-ink-100"
           title="可改卷名" />
-        <span className="text-10 text-ink-500 shrink-0 tabular-nums">{included}/{vol.chapters.length} 章</span>
+        <span className="text-11 text-ink-500 shrink-0 tabular-nums">{included}/{vol.chapters.length} 章</span>
         <Button variant="bare" size="sm" iconOnly onClick={() => onSetAll(!allOn)} className="text-ink-500 hover:text-amber shrink-0"
           title={allOn ? '本卷全部取消勾选' : '本卷全部勾选'}>
           {allOn ? <CheckSquare size={12} /> : <Square size={12} />}
@@ -384,8 +384,8 @@ function VolumeRow({
               <input value={c.title} onChange={e => onChTitle(c.key, e.target.value)}
                 className={`flex-1 min-w-0 bg-transparent border border-transparent hover:border-ink-600 focus:border-amber/50 rounded px-1.5 py-0.5 text-12 ${c.include ? 'text-ink-200' : 'text-ink-500 line-through'}`}
                 title="可改章名" />
-              <span className="text-10 text-ink-600 shrink-0 tabular-nums">{fmtNum(countWordsLoose(c.content))} 字</span>
-              <span className="text-10 text-ink-600 shrink-0 max-w-[7rem] truncate" title={c.source}>{c.source}</span>
+              <span className="text-11 text-ink-600 shrink-0 tabular-nums">{fmtNum(countWordsLoose(c.content))} 字</span>
+              <span className="text-11 text-ink-600 shrink-0 max-w-[7rem] truncate" title={c.source}>{c.source}</span>
               <Button variant="icon-danger" iconOnly size="sm" onClick={() => onDropCh(c.key)} className="opacity-0 group-hover:opacity-100 shrink-0" title="移除本章">
                 <Trash2 size={11} />
               </Button>

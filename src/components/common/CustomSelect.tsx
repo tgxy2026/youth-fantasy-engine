@@ -388,7 +388,7 @@ export default function CustomSelect({ tabId, colName, options, value, onChange,
                   {selected ? <Check size={10} /> : <span className="w-10px" />}
                   <span className="truncate flex-1">{item.display}</span>
                   {item.kind === 'user' && (
-                    <span className="ml-auto text-9 text-ink-500 bg-ink-900 px-1 rounded">自定义</span>
+                    <span className="ml-auto text-11 text-ink-500 bg-ink-900 px-1 rounded">自定义</span>
                   )}
                 </Button>
                 <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 pr-1">

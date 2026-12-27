@@ -28,12 +28,12 @@ export default function DashboardReviewPanel({
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {/* 本周 vs 上周 */}
         <div className="rounded-lg border border-ink-700 yfe-surface-3 px-3 py-2.5">
-          <div className="text-10 text-ink-500">本周（近 7 天）</div>
+          <div className="text-11 text-ink-500">本周（近 7 天）</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-16 font-bold text-ink-100 tabular-nums">{review.thisWeek.toLocaleString('zh-CN')}</span>
-            <span className="text-10 text-ink-500">字</span>
+            <span className="text-11 text-ink-500">字</span>
           </div>
-          <div className={`mt-0.5 text-10 ${
+          <div className={`mt-0.5 text-11 ${
             review.weekTrend === 'up' ? 'text-rose-400'
             : review.weekTrend === 'down' ? 'text-success'
             : 'text-ink-500'
@@ -47,12 +47,12 @@ export default function DashboardReviewPanel({
 
         {/* 连续写作 */}
         <div className="rounded-lg border border-ink-700 yfe-surface-3 px-3 py-2.5">
-          <div className="text-10 text-ink-500">连续写作</div>
+          <div className="text-11 text-ink-500">连续写作</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-16 font-bold text-ink-100 tabular-nums">{review.currentStreak}</span>
-            <span className="text-10 text-ink-500">天</span>
+            <span className="text-11 text-ink-500">天</span>
           </div>
-          <div className="mt-0.5 text-10 text-ink-500">
+          <div className="mt-0.5 text-11 text-ink-500">
             历史最长 {review.longestStreak} 天
             {review.longestStreakRange ? `（${review.longestStreakRange.from.slice(5)}–${review.longestStreakRange.to.slice(5)}）` : ''}
           </div>
@@ -60,24 +60,24 @@ export default function DashboardReviewPanel({
 
         {/* 最高产的一天 */}
         <div className="rounded-lg border border-ink-700 yfe-surface-3 px-3 py-2.5">
-          <div className="text-10 text-ink-500">最高产的一天</div>
+          <div className="text-11 text-ink-500">最高产的一天</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-16 font-bold text-ink-100 tabular-nums">
               {review.bestDay ? review.bestDay.words.toLocaleString('zh-CN') : '—'}
             </span>
-            {review.bestDay && <span className="text-10 text-ink-500">字</span>}
+            {review.bestDay && <span className="text-11 text-ink-500">字</span>}
           </div>
-          <div className="mt-0.5 text-10 text-ink-500">{review.bestDay ? review.bestDay.date : '还没有记录'}</div>
+          <div className="mt-0.5 text-11 text-ink-500">{review.bestDay ? review.bestDay.date : '还没有记录'}</div>
         </div>
 
         {/* 本月产量 */}
         <div className="rounded-lg border border-ink-700 yfe-surface-3 px-3 py-2.5">
-          <div className="text-10 text-ink-500">本月产量</div>
+          <div className="text-11 text-ink-500">本月产量</div>
           <div className="mt-1 flex items-baseline gap-1.5">
             <span className="text-16 font-bold text-ink-100 tabular-nums">{review.thisMonth.toLocaleString('zh-CN')}</span>
-            <span className="text-10 text-ink-500">字</span>
+            <span className="text-11 text-ink-500">字</span>
           </div>
-          <div className="mt-0.5 text-10 text-ink-500">
+          <div className="mt-0.5 text-11 text-ink-500">
             {totalWords > 0 ? `占全书约 ${Math.round((review.thisMonth / totalWords) * 100)}%` : '—'}
           </div>
         </div>
@@ -91,7 +91,7 @@ export default function DashboardReviewPanel({
         </ul>
       )}
 
-      <div className="mt-3 text-10 text-ink-500">
+      <div className="mt-3 text-11 text-ink-500">
         共动笔 {review.activeDays} 天
         {review.firstDay ? ` · 首次 ${review.firstDay}` : ''}
         {review.lastDay ? ` · 最近 ${review.lastDay}` : ''}

@@ -109,7 +109,7 @@ function BandTable({ guide, value }: { guide: ParamGuide; value: number }) {
                 {b.from === b.to ? b.from : `${b.from} ~ ${b.to}`}
               </span>
               <span className={`ml-1.5 ${on ? 'text-amber' : 'text-ink-300'}`}>{b.name}</span>
-              {b.recommended && <span className="ml-1 text-9 text-ink-600">默认</span>}
+              {b.recommended && <span className="ml-1 text-11 text-ink-600">默认</span>}
               <span className={`ml-1.5 ${on ? 'text-ink-200' : 'text-ink-500'}`}>{b.effect}</span>
             </li>
           )

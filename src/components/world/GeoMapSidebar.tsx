@@ -343,7 +343,7 @@ export function GeoMapSidebar({
                     title={mImg ? `切到「${nm}」（纯图片静态展示）` : '切到「' + nm + '」（' + places + ' 个地点 · 1 格 = ' + formatDistance(km) + '）'}
                     className="flex-1 min-w-0 text-left pl-1">
                     <div className="flex items-center gap-1 min-w-0">
-                      {parentMapName && !mImg && <span className="text-9 text-ink-500 shrink-0" title={`从属于「${parentMapName}」`}>↳</span>}
+                      {parentMapName && !mImg && <span className="text-11 text-ink-500 shrink-0" title={`从属于「${parentMapName}」`}>↳</span>}
                       <span className={'block text-12 truncate ' + (on ? 'text-amber font-medium' : 'text-ink-200')}>{nm}</span>
                     </div>
                     <span className="block text-10 text-ink-500 truncate">

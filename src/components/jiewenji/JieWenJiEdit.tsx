@@ -294,7 +294,7 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
                           预计占用约 {contPreview.chars.toLocaleString()} 字（约 {contPreview.tokens.toLocaleString()} token）
                           <span className="text-ink-500 font-normal"> / 额度 {contPreview.budget.toLocaleString()} 字（约 {contPreview.budgetTokens.toLocaleString()} token）</span>
                         </div>
-                        <div className="text-9 text-ink-500">
+                        <div className="text-11 text-ink-500">
                           词元估算依据：中文 1 字≈1 token，字母符号约 4 字符/token（供参考，非精确计费）
                         </div>
                         {contOver && (
@@ -321,7 +321,7 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
                             {showManifest && (
                               <div className="mt-1 space-y-1 max-h-36 overflow-y-auto pr-1">
                                 {contPreview.items.map(item => (
-                                  <div key={item.id} className="flex items-start justify-between gap-1.5 text-9 bg-ink-900/60 p-1 rounded border border-ink-700/50">
+                                  <div key={item.id} className="flex items-start justify-between gap-1.5 text-11 bg-ink-900/60 p-1 rounded border border-ink-700/50">
                                     <span className="truncate text-ink-200" title={item.title}>{item.title}</span>
                                     <span className="shrink-0 flex items-center gap-1">
                                       <span className={item.scope === 'full' ? 'text-emerald-400' : item.scope === 'trimmed' ? 'text-amber' : 'text-danger'}>

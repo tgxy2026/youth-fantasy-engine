@@ -298,7 +298,7 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
             title="搜索并批量替换命中的正文，替换前还会确认一次" onClick={() => setMode('replace')}>
             搜索并替换
           </Button>
-          <span className="text-10 text-ink-500">
+          <span className="text-11 text-ink-500">
             {isReplace ? '替换只改正文，章名不动。' : '只搜索并定位，不改动任何正文；需要改写时切到「搜索并替换」。'}
           </span>
         </div>
@@ -315,7 +315,7 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
             全书（{chapters.length} 章）
           </Button>
         </div>
-        <div className="mt-1 text-10 text-ink-500 leading-relaxed">
+        <div className="mt-1 text-11 text-ink-500 leading-relaxed">
           {scope === 'chapter'
             ? (isReplace
               ? '只搜索并替换当前这一章的正文，其它章节一个字都不会动。'
@@ -363,7 +363,7 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
           onClick={() => setRegexMode(v => !v)}>
           .* 正则匹配
         </Button>
-        <span className="text-10 text-ink-500">
+        <span className="text-11 text-ink-500">
           {regexMode
             ? `正则模式：${REGEX_REPLACEMENT_HELP}；不存在的引用会按字面输出。`
             : '默认 = 旧版字面匹配：区分大小写、不全字（Alt+C/W/R 快捷切换）。'}
@@ -408,7 +408,7 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
           )}
           {replacePlan.samples.length > 0 && (
             <div className="mt-1.5 space-y-0.5">
-              <div className="text-10 text-ink-500">替换样例（最多 {MAX_REPLACE_SAMPLES} 条）：</div>
+              <div className="text-11 text-ink-500">替换样例（最多 {MAX_REPLACE_SAMPLES} 条）：</div>
               {replacePlan.samples.map(s => (
                 <div key={s.chapterId} className="text-11 text-ink-400 leading-relaxed flex flex-wrap items-center gap-1">
                   <span className="text-ink-500">{s.chapterTitle}：</span>
@@ -430,7 +430,7 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
               <span>{resultScopeLabel}命中 <b className="text-ink-100 tabular-nums">{hits.length}</b> 章</span>
               <span>· 正文可替换 <b className="text-amber tabular-nums">{replaceable}</b> 处</span>
               {hits.length > replaceTargets(hits).length && (
-                <span className="text-10 text-ink-500">（含 {hits.length - replaceTargets(hits).length} 章仅章名命中）</span>
+                <span className="text-11 text-ink-500">（含 {hits.length - replaceTargets(hits).length} 章仅章名命中）</span>
               )}
             </div>
             {isReplace && replaceable === 0 && (
@@ -445,10 +445,10 @@ export function GlobalSearch({ chapters, activeChapter, onOpenChapter, onReplace
                   {hit.chapter.title}（{hit.count > 0 ? `${hit.count} 处` : '仅章名命中'}）→ 点击跳转
                 </Button>
                 {hit.titleHit && hit.count > 0 && (
-                  <span className="ml-2 text-10 text-ink-500">章名也含这个词（不参与替换）</span>
+                  <span className="ml-2 text-11 text-ink-500">章名也含这个词（不参与替换）</span>
                 )}
                 {hit.truncated && (
-                  <span className="ml-2 text-10 text-amber">命中过多，此处数字为前 {hit.count} 处下限</span>
+                  <span className="ml-2 text-11 text-amber">命中过多，此处数字为前 {hit.count} 处下限</span>
                 )}
                 <div className="mt-1.5 space-y-0.5">
                   {hit.contexts.map((c, i) => {

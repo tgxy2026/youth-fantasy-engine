@@ -178,7 +178,7 @@ export default function GeoMapFloatingHud({
       {/* 动态双色刻度比例尺（左下角，纯图片模式隐藏；半透明衬底保证深浅 6 套地图与 9 套主题下均清晰） */}
       {!isImageMode && !loading && (
         <div className="absolute left-3 bottom-4 pointer-events-none select-none flex flex-col gap-1 rounded-lg border border-ink-700/75 bg-ink-900/85 backdrop-blur px-2.5 py-1.5 shadow-sm" style={{ zIndex: Z.pageHandle }}>
-          <div className="flex items-end justify-between text-9 tabular-nums text-ink-300" style={{ width: scaleBar.widthPx }}>
+          <div className="flex items-end justify-between text-10 tabular-nums text-ink-300" style={{ width: scaleBar.widthPx }}>
             <span>0</span>
             <span>{scaleBar.halfLabel}</span>
             <span className="text-ink-100 font-medium">{scaleBar.label}</span>
@@ -187,7 +187,7 @@ export default function GeoMapFloatingHud({
             <span className="flex-1 bg-amber/90" />
             <span className="flex-1 bg-ink-900/90" />
           </div>
-          <span className="text-9 text-ink-400">1 格 = {formatDistance(kmPerCell)}</span>
+          <span className="text-10 text-ink-400">1 格 = {formatDistance(kmPerCell)}</span>
         </div>
       )}
 
@@ -211,7 +211,7 @@ export default function GeoMapFloatingHud({
             <path d="M4 18 L18 15.4 L18 20.6 Z" style={{ fill: 'rgb(var(--ink-500))' }} />
             <circle cx="18" cy="18" r="2" style={{ fill: 'rgb(var(--ink-900))', stroke: 'rgb(var(--amber))' }} strokeWidth="1" />
           </svg>
-          <span className="text-9 font-semibold tracking-widest text-amber/90">N</span>
+          <span className="text-10 font-semibold tracking-widest text-amber/90">N</span>
         </div>
       )}
     </>

@@ -44,7 +44,7 @@ export function StyleProfilePicker({ ownerTab, hint, boxed = true }: {
     <div data-style-picker className={boxed ? 'space-y-1.5 rounded-lg border border-ink-700 bg-ink-800/40 p-2.5' : 'space-y-1.5'}>
       <div className="flex items-baseline gap-1.5">
         <span className="text-ink-200 text-12 shrink-0">文风档</span>
-        <span className="text-ink-500 text-10">{hint ?? '按你提炼的文风落笔；与其它设置互不覆盖'}</span>
+        <span className="text-ink-500 text-11">{hint ?? '按你提炼的文风落笔；与其它设置互不覆盖'}</span>
       </div>
       <div className="flex items-center gap-2">
         {/* 下拉与右侧按钮**同高同字号**（h-8 / text-12）：2026-10-14 主人反馈按钮原来的 xs 档
@@ -63,7 +63,7 @@ export function StyleProfilePicker({ ownerTab, hint, boxed = true }: {
         </Button>
       </div>
       {!profiles.length && (
-        <div className="text-ink-500 text-10 leading-relaxed">
+        <div className="text-ink-500 text-11 leading-relaxed">
           还没有文风档 —— 点「管理文风档…」，粘贴一段参考文本就能生成一份。
         </div>
       )}

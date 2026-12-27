@@ -476,7 +476,7 @@ export default function WorldSetSheet({ tab }: Props) {
           >
             <BookOpen size={13} className="shrink-0" />
             <span className="truncate">{tab.name}</span>
-            <span className="ml-auto shrink-0 rounded border border-amber/40 bg-amber/10 px-1 text-9 text-amber">全书</span>
+            <span className="ml-auto shrink-0 rounded border border-amber/40 bg-amber/10 px-1 text-11 text-amber">全书</span>
           </SelectRow>
 
           <div className="px-3 py-2 text-10 text-ink-500 border-y border-ink-700 flex items-center gap-1">

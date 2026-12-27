@@ -32,7 +32,7 @@ function Field({ label, hint, children }: { label: React.ReactNode; hint?: React
     <div>
       <div className="text-11 text-ink-200 leading-5">{label}</div>
       <div className="mt-1">{children}</div>
-      {hint && <div className="mt-1 text-10 text-ink-500 leading-relaxed">{hint}</div>}
+      {hint && <div className="mt-1 text-11 text-ink-500 leading-relaxed">{hint}</div>}
     </div>
   )
 }
@@ -82,7 +82,7 @@ export default function SearchSettingsPanel() {
         <AlertTriangle size={13} className="mt-0.5 shrink-0 text-amber" />
         <div className="min-w-0 flex-1">
           <p className="text-11 text-ink-100">联网检索设置读取失败</p>
-          <p className="mt-0.5 text-10 text-ink-500 leading-relaxed">
+          <p className="mt-0.5 text-11 text-ink-500 leading-relaxed">
             为避免把已保存的服务商与密钥覆盖成出厂值，这里暂时<b>禁止修改</b>。请重试；若反复失败，先看左下角「本机存储 / 云端存储 / 本地存储」里的数据文件状态。
           </p>
         </div>
@@ -136,7 +136,7 @@ export default function SearchSettingsPanel() {
               </Button>
             ))}
           </div>
-          <p className="mt-1.5 text-10 leading-relaxed text-ink-500">
+          <p className="mt-1.5 text-11 leading-relaxed text-ink-500">
             {s.mode === 'off'
               ? '不联网。知名题材模型自己就很熟；冷门或原创靠下面「参考素材」粘进去。'
               : s.mode === 'model'
@@ -205,7 +205,7 @@ export default function SearchSettingsPanel() {
                   autoComplete="off"
                 />
                 {s.secretRef && !s.apiKey && (
-                  <div className="mt-1 flex items-center justify-between gap-2 text-10 text-ink-400">
+                  <div className="mt-1 flex items-center justify-between gap-2 text-11 text-ink-400">
                     <span>已加密存入本机凭证仓{s.keyMask ? `（${s.keyMask}）` : ''}，留空保持不变</span>
                     <button
                       type="button"
@@ -236,7 +236,7 @@ export default function SearchSettingsPanel() {
         )}
 
         {/* 当前档 + 问题提示：**两件事都要说**，别写成互斥分支 */}
-        <div className="text-10 leading-relaxed">
+        <div className="text-11 leading-relaxed">
           <p className="text-ink-400">
             当前：{SEARCH_MODE_LABEL[s.mode]}
             {s.mode === 'api' && `（${SEARCH_ENGINE_LABEL[s.engine]}）`}

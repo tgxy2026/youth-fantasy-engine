@@ -178,7 +178,7 @@ export default function JieWenJiPostProcess({ m }: { m: JieWenJiModel }) {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-12 text-ink-100">{it.label}</span>
-                          <span className={`inline-block px-1 py-px rounded text-9 border ${meta.cls}`}>{meta.label}</span>
+                          <span className={`inline-block px-1 py-px rounded text-11 border ${meta.cls}`}>{meta.label}</span>
                         </div>
                         {it.detail && <div className="mt-0.5 text-11 text-ink-300 leading-relaxed">{it.detail}</div>}
                         {it.evidence && it.evidence !== it.detail && (

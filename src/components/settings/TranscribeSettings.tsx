@@ -42,7 +42,7 @@ export default function TranscribeSettings() {
     <Panel data-guide="settings-transcribe">
       <div className="flex items-center gap-2 mb-1">
         <h2 className="text-13 font-semibold text-ink-100">语音转写</h2>
-        <span className={`text-10 px-1.5 py-0.5 rounded border ${saved ? 'border-success/30 text-success bg-success/10' : 'border-ink-600 text-ink-400 bg-ink-800'}`}>
+        <span className={`text-11 px-1.5 py-0.5 rounded border ${saved ? 'border-success/30 text-success bg-success/10' : 'border-ink-600 text-ink-400 bg-ink-800'}`}>
           {saved ? '已配置' : '未配置'}
         </span>
         <HelpPopover title="语音转写怎么用" width="22rem">
@@ -53,7 +53,7 @@ export default function TranscribeSettings() {
             + '· 转写文本会先放进输入框，你核对修改后再保存。'}
         </HelpPopover>
       </div>
-      <p className="text-10 text-ink-500 mb-2">独立于聊天模型。未配置时「语音」按钮不可用；转写失败时音频直接丢弃。</p>
+      <p className="text-11 text-ink-500 mb-2">独立于聊天模型。未配置时「语音」按钮不可用；转写失败时音频直接丢弃。</p>
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="text-11 text-ink-300 flex flex-col gap-1">
           服务地址（baseUrl）
@@ -74,7 +74,7 @@ export default function TranscribeSettings() {
             placeholder={cfg.secretRef ? '已安全保存，留空保持不变（填新值可覆盖）' : '只存在本机配置里'}
             className="rounded border border-ink-700 bg-ink-900 px-2 py-1.5 text-11 text-ink-100" />
           {cfg.secretRef && !cfg.apiKey && (
-            <span className="flex items-center justify-between gap-2 text-10 text-ink-400">
+            <span className="flex items-center justify-between gap-2 text-11 text-ink-400">
               <span>已加密存入本机凭证仓{cfg.keyMask ? `（${cfg.keyMask}）` : ''}，留空保持不变</span>
               <button
                 type="button"
@@ -89,7 +89,7 @@ export default function TranscribeSettings() {
       </div>
       <div className="mt-2 flex items-center gap-2">
         <Button variant="primary" size="sm" onClick={() => void save()}>保存转写配置</Button>
-        {!ready && <span className="text-10 text-ink-500">填全三项后，灵感夹的「语音」才会亮起。</span>}
+        {!ready && <span className="text-11 text-ink-500">填全三项后，灵感夹的「语音」才会亮起。</span>}
       </div>
     </Panel>
   )

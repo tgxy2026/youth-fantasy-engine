@@ -128,7 +128,7 @@ export default function AIWriterBudgetPanel({ refreshKey = 0 }: Props) {
       {modelDesc && (
         <div className="mt-2 rounded border border-ink-700 bg-ink-900/40 px-3 py-2">
           <div className="text-11 text-ink-200">{modelDesc}</div>
-          <div className="mt-0.5 text-10 text-ink-500">
+          <div className="mt-0.5 text-11 text-ink-500">
             {/* 🔴 数字一律从 WRITER_RECOMMEND 插值，禁写字面量（2026-09-22 六维审计 P1）——
                 原先这里硬编码「30%、48000」，而该比例已被调过一次（注释载 2026-09-18 放宽到 30% 档），
                 两处各写一份必然漂移：界面显示旧数字、实际换算已变，作者按说明估算占比就算错。
@@ -156,7 +156,7 @@ export default function AIWriterBudgetPanel({ refreshKey = 0 }: Props) {
 同一个模型下你手调的基准「不会被改回去」（想完全手工就关掉这个开关，
 面板上仍可随时点「采用推荐值」手动套一次）。`}
         </HelpPopover>
-        {!autoTune && <span className="text-10 text-ink-500">（当前为手工模式，换模型不会自动改）</span>}
+        {!autoTune && <span className="text-11 text-ink-500">（当前为手工模式，换模型不会自动改）</span>}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -194,7 +194,7 @@ export default function AIWriterBudgetPanel({ refreshKey = 0 }: Props) {
         </Button>
         {open && (
           <>
-            <div className="mt-1.5 text-10 text-ink-500">
+            <div className="mt-1.5 text-11 text-ink-500">
               按当前基准 {draft} 字换算
               {rec != null && rec !== draft && <> · <span className="text-amber/90">→ 为推荐基准 {rec} 字下的值</span></>}
             </div>
@@ -218,7 +218,7 @@ export default function AIWriterBudgetPanel({ refreshKey = 0 }: Props) {
       </div>
 
       {/* 🔴 必须保留：这是作者最容易混淆的一点（酒馆的额度在别处，两边不冲突） */}
-      <div className="mt-3 border-t border-ink-700/70 pt-2 text-10 text-ink-500 leading-relaxed">
+      <div className="mt-3 border-t border-ink-700/70 pt-2 text-11 text-ink-500 leading-relaxed">
         这里的额度只作用于<b className="text-ink-400">正文写作链路</b>（编辑器 / 颉文姬 / 检查工具 / 灵感工具）、
         <b className="text-ink-400">设定表格的 AI 整理 / 批量导入</b>（这两件事的「看各功能实际取值」里本就列着），
         以及<b className="text-ink-400">创作管理的情节推演画布</b>与<b className="text-ink-400">拆书的 AI 章节识别</b>

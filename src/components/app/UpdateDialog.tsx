@@ -280,7 +280,7 @@ export default function UpdateDialog({
             </p>
             <div className="h-2 w-full overflow-hidden rounded-full bg-ink-800">
               <div
-                className="h-full rounded-full bg-amber transition-all"
+                className="h-full rounded-full bg-amber transition-[width] duration-200"
                 style={{ width: phase.total > 0 ? `${phase.percent}%` : '100%' }}
               />
             </div>

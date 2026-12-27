@@ -169,7 +169,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
   const cls = [
     'inline-flex items-center justify-center gap-1.5 select-none whitespace-normal',
-    'transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed',
+    'transition-[background-color,border-color,color,box-shadow,opacity] duration-150 disabled:opacity-50 disabled:cursor-not-allowed',
     sizeCls,
     shapeCls,
     vCls,

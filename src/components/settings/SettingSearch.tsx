@@ -566,7 +566,7 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
                   : 'text-ink-400 border-ink-700 hover:border-ink-500'}`}
             >
               {g}
-              <span className="ml-1 text-9 text-ink-500">{totalForGroup[g] ?? 0}</span>
+              <span className="ml-1 text-11 text-ink-500 ws-num">{totalForGroup[g] ?? 0}</span>
             </Button>
           ))}
         </div>
@@ -576,7 +576,7 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
             <Button variant="bare"
               key={s.id}
               onClick={() => setActiveSub(s.id)}
-              className={`px-1.5 py-0.5 rounded text-10 border transition-colors
+              className={`px-1.5 py-0.5 rounded text-11 border transition-colors
                 ${activeSub === s.id
                   ? 'bg-ink-700 text-ink-100 border-ink-500'
                   : 'text-ink-500 border-ink-700 hover:text-ink-300'}`}
@@ -598,51 +598,51 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
         ) : results.length === 0 ? (
           <div className="text-center py-10 text-11 text-ink-500 leading-relaxed">
             {q ? `没有匹配「${query}」的设定` : `${activeTop} 暂无已填设定`}<br />
-            <span className="text-10 text-ink-600">在左侧各页签填写后，点右上角刷新按钮重建索引</span>
+            <span className="text-11 text-ink-600">在左侧各页签填写后，点右上角刷新按钮重建索引</span>
           </div>
         ) : (
           <>
             {!q && (
-              <div className="flex items-start gap-1.5 px-1.5 pb-2 mb-1 text-10 text-ink-500 border-b border-ink-700/60">
-                <Info size={10} className="mt-0.5 shrink-0" />
+              <div className="flex items-start gap-1.5 px-1.5 pb-2 mb-1 text-11 text-ink-500 border-b border-ink-700/60">
+                <Info size={11} className="mt-0.5 shrink-0" />
                 <span>高频速查预览 · 输入关键词检索本组 {visibleDocs.length} 条设定</span>
               </div>
             )}
-            <div className="space-y-1">
+            <div className="divide-y divide-ink-700/50">
               {results.map(doc => {
                 const open = expanded.has(doc.key)
                 const snippet = doc.matchField?.value ?? doc.subtitle ?? doc.fields[0]?.value ?? ''
                 return (
-                  <div key={doc.key} data-setting-doc={doc.key} className="rounded-lg bg-ink-850/70 border border-ink-700/70 hover:border-ink-600 transition-colors">
+                  <div key={doc.key} data-setting-doc={doc.key} className={`transition-colors ${open ? 'bg-ink-800/35 rounded-md my-0.5' : 'hover:bg-ink-800/40'}`}>
                     <Button variant="bare"
                       onClick={() => toggle(doc.key)}
-                      className="w-full text-left !justify-start px-2.5 py-2"
+                      className="w-full text-left !justify-start px-2 py-2"
                     >
                       <div className="w-full flex flex-col items-start text-left">
                         <div className="flex items-center gap-1.5 w-full">
-                          {open ? <ChevronDown size={11} className="text-ink-500 shrink-0" /> : <ChevronRight size={11} className="text-ink-500 shrink-0" />}
+                          {open ? <ChevronDown size={12} className="text-ink-500 shrink-0" /> : <ChevronRight size={12} className="text-ink-500 shrink-0" />}
                           <span className="text-12 font-medium text-ink-100 truncate flex-1">{doc.title}</span>
-                          <span className="px-1.5 py-px text-9 rounded bg-ink-800 text-ink-400 border border-ink-700 shrink-0">{doc.source}</span>
+                          <span className="text-11 text-ink-500 shrink-0">{doc.source}</span>
                         </div>
                         {!open && doc.subtitle && (
-                          <div className="text-10 text-amber/70 mt-0.5 pl-4 truncate w-full">{doc.subtitle}</div>
+                          <div className="text-11 text-amber/80 mt-0.5 pl-4 truncate w-full">{doc.subtitle}</div>
                         )}
                         {!open && !doc.subtitle && snippet && (
-                          <div className="text-10 text-ink-500 mt-1 truncate pl-4 w-full">{snippet}</div>
+                          <div className="text-11 text-ink-500 mt-0.5 truncate pl-4 w-full">{snippet}</div>
                         )}
                       </div>
                     </Button>
                     {open && (
                       <div className="px-3 pb-2.5 pt-0.5 space-y-1.5">
                         {doc.subtitle && (
-                          <div className="text-10 text-amber/80 pb-1 border-b border-ink-700/60">{doc.subtitle}</div>
+                          <div className="text-11 text-amber/80 pb-1 border-b border-ink-700/50">{doc.subtitle}</div>
                         )}
                         {doc.fields.map(f => {
                           const isEditing = editing?.key === doc.key && editing.dataKey === f.dataKey
                           return (
                             <div key={f.dataKey} data-setting-field={f.dataKey}>
                               <div className="flex items-center gap-1">
-                                {f.label && <div className="text-10 text-amber/70">{f.alias ?? f.label}</div>}
+                                {f.label && <div className="text-11 text-amber/80">{f.alias ?? f.label}</div>}
                                 {doc.kind !== 'relation' && !isEditing && (
                                   <Button variant="bare" iconOnly size="xs"
                                     onClick={() => { void openField(doc, f) }}
@@ -733,11 +733,11 @@ export default function SettingSearch({ onNavigate, onDraftPendingChange, ctx }:
                                     />
                                   )}
                                   {fieldError && (
-                                    <div role="status" className="mt-1 text-10 text-danger leading-relaxed">{fieldError}</div>
+                                    <div role="status" className="mt-1 text-11 text-danger leading-relaxed">{fieldError}</div>
                                   )}
                                   {f.type === 'select' || f.type === 'characters' || f.type === 'date' || f.type === 'calendar-select' || f.type === 'tableRef' ? (
                                     <>
-                                    <div className="mt-1 text-10 text-ink-500">{savingField ? '正在提交修改…' : `改动即提交到「${doc.source}」，最终写入状态请查看存储栏。`}</div>
+                                    <div className="mt-1 text-11 text-ink-500">{savingField ? '正在提交修改…' : `改动即提交到「${doc.source}」，最终写入状态请查看存储栏。`}</div>
                                     {fieldError && <Button variant="secondary" size="xs" disabled={savingField} onClick={() => saveField(doc, f, draft)}>重试提交</Button>}
                                     </>
                                   ) : (

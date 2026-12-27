@@ -150,7 +150,7 @@ export default function ModelCapabilityPanel({
       <div className="flex flex-wrap items-center gap-2">
         <ShieldQuestion size={13} className="text-ink-400" />
         <span className="text-12 text-ink-200">能力来源与诊断</span>
-        <span className="text-10 text-ink-500 font-mono truncate">{provider.model || '（未设置模型）'}</span>
+        <span className="text-11 text-ink-500 font-mono truncate">{provider.model || '（未设置模型）'}</span>
         <div className="ml-auto flex items-center gap-2">
           {running && (
             <Button variant="secondary" size="xs" onClick={() => abortRef.current?.abort()}>
@@ -167,7 +167,7 @@ export default function ModelCapabilityPanel({
       </div>
 
       {diagnosis && (
-        <div className="mt-1.5 grid gap-1 text-10 text-ink-400 sm:grid-cols-2">
+        <div className="mt-1.5 grid gap-1 text-11 text-ink-400 sm:grid-cols-2">
           <span>来源：<b className="text-ink-200">{diagnosis.sourceLabel}</b></span>
           <span>结构格式：<b className="text-ink-200">{diagnosis.structuredOutput === 'none' ? '只靠提示词约束' : diagnosis.structuredOutput}</b></span>
           <span>JSON 对象：{diagnosis.jsonOutput ? '可尝试' : '未确认'}{diagnosis.reasoningWithStructure ? ' · 推理+结构已确认' : ' · 推理+结构未确认'}</span>
@@ -177,10 +177,10 @@ export default function ModelCapabilityPanel({
         </div>
       )}
 
-      {diagnosis && <p className="mt-1.5 text-10 leading-relaxed text-ink-500">{diagnosis.explain}</p>}
+      {diagnosis && <p className="mt-1.5 text-11 leading-relaxed text-ink-500">{diagnosis.explain}</p>}
 
       {facts && (
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-10 text-ink-400">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-11 text-ink-400">
           <span>词典：<b className="text-ink-200">{facts.sourceLabel}</b></span>
           <span>窗口：{facts.contextWindow} tokens</span>
           {facts.structuredOutput && <span>结构：{facts.structuredOutput}</span>}
@@ -193,8 +193,8 @@ export default function ModelCapabilityPanel({
           <span className="basis-full text-ink-600 leading-relaxed">{facts.note}</span>
         </div>
       )}
-      {outcome && <p className="mt-1.5 rounded border border-ink-700 bg-ink-900/50 px-2 py-1 text-10 text-ink-300">{outcome}</p>}
-      <p className="mt-1.5 text-10 leading-relaxed text-ink-600">
+      {outcome && <p className="mt-1.5 rounded border border-ink-700 bg-ink-900/50 px-2 py-1 text-11 text-ink-300">{outcome}</p>}
+      <p className="mt-1.5 text-11 leading-relaxed text-ink-600">
         实测会真实调用模型、可能计费；可跳过、超时、取消，不是使用前必经步骤。结论按「端点 + 模型 + 协议 + 配置」隔离，换端点或改配置后需重测。
       </p>
       {smokeOpen && <ModelSmokeTestDrawer provider={provider} onClose={() => setSmokeOpen(false)} />}

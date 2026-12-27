@@ -105,7 +105,7 @@ export default function CharacterDistribution({ onNavigate }: Props) {
                       <Button variant="bare"
                         onClick={() => onNavigate('editor', ch.id)}
                         title={`${r.name} 在《${ch.title}》${c > 0 ? '有出场登记' : '未登记出场'} · 点击直达`}
-                        className={`w-[20px] h-[20px] rounded-3 ${cellColor(c)} hover:ring-1 hover:ring-amber transition-all`}
+                        className={`w-[20px] h-[20px] rounded-3 ${cellColor(c)} hover:ring-1 hover:ring-amber transition-[box-shadow,background-color] duration-150`}
                       />
                     </td>
                   )
@@ -115,7 +115,7 @@ export default function CharacterDistribution({ onNavigate }: Props) {
           </tbody>
         </table>
       </div>
-      <div className="flex items-center gap-1.5 mt-3 text-9 text-ink-500">
+      <div className="flex items-center gap-1.5 mt-3 text-11 text-ink-500">
         <span className="w-14px h-14px rounded-3 bg-ink-800 inline-block" />
         <span>未登记</span>
         <span className="w-14px h-14px rounded-3 bg-amber inline-block" />

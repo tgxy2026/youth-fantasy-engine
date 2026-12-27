@@ -93,7 +93,7 @@ export default function ProjectEditDialog({
             ) : (
               <div className="flex flex-col items-center gap-1.5 text-ink-500 group-hover/cover:text-amber/70 transition-colors">
                 <ImageIcon size={18} />
-                <span className="text-10">上传封面</span>
+                <span className="text-11">上传封面</span>
               </div>
             )}
           </Button>

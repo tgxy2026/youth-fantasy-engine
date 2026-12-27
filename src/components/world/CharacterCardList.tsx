@@ -115,7 +115,7 @@ export default function CharacterCardList({
             key={rec.id}
             onClick={e => { if (batch.batchMode) batch.toggle(rec.id, e.shiftKey); else onSelectCard(rec.id) }}
             title={rec.name}
-            className={`group cursor-pointer rounded-lg border px-3 py-2.5 transition-all duration-150
+            className={`group cursor-pointer rounded-lg border px-3 py-2.5 transition-[border-color,background-color] duration-150
               ${isChecked
                 ? 'bg-amber/15 border-amber/50 text-amber'
                 : isActive
@@ -133,10 +133,10 @@ export default function CharacterCardList({
               {isDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber shrink-0" title={UNSAVED_CHANGES_HINT} />}
               <Button variant="bare" iconOnly size="xs" title={`查看「${current.name}」在正文中的提及`} aria-label={`查看「${current.name}」在正文中的提及`}
                 onClick={e => { e.stopPropagation(); onOpenMention({ id: current.id, name: current.name, aliases: readAliases(tab.id, current.data) }) }}
-                className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-all">
+                className="opacity-40 group-hover:opacity-100 text-ink-500 hover:text-amber transition-[opacity,color] duration-150">
                 <Search size={12} />
               </Button>
-              <Button variant="icon-danger" iconOnly size="xs" title={`删除这条${nounCard}`} onClick={e => { e.stopPropagation(); onRemoveCard(rec.id) }} className="opacity-40 group-hover:opacity-100 transition-all">
+              <Button variant="icon-danger" iconOnly size="xs" title={`删除这条${nounCard}`} onClick={e => { e.stopPropagation(); onRemoveCard(rec.id) }} className="opacity-40 group-hover:opacity-100 transition-[opacity,color] duration-150">
                 <Trash2 size={12} />
               </Button>
             </div>

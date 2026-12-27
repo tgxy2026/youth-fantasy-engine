@@ -428,7 +428,7 @@ export default function CheckTools() {
               <div className="text-11 text-ink-500">AI 检测结论（按风险分级，误报可忽略）</div>
               {review.map((r, i) => (
                 <div key={i} className="flex items-start gap-2 text-11 bg-ink-800 border border-ink-700 rounded-lg px-3 py-2">
-                  <span className={`px-1.5 py-0.5 rounded border shrink-0 whitespace-nowrap text-10 ${riskBadge(r.risk)}`}>{r.risk}</span>
+                  <span className={`px-1.5 py-0.5 rounded border shrink-0 whitespace-nowrap text-11 ${riskBadge(r.risk)}`}>{r.risk}</span>
                   <div className="flex-1 min-w-0">
                     <div className="text-ink-200">「{r.word}」{r.suggestion && <span> → 建议「<span className="text-success">{r.suggestion}</span>」</span>}</div>
                     {r.reason && <div className="text-ink-500 mt-0.5">{r.reason}</div>}
@@ -505,7 +505,7 @@ export default function CheckTools() {
               {findings.map((f, i) => (
                 <div key={i} className="bg-ink-800 border border-ink-700 rounded-lg p-3">
                   <div className="flex items-center gap-2 mb-1">
-                    <span className={`px-1.5 py-0.5 rounded border text-10 ${levelBadge(f.level)}`}>{f.level}</span>
+                    <span className={`px-1.5 py-0.5 rounded border text-11 ${levelBadge(f.level)}`}>{f.level}</span>
                     <span className="text-12 font-semibold text-ink-100">{f.title}</span>
                   </div>
                   {f.detail && <div className="text-11 text-ink-400">{f.detail}</div>}
@@ -555,7 +555,7 @@ export default function CheckTools() {
               {visibleIssues.map(issue => (
                 <div key={issue.id} className="bg-ink-800 border border-ink-700 rounded-lg p-3">
                   <div className="flex items-center gap-2 mb-1">
-                    <span className={`px-1.5 py-0.5 rounded border text-10 ${sevBadge(issue.severity)}`}>{SEVERITY_LABEL[issue.severity]}</span>
+                    <span className={`px-1.5 py-0.5 rounded border text-11 ${sevBadge(issue.severity)}`}>{SEVERITY_LABEL[issue.severity]}</span>
                     <span className="text-12 font-semibold text-ink-100">{issue.title}</span>
                     <div className="ml-auto flex items-center gap-1">
                       {/* 第 5 类（酒馆列表残留）才有这个键：其余几类靠改数据修，这一类靠清索引修。

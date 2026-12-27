@@ -87,7 +87,7 @@ export function NovelEditorPrimaryBar({
                     }`}
                   >
                     <span className="truncate flex-1">{no > 0 ? `第${no}章 · ` : ''}{ch.title}</span>
-                    <span className="text-9 text-ink-500 shrink-0">{ch.wordCount ?? 0}字</span>
+                    <span className="text-11 text-ink-500 shrink-0">{ch.wordCount ?? 0}字</span>
                   </button>
                 )
               })}
@@ -121,7 +121,7 @@ export function NovelEditorPrimaryBar({
       <Button variant="primary" solid={draftDirty} size="sm" aria-label="保存正文"
         onClick={() => commitContent()}
         disabled={saving || !draftDirty}
-        className={`relative rounded-lg transition-all shrink-0 ${
+        className={`relative rounded-lg transition-[background-color,border-color,color] duration-150 shrink-0 ${
           draftDirty ? '' : '!bg-ink-800/50 !border-ink-700/60 !text-ink-500 cursor-not-allowed'
         }`}
         title={diskError ? `尚未写入磁盘：${diskError}` : saving ? '保存中…' : diskPending ? '正在写入…' : draftDirty ? '保存（Ctrl+S）' : '当前正文无待保存改动'}

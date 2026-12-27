@@ -48,7 +48,7 @@ export function NovelEditorCompanionMenu(p: Props) {
         : companion ? 'AI 伴写已开启（默认关闭），点击调整或关闭' : '点击开启 AI 伴写'}
       trigger={<>
         {ghostBusy ? <Loader2 size={14} className="animate-spin" /> : <PenTool size={14} />} AI 伴写
-        <span className="text-10 text-ink-500">{!writingReady ? (acpWriting ? '未连接' : '未配置') : companion ? '已开启' : '已关闭'}</span>
+        <span className="text-11 text-ink-500">{!writingReady ? (acpWriting ? '未连接' : '未配置') : companion ? '已开启' : '已关闭'}</span>
         <ChevronDown size={12} />
       </>}
     >
@@ -72,7 +72,7 @@ export function NovelEditorCompanionMenu(p: Props) {
               title="约束模型不用「仿佛 / 不禁 / 然而」这类套话开头、不堆四字成语与排比、不写空泛升华（默认开）">
               {companionDeAi ? '已开启' : '已关闭'}
             </Button>
-            <span className="text-ink-500 text-10">压制套话与排比，默认开</span>
+            <span className="text-ink-500 text-11">压制套话与排比，默认开</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="text-ink-400 shrink-0">参考写作规范</span>
@@ -81,7 +81,7 @@ export function NovelEditorCompanionMenu(p: Props) {
               title="把《写作规范》里登记的坏习惯词 / 标点偏好 / 视角规则锚进伴写；关掉后只靠前文样本与下面的文风补充">
               {companionStyleSpec ? '已开启' : '已关闭'}
             </Button>
-            <span className="text-ink-500 text-10">负面清单，默认开</span>
+            <span className="text-ink-500 text-11">负面清单，默认开</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="text-ink-400 shrink-0">文风补充</span>
@@ -103,9 +103,9 @@ export function NovelEditorCompanionMenu(p: Props) {
               title={!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '未配置模型') : companion ? '点击关闭 AI 伴写（默认关闭）' : '点击开启 AI 伴写'}>
               {companion ? '已开启' : '已关闭'}
             </Button>
-            <span className="text-ink-500 text-10">{!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '需先接入模型') : companion ? '停笔即续写一句话' : '默认关闭'}</span>
+            <span className="text-ink-500 text-11">{!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '需先接入模型') : companion ? '停笔即续写一句话' : '默认关闭'}</span>
           </div>
-          <div className="text-ink-500 text-10 leading-relaxed">
+          <div className="text-ink-500 text-11 leading-relaxed">
             全部为本机记忆，换章不重置。
             {acpWriting
               ? `伴写正文会发给当前连接的 ACP Agent（${acpWriting.name}），由它转交给该 Agent 登录的账号；首次触发时会说明接收方与范围，随时可关掉本开关。`
@@ -158,7 +158,7 @@ export function GhostActionBar({
         {busy ? <Loader2 size={12} className="animate-spin" /> : <PenTool size={12} />}
         伴写建议已就绪
       </span>
-      <span className="text-ink-500 text-10 hidden sm:inline">可直接按 Ctrl+Enter 或点击采纳落入正文</span>
+      <span className="text-ink-500 text-11 hidden sm:inline">可直接按 Ctrl+Enter 或点击采纳落入正文</span>
       <div className="ml-auto flex items-center gap-1.5">
         <Button variant="primary" solid size="xs" onClick={onAccept} title="采纳当前伴写建议并写入正文（Ctrl+Enter）">
           <Check size={12} /> 采纳
