@@ -17,7 +17,7 @@ import { foldVh } from '@/lib/settings/theme'
 import { Modal } from '@/components/dialogs/Modal'
 import { Button } from '@/components/common/Button'
 import { showToast } from '@/components/dialogs/dialogs'
-import { TALK_BANDS, talkBandOf, DEFAULT_TALKATIVITY } from '@/lib/tavern/types'
+import { TALK_BANDS, talkBandOf, DEFAULT_TALKATIVITY, type CastContextMode } from '@/lib/tavern/types'
 
 export type DirectorRow = {
   id: string
@@ -30,6 +30,7 @@ export type DirectorRow = {
 
 export default function TavernCastDirector({
   open, rows, muted, talkativity, nextId, showNext, note,
+  contextMode, onChangeContextMode,
   onToggleMute, onSetTalkativity, onPickNext, onClose,
 }: {
   open: boolean
@@ -40,6 +41,9 @@ export default function TavernCastDirector({
   /** 是否显示「下一位」点名（只有自由模式有多角色轮转的指定） */
   showNext?: boolean
   note?: string
+  /** 4.1.4 · M2：多角色上下文注入模式（缺省 'full'） */
+  contextMode?: CastContextMode
+  onChangeContextMode?: (mode: CastContextMode) => void
   onToggleMute: (id: string, next: boolean) => void
   onSetTalkativity: (id: string, v: number) => void
   onPickNext?: (id: string) => void
@@ -63,6 +67,32 @@ export default function TavernCastDirector({
         这里是这一场的临时安排：谁不开口、谁话多。不会改动角色卡，也不会删掉记忆 ——
         静音的人依然算在场（提示词里会写明「Ta 在、但这一句不是 Ta 说的」），只是这一轮不发言。
       </p>
+
+      {onChangeContextMode && speakable.length > 1 && (
+        <div className="mt-3 rounded-md border border-ink-700 bg-ink-900/50 p-2.5 space-y-1.5">
+          <div className="text-11 font-medium text-ink-200">多角色上下文模式</div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="toggle"
+              size="xs"
+              selected={(contextMode ?? 'full') === 'full'}
+              onClick={() => onChangeContextMode('full')}
+              title="每轮注入全部未静音角色完整设定，适合 2–3 人深度对手戏。"
+            >
+              全量同场（默认）
+            </Button>
+            <Button
+              variant="toggle"
+              size="xs"
+              selected={contextMode === 'swap'}
+              onClick={() => onChangeContextMode('swap')}
+              title="每轮仅注入当前发言者完整角色卡，其余在场者只带一句话名片，适合 4–6 人群戏且减少角色串味。"
+            >
+              聚焦轮转（SWAP · 省词元）
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* 角色多时列表自己滚，别把弹窗顶出屏幕 */}
       <div className="mt-3 space-y-2 overflow-y-auto pr-0.5"

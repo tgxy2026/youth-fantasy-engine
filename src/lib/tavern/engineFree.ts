@@ -13,7 +13,7 @@ import { resolveTavernChatProvider, type ChatFn } from '@/lib/tavern/provider'
 import { pickTavernChat } from '@/lib/tavern/acpChat'
 import { uid } from '@/lib/app/id'
 import {
-  buildSystemPrompt, buildMultiCharRule, toChatMessages,
+  buildSystemPrompt, buildMultiCharRule, buildSwapMultiCharRule, toChatMessages,
   buildSameNameNote, buildSceneDescriptionRule, buildUserProfileBlock,
 } from '@/lib/tavern/prompt'
 import * as store from '@/lib/tavern/store'
@@ -36,7 +36,7 @@ import type { PostApplied } from '@/lib/tavern/postRules'
 import { PROTOCOL_CORE } from '@/lib/tavern/protocol'
 import { buildVarStateBlock, varsOf } from '@/lib/tavern/vars'
 import {
-  talkativityRowsOf, charTag, cardStoryId,
+  talkativityRowsOf, talkBandOf, charTag, cardStoryId,
   type TavernMessage, type FreeSession, type FreeCharacter, type FreeMemory,
 } from '@/lib/tavern/types'
 import { withIndependentAttribution } from '@/lib/tavern/attribution'
@@ -147,8 +147,8 @@ export async function buildFreeSystem(
   session: FreeSession,
   chars: FreeCharacter[],
   settings?: TavernSettings,
-  /** assist 模式：润色/自动回复时翻转「不要代写」措辞，让模型代用户扮演的角色写这一轮发言 */
-  opts?: { assist?: 'polish' | 'auto'; windowTokens?: number | null; skipRecall?: boolean },
+  /** assist 模式：润色/自动回复时翻转「不要代写」措辞；speakerId：SWAP 模式下当前发言者 */
+  opts?: { assist?: 'polish' | 'auto'; windowTokens?: number | null; skipRecall?: boolean; speakerId?: string },
 ): Promise<FreeSystemResult> {
   const st = settings ?? await getTavernSettings()
   // 🔴 档案读取唯一入口（2026-10-10 W3-4 收敛）：多套档案时 `st.profile` 只是**镜像**，
@@ -192,6 +192,18 @@ export async function buildFreeSystem(
   const dupNames = new Set([...nameCount].filter(([, n]) => n > 1).map(([k]) => k))
   const tagOf = (c: FreeCharacter) => (dupNames.has(c.name.trim()) ? charTag(c.id) : '')
 
+  const swapMode = session.castContextMode === 'swap' && aiChars.length > 1
+  const swapSpeaker = swapMode
+    ? (aiChars.find(c => c.id === opts?.speakerId) ?? aiChars[0])
+    : null
+  const swapOthers = swapMode && swapSpeaker
+    ? aiChars.filter(c => c.id !== swapSpeaker.id)
+    : []
+  const briefOfFreeChar = (c: FreeCharacter): string => {
+    const raw = (c.profile?.core || c.profile?.externals || c.world || '').replace(/\s+/g, ' ').trim()
+    return raw.length > 36 ? raw.slice(0, 35) + '…' : raw
+  }
+
   const setting = (() => {
     // 用户扮演的角色（可选）：Ta 由用户自己掌控，**不是 AI 的位子** ——
     // 从 AI 的名单、发言轮转、记忆块里都要摘出去（否则模型会替 Ta 说话、抢 Ta 的台词）。
@@ -202,7 +214,11 @@ export async function buildFreeSystem(
         found.filter(c => dupNames.has(c.name.trim())).map(c => ({ name: c.name.trim(), tag: charTag(c.id) })),
       ))
     }
-    if (aiChars.length) parts.push(aiChars.map(c => renderFreeCharacter(c, { tag: tagOf(c) })).join('\n\n'))
+    if (swapMode && swapSpeaker) {
+      parts.push(renderFreeCharacter(swapSpeaker, { tag: tagOf(swapSpeaker) }))
+    } else if (aiChars.length) {
+      parts.push(aiChars.map(c => renderFreeCharacter(c, { tag: tagOf(c) })).join('\n\n'))
+    }
     if (userChar) {
       // 用户扮演的那张卡也带给模型。
       // 普通模式：只用来说明「对面是谁」，且明令「不要代写」。
@@ -217,7 +233,23 @@ export async function buildFreeSystem(
     if (opts?.assist && !userChar) {
       parts.push('⚠️ 用户没有专属角色卡，只有「我的档案」。请主要依据故事剧本与对话上下文来组织这条发言，用档案里的身份/称呼/自我设定作为口吻基调，不要编造具体人物设定。')
     }
-    if (aiChars.length > 1) {
+    if (swapMode && swapSpeaker) {
+      const who = userChar?.name || prof.address.trim() || prof.name.trim()
+      const talkRows = talkativityRowsOf(swapOthers.map(c => ({ id: c.id, name: c.name })), session)
+      const talkMap = new Map(talkRows.map(t => [t.name, t.value]))
+      parts.push(buildSwapMultiCharRule(
+        swapSpeaker.name,
+        swapOthers.map(c => ({
+          name: c.name,
+          brief: briefOfFreeChar(c),
+          talkBand: talkMap.has(c.name) ? talkBandOf(talkMap.get(c.name)!).name : undefined,
+        })),
+        {
+          ...(who ? { userName: who } : {}),
+          silentNames: silentChars.map(c => c.name),
+        },
+      ))
+    } else if (aiChars.length > 1) {
       // 用户没演角色时，档案里的称呼/名字就是「用户是谁」的唯一来源
       const who = userChar?.name || prof.address.trim() || prof.name.trim()
       parts.push(buildMultiCharRule(aiChars.map(c => c.name), {
@@ -232,10 +264,9 @@ export async function buildFreeSystem(
     return parts.filter(Boolean).join('\n\n')
   })()
 
-  // 记忆层：**每个角色各自的记忆**分别成块（多角色时模型要能分清「谁知道什么」）。
-  // ⚠️ 用户扮演的那个角色**不给**：那是用户自己的底牌，给 AI 看等于让对手读你的日记，
-  //   还容易演成「替你说出你私下想的事」。Ta 的处境光靠角色卡说明就够了。
-  const blocks = await Promise.all(aiChars.map(async c => {
+  // 记忆层：**每个角色各自的记忆**分别成块；SWAP 模式下只读当前发言者的记忆
+  const memTargets = swapMode && swapSpeaker ? [swapSpeaker] : aiChars
+  const blocks = await Promise.all(memTargets.map(async c => {
     let m: FreeMemory | null = null
     try { m = await store.getMemory(c.id) } catch (e) {
       // 🔴 2.4.4 六维审计 P2：读失败 ≠ 没有记忆（getMemory 对「没有」返回空记忆对象）。

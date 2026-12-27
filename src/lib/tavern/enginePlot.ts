@@ -14,7 +14,7 @@ import { pickTavernChat } from '@/lib/tavern/acpChat'
 import { uid } from '@/lib/app/id'
 import { buildProjectContext } from '@/lib/ai/aiContext'
 import {
-  buildSystemPrompt, buildMultiCharRule, toChatMessages, renderCastSetting,
+  buildSystemPrompt, buildMultiCharRule, buildSwapMultiCharRule, toChatMessages, renderCastSetting,
 } from '@/lib/tavern/prompt'
 import * as store from '@/lib/tavern/store'
 import { trimHistory, historyBudget } from '@/lib/tavern/budget'
@@ -29,7 +29,7 @@ import {
 import { quotaProfileOf } from '@/lib/tavern/quotas'
 import type { PostApplied } from '@/lib/tavern/postRules'
 import {
-  talkativityRowsOf, hasCastSetting,
+  talkativityRowsOf, talkBandOf, hasCastSetting,
   type TavernSession, type TavernMessage, type TavernCast,
 } from '@/lib/tavern/types'
 import { withIndependentAttribution } from '@/lib/tavern/attribution'
@@ -116,17 +116,37 @@ export async function buildPlotSystem(
     focusChapterId: session.anchorChapterId,
   })
 
-  // 多角色时才追加发言规则；没有「你演」角色时（整场 AI）不再写「用户扮演用户自己的角色」
-  const setting = aiNames.length > 1
-    ? `${ctx.text}\n\n${buildMultiCharRule(aiNames, {
-        hasUser: userNames.length > 0,
-        silentNames,
-        talkativity: talkativityRowsOf(
-          speakingAi.map(c => ({ id: c.cardId, name: c.name })),
-          session,
-        ),
-      })}`
-    : ctx.text
+  // 多角色时才追加发言规则；SWAP 模式下聚焦当前发言者，其余在场者仅带轻量名片
+  const swapMode = session.castContextMode === 'swap' && speakingAi.length > 1
+  const swapSpeaker = swapMode
+    ? (speakingAi.find(c => c.cardId === opts?.speakNextId) ?? speakingAi[0])
+    : null
+  const talkRows = talkativityRowsOf(
+    speakingAi.map(c => ({ id: c.cardId, name: c.name })),
+    session,
+  )
+  const talkMap = new Map(talkRows.map(t => [t.name, t.value]))
+  const setting = swapMode && swapSpeaker
+    ? `${ctx.text}\n\n${buildSwapMultiCharRule(
+        swapSpeaker.name,
+        speakingAi
+          .filter(c => c.cardId !== swapSpeaker.cardId)
+          .map(c => ({
+            name: c.name,
+            talkBand: talkMap.has(c.name) ? talkBandOf(talkMap.get(c.name)!).name : undefined,
+          })),
+        {
+          hasUser: userNames.length > 0,
+          silentNames,
+        },
+      )}`
+    : aiNames.length > 1
+      ? `${ctx.text}\n\n${buildMultiCharRule(aiNames, {
+          hasUser: userNames.length > 0,
+          silentNames,
+          talkativity: talkRows,
+        })}`
+      : ctx.text
 
   // ④ 身份与知识边界
   const selfLines = [

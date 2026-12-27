@@ -107,6 +107,9 @@ export type TavernRollbackUndo = {
   at: number
 }
 
+/** 多角色同场上下文注入模式（4.1.4 · M2）：full = 全量同场（默认）；swap = 聚焦轮转（仅当前发言者完整卡） */
+export type CastContextMode = 'full' | 'swap'
+
 export type TavernSession = {
   id: string
   title: string
@@ -127,13 +130,15 @@ export type TavernSession = {
   inheritMemoryFrom?: string
   /** 本场推演的六栏记忆（会话级） */
   memory?: string
-  /** 场内的检查点（回到这里 = 消息截回去 + 记忆与水位线一并还原） */
+    /** 场内的检查点（回到这里 = 消息截回去 + 记忆与水位线一并还原） */
   checkpoints?: TavernCheckpoint[]
   /** 回滚前的自动备份：存在就说明可以「撤销上次回滚」 */
   undoSnapshot?: TavernRollbackUndo
   /** 在场调度（A6）：健谈度与静音。语义见 CastDirection，两模式共用同一套 */
   muted?: string[]
   talkativity?: Record<string, number>
+  /** 4.1.4 · M2：多角色上下文注入模式（缺省 'full' 保持向后兼容） */
+  castContextMode?: CastContextMode
   /** 临时导演指令（B2）：按深度插进历史，只影响接下来 N 轮 */
   directorNote?: TavernDirectorNote
   createdAt: number
@@ -406,6 +411,8 @@ export type FreeSession = {
   /** 在场调度（A6）：健谈度与静音。语义见 CastDirection，两模式共用同一套 */
   muted?: string[]
   talkativity?: Record<string, number>
+  /** 4.1.4 · M2：多角色上下文注入模式（缺省 'full' 保持向后兼容） */
+  castContextMode?: CastContextMode
   /** 临时导演指令（B2）：按深度插进历史，只影响接下来 N 轮 */
   directorNote?: TavernDirectorNote
   /**

@@ -30,6 +30,9 @@ import { Button } from '@/components/common/Button'
 import TavernPlotSetup, { type TavernDraft } from '@/components/tavern/TavernPlotSetup'
 import TavernCastSetting from '@/components/tavern/TavernCastSetting'
 import TavernCastDirector from '@/components/tavern/TavernCastDirector'
+import { lazyPage } from '@/components/common/LazyPage'
+
+const RehearsalBeatsDialog = lazyPage(() => import('@/components/tavern/RehearsalBeatsDialog'), '试演转节拍')
 import PromptModal from '@/components/dialogs/PromptModal'
 import { Modal } from '@/components/dialogs/Modal'
 import TavernEchoHints from '@/components/tavern/TavernEchoHints'
@@ -82,6 +85,7 @@ export default function TavernPlot() {
   const [savingWorld, setSavingWorld] = useState(false)
   /** 导出文档弹窗（B5） */
   const [exportOpen, setExportOpen] = useState(false)
+  const [beatsOpen, setBeatsOpen] = useState(false)
   /** 用量明细弹窗（额度怎么分的） */
   const [usageOpen, setUsageOpen] = useState(false)
   // 扮演设定编辑：正在编辑的角色（null = 未打开）
@@ -542,6 +546,13 @@ export default function TavernPlot() {
             </Button>
             <Button
               variant="secondary" size="md" disabled={streaming || session.messages.length === 0}
+              onClick={() => setBeatsOpen(true)}
+              title="将本场试演整理为章节细纲节拍草稿，先预览确认后再写入目标章节。"
+            >
+              转为节拍草稿
+            </Button>
+            <Button
+              variant="secondary" size="md" disabled={streaming || session.messages.length === 0}
               onClick={() => setExportOpen(true)}
               title="把这场推演导出成 Markdown 或带样式的单文件 HTML"
             >
@@ -666,11 +677,13 @@ export default function TavernPlot() {
 
       <TavernPlotSetup open={setupOpen} onCreate={createFromDraft} onCancel={() => setSetupOpen(false)} />
 
+      {session && beatsOpen && (
+        <RehearsalBeatsDialog open={beatsOpen} messages={session.messages} defaultChapterId={session.anchorChapterId} onClose={() => setBeatsOpen(false)} />
+      )}
       <TavernCastDirector
-        open={directorOpen}
-        rows={directorRows}
-        muted={session?.muted ?? []}
-        talkativity={session?.talkativity ?? {}}
+        open={directorOpen} rows={directorRows} muted={session?.muted ?? []} talkativity={session?.talkativity ?? {}}
+        contextMode={session?.castContextMode ?? 'full'}
+        onChangeContextMode={mode => { if (session) void applyDirection({ ...session, castContextMode: mode }) }}
         showNext={casts.ai.length > 1}
         nextId={speakNext}
         onPickNext={id => setSpeakNext(prev => prev === id ? '' : id)}

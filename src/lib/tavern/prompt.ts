@@ -278,6 +278,51 @@ export function buildSameNameNote(items: { name: string; tag: string }[]): strin
 }
 
 /**
+ * 4.1.4 · M2：酒馆多角色聚焦轮转（SWAP）规则模板。
+ * 仅在 `castContextMode === 'swap'` 且已确定当前发言者时使用：
+ * 当前发言者完整角色卡已单独注入，其余在场者仅带一句话名片，静音者仅列名不注入人设。
+ */
+export function buildSwapMultiCharRule(
+  speakerName: string,
+  otherActive: { name: string; brief?: string; relation?: string; talkBand?: string }[],
+  opts: {
+    hasUser?: boolean
+    userName?: string
+    silentNames?: string[]
+  } = {},
+): string {
+  const hasUser = opts.hasUser !== false
+  const who = !hasUser
+    ? '本场没有你演的角色，全部由你推进。'
+    : opts.userName?.trim()
+      ? `用户扮演：${opts.userName.trim()}。`
+      : '用户扮演用户自己的角色。'
+
+  const lines = [
+    '〖发言规则 · 聚焦轮转（SWAP）〗',
+    `本回合轮到「${speakerName}」发言。${who}`,
+    `- 完整角色卡已单独注入在上方，请严格按「${speakerName}」的口吻、记忆与立场回复。`,
+    `- 本回合只写「${speakerName}」一人的言行与反应，不要替其他角色开口或抢戏。`,
+  ]
+
+  if (otherActive.length) {
+    lines.push('- 其余在场（可被提及，但本回合**不发言**）：')
+    for (const o of otherActive) {
+      const meta = [o.brief?.trim(), o.relation?.trim(), o.talkBand?.trim()].filter(Boolean).join(' · ')
+      lines.push(`  · ${o.name}${meta ? `（${meta}）` : ''}`)
+    }
+  }
+
+  const silent = (opts.silentNames ?? []).filter(Boolean)
+  if (silent.length) {
+    lines.push(
+      `- 还有 ${silent.length} 人在场但**这一场不开口**：${silent.join('、')} —— 不要替 Ta 们发言，也不要写成 Ta 们已经离开。`,
+    )
+  }
+  return lines.join('\n')
+}
+
+/**
  * 「客观描写」规则（自由对话，控制面板可调档）。
  *
  * 起因：只靠角色卡演，对白与动作都对，画面却是空的 —— 她穿什么、屋里什么光、
