@@ -15,7 +15,10 @@ export interface WordSprintState {
   remainingMs: number
 }
 
-const STORAGE_KEY = 'yfe:word-sprint:v1'
+function storageKeyFor(projectId?: string): string {
+  const pid = (projectId || '').trim()
+  return pid ? `yfe-ui:word-sprint:${pid}` : 'yfe-ui:word-sprint:global'
+}
 
 const DEFAULT_STATE: WordSprintState = {
   status: 'idle',
@@ -87,10 +90,10 @@ export function formatSprintFinishToast(minutes: number, delta: number, targetWo
   return `本轮冲刺完成！${minutes} 分钟净增 ${safeDelta} 字。${reached ? '达成目标啦！' : ''}`
 }
 
-export function loadWordSprintState(): WordSprintState {
+export function loadWordSprintState(projectId?: string): WordSprintState {
   try {
     if (typeof localStorage === 'undefined') return { ...DEFAULT_STATE }
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(storageKeyFor(projectId))
     if (!raw) return { ...DEFAULT_STATE }
     const obj = JSON.parse(raw) as Partial<WordSprintState>
     if (!obj || (obj.status !== 'idle' && obj.status !== 'running' && obj.status !== 'paused')) {
@@ -110,9 +113,9 @@ export function loadWordSprintState(): WordSprintState {
   }
 }
 
-export function saveWordSprintState(state: WordSprintState): void {
+export function saveWordSprintState(state: WordSprintState, projectId?: string): void {
   try {
     if (typeof localStorage === 'undefined') return
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+    localStorage.setItem(storageKeyFor(projectId), JSON.stringify(state))
   } catch { /* ignore */ }
 }

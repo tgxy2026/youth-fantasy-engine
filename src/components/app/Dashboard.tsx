@@ -395,7 +395,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
         </Button>
       } />
 
-      <WordSprintBar currentWords={totalWords} className="mb-3" />
+      <WordSprintBar key={`sprint-${projectId}`} projectId={projectId} currentWords={totalWords} className="mb-3" />
       {shareCardOpen && (
         <ShareCardDialog
           open={shareCardOpen}

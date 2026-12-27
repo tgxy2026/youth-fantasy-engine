@@ -78,10 +78,11 @@ import { PROSE_LIBRARY_ARTICLES } from '@/lib/help/articles/prose-library'
 // 76（2026-12-26 · 4.1.2）：版本更新日志从「快速开始」拆出至独立「更新日志」分组（FE-P1-08）。
 // 77（2026-12-26 · 4.1.2 发布）：新增 whats-new-412 接入 version-index。
 // 78（2026-12-27 · 4.1.3 发布）：新增 whats-new-413 接入 version-index。
-export const CONTENT_VERSION = 78
+// 79（2026-12-27 · 4.1.4 升版）：新增 whats-new-414（系列共享库 / 酒馆 SWAP+节拍 / 对白声纹 / 番茄冲刺+打卡分享卡）接入 version-index。
+export const CONTENT_VERSION = 79
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '4.1.3'
+export const SUPPORTED_APP_VERSION = '4.1.4'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [

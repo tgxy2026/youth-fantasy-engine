@@ -2,7 +2,7 @@
  * M4｜紧凑单行番茄冲刺计时条（可折叠，不挤压正文；切页签不中断）
  * 文案严格对齐 4.1.4 Step 1 定稿。
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Pause, Play, Square, Timer } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { showToast } from '@/components/dialogs/dialogs'
@@ -23,24 +23,25 @@ import {
 } from '@/lib/app/wordSprint'
 
 interface Props {
+  projectId?: string
   currentWords: number
   className?: string
 }
 
-export default function WordSprintBar({ currentWords, className = '' }: Props) {
-  const [state, setState] = useState<WordSprintState>(() => loadWordSprintState())
-  const [preset, setPreset] = useState<SprintPresetMin>(() => loadWordSprintState().durationMin)
+export default function WordSprintBar({ projectId, currentWords, className = '' }: Props) {
+  const [state, setState] = useState<WordSprintState>(() => loadWordSprintState(projectId))
+  const [preset, setPreset] = useState<SprintPresetMin>(() => loadWordSprintState(projectId).durationMin)
   const [targetInput, setTargetInput] = useState<string>(() => {
-    const s = loadWordSprintState()
+    const s = loadWordSprintState(projectId)
     return s.targetWords > 0 ? String(s.targetWords) : ''
   })
-  const [remainingMs, setRemainingMs] = useState<number>(() => computeSprintRemainingMs(loadWordSprintState()))
+  const [remainingMs, setRemainingMs] = useState<number>(() => computeSprintRemainingMs(loadWordSprintState(projectId)))
 
-  const persist = (next: WordSprintState) => {
+  const persist = useCallback((next: WordSprintState) => {
     setState(next)
-    saveWordSprintState(next)
+    saveWordSprintState(next, projectId)
     setRemainingMs(computeSprintRemainingMs(next))
-  }
+  }, [projectId])
 
   useEffect(() => {
     if (state.status !== 'running') return
@@ -59,7 +60,7 @@ export default function WordSprintBar({ currentWords, className = '' }: Props) {
     }
     tick()
     return startVisibleInterval(tick, 1000)
-  }, [state, currentWords])
+  }, [state, currentWords, persist])
 
   const delta = computeSprintDelta(state, currentWords)
 

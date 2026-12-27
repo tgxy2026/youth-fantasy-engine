@@ -63,7 +63,8 @@ export default function ShareCardDialog({
     canvas.toBlob(async blob => {
       if (!blob) { showToast('生成图片失败，请重试', 'error'); return }
       const { downloadBlob } = await import('@/lib/storage/zip')
-      downloadBlob(`${bookTitle || '写作打卡'}-${todayStr}.png`, blob)
+      const safeTitle = (bookTitle || '写作打卡').replace(/[\\/:*?"<>|]+/g, '_').trim() || '写作打卡'
+      downloadBlob(`${safeTitle}-${todayStr}.png`, blob)
       showToast('已下载打卡分享卡 PNG', 'success')
     }, 'image/png')
   }
