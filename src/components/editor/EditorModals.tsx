@@ -1,7 +1,6 @@
 import { writerBudgetFor } from '@/lib/ai/aiWriterBudget'
 import { useEffect, useState, useMemo, useRef } from 'react'
-import * as db from '@/lib/db'
-import { scanText, replaceHits } from '@/lib/editor/sensitiveWords'
+import { getSensitiveWordPacks, scanTextWithPacks, replaceHits, type SensitiveWordPack } from '@/lib/editor/sensitiveWords'
 import { ShieldAlert, Sparkles, AlertCircle, Loader2 } from 'lucide-react'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
 import { longTaskReuseKey } from '@/lib/agentHost/acpRegistry'
@@ -24,18 +23,18 @@ export { VersionHistory, TrashBin, FocusLock } from '@/components/editor/EditorE
 export function SensitiveCheck({ content, onApply, onClose }: {
   content: string; onApply: (next: string) => void; onClose: () => void
 }) {
-  const [customWords, setCustomWords] = useState<string[]>([])
+  const [packs, setPacks] = useState<SensitiveWordPack[]>([])
   const [checked, setChecked] = useState(false)
   useEffect(() => {
-    db.getSetting<string[]>('customSensitiveWords', []).then(setCustomWords).then(() => setChecked(true))
+    getSensitiveWordPacks().then(setPacks).then(() => setChecked(true))
   }, [])
-  const hits = useMemo(() => (checked ? scanText(content, customWords) : []), [content, customWords, checked])
+  const hits = useMemo(() => (checked ? scanTextWithPacks(content, packs) : []), [content, packs, checked])
   const [replaced, setReplaced] = useState(false)
 
   return (
     <ToolModal title="敏感词检测（本章）" icon={<ShieldAlert size={16} />} onClose={onClose}>
       {!checked ? <div className="text-12 text-ink-400">检测中…</div> : hits.length === 0 ? (
-        <div className="py-8 text-center text-13 text-success">本章未检出敏感词 ✓（词库可在「检查工具」页扩充）</div>
+        <div className="py-8 text-center text-13 text-success">本章未检出敏感词 ✓（分站点词库可在「检查工具」页管理）</div>
       ) : (
         <>
           <div className="text-12 text-danger mb-3">
@@ -45,6 +44,9 @@ export function SensitiveCheck({ content, onApply, onClose }: {
             {hits.map(h => (
               <div key={h.word} className="flex items-start gap-2 text-12 bg-ink-800 border border-ink-700 rounded-lg px-3 py-2">
                 <span className="px-1.5 py-0.5 bg-danger/15 text-danger rounded shrink-0">{h.word} ×{h.count}</span>
+                {h.sources?.length ? (
+                  <span className="px-1.5 py-0.5 bg-ink-700/70 text-ink-300 rounded text-10 shrink-0">{h.sources.join('/')}</span>
+                ) : null}
                 <span className="text-ink-400 flex-1">{h.context}</span>
               </div>
             ))}

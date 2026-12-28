@@ -16,7 +16,7 @@
  */
 import type { DocModel, DocBlock } from '@/lib/tavern/exportDoc'
 import type { SnapshotSource } from '@/lib/db'
-import { MAX_SNAPSHOTS_PER_CHAPTER } from '@/lib/db/chapters'
+import { getSnapshotMaxPerChapter } from '@/lib/db/chapters'
 import { APP_VERSION_LABEL } from '@/lib/app/env'
 import { docFileName } from '@/lib/tavern/exportDoc'
 import type { ChapterTrajectory, TrajectoryDailyPoint } from '@/lib/ai/trajectory'
@@ -91,10 +91,11 @@ export function buildEvidencePack(
       content: n.content,
     }))
 
+  const snapshotLimit = getSnapshotMaxPerChapter()
   const note = t.likelyTruncated
-    ? `本机为本章保留最近 ${t.retainedVersions} 个版本（上限 ${MAX_SNAPSHOTS_PER_CHAPTER} 个）。` +
+    ? `本机为本章保留最近 ${t.retainedVersions} 个版本（上限 ${snapshotLimit} 个）。` +
       '更早的版本已被自动清理，不在本证据包内 —— 此处如实说明，未做补全。'
-    : `本机为本章保留的 ${t.retainedVersions} 个版本已全部收录（上限 ${MAX_SNAPSHOTS_PER_CHAPTER} 个）。`
+    : `本机为本章保留的 ${t.retainedVersions} 个版本已全部收录（上限 ${snapshotLimit} 个）。`
 
   return {
     kind: EVIDENCE_KIND,
@@ -118,7 +119,7 @@ export function buildEvidencePack(
     },
     retention: {
       retained: t.retainedVersions,
-      limit: MAX_SNAPSHOTS_PER_CHAPTER,
+      limit: snapshotLimit,
       likelyTruncated: t.likelyTruncated,
       note,
     },

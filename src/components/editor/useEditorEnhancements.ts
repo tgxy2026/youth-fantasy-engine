@@ -139,14 +139,32 @@ export function useEditorEnhancements(args: Args) {
     return countWords(draftContent.slice(selSpan.start, selSpan.end), wordMode)
   }, [draftContent, selSpan, wordMode])
 
-  // ---- A2: 听书状态提升 + 朗读段高亮 + 自动居中滚屏 + 防抢滚动 ----
+  // ---- A2: 听书状态提升 + 朗读段高亮 + 自动居中滚屏 + 防抢滚动 + 4.1.6 跨章连续朗读 ----
   const [ttsOpen, setTtsOpen] = useState(false)
   const [ttsPlayRequest, setTtsPlayRequest] = useState<TtsPlayRequest | null>(null)
   const [ttsActiveSeg, setTtsActiveSeg] = useState<TtsSegment | null>(null)
+  const [ttsAutoNext, setTtsAutoNext] = usePersistedBool('editor-tts-auto-next', false)
+  const pendingAutoPlayRef = useRef<{ originChapterId: string | null; chapterId: string; nonce: number } | null>(null)
   const [manualScrollPaused, setManualScrollPaused] = useState(false)
   const manualPauseUntil = useRef(0)
   const manualPauseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const playNonce = useRef(0)
+
+  const cancelAutoNext = useCallback(() => { pendingAutoPlayRef.current = null }, [])
+  const armAutoPlayChapter = useCallback((targetChapterId: string) => {
+    pendingAutoPlayRef.current = { originChapterId: activeId, chapterId: targetChapterId, nonce: ++playNonce.current }
+  }, [activeId])
+  useEffect(() => {
+    const pending = pendingAutoPlayRef.current
+    if (!pending) return
+    if (!ttsOpen || (activeId !== pending.originChapterId && activeId !== pending.chapterId)) {
+      pendingAutoPlayRef.current = null
+      return
+    }
+    if (activeId !== pending.chapterId || !draftContent.trim()) return
+    pendingAutoPlayRef.current = null
+    setTtsPlayRequest({ nonce: pending.nonce, start: 0 })
+  }, [activeId, draftContent, ttsOpen])
 
   useEffect(() => {
     const ta = taRef.current
@@ -394,6 +412,7 @@ export function useEditorEnhancements(args: Args) {
     chapterGoal, setChapterGoalValue, cycleGoal, wordsPerHour, sessionNetWords: speedTracker.sessionNetWords,
     selectedWords, syncSelSpan,
     ttsOpen, setTtsOpen, ttsPlayRequest, manualScrollPaused, setTtsActiveSeg,
+    ttsAutoNext, setTtsAutoNext, cancelAutoNext, armAutoPlayChapter,
     focusDim, setFocusDim,
     splitOpen, setSplitOpen, splitDocked, toggleSplit,
     recentChapters, jumpRecent,

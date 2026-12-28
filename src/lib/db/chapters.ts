@@ -11,6 +11,7 @@ import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 import { emitDbChange } from '@/lib/db/changeBus'
 import { searchStoreFts } from '@/lib/storage/indexFallback'
 import type { FtsSearchHit } from '@/lib/storage/storeOps'
+import { readEnumPref } from '@/lib/settings/uiPrefs'
 
 // ============ 章 ============
 export async function getAllChapters(owner?: OwnedOperation): Promise<Chapter[]> {
@@ -151,12 +152,16 @@ async function afterChapterWrite(old: Chapter | undefined, next: Chapter, owner?
     const words = countWordsWithPunct(next.content)
     if (words) void recordRankDelta(next.projectId || currentProjectId, words).catch(() => undefined)
   }
-  // 时光机：内容有变化时按策略快照（距上次快照 >5 分钟 或 字数差 >200）
+  // 时光机：内容有变化时按策略快照（距上次快照 >5 分钟，或达到字数增量阈值且距上次 >=60s）
   if (old && old.content !== next.content) {
     const snaps = await store.getAllByIndex<Snapshot>('snapshots', 'chapterId', next.id)
     const last = snaps.sort((a, b) => b.createdAt - a.createdAt)[0]
     const diff = Math.abs(countWords(next.content) - countWords(old.content))
-    if (!last || Date.now() - last.createdAt > 5 * 60 * 1000 || diff > 200) {
+    const deltaThreshold = getSnapshotAutoCharDelta()
+    const elapsed = last ? Date.now() - last.createdAt : Infinity
+    const hitTime = elapsed > 5 * 60 * 1000
+    const hitDelta = deltaThreshold > 0 && diff >= deltaThreshold && elapsed >= 60 * 1000
+    if (!last || hitTime || hitDelta) {
       await createSnapshot(next, 'auto', owner)
     }
   }
@@ -168,10 +173,11 @@ function safeCreatedAt(s: Snapshot): number {
   return Number.isFinite(s.createdAt) ? s.createdAt : 0
 }
 
-export function selectKeptSnapshots(all: Snapshot[]): Snapshot[] {
-  if (all.length <= MAX_SNAPSHOTS_PER_CHAPTER) return all
+export function selectKeptSnapshots(all: Snapshot[], maxKeep = getSnapshotMaxPerChapter()): Snapshot[] {
+  const limit = Math.max(1, maxKeep)
+  if (all.length <= limit) return all
   const byOldest = [...all].sort((a, b) => safeCreatedAt(a) - safeCreatedAt(b))
-  const excess = all.length - MAX_SNAPSHOTS_PER_CHAPTER
+  const excess = all.length - limit
   const dropped = new Set(byOldest.filter(s => snapshotSourceOf(s) === 'auto').slice(0, excess).map(s => s.id))
   if (dropped.size < excess) {
     for (const s of byOldest) {
@@ -280,8 +286,26 @@ export function isExportableSnapshot(s: Snapshot): boolean {
   return isAISnapshot(s) || snapshotSourceOf(s) === 'manual-named'
 }
 
-/** 每章快照上限：**所有来源共用这一个池子**（老大 2026-09-21 定：不减少现有保护力度） */
+/** 每章快照上限基线常量（未配置或无 localStorage 时回退值） */
 export const MAX_SNAPSHOTS_PER_CHAPTER = 12
+export const SNAPSHOT_MAX_OPTIONS = ['12', '30', '60', '100'] as const
+export const SNAPSHOT_DELTA_OPTIONS = ['0', '200', '500', '1000'] as const
+
+/** 读取本机配置的每章快照上限（无浏览器环境/localStorage 时安全回退基线常量 12） */
+export function getSnapshotMaxPerChapter(): number {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return MAX_SNAPSHOTS_PER_CHAPTER
+  const raw = readEnumPref('snapshot-max-per-chapter', SNAPSHOT_MAX_OPTIONS, '30')
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 12 ? n : MAX_SNAPSHOTS_PER_CHAPTER
+}
+
+/** 读取本机配置的「字数变化触发自动快照」阈值（0 = 关闭字数触发，仅按 5 分钟触发） */
+export function getSnapshotAutoCharDelta(): number {
+  if (typeof localStorage === 'undefined') return 200
+  const raw = readEnumPref('snapshot-auto-char-delta', SNAPSHOT_DELTA_OPTIONS, '200')
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? n : 200
+}
 
 /**
  * 裁到每章上限。
@@ -293,7 +317,7 @@ export const MAX_SNAPSHOTS_PER_CHAPTER = 12
 async function pruneSnapshots(chapterId: string, owner?: OwnedOperation): Promise<number> {
   const store = owner?.store ?? ops
   const all = await store.getAllByIndex<Snapshot>('snapshots', 'chapterId', chapterId)
-  const excess = all.length - MAX_SNAPSHOTS_PER_CHAPTER
+  const excess = all.length - getSnapshotMaxPerChapter()
   if (excess <= 0) return 0
   const byOldest = [...all].sort((a, b) => safeCreatedAt(a) - safeCreatedAt(b))
   const drop = byOldest.filter(s => snapshotSourceOf(s) === 'auto').slice(0, excess)

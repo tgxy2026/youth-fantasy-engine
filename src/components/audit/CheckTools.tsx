@@ -1,9 +1,12 @@
 import Panel from '@/components/common/Panel'
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { AI_STREAM_LABEL } from '@/lib/constants'
 import { writerBudgetFor } from '@/lib/ai/aiWriterBudget'
 import * as db from '@/lib/db'
-import { scanText, BUILTIN_WORDS, getCustomSensitiveWords, setCustomSensitiveWords } from '@/lib/editor/sensitiveWords'
+import {
+  scanText, scanTextWithPacks, BUILTIN_WORDS, DEFAULT_CUSTOM_PACK_ID,
+  getSensitiveWordPacks, saveSensitiveWordPacks, effectiveCustomWordsOfPacks, type SensitiveWordPack,
+} from '@/lib/editor/sensitiveWords'
 import {
   Sparkles, ShieldAlert, ScanSearch, RefreshCw, FileDown, Upload, Loader2, Stethoscope, EyeOff, RotateCcw, Trash2, Globe2
 } from 'lucide-react'
@@ -55,8 +58,14 @@ const sevBadge = (s: 'error' | 'warn' | 'info') =>
   : 'bg-ink-700 text-ink-300 border border-ink-600'
 
 export default function CheckTools() {
-  // ---- 敏感词 ----
-  const [customWords, setCustomWords] = useState<string[]>([])
+  // ---- 敏感词（4.1.6 M7：分站点多词库 + 双写镜像旧键） ----
+  const [packs, setPacks] = useState<SensitiveWordPack[]>([])
+  const [activePackId, setActivePackId] = useState<string>(DEFAULT_CUSTOM_PACK_ID)
+  const customWords = useMemo(() => effectiveCustomWordsOfPacks(packs), [packs])
+  const activePack = useMemo(
+    () => packs.find(p => p.id === activePackId && !p.readonly) ?? packs.find(p => !p.readonly) ?? null,
+    [packs, activePackId],
+  )
   /** 3.7.0 · W6：投稿体检一页汇总（只汇总已有结果，不补跑） */
   const [reportOpen, setReportOpen] = useState(false)
   /** 3.7.3 · WCP 连续性找茬：导出长窗口找茬包 / 粘贴网页回复（只列事实，不评分） */
@@ -74,41 +83,52 @@ export default function CheckTools() {
   const [ignoredIds, setIgnoredIds] = useState<string[]>([])
 
   const load = useCallback(async () => {
-    setCustomWords(await getCustomSensitiveWords())
+    setPacks(await getSensitiveWordPacks())
     setIgnoredIds(await db.getSetting<string[]>('healthIgnoredIds', []))
   }, [])
   useEffect(() => { load() }, [load])
 
+  const persistPacks = async (next: SensitiveWordPack[]) => {
+    setPacks(next)
+    await saveSensitiveWordPacks(next)
+  }
+
+  const togglePack = async (id: string) => {
+    await persistPacks(packs.map(p => (p.id === id ? { ...p, enabled: !p.enabled } : p)))
+  }
+
   const addWord = async () => {
+    if (!activePack) return
     const parts = wordInput.split(/[，,、\n\s]+/).map(s => s.trim()).filter(Boolean)
     if (parts.length === 0) return
-    const next = Array.from(new Set([...customWords, ...parts]))
-    setCustomWords(next)
+    const merged = Array.from(new Set([...activePack.words, ...parts]))
+    const next = packs.map(p => (p.id === activePack.id ? { ...p, words: merged, enabled: true } : p))
     setWordInput('')
-    await setCustomSensitiveWords(next)
+    await persistPacks(next)
+    showToast(`已向「${activePack.name}」添加 ${parts.length} 个词（去重后 ${merged.length} 词）`)
   }
   const removeWord = async (w: string) => {
-    const next = customWords.filter(x => x !== w)
-    setCustomWords(next)
-    await setCustomSensitiveWords(next)
+    if (!activePack) return
+    await persistPacks(packs.map(p => (p.id === activePack.id ? { ...p, words: p.words.filter(x => x !== w) } : p)))
   }
   const clearCustom = async () => {
-    if (!await confirmDialog({ title: '清空敏感词', message: '清空所有自定义敏感词？', danger: true })) return
-    setCustomWords([])
-    await setCustomSensitiveWords([])
+    if (!activePack) return
+    if (!await confirmDialog({ title: `清空「${activePack.name}」`, message: `清空「${activePack.name}」里的全部 ${activePack.words.length} 个敏感词？`, danger: true })) return
+    await persistPacks(packs.map(p => (p.id === activePack.id ? { ...p, words: [] } : p)))
   }
   const exportWords = () => {
-    downloadText('custom-sensitive-words.txt', customWords.join('\n'))
+    if (!activePack) return
+    downloadText(`${activePack.id}-sensitive-words.txt`, activePack.words.join('\n'))
   }
   const onFile = async (file: File) => {
+    if (!activePack) return
     const text = await file.text()
     // 支持按行 / 逗号 / 中文逗号 / 制表符 / 空格分隔；同时忽略空行与 # 注释
     const parts = text.split(/[\n\r，,、\t\s]+/).map(s => s.trim()).filter(s => s && !s.startsWith('#'))
     if (parts.length === 0) return
-    const next = Array.from(new Set([...customWords, ...parts]))
-    setCustomWords(next)
-    await setCustomSensitiveWords(next)
-    showToast(`已导入 ${parts.length} 个词（去重后总计 ${next.length}）`)
+    const merged = Array.from(new Set([...activePack.words, ...parts]))
+    await persistPacks(packs.map(p => (p.id === activePack.id ? { ...p, words: merged, enabled: true } : p)))
+    showToast(`已导入 ${parts.length} 个词到「${activePack.name}」（去重后总计 ${merged.length}）`)
   }
 
   /** 系统词库扫描（无 AI 也能用，始终可用）。返回扫描结果以便 AI 检测复用。 */
@@ -118,7 +138,7 @@ export default function CheckTools() {
       const chapters = await db.getAllChapters()
       const result: { title: string; hits: ReturnType<typeof scanText> }[] = []
       for (const ch of chapters) {
-        const hits = scanText(ch.content || '', customWords)
+        const hits = scanTextWithPacks(ch.content || '', packs)
         if (hits.length > 0) result.push({ title: ch.title, hits })
       }
       setScanResult(result)
@@ -321,17 +341,42 @@ export default function CheckTools() {
               <AIDataSourceNote feature="sensitive-check" />
             </HelpPopover>
           </h2>
-          <p className="text-11 text-ink-400 mb-3 ws-num">内置基础词库 {Object.values(BUILTIN_WORDS).flat().length} 词，支持粘贴或导入各平台补充词库。</p>
+          <p className="text-11 text-ink-400 mb-2 ws-num">内置基础词库 {Object.values(BUILTIN_WORDS).flat().length} 词，另提供分站点空词库槽位（请自行导入各平台词库，不内置未公开规则词表）。</p>
+
+          <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
+            {packs.map(p => (
+              <div key={p.id} className={`inline-flex items-center rounded-md border text-11 overflow-hidden ${p.enabled ? 'border-amber/40 bg-amber/10' : 'border-ink-700 bg-ink-900/50'}`}>
+                <button
+                  type="button"
+                  onClick={() => void togglePack(p.id)}
+                  className={`px-2 py-1 ${p.enabled ? 'text-amber' : 'text-ink-500 hover:text-ink-200'}`}
+                  title={p.enabled ? `已启用「${p.name}」（点击停用）` : `已停用「${p.name}」（点击启用）`}
+                >
+                  {p.enabled ? '✓ ' : ''}{p.name}（{p.words.length}）
+                </button>
+                {!p.readonly && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePackId(p.id)}
+                    className={`px-1.5 py-1 border-l border-ink-700/60 text-10 ${activePack?.id === p.id ? 'bg-amber/20 text-amber font-medium' : 'text-ink-500 hover:text-ink-200'}`}
+                    title={`把新添加/导入的词写入「${p.name}」`}
+                  >
+                    {activePack?.id === p.id ? '编辑中' : '编辑'}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
 
           <div className="flex flex-wrap gap-2 mb-3">
             <input
               value={wordInput}
               onChange={e => setWordInput(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && !e.nativeEvent.isComposing && addWord()}
-              placeholder="输入自定义敏感词，支持用逗号/换行分隔批量添加…"
+              placeholder={activePack ? `向「${activePack.name}」添加词，支持逗号/换行分隔…` : '请选择可编辑词库…'}
               className="flex-1 min-w-[200px] !py-1.5 text-12"
             />
-            <Button onClick={addWord} variant="secondary" size="md">添加</Button>
+            <Button onClick={addWord} variant="secondary" size="md" disabled={!activePack}>添加</Button>
             <input
               ref={fileInputRef}
               type="file"
@@ -343,14 +388,13 @@ export default function CheckTools() {
                 if (fileInputRef.current) fileInputRef.current.value = ''
               }}
             />
-            <Button variant="danger" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 border-danger/25 transition-colors" title="支持 .txt（一行一词）/ .csv / .json 数组 / .tsv">
-              <FileDown size={12} /> 导入
+            <Button variant="danger" onClick={() => fileInputRef.current?.click()} disabled={!activePack} className="flex items-center gap-1.5 border-danger/25 transition-colors" title="支持 .txt（一行一词）/ .csv / .json 数组 / .tsv">
+              <FileDown size={12} /> 导入到当前库
             </Button>
-            {customWords.length > 0 && (
+            {activePack && activePack.words.length > 0 && (
               <>
                 <Button onClick={exportWords}
-                  
-                  title="导出为 .txt" variant="secondary" size="md" className="flex items-center">
+                  title="导出当前词库为 .txt" variant="secondary" size="md" className="flex items-center">
                   <Upload size={12} /> 导出
                 </Button>
                 <Button onClick={clearCustom} variant="secondary" size="md" className="flex items-center">
@@ -359,10 +403,10 @@ export default function CheckTools() {
               </>
             )}
           </div>
-          {customWords.length > 0 && (
+          {activePack && activePack.words.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mb-3 max-h-32 overflow-y-auto p-2 bg-ink-900/40 rounded border border-ink-700/50">
-              <span className="text-11 text-ink-500 py-1">自定义 {customWords.length} 词：</span>
-              {customWords.map(w => (
+              <span className="text-11 text-ink-500 py-1">「{activePack.name}」{activePack.words.length} 词（已启用自定义合计 {customWords.length} 词）：</span>
+              {activePack.words.map(w => (
                 <span key={w} className="inline-flex items-center gap-1 px-2 py-0.5 bg-danger/10 border border-danger/20 rounded-md text-11 text-danger">
                   {w}
                   <Button variant="bare" onClick={() => removeWord(w)} className="hover:text-danger"><Trash2 size={9} /></Button>

@@ -47,6 +47,22 @@ const decoTtsMark = Decoration.mark({ class: 'deco-tts' })
 const decoNoteMark = Decoration.mark({ class: 'deco-note' })
 const decoStyleWarnMark = Decoration.mark({ class: 'deco-style-warn' })
 const decoRefMark = Decoration.mark({ class: 'ref-mark' })
+/** 4.1.6 (M3)：预分配有限色板 / 分类修饰器（恒保留基础类 ref-mark，守住 mono 回退与单测契约） */
+const REF_TONE_MARKS: Record<string, Decoration> = {
+  'tone-char': Decoration.mark({ class: 'ref-mark ref-tone-char' }),
+  'tone-place': Decoration.mark({ class: 'ref-mark ref-tone-place' }),
+  'tone-faction': Decoration.mark({ class: 'ref-mark ref-tone-faction' }),
+  'tone-item': Decoration.mark({ class: 'ref-mark ref-tone-item' }),
+  'tone-setting': Decoration.mark({ class: 'ref-mark ref-tone-setting' }),
+  'c1': Decoration.mark({ class: 'ref-mark ref-color-c1' }),
+  'c2': Decoration.mark({ class: 'ref-mark ref-color-c2' }),
+  'c3': Decoration.mark({ class: 'ref-mark ref-color-c3' }),
+  'c4': Decoration.mark({ class: 'ref-mark ref-color-c4' }),
+  'c5': Decoration.mark({ class: 'ref-mark ref-color-c5' }),
+  'c6': Decoration.mark({ class: 'ref-mark ref-color-c6' }),
+  'c7': Decoration.mark({ class: 'ref-mark ref-color-c7' }),
+  'c8': Decoration.mark({ class: 'ref-mark ref-color-c8' }),
+}
 const decoAiSpanMark = Decoration.mark({ class: 'deco-ai-span' })
 const decoLocateParaMark = Decoration.mark({ class: 'deco-locate-para' })
 const decoLocateMatchMark = Decoration.mark({ class: 'deco-locate-match' })
@@ -95,9 +111,12 @@ export function buildCm6DecorationSet(docLength: number, input: Cm6DecorationInp
         case 'style-warn':
           items.push(decoStyleWarnMark.range(start, end))
           break
-        case 'ref-mark':
-          items.push(decoRefMark.range(start, end))
+        case 'ref-mark': {
+          const sep = r.meta ? r.meta.indexOf('\u0000') : -1
+          const tone = sep >= 0 && r.meta ? r.meta.slice(sep + 1) : ''
+          items.push((tone && REF_TONE_MARKS[tone] ? REF_TONE_MARKS[tone] : decoRefMark).range(start, end))
           break
+        }
         case 'ai-generated':
           items.push(decoAiSpanMark.range(start, end))
           break

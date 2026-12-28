@@ -35,6 +35,7 @@ export interface EditorSurface {
     text: string,
     selStart?: number,
     selEnd?: number,
+    isolateUndo?: boolean,
   ): void;
   undo(): boolean;
   redo(): boolean;

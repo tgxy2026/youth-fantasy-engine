@@ -41,6 +41,7 @@ import WordSprintBar from '@/components/common/WordSprintBar'
 import { lazyPage } from '@/components/common/LazyPage'
 
 const ShareCardDialog = lazyPage(() => import('@/components/app/ShareCardDialog'), '打卡分享卡')
+const WeeklyReportDialog = lazyPage(() => import('@/components/app/WeeklyReportDialog'), '本周周报')
 
 interface Props {
   onNavigate: (id: string, chapterId?: string) => void
@@ -66,6 +67,7 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
   const [dailyStats, setDailyStats] = useState<db.DailyStat[]>([])
   const [loaded, setLoaded] = useState(false)
   const [shareCardOpen, setShareCardOpen] = useState(false)
+  const [weeklyReportOpen, setWeeklyReportOpen] = useState(false)
   const mono = useMonoTheme()
   const isLite = ctx.type !== 'full'
   // 完整项目始终展示「未回收伏笔」卡；自定义项目仅在启用了「伏笔追踪」功能时展示
@@ -589,7 +591,14 @@ export default function Dashboard({ onNavigate, projectId, projectName, onExport
           summary="码字日历 · 近 7 日写作字数 · 角色出场分布 · 创作复盘"
           bodyClassName="p-4"
         >
-          <DashboardWritingCalendar statMap={statMap} todayWords={todayWords} />
+          <DashboardWritingCalendar statMap={statMap} todayWords={todayWords} onOpenWeeklyReport={() => setWeeklyReportOpen(true)} />
+          <WeeklyReportDialog
+            open={weeklyReportOpen}
+            projectName={projectName}
+            statMap={statMap}
+            chapters={chapters}
+            onClose={() => setWeeklyReportOpen(false)}
+          />
 
           {/* 近7日字数 */}
           <DashboardWeekChart

@@ -14,7 +14,7 @@
 //    3. 「最新章节」的落点要排除自由卷（`latestChapterTarget`），否则会挂到全书最前面。
 import { useCallback } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import type { Chapter, Volume } from '@/lib/types'
+import type { Chapter, Volume, VolumeGroup } from '@/lib/types'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 import * as db from '@/lib/db'
 import { uid } from '@/lib/app/id'
@@ -23,6 +23,8 @@ import { syncChapterMaster } from '@/lib/outline/chapterMaster'
 import { chapterSeqOf } from '@/lib/outline/chapterSeq'
 import { ensureFreeVolume, findFreeVolume, nextVolumeOrder } from '@/lib/outline/freeVolume'
 import { latestChapterTarget, nextOrderInVolume } from '@/lib/outline/chapterAppend'
+import { planInsertVolumeInGroup } from '@/lib/outline/volumeGroups'
+import { resyncChapterMasterNumbers } from '@/components/editor/novelEditorHelpers'
 
 export interface ChapterCrudDeps {
   volumes: Volume[]
@@ -40,25 +42,42 @@ export interface ChapterCrudDeps {
   locate: (ch: Chapter) => { volTitle: string; no: number }
   /** 4.1.0 合集：提示文案按篇目 / 小节口径 */
   collectionKind?: import('@/lib/types').CollectionKind
+  /** 4.1.6：中长篇卷组列表（组内新建卷时保持连续 order） */
+  volumeGroups?: VolumeGroup[]
 }
 
 export function useChapterCrud(deps: ChapterCrudDeps) {
   const {
-    volumes, chapters, saveChapterWithAi, owner, setExpandedPersist, setChapters, setActiveId, load, locate, collectionKind,
+    volumes, chapters, saveChapterWithAi, owner, setExpandedPersist, setChapters, setActiveId, load, locate, collectionKind, volumeGroups = [],
   } = deps
   const isCollection = !!collectionKind
 
-  const doAddVolume = useCallback(async (title: string) => {
+  const doAddVolume = useCallback(async (title: string, groupId?: string) => {
     if (!title) return
     // 🔴 order 只数真卷：自由卷不占号，否则「第N卷」的默认名会被它挤偏一位（见 lib/freeVolume.ts）
     const vol: Volume = {
       id: uid(), projectId: db.getCurrentProjectId(), order: nextVolumeOrder(volumes),
       title, description: '', createdAt: Date.now(),
     }
+    if (groupId && !isCollection) {
+      const plan = planInsertVolumeInGroup(volumes, volumeGroups, groupId)
+      const groupedVol: Volume = { ...vol, order: plan.insertOrder, groupId }
+      if (plan.shiftedVolumes.length > 0) {
+        await Promise.all(plan.shiftedVolumes.map(v => db.saveVolume(v, owner)))
+      }
+      await db.saveVolume(groupedVol, owner)
+      if (plan.shiftedVolumes.length > 0) {
+        const [lv, lc] = await Promise.all([db.getAllVolumes(), db.getAllChapters()])
+        await resyncChapterMasterNumbers(lv, lc, owner)
+      }
+      await load()
+      window.dispatchEvent(new Event('yfe:volumes-changed'))
+      return
+    }
     await db.saveVolume(vol, owner)
     await load()
     window.dispatchEvent(new Event('yfe:volumes-changed')) // 通知章节总表侧栏同步新增
-  }, [volumes, load, owner])
+  }, [volumes, volumeGroups, isCollection, load, owner])
 
   const doAddChapter = useCallback(async (volumeId: string, title: string) => {
     if (!title) return

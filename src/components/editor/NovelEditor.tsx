@@ -2,7 +2,7 @@ import '@/components/editor/editorMobile.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { foldVh, foldZoomLength } from '@/lib/settings/theme'
 
-import type { Chapter, Volume } from '@/lib/types'
+import type { Chapter, Volume, VolumeGroup } from '@/lib/types'
 import { useWordCountWithPunct } from '@/lib/editor/wordCountMode'
 import { auxiliaryLeaveGuardDirty, runAuxiliaryLeaveGuards } from '@/lib/editor/leaveBarrier'
 import { GlobalSearch } from '@/components/editor/EditorModals'
@@ -85,6 +85,8 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
   const {
     // 结构数据（卷 / 章 / 当前章 / 序号）
     isLite, loaded, volumes, chapters, activeId, active, flat, activeIdx, nextChapterNo, chapterSeqs, latestTarget,
+    // 4.1.6 中长篇卷组
+    volumeGroups, collapsedGroups, toggleGroupCollapsed, dissolveVolumeGroup, moveVolumeToGroup,
     // 章节树交互（改名 / 增删 / 拖拽重排）
     expanded, setExpanded, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态）
@@ -269,8 +271,8 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
    * 动作调用时永远走最新实现，不会留下旧闭包。
    * ⚠️ 必须放在 `if (!loaded) return` 之前：条件返回后不能再调 hook。
    */
-  const treeActionRef = useRef({ openChapter, resetDrag, handleDrop, moveByKeyboard, removeVolume, removeChapter, toggleExcludeNumbering })
-  treeActionRef.current = { openChapter, resetDrag, handleDrop, moveByKeyboard, removeVolume, removeChapter, toggleExcludeNumbering }
+  const treeActionRef = useRef({ openChapter, resetDrag, handleDrop, moveByKeyboard, removeVolume, removeChapter, toggleExcludeNumbering, toggleGroupCollapsed, dissolveVolumeGroup, moveVolumeToGroup })
+  treeActionRef.current = { openChapter, resetDrag, handleDrop, moveByKeyboard, removeVolume, removeChapter, toggleExcludeNumbering, toggleGroupCollapsed, dissolveVolumeGroup, moveVolumeToGroup }
   const treeOpenChapter = useCallback((id: string) => { treeActionRef.current.openChapter(id); setChapterDrawer(false) }, [])
   const treeResetDrag = useCallback(() => treeActionRef.current.resetDrag(), [])
   const treeHandleDrop = useCallback(() => treeActionRef.current.handleDrop(), [])
@@ -281,13 +283,16 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
   const treeRemoveVolume = useCallback((v: Volume) => treeActionRef.current.removeVolume(v), [])
   const treeRemoveChapter = useCallback((c: Chapter) => treeActionRef.current.removeChapter(c), [])
   const treeToggleExcludeNumbering = useCallback((c: Chapter) => treeActionRef.current.toggleExcludeNumbering(c), [])
+  const treeToggleGroupCollapsed = useCallback((id: string) => treeActionRef.current.toggleGroupCollapsed(id), [])
+  const treeDissolveGroup = useCallback((g: VolumeGroup) => { void treeActionRef.current.dissolveVolumeGroup(g) }, [])
+  const treeMoveVolumeToGroup = useCallback((volId: string, gId: string | null) => { void treeActionRef.current.moveVolumeToGroup(volId, gId) }, [])
   /** 紧凑模式宽度固定 280；对象引用必须稳定，否则章节树的 memo 每次都失效 */
   const treePane = useMemo(
     () => (chapterCompact ? { ...chapterPane, size: 280 } : chapterPane),
     [chapterCompact, chapterPane],
   )
 
-  const { replaceAllText, applyIndent, insertNewlineWithIndent, handlePaste } = useEditorTextFormat({
+  const { replaceAllText, applyIndent, insertNewlineWithIndent, tryConvertSceneBreakOnSpace, handlePaste } = useEditorTextFormat({
     taRef, selRef, indentUnit, pasteNormalize, updateContent,
   })
   const mention = useEditorMention({ enabled: loaded, refNames, taRef, selRef, onContentChange, chapterId: active?.id ?? null })
@@ -307,6 +312,20 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     const pid = db.getCurrentProjectId()
     if (pid) writeActivePieceId(pid, activeVolumeId)
   }, [isStoryCollection, activeVolumeId])
+
+  const handleTtsChapterDone = useCallback(() => {
+    if (activeIdx < 0) return
+    let skipped = 0
+    for (let i = activeIdx + 1; i < flat.length && skipped <= 3; i++) {
+      const nextCh = flat[i]
+      if (!nextCh.content?.trim()) { skipped++; continue }
+      enhancements.armAutoPlayChapter(nextCh.id)
+      openChapter(nextCh.id)
+      showToast(`已自动续读：《${nextCh.title}》`, 'info')
+      return
+    }
+    showToast(activeIdx + 1 >= flat.length ? '已朗读至最后一章' : '后续连续多章为空，已停止连读', 'info')
+  }, [activeIdx, flat, enhancements, openChapter])
 
   if (!loaded) return <LoadingState />
 
@@ -348,6 +367,10 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
     if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault()
       insertNewlineWithIndent()
+      return
+    }
+    if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (tryConvertSceneBreakOnSpace()) { e.preventDefault() }
     }
   }
 
@@ -368,6 +391,11 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
       hideNumbers={isCollection}
       pieceMode={isCollection}
       collectionKind={ctx.collection ?? null}
+      volumeGroups={volumeGroups}
+      collapsedGroups={collapsedGroups}
+      onToggleGroupCollapsed={treeToggleGroupCollapsed}
+      onDissolveGroup={treeDissolveGroup}
+      onMoveVolumeToGroup={treeMoveVolumeToGroup}
       onProfileSaved={load}
       onBatchMutated={async () => { await load(); onStatsChange?.() }}
     />
@@ -672,6 +700,8 @@ export default function NovelEditor({ onStatsChange, onNavigate, onOpenSearch, p
               ttsOpen={enhancements.ttsOpen} setTtsOpen={enhancements.setTtsOpen}
               ttsPlayRequest={enhancements.ttsPlayRequest} manualScrollPaused={enhancements.manualScrollPaused}
               onActiveSegmentChange={enhancements.setTtsActiveSeg} selectedWords={enhancements.selectedWords}
+              ttsAutoNext={enhancements.ttsAutoNext} onToggleTtsAutoNext={enhancements.setTtsAutoNext}
+              onTtsChapterDone={handleTtsChapterDone} onTtsManualStop={enhancements.cancelAutoNext}
               chapterGoal={enhancements.chapterGoal} onSetChapterGoal={enhancements.setChapterGoalValue}
               wordsPerHour={enhancements.wordsPerHour} sessionNetWords={enhancements.sessionNetWords}
               focusDim={enhancements.focusDim} setFocusDim={enhancements.setFocusDim}

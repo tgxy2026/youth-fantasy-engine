@@ -25,7 +25,7 @@ import { chapterSeqMap } from '@/lib/outline/chapterSeq'
 import { chapterNoOf } from '@/lib/outline/outlineCard'
 import { isInternalFieldKey } from '@/lib/world/worldSets'
 import { formatDate } from '@/lib/app/date'
-import { MAX_SNAPSHOTS_PER_CHAPTER } from '@/lib/db/chapters'
+import { getSnapshotMaxPerChapter } from '@/lib/db/chapters'
 
 /** 节点类型：细纲（起点，无时间） / 历史版本 / 当前稿 */
 export type TrajectoryStage = 'outline' | 'version' | 'current'
@@ -190,7 +190,8 @@ export function buildChapterTrajectory(input: TrajectoryInput): ChapterTrajector
   const earliest = versions[0] ?? null
   const firstAt = earliest ? earliest.createdAt : chapter.createdAt
   const daily = dailyInRange(dailyStats, firstAt, chapter.updatedAt)
-  const snapshotLimitReached = versions.length >= MAX_SNAPSHOTS_PER_CHAPTER
+  const snapshotLimit = getSnapshotMaxPerChapter()
+  const snapshotLimitReached = versions.length >= snapshotLimit
   const likelyTruncated = snapshotLimitReached
     || (!!earliest && earliest.createdAt - chapter.createdAt > TRUNCATION_GAP_MS)
 

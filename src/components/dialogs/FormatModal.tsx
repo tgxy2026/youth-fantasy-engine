@@ -20,6 +20,7 @@ import { Button } from '@/components/common/Button'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { formatNovelText } from '@/lib/editor/textTools'
 import { INDENT_UNITS, splitIndent, type IndentUnit } from '@/lib/editor/indent'
+import { usePersistedBool } from '@/lib/settings/uiPrefs'
 
 interface Props {
   content: string
@@ -37,16 +38,18 @@ interface Props {
 }
 
 export default function FormatModal({ content, unit, onUnitChange, pasteNormalize, onPasteNormalizeChange, indentGuides, onIndentGuidesChange, onApply, onClose }: Props) {
+  const [collapseCjkSpaces, setCollapseCjkSpaces] = usePersistedBool('editor-format-collapse-cjk', false)
+  const [sceneBreakAuto, setSceneBreakAuto] = usePersistedBool('editor-scene-break-auto', true)
   const lines = content.split(/\r?\n/)
   const paraCount = lines.filter(l => splitIndent(l).rest !== '').length
   const indentedCount = lines.filter(l => splitIndent(l).indent !== '').length
   const unitLabel = INDENT_UNITS.find(u => u.id === unit)?.label ?? ''
 
   const runPreserve = () => {
-    const next = formatNovelText(content, { mode: 'preserve', unit })
+    const next = formatNovelText(content, { mode: 'preserve', unit, collapseCjkSpaces })
     if (next === content) { showToast('已经是最规范的状态，无需改动', 'info'); return }
     onApply(next)
-    showToast('排版完成：清理了多余空行与行尾空白，缩进原样保留')
+    showToast(collapseCjkSpaces ? '排版完成：清理了多余空行、行尾空白及中文间多余空格，缩进原样保留' : '排版完成：清理了多余空行与行尾空白，缩进原样保留')
     onClose()
   }
 
@@ -62,7 +65,7 @@ export default function FormatModal({ content, unit, onUnitChange, pasteNormaliz
           + `手写的多级缩进（对白、补充说明）会被压平成同一级，用于「全书版面严格对齐」。\n`
           + `执行后可用 Ctrl+Z 整体撤销。`,
     })) return
-    const next = formatNovelText(content, { mode: 'uniform', unit })
+    const next = formatNovelText(content, { mode: 'uniform', unit, collapseCjkSpaces })
     if (next === content) { showToast('已经是最规范的状态，无需改动', 'info'); return }
     onApply(next)
     showToast('排版完成：已统一为段首缩进')
@@ -145,6 +148,20 @@ export default function FormatModal({ content, unit, onUnitChange, pasteNormaliz
               开启后按上面的单位间距画淡竖线，用来对齐对白、补充说明这类多级缩进；纯显示辅助，正文一个字都不动。
             </p>
           </div>
+
+          <div className="mt-3 pt-3 border-t border-ink-700">
+            <div className="flex items-center gap-2">
+              <h4 className="text-11 font-medium text-ink-300">快捷场景分隔线</h4>
+              <Button variant="toggle" selected={sceneBreakAuto} size="sm"
+                onClick={() => setSceneBreakAuto(!sceneBreakAuto)}
+                title="单独一行输入 *** 或 --- 后按空格/回车，自动替换为场景分隔符（可 Ctrl+Z 撤销）">
+                {sceneBreakAuto ? '已开启' : '已关闭'}
+              </Button>
+            </div>
+            <p className="mt-1.5 text-10 text-ink-500">
+              整行只写 <code>***</code> 或 <code>---</code> 后按空格或回车，自动转为 <code>　　*　　*　　*</code>；按 Ctrl+Z 可一步退回。
+            </p>
+          </div>
         </section>
 
         <div className="h-px bg-ink-800" />
@@ -152,10 +169,19 @@ export default function FormatModal({ content, unit, onUnitChange, pasteNormaliz
         {/* ── 一键排版 ── */}
         <section>
           <h3 className="text-12 font-medium text-ink-200 mb-1">一键排版</h3>
-          <p className="text-11 text-ink-500 mb-2.5 leading-relaxed">
+          <p className="text-11 text-ink-500 mb-2 leading-relaxed">
             两种都做同样三件事：去掉行尾空白、把连续空行折叠成一个、去掉首尾空行。
             当前章节共 <b className="text-ink-300">{paraCount}</b> 段，其中 <b className="text-ink-300">{indentedCount}</b> 段带缩进。
           </p>
+          <label className="mb-2.5 flex items-center gap-2 text-11 text-ink-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={collapseCjkSpaces}
+              onChange={e => setCollapseCjkSpaces(e.target.checked)}
+              className="rounded border-ink-600 bg-ink-900 accent-amber"
+            />
+            <span>同时清理中文字符之间多余空格（保留段首缩进与英文词间空格）</span>
+          </label>
           <div className="space-y-2">
             <div className="rounded-lg border border-ink-700 bg-ink-800/40 p-3">
               <div className="flex items-center gap-3">

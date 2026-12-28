@@ -1,5 +1,5 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
-import type { Chapter, Volume } from '@/lib/types'
+import type { Chapter, Volume, VolumeGroup } from '@/lib/types'
 import { normalizeAiSpans, updateAiSpansOnEdit } from '@/lib/ai/aiOrigin'
 import * as db from '@/lib/db'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
@@ -34,6 +34,11 @@ interface Opts {
   collectionKind?: import('@/lib/types').CollectionKind
   /** 外部整段替换当前章正文（如全局搜索替换）时同步正文 AI 片段标识 */
   onExternalReplace?: (chapterId: string, oldText: string, nextText: string) => void
+  /** 4.1.6：中长篇卷组操作（仅非合集长篇传递） */
+  volumeGroups?: VolumeGroup[]
+  addVolumeGroup?: (title: string) => Promise<VolumeGroup | null>
+  renameVolumeGroup?: (group: VolumeGroup, title: string) => Promise<void>
+  addVolumeGroupWithVolume?: (title: string, volumeId: string) => Promise<void>
 }
 
 /** 编辑器卷章命名提交、删除与全文替换回写 */
@@ -41,12 +46,13 @@ export function useEditorPromptOps({
   volumes, chapters, active, activeId, chaptersRef, draftRef, skipFlushRef,
   saveChapterWithAi, storageOwner, setExpandedPersist, setChapters, setActiveId,
   setDraftContent, setDeferredContent, load, locate, namePrompt, setNamePrompt, onStatsChange, collectionKind, onExternalReplace,
+  volumeGroups, addVolumeGroup, renameVolumeGroup, addVolumeGroupWithVolume,
 }: Opts) {
   const {
     doAddVolume, doAddChapter, doAddFreeChapter, doAddLatestChapter, doAddPiece, doRenameVolume, doRenameChapter,
   } = useChapterCrud({
     volumes, chapters, saveChapterWithAi, owner: storageOwner, setExpandedPersist, setChapters, setActiveId, load, locate,
-    collectionKind,
+    collectionKind, volumeGroups,
   })
 
   const submitNamePrompt = async (v: string) => {
@@ -55,6 +61,10 @@ export function useEditorPromptOps({
     if (!v || !p) return
     try {
       if (p.kind === 'addVol') await doAddVolume(v)
+      else if (p.kind === 'addVolInGroup') await doAddVolume(v, p.payload as string)
+      else if (p.kind === 'addVolGroup') await addVolumeGroup?.(v)
+      else if (p.kind === 'renVolGroup') await renameVolumeGroup?.(p.payload as VolumeGroup, v)
+      else if (p.kind === 'addVolGroupWithVol') await addVolumeGroupWithVolume?.(v, p.payload as string)
       else if (p.kind === 'addCh') await doAddChapter(p.payload as string, v)
       else if (p.kind === 'addFreeCh') await doAddFreeChapter(v)
       else if (p.kind === 'addLastCh') await doAddLatestChapter(v)

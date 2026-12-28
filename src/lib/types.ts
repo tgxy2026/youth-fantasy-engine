@@ -165,6 +165,13 @@ export interface SeriesCodexLink {
   linkedAt: number
 }
 
+/** 4.1.6：中长篇分卷分组（卷组），单层虚拟折叠容器，底层仍保持 项目 → 卷 → 章 扁平结构 */
+export interface VolumeGroup {
+  id: string
+  title: string
+  order: number
+}
+
 /** 小说项目（普通项目 = 一本书；合集项目在一个项目内分若干篇目，篇目 = Volume） */
 export interface Project {
   id: string
@@ -184,6 +191,10 @@ export interface Project {
   collection?: CollectionMeta
   /** 4.1.4：系列宇宙共享库绑定（缺省 = 独立作品，零迁移） */
   series?: SeriesCodexLink
+  /** 4.1.6：中长篇卷组定义（可选，仅非合集长篇使用；存组内局部 ID，导入导出零重映射） */
+  volumeGroups?: VolumeGroup[]
+  /** 4.1.6 (M9)：项目中心书架自定义分组名（可选；仅影响项目中心分类展示，不影响项目内部数据） */
+  hubGroup?: string
 }
 
 export interface Volume {
@@ -200,6 +211,8 @@ export interface Volume {
   targetWords?: number
   tags?: string[]
   pieceNotes?: string
+  /** 4.1.6：所属卷组 ID（可选，引用 Project.volumeGroups[].id；仅中长篇使用，老数据缺省即未分组） */
+  groupId?: string
 }
 
 export type ChapterStatus = '构思' | '细纲' | '草稿' | '修改' | '完稿' | '已发布'

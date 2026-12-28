@@ -3,11 +3,12 @@ import type { Chapter } from '@/lib/types'
 import { captureWorkspaceView } from '@/lib/settings/workspaceRuntime'
 
 /** A request generation, rather than a chapter ID, owns one explicit chapter selection. */
-export function useEditorChapterTarget({ loaded, chapters, chapterId, requestId, setActiveId, expandedRef, setExpanded }: {
+export function useEditorChapterTarget({ loaded, chapters, chapterId, requestId, setActiveId, expandedRef, setExpanded, onRevealVolume }: {
   loaded: boolean; chapters: Chapter[]; chapterId?: string | null; requestId?: number
   setActiveId: Dispatch<SetStateAction<string | null>>
   expandedRef: MutableRefObject<Set<string>>
   setExpanded: Dispatch<SetStateAction<Set<string>>>
+  onRevealVolume?: (volumeId: string) => void
 }) {
   const consumed = useRef('')
   useEffect(() => {
@@ -20,6 +21,7 @@ export function useEditorChapterTarget({ loaded, chapters, chapterId, requestId,
     if (!chapter) return
     captureWorkspaceView()
     setActiveId(chapterId)
+    onRevealVolume?.(chapter.volumeId)
     if (!expandedRef.current.has(chapter.volumeId)) setExpanded(previous => new Set(previous).add(chapter.volumeId))
-  }, [loaded, chapters, chapterId, requestId, setActiveId, expandedRef, setExpanded])
+  }, [loaded, chapters, chapterId, requestId, setActiveId, expandedRef, setExpanded, onRevealVolume])
 }

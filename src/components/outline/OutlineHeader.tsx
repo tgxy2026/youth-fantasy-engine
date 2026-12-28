@@ -22,6 +22,8 @@ export default function OutlineHeader({
   tab,
   noun,
   recordCount,
+  totalWords = 0,
+  activeWords = 0,
   saved,
   dirty,
   saving,
@@ -46,6 +48,9 @@ export default function OutlineHeader({
   tab: TabDef
   noun: string
   recordCount: number
+  /** 4.1.6 (M4)：本页可见记录总字数（含当前未保存草稿；合集模式严格按篇目隔离） */
+  totalWords?: number
+  activeWords?: number
   saved: boolean
   dirty: boolean
   saving: boolean
@@ -89,7 +94,9 @@ export default function OutlineHeader({
           </p>
         </div>
         <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 pt-0.5">
-          <span className="text-11 text-ink-500">{recordCount} 个{noun}</span>
+          <span className="text-11 text-ink-500 tabular-nums" title={draft ? `本页共 ${totalWords.toLocaleString()} 字，当前条目 ${activeWords.toLocaleString()} 字（不含内部字段）` : `本页共 ${totalWords.toLocaleString()} 字（不含内部字段）`}>
+            {recordCount} 个{noun} · 共 {totalWords.toLocaleString()} 字{draft ? `（当前 ${activeWords.toLocaleString()} 字）` : ''}
+          </span>
           {/* Narrow toolbars already show the save button state; don't reserve another invisible status slot. */}
           <span className={`hidden @min-[64rem]/workspace:inline text-11 transition-opacity ${saved ? 'opacity-100 text-success' : 'opacity-0'}`}>
             <Check size={11} className="inline -mt-0.5 mr-0.5" />已保存

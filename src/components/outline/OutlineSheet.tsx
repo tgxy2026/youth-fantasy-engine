@@ -23,6 +23,7 @@ import { registerLeaveGuard } from '@/lib/editor/leaveBarrier'
 import { createRecordDraftFlusher } from '@/lib/editor/recordDraftFlush'
 import type { TemplateField, FillContext } from '@/lib/ai'
 import { chapterNoFromName, nextChapterNo } from '@/lib/outline/chapterNo'
+import { computeOutlineWordStats } from '@/lib/outline/outlineStats'
 import OutlineHeader from '@/components/outline/OutlineHeader'
 import { confirmClearAiOrigin, useAiOriginGuard } from '@/components/common/AiOriginBadge'
 import { clearAiField, clearAllAiOrigin, countAiFields, hasAiField, markAiFields, markAiRecord } from '@/lib/ai/aiOrigin'
@@ -550,6 +551,7 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
 
   const filledCount = draft ? activeFieldKeys.filter(k => (draft.data[k] ?? "").trim().length > 0).length : 0
   const totalFields = activeFieldKeys.length
+  const outlineStats = computeOutlineWordStats(records, draft)
   /** 细纲卡名形如「第12章 听雪」；推演包只需要章号，取不到按 0 处理 */
   const outlineChapterNo = draft ? chapterNoFromName(draft.name) : 0
 
@@ -560,6 +562,8 @@ export default function OutlineSheet({ tab, focusRowId, focusRequestId, onFocusC
         tab={tab}
         noun={noun}
         recordCount={records.length}
+        totalWords={outlineStats.totalWords}
+        activeWords={outlineStats.activeWords}
         saved={saved}
         dirty={dirty}
         saving={saving}

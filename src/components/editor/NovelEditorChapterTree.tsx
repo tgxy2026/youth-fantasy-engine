@@ -4,8 +4,10 @@ import { Button } from '@/components/common/Button'
 import ReaderLaunchButton from '@/components/reader/ReaderLaunchButton'
 import PieceProfileDialog from '@/components/collection/PieceProfileDialog'
 import HelpPopover from '@/components/common/HelpPopover'
-import type { CollectionKind, Volume, Chapter, ChapterStatus } from '@/lib/types'
-import { BookMarked, Upload, FileDown, FolderPlus, GripVertical, ChevronDown, ChevronRight, FilePlus, FilePlus2, FileText, Trash2, Hash, Inbox } from 'lucide-react'
+import type { CollectionKind, Volume, VolumeGroup, Chapter, ChapterStatus } from '@/lib/types'
+import { BookMarked, Upload, FileDown, FolderPlus, Layers, GripVertical, ChevronDown, ChevronRight, FilePlus, FilePlus2, FileText, Trash2, Hash, Inbox } from 'lucide-react'
+import { buildVolumeTreeEntries, nextVolumeGroupTitle } from '@/lib/outline/volumeGroups'
+import { VolumeGroupHeader, VolumeGroupMoveMenu } from '@/components/editor/ChapterTreeVolumeGroup'
 import type { Dispatch, SetStateAction } from 'react'
 import { isFreeVolume, realVolumes, nextVolumeTitle } from '@/lib/outline/freeVolume'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
@@ -50,16 +52,16 @@ interface Props {
   chapters: Chapter[]
   expanded: Set<string>
   setExpanded: Dispatch<SetStateAction<Set<string>>>
-  overKey: null | { kind: 'vol' | 'ch'; id: string; pos: 'before' | 'after' }
-  setOverKey: Dispatch<SetStateAction<null | { kind: 'vol' | 'ch'; id: string; pos: 'before' | 'after' }>>
-  dragKind: null | 'vol' | 'ch'
-  setDragKind: Dispatch<SetStateAction<null | 'vol' | 'ch'>>
+  overKey: null | { kind: 'vol' | 'ch' | 'group'; id: string; pos: 'before' | 'after' }
+  setOverKey: Dispatch<SetStateAction<null | { kind: 'vol' | 'ch' | 'group'; id: string; pos: 'before' | 'after' }>>
+  dragKind: null | 'vol' | 'ch' | 'group'
+  setDragKind: Dispatch<SetStateAction<null | 'vol' | 'ch' | 'group'>>
   setDragId: Dispatch<SetStateAction<string | null>>
   resetDrag: () => void
   handleDrop: () => void
   /** UX12 键盘替代入口：Alt+↑/↓ 在同卷内移动章节 / 在真卷之间移动分卷 */
   moveByKeyboard: (kind: 'vol' | 'ch', id: string, dir: -1 | 1) => void
-  setNamePrompt: Dispatch<SetStateAction<null | { kind: 'addVol' | 'addCh' | 'addFreeCh' | 'addLastCh' | 'addPiece' | 'renVol' | 'renCh'; title: string; def: string; payload?: unknown }>>
+  setNamePrompt: Dispatch<SetStateAction<null | { kind: 'addVol' | 'addVolInGroup' | 'addVolGroup' | 'renVolGroup' | 'addVolGroupWithVol' | 'addCh' | 'addFreeCh' | 'addLastCh' | 'addPiece' | 'renVol' | 'renCh'; title: string; def: string; payload?: unknown }>>
   nextChapterNo: number
   /**
    * 「新建最新章节」的落点：最新真卷 + 卷内下一序号；没有真卷时为 null（按钮禁用）。
@@ -90,6 +92,12 @@ interface Props {
   collectionKind?: CollectionKind | null
   /** 篇目档案保存后的刷新（父组件 reload 卷章） */
   onProfileSaved?: () => Promise<void> | void
+  /** 4.1.6：中长篇卷组（仅非合集长篇使用） */
+  volumeGroups?: VolumeGroup[]
+  collapsedGroups?: Set<string>
+  onToggleGroupCollapsed?: (groupId: string) => void
+  onDissolveGroup?: (group: VolumeGroup) => void
+  onMoveVolumeToGroup?: (volumeId: string, groupId: string | null) => void
 }
 
 /**
@@ -106,9 +114,12 @@ function NovelEditorChapterTree({
   removeVolume, removeChapter, toggleExcludeNumbering, runExport,
   exportOpen, setExportOpen, setExportFormatTab, setImportOpen, onBatchMutated, hideNumbers = false, pieceMode = false, collectionKind = null,
   onProfileSaved,
+  volumeGroups = [], collapsedGroups, onToggleGroupCollapsed, onDissolveGroup, onMoveVolumeToGroup,
 }: Props) {
   /** 新建章节菜单开合（提示词弹窗由父组件管，这里只管这一小块 UI） */
   const [addOpen, setAddOpen] = useState(false)
+  /** 哪一卷的「移入卷组」菜单当前展开（保持该卷行操作区可见，避免鼠标移入菜单时闪隐） */
+  const [openMoveVolId, setOpenMoveVolId] = useState<string | null>(null)
   /** 篇目档案编辑目标（仅短篇合集篇目模式） */
   const [profileVol, setProfileVol] = useState<Volume | null>(null)
   /**
@@ -184,16 +195,30 @@ function NovelEditorChapterTree({
   const allChapters = useMemo(() => flattenChapters(volumes, chapters), [volumes, chapters])
   /** 视窗放大档位：每次「显示更多」多渲染一屏；切章时仍以当前激活章为中心 */
   const [windowExtra, setWindowExtra] = useState(0)
-  /** 当前真的会渲染的章节 id 顺序（只含展开卷；用于窗口锚点计算） */
+  /** 4.1.6：仅中长篇小说（非合集）启用卷组树结构 */
+  const treeEntries = useMemo(
+    () => (pieceMode ? volumes.map(volume => ({ kind: 'vol' as const, key: `vol:${volume.id}`, volume })) : buildVolumeTreeEntries(volumes, volumeGroups)),
+    [pieceMode, volumes, volumeGroups],
+  )
+  /** 当前真的会渲染的章节 id 顺序（只含展开卷及未折叠卷组；用于窗口锚点计算） */
   const openChapterIds = useMemo(() => {
     const out: string[] = []
-    for (const vol of volumes) {
-      if (!expanded.has(vol.id)) continue
-      const chs = chaptersByVolume.get(vol.id)
-      if (chs) for (const c of chs) out.push(c.id)
+    for (const entry of treeEntries) {
+      if (entry.kind === 'group') {
+        if (collapsedGroups?.has(entry.group.id)) continue
+        for (const vol of entry.volumes) {
+          if (!expanded.has(vol.id)) continue
+          const chs = chaptersByVolume.get(vol.id)
+          if (chs) for (const c of chs) out.push(c.id)
+        }
+      } else {
+        if (!expanded.has(entry.volume.id)) continue
+        const chs = chaptersByVolume.get(entry.volume.id)
+        if (chs) for (const c of chs) out.push(c.id)
+      }
     }
     return out
-  }, [volumes, expanded, chaptersByVolume])
+  }, [treeEntries, collapsedGroups, expanded, chaptersByVolume])
   const windowRange = useMemo(
     () => chapterTreeWindow(openChapterIds, activeId, CHAPTER_TREE_WINDOW_SIZE * (1 + windowExtra)),
     [openChapterIds, activeId, windowExtra],
@@ -219,7 +244,7 @@ function NovelEditorChapterTree({
     ? (isStoryPiece
       ? '篇目 / 小节结构树：一个合集项目装多篇短篇，每篇一个篇目，篇下可建多个小节。\n\n· 右上「新建篇目」建篇目并自动建首节；篇名右侧悬停「＋」在该篇目下新建小节；\n· 顶部「新建章节」菜单：给最后一篇追加小节，或新建「自由章节」（暂不归篇）；\n· 悬停「⋮⋮」可拖动篇目排序、把小节拖到其他篇目；\n· 单击篇名改名，展开箭头查看并单击小节打开正文，双击小节名可改名；悬停篇名行的「档案」可填状态 / 目标字数 / 标签 / 备注；\n· 删除篇目不会删除其专属设定：设定保留为「未归属」，可在侧栏「未归属设定」改配或删除；\n· 合集内不显示全书连续章号；新增设定自动归属当前篇目（侧栏可切换当前篇目）。'
       : '篇目 / 小节结构树：一个散文·诗歌合集可按主题建多个篇目，每个篇目下支持新建多个小节（也可一篇一节直接写）。\n\n· 右上「新建篇目」建篇目并自动建首节；篇名右侧悬停「＋」在该篇目下新建小节；\n· 顶部「新建章节」菜单：给最后一篇追加小节，或新建「自由章节」（暂不归篇）；\n· 悬停「⋮⋮」可拖动篇目排序、把小节拖到其他篇目；\n· 单击篇名改名，展开箭头查看并单击小节打开正文，双击小节名可改名；悬停篇名行的「档案」可填状态 / 目标字数 / 标签 / 备注；\n· 合集内不显示全书连续章号；篇目仅包含一个同名小节时，阅读与导出自动去重标题。')
-    : '全书的卷 / 章结构树，也是章节间切换的入口。\n\n· 右上「新建卷」建卷，卷名右侧悬停出现「＋」新建该卷下的章；\n· 右上「新建章节」是二选一：「最新章节」自动挂到**最后一卷的末尾**、正文序号接着上一章往下排；「自由章节」不归入任何卷、收进「自由章节」托管卷（排全书最前、不占正文序号），随时可拖进任意卷；\n· 悬停出现「⋮⋮」拖把，按住可拖动分卷/章节重排，章节可拖到其他卷（拖到空卷的「+ 新建第一章」处可加入该卷）；\n· 单击章节打开正文；双击章名可改名；单击卷名可改卷名；\n· 章前小圆点是状态色：灰=构思、蓝=细纲、黄=草稿、橙=修改、绿=完稿/已发布；\n· 圆点右侧的小数字是「正文序号」：由卷序与章序自动生成，跨卷连续，改名不会影响它，拖拽重排后会自动重算；\n· 悬停出现「＃」可把某章设为「不计入序号」（序章 / 番外 / 后记不占号），设后该图标变琥珀色常驻，再点一次恢复；\n· 悬停出现垃圾桶可删除，删除的卷章进回收站，可在工具栏「回收站」里恢复；\n· 右上「导出」图标是全书导出的唯一入口：本章 / 全本 TXT / Markdown / EPUB / Word（可排版、可导投稿稿）/ 平台粘贴版 / 按卷 / 按章节逐一导出。\n· 右上「导入」图标（导出左侧）可批量导入正文：选文件（.txt / .md / .docx / .json，可多选）或粘贴原文，自动切成卷章，预览里可改卷名/章名、逐章勾选，确认后追加到当前项目（纯本地、不接 AI）。\n\n新建章节会自动登记进该卷的「章节台账」，字数与摘要保存时同步。'
+    : '全书的卷 / 章结构树，也是章节间切换的入口。\n\n· 右上「卷组」图标（叠层）可新建单层卷组，把多卷按视角/篇章折叠整理；卷行悬停「移入卷组」图标或直接拖到卷组头即可归组，解散卷组仅放回分卷、不删卷和章；\n· 右上「新建卷」建卷，卷名右侧悬停出现「＋」新建该卷下的章；\n· 右上「新建章节」是二选一：「最新章节」自动挂到**最后一卷的末尾**、正文序号接着上一章往下排；「自由章节」不归入任何卷、收进「自由章节」托管卷（排全书最前、不占正文序号），随时可拖进任意卷；\n· 悬停出现「⋮⋮」拖把，按住可拖动分卷/章节重排，章节可拖到其他卷（拖到空卷的「+ 新建第一章」处可加入该卷）；\n· 单击章节打开正文；双击章名可改名；单击卷名可改卷名；\n· 章前小圆点是状态色：灰=构思、蓝=细纲、黄=草稿、橙=修改、绿=完稿/已发布；\n· 圆点右侧的小数字是「正文序号」：由卷序与章序自动生成，跨卷连续，改名不会影响它，拖拽重排后会自动重算；\n· 悬停出现「＃」可把某章设为「不计入序号」（序章 / 番外 / 后记不占号），设后该图标变琥珀色常驻，再点一次恢复；\n· 悬停出现垃圾桶可删除，删除的卷章进回收站，可在工具栏「回收站」里恢复；\n· 右上「导出」图标是全书导出的唯一入口：本章 / 全本 TXT / Markdown / EPUB / Word（可排版、可导投稿稿）/ 平台粘贴版 / 按卷 / 按章节逐一导出。\n· 右上「导入」图标（导出左侧）可批量导入正文：选文件（.txt / .md / .docx / .json，可多选）或粘贴原文，自动切成卷章，预览里可改卷名/章名、逐章勾选，确认后追加到当前项目（纯本地、不接 AI）。\n\n新建章节会自动登记进该卷的「章节台账」，字数与摘要保存时同步。'
   return (
       <div
         data-guide="chapter-tree"
@@ -228,14 +253,14 @@ function NovelEditorChapterTree({
       >
         {/* 拖拽调整章节树宽度 */}
         <ResizeHandle pane={pane} label="章节栏宽度" layer={Z.pageHandle} />
-        <div className={`flex items-center justify-between gap-1 px-2.5 ${pieceMode ? 'min-h-12 flex-wrap gap-y-1 py-1.5' : 'h-12'} border-b border-ink-700/70 shrink-0`} data-chapter-toolbar>
+        <div className="flex items-center justify-between flex-wrap gap-x-1 gap-y-1 px-2.5 pr-3.5 py-1.5 min-h-12 border-b border-ink-700/70 shrink-0" data-chapter-toolbar>
           <span className="shrink-0 whitespace-nowrap text-12 font-semibold text-ink-200 flex items-center gap-1">
             <BookMarked size={13} className="text-amber" /> {pieceMode ? '篇目 / 小节' : '章节'}
             <HelpPopover title={pieceMode ? '篇目 / 小节怎么用' : '卷章目录怎么用'} width="22rem" side="right">
               {pieceHelp}
             </HelpPopover>
           </span>
-          <div className="flex items-center gap-0.5 shrink-0">
+          <div className="ml-auto flex items-center justify-end gap-0.5 shrink-0">
             {/* 3.0.1：批量导入正文 —— 把在别处写好的存稿整批搬进卷/章（纯本地，不接 AI）。
                 放在「导出」左侧：导入/导出是对称的一对，作者心智里也在同一处找。 */}
             <Button variant="icon-amber" size="xs"
@@ -387,6 +412,13 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
               size="xs"
               className="px-1 h-6 shrink-0 text-ink-400 hover:text-amber rounded-lg transition-colors"
             />
+            {!pieceMode && (
+              <Button variant="icon-amber" size="xs"
+                onClick={() => setNamePrompt({ kind: 'addVolGroup', title: '新建卷组', def: nextVolumeGroupTitle(volumeGroups) })}
+                title="新建卷组（用于折叠整理多卷，如按主角视角或篇章分部；解散不删卷和章）" className="shrink-0">
+                <Layers size={13} />
+              </Button>
+            )}
             <Button variant="icon-amber" size="xs"
               onClick={() => pieceMode
                 ? setNamePrompt({ kind: 'addPiece', title: '新建篇目', def: nextVolumeTitle(volumes, true) })
@@ -523,7 +555,8 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
               上方还有 {hiddenBefore} {unit} · 显示更多
             </Button>
           )}
-          {volumes.map(vol => {
+          {treeEntries.map(entry => {
+            const renderVolumeNode = (vol: Volume) => {
             const chs = chaptersByVolume.get(vol.id) ?? []
             // 自由卷＝托管「未归类章节」的系统保留卷：不可拖、不可删，样式与真卷区分（见 lib/freeVolume.ts）
             const free = isFreeVolume(vol)
@@ -584,8 +617,8 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                   {pieceMode && vol.pieceStatus && (
                     <span className="shrink-0 rounded px-1 text-10 text-amber bg-amber/10" title="篇目状态">{vol.pieceStatus}</span>
                   )}
-                  <span className="shrink-0 text-10 text-ink-600 group-hover:hidden">{chs.length}{pieceMode ? '节' : '章'}·{(volWords / 10000).toFixed(1)}万</span>
-                  <div className="hidden group-hover:flex group-focus-within:flex items-center shrink-0 gap-0.5">
+                  <span className={`${openMoveVolId === vol.id ? 'hidden' : 'group-hover:hidden'} shrink-0 text-10 text-ink-600`}>{chs.length}{pieceMode ? '节' : '章'}·{(volWords / 10000).toFixed(1)}万</span>
+                  <div className={`${openMoveVolId === vol.id ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'} items-center shrink-0 gap-0.5`}>
                   {pieceMode && !free && (
                     <Button variant="bare" iconOnly size="xs"
                       onClick={() => setProfileVol(vol)}
@@ -595,6 +628,20 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                     >
                       <FileText size={12} />
                     </Button>
+                  )}
+                  {!pieceMode && !free && onMoveVolumeToGroup && (
+                    <VolumeGroupMoveMenu
+                      vol={vol}
+                      groups={volumeGroups}
+                      onMoveToGroup={onMoveVolumeToGroup}
+                      onCreateGroupWithVolume={v => setNamePrompt({
+                        kind: 'addVolGroupWithVol',
+                        title: '新建卷组并移入',
+                        def: nextVolumeGroupTitle(volumeGroups),
+                        payload: v.id,
+                      })}
+                      onOpenChange={isOpen => setOpenMoveVolId(isOpen ? vol.id : null)}
+                    />
                   )}
                   <Button variant="bare" iconOnly size="xs"
                     onClick={() => setNamePrompt({ kind: 'addCh', title: pieceMode ? '新建小节' : '新建章节', def: pieceMode ? `第${nextChapterNo}节` : `第${nextChapterNo}章`, payload: vol.id })}
@@ -738,6 +785,51 @@ style={{ zIndex: Z.pagePanelTop, maxHeight: foldVh('60vh') }}>
                         {pieceMode ? '本篇' : '本卷'} {chs.length} {unit}在当前窗口外，可点上/下方「显示更多」
                       </div>
                     )}
+                  </div>
+                )}
+              </div>
+            )
+            }
+            if (entry.kind === 'vol') return renderVolumeNode(entry.volume)
+            const gOpen = !(collapsedGroups?.has(entry.group.id) ?? false)
+            const gChCount = entry.volumes.reduce((sum, v) => sum + (chaptersByVolume.get(v.id)?.length ?? 0), 0)
+            const gWords = entry.volumes.reduce((sum, v) => sum + (chaptersByVolume.get(v.id) ?? []).reduce((s, c) => s + c.wordCount, 0), 0)
+            const gOver = overKey?.kind === 'group' && overKey.id === entry.group.id
+            return (
+              <div key={entry.key} className="mb-2">
+                <VolumeGroupHeader
+                  group={entry.group}
+                  volCount={entry.volumes.length}
+                  chCount={gChCount}
+                  wordCount={gWords}
+                  open={gOpen}
+                  isOver={gOver}
+                  overPos={gOver ? overKey.pos : undefined}
+                  dragKind={dragKind}
+                  onToggle={() => onToggleGroupCollapsed?.(entry.group.id)}
+                  onRename={() => setNamePrompt({ kind: 'renVolGroup', title: '修改卷组名', def: entry.group.title, payload: entry.group })}
+                  onAddVolume={() => setNamePrompt({ kind: 'addVolInGroup', title: '新建卷', def: nextVolumeTitle(volumes, false), payload: entry.group.id })}
+                  onDissolve={() => onDissolveGroup?.(entry.group)}
+                  onDragStart={() => { setDragKind('group'); setDragId(entry.group.id) }}
+                  onDragEnd={() => resetDrag()}
+                  onDragOver={pos => setOverKey({ kind: 'group', id: entry.group.id, pos })}
+                  onDrop={() => handleDrop()}
+                />
+                {gOpen && (
+                  <div className="ml-2.5 pl-1.5 mt-1 border-l border-amber/25">
+                    {entry.volumes.length === 0 ? (
+                      <div
+                        className="px-2 py-1.5 text-11 text-ink-500 border border-dashed border-ink-700/70 rounded-md mb-1"
+                        onDragOver={e => {
+                          if (dragKind !== 'vol') return
+                          e.preventDefault(); e.stopPropagation()
+                          setOverKey({ kind: 'group', id: entry.group.id, pos: 'after' })
+                        }}
+                        onDrop={e => { e.preventDefault(); e.stopPropagation(); handleDrop() }}
+                      >
+                        空卷组：可拖动分卷到此，或点组头「＋」新建卷
+                      </div>
+                    ) : entry.volumes.map(renderVolumeNode)}
                   </div>
                 )}
               </div>

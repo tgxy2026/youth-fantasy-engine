@@ -45,6 +45,9 @@ function formatBackupTime(ts: number): string {
 interface Props {
   selected: ProjectHubRow
   recentBackups: BackupMeta[]
+  hubGroups?: string[]
+  onSetHubGroup?: (project: ProjectHubRow, group: string | null) => void
+  onCreateHubGroupFor?: (project: ProjectHubRow) => void
   onOpen: (projectId: string) => void
   onEdit: (project: ProjectHubRow) => void
   onExport: (project: ProjectHubRow) => void
@@ -62,6 +65,9 @@ interface Props {
 export default function ProjectHubDetail({
   selected,
   recentBackups,
+  hubGroups = [],
+  onSetHubGroup,
+  onCreateHubGroupFor,
   onOpen,
   onEdit,
   onExport,
@@ -191,6 +197,26 @@ export default function ProjectHubDetail({
                 >
                   系列母库 · {selected.series.seriesName}
                 </span>
+              )}
+              {onSetHubGroup && (
+                <select
+                  aria-label="书架分组"
+                  value={selected.hubGroup ?? ''}
+                  onChange={e => {
+                    const v = e.target.value
+                    if (v === '__new__') {
+                      onCreateHubGroupFor?.(selected)
+                      return
+                    }
+                    onSetHubGroup(selected, v || null)
+                  }}
+                  className="!h-auto !py-0.5 !px-2 !leading-normal rounded-md border border-ink-700/75 bg-ink-900/55 text-11 text-ink-300 outline-none focus:border-amber/50"
+                  title="书架自定义分组（仅用于项目中心分类整理，不影响作品数据）"
+                >
+                  <option value="">未分组</option>
+                  {hubGroups.map(g => <option key={g} value={g}>{g}</option>)}
+                  {onCreateHubGroupFor && <option value="__new__">+ 新建分组…</option>}
+                </select>
               )}
               <span className="text-ink-400">创建于 {new Date(selected.createdAt).toLocaleDateString()}</span>
               <span className="text-ink-600">·</span>

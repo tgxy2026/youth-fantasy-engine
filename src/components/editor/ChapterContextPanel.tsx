@@ -21,6 +21,7 @@ import { useChapterContextData } from '@/components/editor/useChapterContextData
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
 import { ChapterNotesPane } from '@/components/editor/ChapterNotesPane'
+import { RefHighlightControlsBar, RefItemColorAndIgnore, useRefHighlightControls } from '@/components/editor/RefHighlightControls'
 import { ChapterScratchpadPane } from '@/components/editor/ChapterScratchpadPane'
 import type { ChapterNote, ChapterNoteCategory } from '@/lib/editor/chapterNotes'
 import type { ScratchpadClip } from '@/lib/editor/chapterScratchpad'
@@ -80,6 +81,7 @@ export default function ChapterContextPanel({
 }: Props) {
   // 页签是「视图偏好」，不是章节数据：换章不必每次重新点回「关联资料」
   const [activeTab, setActiveTab] = usePersistedEnum<ContextTab>('chapter-context-tab', CONTEXT_TABS, 'outline')
+  const refControls = useRefHighlightControls(projectId)
   const lastTabNonce = useRef(0)
   useEffect(() => {
     if (!tabRequest || tabRequest.nonce === lastTabNonce.current) return
@@ -449,16 +451,31 @@ export default function ChapterContextPanel({
 
       {activeTab === 'quotes' && (
         <div className="flex-1 overflow-y-auto p-2">
+          <RefHighlightControlsBar
+            caseSensitive={refControls.caseSensitive}
+            onToggleCase={() => refControls.setCaseSensitive(!refControls.caseSensitive)}
+            colorMode={refControls.colorMode}
+            onToggleColorMode={() => refControls.setColorMode(refControls.colorMode === 'category' ? 'off' : 'category')}
+            ignoreList={refControls.ignoreList}
+            onRemoveIgnore={w => void refControls.removeIgnore(w)}
+          />
           <p className="px-1 pb-2 text-11 text-ink-500">正文命中已登记的资料名称；“正文提及”只表示文本命中，不代表作者指定了出场安排。</p>
           {referenced.length === 0 ? <p className="p-3 text-11 text-ink-500">当前正文没有命中已登记的角色或世界设定。</p> : referenced.map((item, index) => {
             const quote = locateBodyQuote(item.name, bodyText)
-            return <button key={`${chapterContextRefKey(item.ref)}|${item.name}|${index}`} type="button" onClick={() => onOpenRecord(item.ref)}
-              className="w-full rounded-lg px-2 py-1.5 text-left hover:bg-ink-800 flex items-start gap-2">
-              <FileText size={12} className="text-amber mt-0.5 shrink-0" />
-              <span className="min-w-0 flex-1"><span className="block truncate text-11 text-ink-100">{item.name}{item.aliasOf ? `（${item.aliasOf}的别称）` : ''}</span>
-                <span className="block text-11 text-ink-500">正文提及 · {tabLabel(item.tabId)}{quote.located ? ` · 第 ${quote.paragraphIndex + 1} 段` : ''}</span></span>
-              <span className="text-11 text-ink-500">→</span>
-            </button>
+            return <div key={`${chapterContextRefKey(item.ref)}|${item.name}|${index}`}
+              className="group w-full rounded-lg px-2 py-1.5 hover:bg-ink-800 flex items-start gap-1.5">
+              <button type="button" onClick={() => onOpenRecord(item.ref)} className="flex-1 min-w-0 text-left flex items-start gap-2">
+                <FileText size={12} className="text-amber mt-0.5 shrink-0" />
+                <span className="min-w-0 flex-1"><span className="block truncate text-11 text-ink-100">{item.name}{item.aliasOf ? `（${item.aliasOf}的别称）` : ''}</span>
+                  <span className="block text-11 text-ink-500">正文提及 · {tabLabel(item.tabId)}{quote.located ? ` · 第 ${quote.paragraphIndex + 1} 段` : ''}</span></span>
+              </button>
+              <RefItemColorAndIgnore
+                name={item.name}
+                currentColor={refControls.customColors[item.name]}
+                onSetColor={cid => void refControls.setColorForName(item.name, cid)}
+                onIgnore={() => void refControls.addIgnore(item.name)}
+              />
+            </div>
           })}
         </div>
       )}

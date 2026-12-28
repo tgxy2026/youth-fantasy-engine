@@ -15,10 +15,14 @@ import { TABS } from '@/lib/schema'
 import { readAliases } from '@/lib/settings/aliases'
 import { resolveRowTitle } from '@/lib/settings/rowTitle'
 import { type RefName } from '@/components/editor/novelEditorHelpers'
-import { type TextDecorationRange } from '@/lib/editor/decorations'
+import { refToneForTab, type TextDecorationRange } from '@/lib/editor/decorations'
 import { runComputeTask } from '@/lib/workers/computeBridge'
-import { usePersistedBool } from '@/lib/settings/uiPrefs'
+import { usePersistedBool, usePersistedEnum } from '@/lib/settings/uiPrefs'
 import { onDbChange } from '@/lib/db/changeBus'
+
+export const REF_HIGHLIGHT_PREFS_EVENT = 'yfe:ref-highlight-prefs'
+const REF_COLOR_MODES = ['off', 'category'] as const
+export type RefColorMode = (typeof REF_COLOR_MODES)[number]
 
 type HighlightArgs = {
   /** 当前章正文 */
@@ -28,7 +32,28 @@ type HighlightArgs = {
 export function useNovelEditorHighlight({ draftContent }: HighlightArgs) {
   const [showRefs, setShowRefs] = usePersistedBool('editor-show-reference-sidebar', false)
   const [highlightOn, setHighlightOn] = usePersistedBool('editor-reference-highlight', false)
+  const [caseSensitive] = usePersistedBool('editor-ref-case-sensitive', false)
+  const [colorMode] = usePersistedEnum<RefColorMode>('editor-ref-color-mode', REF_COLOR_MODES, 'off')
+  const [ignoreList, setIgnoreList] = useState<string[]>([])
+  const [customColors, setCustomColors] = useState<Record<string, string>>({})
   const [refNames, setRefNames] = useState<RefName[]>([])
+  const projectId = db.getCurrentProjectId()
+
+  const loadHighlightPrefs = useCallback(async () => {
+    const [ig, colors] = await Promise.all([
+      db.getSetting<string[]>('refHighlightIgnoreList', []).catch(() => [] as string[]),
+      db.getSetting<Record<string, string>>('refHighlightColors', {}).catch(() => ({} as Record<string, string>)),
+    ])
+    setIgnoreList(Array.isArray(ig) ? ig.filter(x => typeof x === 'string') : [])
+    setCustomColors(colors && typeof colors === 'object' && !Array.isArray(colors) ? colors : {})
+  }, [])
+
+  useEffect(() => {
+    void loadHighlightPrefs()
+    const onPrefs = () => { void loadHighlightPrefs() }
+    window.addEventListener(REF_HIGHLIGHT_PREFS_EVENT, onPrefs)
+    return () => window.removeEventListener(REF_HIGHLIGHT_PREFS_EVENT, onPrefs)
+  }, [projectId, loadHighlightPrefs])
 
   const scanActive = highlightOn || showRefs
   const [deferredContent, setDeferredContent] = useState<string>('')
@@ -85,7 +110,13 @@ export function useNovelEditorHighlight({ draftContent }: HighlightArgs) {
       if (timer) clearTimeout(timer)
       timer = setTimeout(run, 300)
     })
-    return () => { cancelled = true; off(); if (timer) clearTimeout(timer) }
+    const onManualRefresh = () => { run() }
+    window.addEventListener('yfe:refs-changed', onManualRefresh)
+    return () => {
+      cancelled = true; off()
+      window.removeEventListener('yfe:refs-changed', onManualRefresh)
+      if (timer) clearTimeout(timer)
+    }
   }, [loadRefNames])
 
   // Worker 异步扫描引用名区间（带序号防乱序，切章立即重置）
@@ -94,6 +125,16 @@ export function useNovelEditorHighlight({ draftContent }: HighlightArgs) {
   })
   const scanSeqRef = useRef(0)
   const refNameStrings = useMemo(() => refNames.map(r => r.name), [refNames])
+  const toneByName = useMemo(() => {
+    if (colorMode === 'off' && Object.keys(customColors).length === 0) return undefined
+    const map: Record<string, string> = {}
+    for (const r of refNames) {
+      const custom = customColors[r.name]
+      if (custom) map[r.name] = custom
+      else if (colorMode === 'category') map[r.name] = refToneForTab(r.type, r.tabId)
+    }
+    return map
+  }, [refNames, colorMode, customColors])
 
   useEffect(() => {
     if (!scanActive) {
@@ -102,7 +143,13 @@ export function useNovelEditorHighlight({ draftContent }: HighlightArgs) {
       return
     }
     const seq = ++scanSeqRef.current
-    void runComputeTask('editor:scanRefs', { text: deferredContent, names: refNameStrings })
+    void runComputeTask('editor:scanRefs', {
+      text: deferredContent,
+      names: refNameStrings,
+      ...(ignoreList.length ? { ignore: ignoreList } : {}),
+      ...(caseSensitive ? { caseSensitive: true } : {}),
+      ...(toneByName ? { toneByName } : {}),
+    })
       .then(res => {
         if (seq !== scanSeqRef.current) return
         setScanState({ ranges: res.ranges, hits: new Set(res.hits) })
@@ -111,7 +158,7 @@ export function useNovelEditorHighlight({ draftContent }: HighlightArgs) {
         if (seq !== scanSeqRef.current) return
         setScanState({ ranges: [], hits: new Set() })
       })
-  }, [scanActive, deferredContent, refNameStrings])
+  }, [scanActive, deferredContent, refNameStrings, ignoreList, caseSensitive, toneByName])
 
   const resetRefScan = useCallback((text: string) => {
     scanSeqRef.current++
@@ -119,10 +166,15 @@ export function useNovelEditorHighlight({ draftContent }: HighlightArgs) {
     setScanState({ ranges: [], hits: new Set() })
   }, [])
 
-  // 在 120ms 防抖窗口内过滤掉因打字偏移不再对齐原文的旧区间，消除闪烁
+  // 在 120ms 防抖窗口内过滤掉因打字偏移不再对齐原文的旧区间，消除闪烁（剥离 \0tone 后缀比对）
   const refRanges = useMemo(() => {
     if (!highlightOn) return []
-    return scanState.ranges.filter(r => !r.meta || draftContent.slice(r.start, r.end) === r.meta)
+    return scanState.ranges.filter(r => {
+      if (!r.meta) return true
+      const sep = r.meta.indexOf('\u0000')
+      const word = sep >= 0 ? r.meta.slice(0, sep) : r.meta
+      return draftContent.slice(r.start, r.end) === word
+    })
   }, [highlightOn, scanState.ranges, draftContent])
 
   const referenced = useMemo(

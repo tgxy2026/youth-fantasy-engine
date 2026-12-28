@@ -108,8 +108,10 @@ try {
     fs.existsSync(path.join(blobsDir, 'vec')) && newBytes > 0)
 
   // ③ Float32 逐位一致 & VecBasis 授权依据保留
-  const sampleOrig = new Float32Array(Buffer.from(legacyRows[42].vecB64, 'base64').buffer, 0, 1024)
-  const sampleBack = new Float32Array(loaded.find((r: { refId: string }) => r.refId === 'ch_42').vec.buffer, 0, 1024)
+  const origBuf = Buffer.from(legacyRows[42].vecB64, 'base64')
+  const sampleOrig = new Float32Array(origBuf.buffer, origBuf.byteOffset, 1024)
+  const backVec = loaded.find((r: { refId: string }) => r.refId === 'ch_42').vec
+  const sampleBack = new Float32Array(backVec.buffer, backVec.byteOffset, 1024)
   let bitExact = true
   for (let i = 0; i < 1024; i++) if (sampleOrig[i] !== sampleBack[i]) { bitExact = false; break }
   ok('③ Float32 向量经压缩二进制分片后逐位无损', bitExact)

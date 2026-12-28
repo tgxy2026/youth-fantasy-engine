@@ -1,5 +1,7 @@
 import type { ClipboardEvent as ReactClipboardEvent, MutableRefObject, RefObject } from 'react'
 import { indentBlock, outdentBlock, indentForNewLine, normalizePastedText, type IndentUnit } from '@/lib/editor/indent'
+import { planSceneBreakReplace } from '@/lib/editor/textTools'
+import { readBoolPref } from '@/lib/settings/uiPrefs'
 import type { EditorSurface } from '@/lib/editor/editorSurface'
 
 interface Opts {
@@ -52,12 +54,37 @@ export function useEditorTextFormat({
     if (!ta) return
     const v = ta.value
     const s0 = ta.selectionStart, s1 = ta.selectionEnd
+    if (s0 === s1 && readBoolPref('editor-scene-break-auto', true)) {
+      const sb = planSceneBreakReplace(v, s0)
+      if (sb) {
+        const text = sb.text + '\n'
+        ta.focus()
+        const caret = sb.start + text.length
+        ta.replaceRange(sb.start, sb.end, text, caret, caret, true)
+        selRef.current = { start: caret, end: caret }
+        return
+      }
+    }
     const lineStart = v.lastIndexOf('\n', s0 - 1) + 1
     const indent = indentForNewLine(v.slice(lineStart, s0))
     const text = '\n' + indent
     ta.focus()
     const caret = s0 + text.length
     ta.replaceRange(s0, s1, text, caret, caret)
+  }
+
+  /** 4.1.6 (M6)：整行 *** 或 --- 按空格时替换为场景分隔符（可 Ctrl+Z 一步退回） */
+  const tryConvertSceneBreakOnSpace = (): boolean => {
+    const ta = taRef.current
+    if (!ta || !readBoolPref('editor-scene-break-auto', true)) return false
+    if (ta.selectionStart !== ta.selectionEnd) return false
+    const sb = planSceneBreakReplace(ta.value, ta.selectionStart)
+    if (!sb) return false
+    ta.focus()
+    const caret = sb.start + sb.text.length
+    ta.replaceRange(sb.start, sb.end, sb.text, caret, caret, true)
+    selRef.current = { start: caret, end: caret }
+    return true
   }
 
   const handlePaste = (e: ClipboardEvent | ReactClipboardEvent<HTMLElement>) => {
@@ -74,5 +101,5 @@ export function useEditorTextFormat({
     ta.replaceRange(s0, s1, normalized, caret, caret)
   }
 
-  return { replaceAllText, applyIndent, insertNewlineWithIndent, handlePaste }
+  return { replaceAllText, applyIndent, insertNewlineWithIndent, tryConvertSceneBreakOnSpace, handlePaste }
 }

@@ -13,7 +13,7 @@
 import type { DocModel, DocBlock } from '@/lib/tavern/exportDoc'
 import type { Chapter, Volume, CardRecord } from '@/lib/types'
 import type { Snapshot } from '@/lib/db'
-import { MAX_SNAPSHOTS_PER_CHAPTER } from '@/lib/db/chapters'
+import { getSnapshotMaxPerChapter } from '@/lib/db/chapters'
 import { chapterSeqMap } from '@/lib/outline/chapterSeq'
 import { findOutlineCard } from '@/lib/ai/trajectory'
 import { buildTrajectoryOverview } from '@/lib/ai/trajectory'
@@ -89,6 +89,7 @@ export function buildBookEvidencePack(input: BookEvidenceInput): BookEvidencePac
   const versionCount = new Map<string, number>()
   for (const s of snapshots) versionCount.set(s.chapterId, (versionCount.get(s.chapterId) ?? 0) + 1)
 
+  const snapshotLimit = getSnapshotMaxPerChapter()
   const rows: BookEvidenceChapterRow[] = [...chapters]
     .sort((a, b) => (seqs.get(a.id) ?? 0) - (seqs.get(b.id) ?? 0))
     .map(ch => {
@@ -101,7 +102,7 @@ export function buildBookEvidencePack(input: BookEvidenceInput): BookEvidencePac
         createdAt: ch.createdAt,
         updatedAt: ch.updatedAt,
         versions,
-        likelyTruncated: versions >= MAX_SNAPSHOTS_PER_CHAPTER,
+        likelyTruncated: versions >= snapshotLimit,
         hasOutline: !!findOutlineCard(seqs.get(ch.id) ?? 0, outlineCards),
       }
     })
@@ -129,7 +130,7 @@ export function buildBookEvidencePack(input: BookEvidenceInput): BookEvidencePac
       '本证据包由青春幻想引擎在本机生成，内容全部取自该软件内的创作记录（章节时间戳、章节快照、每日字数）。',
       '软件不采集键盘输入内容；导出只写入你选择的本机位置。',
       '软件不提供、也不参与任何「绕过 AI 检测」的功能；此处仅如实记录写作过程。',
-      `「版本数」是本机保留的数量（每章上限 ${MAX_SNAPSHOTS_PER_CHAPTER} 个）；达到上限的章节，更早版本已被自动清理。`,
+      `「版本数」是本机保留的数量（每章上限 ${snapshotLimit} 个）；达到上限的章节，更早版本已被自动清理。`,
     ],
   }
 }

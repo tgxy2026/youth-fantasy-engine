@@ -229,3 +229,47 @@ export function readerProbeToText(result: ReaderProbeResult, chapterTitle: strin
   if (result.raw) lines.push('', '■ 原始回复', result.raw)
   return lines.join('\n')
 }
+
+// ============ 4.1.6 (M11)：多视角「多人留意处」纯本地重叠归并（零评分、零等级、零修改建议） ============
+export interface SharedQuoteGroup {
+  quote: string
+  paragraph: number
+  at: number
+  end: number
+  mentions: Array<{ lensKey: string; lensName: string; comment: string; quote: string }>
+}
+
+export function findSharedQuotes(
+  entries: ReadonlyArray<{ lensKey: string; lensName: string; result: ReaderProbeResult }>,
+): SharedQuoteGroup[] {
+  const located: Array<{ lensKey: string; lensName: string; note: ReaderNote; start: number; end: number }> = []
+  for (const e of entries) {
+    for (const n of e.result.notes) {
+      if (!n.quote || n.at < 0) continue
+      located.push({ lensKey: e.lensKey, lensName: e.lensName, note: n, start: n.at, end: n.at + n.quote.length })
+    }
+  }
+  located.sort((a, b) => a.start - b.start || a.end - b.end)
+
+  const clusters: SharedQuoteGroup[] = []
+  for (const item of located) {
+    const match = clusters.find(c => item.start < c.end && item.end > c.at)
+    if (match) {
+      match.at = Math.min(match.at, item.start)
+      match.end = Math.max(match.end, item.end)
+      if (!match.mentions.some(m => m.lensKey === item.lensKey && m.quote === item.note.quote)) {
+        match.mentions.push({ lensKey: item.lensKey, lensName: item.lensName, comment: item.note.comment, quote: item.note.quote })
+      }
+      if (item.note.quote.length > match.quote.length) match.quote = item.note.quote
+    } else {
+      clusters.push({
+        quote: item.note.quote,
+        paragraph: item.note.paragraph,
+        at: item.start,
+        end: item.end,
+        mentions: [{ lensKey: item.lensKey, lensName: item.lensName, comment: item.note.comment, quote: item.note.quote }],
+      })
+    }
+  }
+  return clusters.filter(c => new Set(c.mentions.map(m => m.lensKey)).size >= 2)
+}

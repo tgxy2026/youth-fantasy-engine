@@ -22,6 +22,32 @@ export interface SensitiveHit {
   count: number
   /** 首次出现的上下文（前后各 12 字） */
   context: string
+  /** 4.1.6 (M7)：来源词库名（仅 scanTextWithPacks 返回） */
+  sources?: string[]
+}
+
+/** 4.1.6 (M7)：分站点/自定义敏感词库 */
+export interface SensitiveWordPack {
+  id: string
+  name: string
+  words: string[]
+  enabled: boolean
+  readonly?: boolean
+}
+
+export const BUILTIN_PACK_ID = 'builtin'
+export const DEFAULT_CUSTOM_PACK_ID = 'custom-default'
+
+/** 预设空站点词库槽位（不在仓库内编造各平台未公开审核词表，由用户自行导入维护） */
+export function defaultSensitiveWordPacks(legacyCustomWords: string[] = []): SensitiveWordPack[] {
+  const builtinWords = [...new Set(Object.values(BUILTIN_WORDS).flat())]
+  return [
+    { id: BUILTIN_PACK_ID, name: '通用基础', words: builtinWords, enabled: true, readonly: true },
+    { id: DEFAULT_CUSTOM_PACK_ID, name: '个人补充', words: [...new Set(legacyCustomWords.map(w => w.trim()).filter(Boolean))], enabled: true },
+    { id: 'site-qidian', name: '起点参考（自导入）', words: [], enabled: false },
+    { id: 'site-fanqie', name: '番茄参考（自导入）', words: [], enabled: false },
+    { id: 'site-jinjiang', name: '晋江参考（自导入）', words: [], enabled: false },
+  ]
 }
 
 function escapeRegExp(s: string): string {
@@ -51,6 +77,38 @@ export function scanText(text: string, customWords: string[] = []): SensitiveHit
   return hits.sort((a, b) => b.count - a.count)
 }
 
+/** 4.1.6 (M7)：按多套启用词库扫描并标注命中来源词库名 */
+export function scanTextWithPacks(text: string, packs: readonly SensitiveWordPack[]): SensitiveHit[] {
+  if (!text) return []
+  const sourcesByWord = new Map<string, string[]>()
+  for (const p of packs) {
+    if (!p.enabled) continue
+    for (const raw of p.words) {
+      const w = raw.trim()
+      if (!w) continue
+      const arr = sourcesByWord.get(w)
+      if (arr) {
+        if (!arr.includes(p.name)) arr.push(p.name)
+      } else {
+        sourcesByWord.set(w, [p.name])
+      }
+    }
+  }
+  if (sourcesByWord.size === 0) return []
+  const rawHits = scanPatternCounts(text, [...sourcesByWord.keys()])
+  const hits: SensitiveHit[] = new Array(rawHits.length)
+  for (let i = 0; i < rawHits.length; i++) {
+    const h = rawHits[i]
+    hits[i] = {
+      word: h.pattern,
+      count: h.count,
+      context: contextSnippet(text, h.firstIndex, h.pattern.length),
+      sources: sourcesByWord.get(h.pattern) ?? [],
+    }
+  }
+  return hits.sort((a, b) => b.count - a.count)
+}
+
 /** 一键替换命中词（默认替换为 ■■）。
  * 按词长降序替换：先处理较长的词，避免「短词包含于长词」时短词先被替换、
  * 导致长词残留（如先替换「赌博」→■■，再找不到「网络赌博」）。 */
@@ -64,13 +122,43 @@ export function replaceHits(text: string, hits: SensitiveHit[], token = '■■'
   return text.replace(re, () => token)
 }
 
-// ============ 自定义敏感词（settingsKV::customSensitiveWords 跨项目共享） ============
+// ============ 项目级敏感词库（settingsKV：`${projectId}::customSensitiveWords` / `sensitiveWordPacks`） ============
+// 🔴 db.getSetting / db.setSetting 实际按 currentProjectId 加前缀（见 src/lib/db/meta.ts:61），属项目级存储。
 import * as db from '@/lib/db'
+
+export function effectiveCustomWordsOfPacks(packs: readonly SensitiveWordPack[]): string[] {
+  const out = new Set<string>()
+  for (const p of packs) {
+    if (!p.enabled || p.readonly) continue
+    for (const raw of p.words) {
+      const w = raw.trim()
+      if (w) out.add(w)
+    }
+  }
+  return [...out]
+}
+
+export async function getSensitiveWordPacks(): Promise<SensitiveWordPack[]> {
+  const saved = await db.getSetting<SensitiveWordPack[] | null>('sensitiveWordPacks', null)
+  if (Array.isArray(saved) && saved.length > 0) {
+    // 保证只读内置词库始终取源码最新词表，防止版本更新后旧缓存缺失
+    const builtinWords = [...new Set(Object.values(BUILTIN_WORDS).flat())]
+    const hasBuiltin = saved.some(p => p?.id === BUILTIN_PACK_ID)
+    const normalized = saved
+      .filter((p): p is SensitiveWordPack => !!p && typeof p.id === 'string' && typeof p.name === 'string' && Array.isArray(p.words))
+      .map(p => (p.id === BUILTIN_PACK_ID ? { ...p, words: builtinWords, readonly: true } : p))
+    return hasBuiltin ? normalized : [{ id: BUILTIN_PACK_ID, name: '通用基础', words: builtinWords, enabled: true, readonly: true }, ...normalized]
+  }
+  const legacy = await db.getSetting<string[]>('customSensitiveWords', [])
+  return defaultSensitiveWordPacks(Array.isArray(legacy) ? legacy : [])
+}
+
+/** 保存多词库，并双写镜像到旧键 `customSensitiveWords`（确保 MCP/单章体检/候选稿初检零改动即同步口径） */
+export async function saveSensitiveWordPacks(packs: readonly SensitiveWordPack[]): Promise<void> {
+  await db.setSetting('sensitiveWordPacks', packs)
+  await db.setSetting('customSensitiveWords', effectiveCustomWordsOfPacks(packs))
+}
 
 export async function getCustomSensitiveWords(): Promise<string[]> {
   return db.getSetting<string[]>('customSensitiveWords', [])
-}
-
-export async function setCustomSensitiveWords(list: string[]): Promise<void> {
-  await db.setSetting('customSensitiveWords', list)
 }

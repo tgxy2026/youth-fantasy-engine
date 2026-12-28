@@ -27,11 +27,16 @@ interface Props {
   playRequest?: TtsPlayRequest | null
   manualScrollPaused?: boolean
   onActiveSegmentChange?: (segment: TtsSegment | null) => void
+  autoNext?: boolean
+  onToggleAutoNext?: (v: boolean) => void
+  onChapterDone?: () => void
+  onManualStop?: () => void
   onClose: () => void
 }
 
 export function TtsPlayerBar({
-  text, chapterId, taRef, playRequest, manualScrollPaused, onActiveSegmentChange, onClose,
+  text, chapterId, taRef, playRequest, manualScrollPaused, onActiveSegmentChange,
+  autoNext = false, onToggleAutoNext, onChapterDone, onManualStop, onClose,
 }: Props) {
   const readerRef = useRef<TtsReader | null>(null)
   if (!readerRef.current) readerRef.current = createTtsReader()
@@ -43,13 +48,20 @@ export function TtsPlayerBar({
 
   const onActiveSegRef = useRef(onActiveSegmentChange)
   onActiveSegRef.current = onActiveSegmentChange
+  const onChapterDoneRef = useRef(onChapterDone)
+  onChapterDoneRef.current = onChapterDone
   const lastPlayNonceRef = useRef(0)
+  const prevStateRef = useRef<TtsSnapshot['state']>(snapshot.state)
 
   useEffect(() => reader.subscribe(setSnapshot), [reader])
   useEffect(() => {
     const active = (snapshot.state === 'speaking' || snapshot.state === 'paused') ? snapshot.segment : null
     onActiveSegRef.current?.(active)
-  }, [snapshot])
+    if (prevStateRef.current === 'speaking' && snapshot.state === 'done' && autoNext) {
+      onChapterDoneRef.current?.()
+    }
+    prevStateRef.current = snapshot.state
+  }, [snapshot, autoNext])
   useEffect(() => () => { onActiveSegRef.current?.(null) }, [])
 
   useEffect(() => { reader.setSegments(splitTtsSegments(text)) }, [reader, text])
@@ -135,11 +147,19 @@ export function TtsPlayerBar({
         title="从当前光标位置开始朗读">
         从光标起读
       </Button>
-      <Button variant="bare" size="sm" disabled={unavailable} onClick={() => reader.stop()}
+      <Button variant="bare" size="sm" disabled={unavailable} onClick={() => { onManualStop?.(); reader.stop() }}
         className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-ink-700/75 text-ink-300 hover:text-amber transition-colors"
         title="停止朗读并清空语音队列">
         <Square size={10} /> 停止
       </Button>
+      {onToggleAutoNext && (
+        <Button variant="bare" size="sm" aria-pressed={autoNext}
+          onClick={() => onToggleAutoNext(!autoNext)}
+          className={`px-2 py-0.5 rounded-md border transition-colors ${autoNext ? 'bg-amber/15 text-amber border-amber/35' : 'border-ink-700/75 text-ink-400 hover:text-ink-200'}`}
+          title="读完本章后自动跳到下一非空章节继续朗读（手动切章或停止会立即中断）">
+          连读下一章
+        </Button>
+      )}
       <span className="text-ink-500 tabular-nums">{progress}</span>
       {manualScrollPaused && speaking && (
         <span className="px-1.5 py-0.5 rounded bg-ink-800 text-10 text-ink-400" title="检测到手动滚动，暂停自动跟随 3 秒">
@@ -163,7 +183,7 @@ export function TtsPlayerBar({
             {voices.map(voice => <option key={voice.voiceURI} value={voice.voiceURI}>{voice.name}（{voice.lang}）</option>)}
           </select>
         </label>
-        <Button variant="bare" size="sm" onClick={() => { reader.stop(); onClose() }}
+        <Button variant="bare" size="sm" onClick={() => { onManualStop?.(); reader.stop(); onClose() }}
           className="p-0.5 text-ink-400 hover:text-ink-100" title="关闭听书" aria-label="关闭听书">
           <X size={12} />
         </Button>

@@ -39,6 +39,7 @@ import { useEditorLayout } from '@/components/editor/useEditorLayout'
 import { useEditorAiNoteQueue } from '@/components/editor/useEditorAiNoteQueue'
 import { useEditorSummaryRegen } from '@/components/editor/useEditorSummaryRegen'
 import { useEditorDragDrop } from '@/components/editor/useEditorDragDrop'
+import { useVolumeGroups } from '@/components/editor/useVolumeGroups'
 import { useEditorVolumesLoad } from '@/components/editor/useEditorVolumesLoad'
 import { useEditorPromptOps } from '@/components/editor/useEditorPromptOps'
 import { useEditorLeaveBarrier } from '@/components/editor/useEditorLeaveBarrier'
@@ -168,6 +169,20 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   })
 
 
+  const isCollection = ctx.collection === 'short-story' || ctx.collection === 'essay'
+  const {
+    volumeGroups, collapsedGroups, toggleGroupCollapsed, revealVolumeGroup,
+    addVolumeGroup, renameVolumeGroup, dissolveVolumeGroup,
+    moveVolumeToGroup, addVolumeGroupWithVolume, reorderGroupBlock,
+  } = useVolumeGroups({
+    enabled: !isCollection,
+    projectId,
+    volumes,
+    chapters,
+    setVolumes,
+    storageOwner,
+  })
+
   // 从其他页签跳转进来时，直接打开目标章节
   // 🔴 只消费一次（2026-10-17 审计 P2）：依赖数组带 `chapters` 会让每次保存都重跑并无条件
   //    setActiveId(openChapterId)，把作者手动切到的章弹回目标章。按 id 记账只消费一次；
@@ -175,7 +190,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   /** A deleted chapter must not be flushed back into storage. */
   const skipFlushRef = useRef<string | null>(null)
   useEditorChapterTarget({ loaded, chapters, chapterId: openChapterId, requestId: openRequestId,
-    setActiveId, expandedRef, setExpanded: setExpandedPersist })
+    setActiveId, expandedRef, setExpanded: setExpandedPersist, onRevealVolume: revealVolumeGroup })
 
   // 记住上次编辑位置：下次打开项目直接回到这里（2.6.1 社区反馈）。null 不写——
   // 删章置空后保留旧记录，读回时本来就有存在性校验。
@@ -567,7 +582,7 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
 
   // ---- 卷/章操作 ----
   // v1.6：新建/改名改走应用内 PromptModal（浏览器 prompt 在 Electron 桌面端无实现、点击无反应）
-  const [namePrompt, setNamePrompt] = useState<null | { kind: 'addVol' | 'addCh' | 'addFreeCh' | 'addLastCh' | 'addPiece' | 'renVol' | 'renCh'; title: string; def: string; payload?: unknown }>(null)
+  const [namePrompt, setNamePrompt] = useState<null | { kind: 'addVol' | 'addVolInGroup' | 'addVolGroup' | 'renVolGroup' | 'addVolGroupWithVol' | 'addCh' | 'addFreeCh' | 'addLastCh' | 'addPiece' | 'renVol' | 'renCh'; title: string; def: string; payload?: unknown }>(null)
 
   // ============ 颉文姬 · AI 编辑（v1.6 收官功能） ============
   const [jieWenJiOpen, setJieWenJiOpen] = useState(false)
@@ -659,6 +674,10 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     saveChapterWithAi, storageOwner, setExpandedPersist, setChapters, setActiveId,
     setDraftContent, setDeferredContent, load, locate, namePrompt, setNamePrompt, onStatsChange,
     collectionKind: ctx.collection,
+    volumeGroups,
+    addVolumeGroup,
+    renameVolumeGroup,
+    addVolumeGroupWithVolume,
     onExternalReplace: (id, _oldText, nextText) => {
       if (id === activeId) aiOrigin.syncForTextChange(draftRef.current, nextText)
     },
@@ -702,6 +721,9 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
     resetDrag, handleDrop, moveByKeyboard,
   } = useEditorDragDrop({
     volumes, chapters, setVolumes, setChapters, saveChapterWithAi, storageOwner,
+    volumeGroups,
+    onMoveVolumeToGroup: moveVolumeToGroup,
+    onReorderGroupBlock: reorderGroupBlock,
   })
 
   // 相邻章导航（全书叙事序：卷序 → 章序 → 孤儿章垫底，唯一真源）
@@ -731,6 +753,8 @@ export function useNovelEditorModel({ ctx, openChapterId, openRequestId, onStats
   return {
     // 结构数据（卷 / 章 / 当前章 / 序号）
     isLite, loaded, volumes, chapters, activeId, active, flat, activeIdx, nextChapterNo, chapterSeqs,
+    // 4.1.6 中长篇卷组（非合集项目启用）
+    volumeGroups, collapsedGroups, toggleGroupCollapsed, dissolveVolumeGroup, moveVolumeToGroup,
     // 章节树交互（改名 / 增删 / 拖拽重排）；setExpanded 已是持久化包装（签名兼容 Dispatch）
     expanded, setExpanded: setExpandedPersist, dragKind, setDragKind, setDragId, overKey, setOverKey, openChapter, submitNamePrompt, removeVolume, removeChapter, restoreSnapshot, applyChapterContent, resetDrag, handleDrop, toggleExcludeNumbering, moveByKeyboard,
     // 正文与保存（diskError/diskPending = 真实落盘状态，见 savedFlash 附近的说明）

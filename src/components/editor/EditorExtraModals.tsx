@@ -14,6 +14,8 @@ import { Button } from '@/components/common/Button'
 import { Z } from '@/lib/app/zLayer'
 import NumberField from '@/components/common/NumberField'
 import { ToolModal } from '@/components/editor/ToolModal'
+import { usePersistedEnum } from '@/lib/settings/uiPrefs'
+import { SNAPSHOT_DELTA_OPTIONS, SNAPSHOT_MAX_OPTIONS } from '@/lib/db/chapters'
 
 // ============ 时光机：版本历史 ============
 /** 快照来源标签（2.4.0 · A3）：让作者一眼看出哪几版是 AI 动笔前留的旧稿 */
@@ -52,6 +54,12 @@ export function VersionHistory({ projectId, chapterId, current, onRestore, onClo
    * 此前只能「某版 vs 当前稿」，想看清"这两次改动之间到底动了什么"时没法比 —— 现在可以任意两版互比。
    */
   const [baseId, setBaseId] = useState<'current' | string>('current')
+  const [maxKeepPref, setMaxKeepPref] = usePersistedEnum('snapshot-max-per-chapter', SNAPSHOT_MAX_OPTIONS, '30')
+  const [charDeltaPref, setCharDeltaPref] = usePersistedEnum('snapshot-auto-char-delta', SNAPSHOT_DELTA_OPTIONS, '200')
+  const maxKeepNum = Number(maxKeepPref) || 30
+  /** 按时间升序排列供横向时间轴滑块使用 */
+  const timelineSnaps = useMemo(() => [...snaps].sort((a, b) => a.createdAt - b.createdAt), [snaps])
+  const timelineIdx = preview ? timelineSnaps.findIndex(s => s.id === preview.id) : -1
   useEffect(() => {
     let alive = true
     setSnapshotsLoading(true)
@@ -122,8 +130,36 @@ export function VersionHistory({ projectId, chapterId, current, onRestore, onClo
   }
 
   return (
-    <ToolModal title="时光机 · 本章版本历史（每章保留最近 12 版）" icon={<History size={16} />} onClose={onClose} wide>
+    <ToolModal title={`时光机 · 本章版本历史（每章保留最近 ${maxKeepNum} 版）`} icon={<History size={16} />} onClose={onClose} wide>
       <div className="mb-3 space-y-2 rounded-lg border border-ink-700 p-3">
+        <div className="flex flex-wrap items-center gap-3 pb-2 border-b border-ink-700/60 text-11 text-ink-300">
+          <label className="flex items-center gap-1.5">
+            每章上限
+            <select
+              aria-label="每章快照上限"
+              value={maxKeepPref}
+              onChange={e => setMaxKeepPref(e.target.value as (typeof SNAPSHOT_MAX_OPTIONS)[number])}
+              className="rounded border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-11 text-ink-100"
+            >
+              {SNAPSHOT_MAX_OPTIONS.map(v => <option key={v} value={v}>{v} 版</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5">
+            字数变化留档
+            <select
+              aria-label="字数变化自动快照阈值"
+              value={charDeltaPref}
+              onChange={e => setCharDeltaPref(e.target.value as (typeof SNAPSHOT_DELTA_OPTIONS)[number])}
+              className="rounded border border-ink-700 bg-ink-900 px-1.5 py-0.5 text-11 text-ink-100"
+            >
+              <option value="0">仅按 5 分钟</option>
+              <option value="200">每变 200 字</option>
+              <option value="500">每变 500 字</option>
+              <option value="1000">每变 1000 字</option>
+            </select>
+          </label>
+          <span className="text-10 text-ink-500">调低上限不会立即批量删除既有快照，仅在下次留档时逐次裁剪最旧自动版。</span>
+        </div>
         <label className="block text-11 text-ink-300">命名当前稿
           <input aria-label="快照名称" maxLength={40} disabled={creatingSnapshot} value={snapshotLabel} onChange={e => setSnapshotLabel(e.target.value)} className="mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1 text-12 text-ink-100" />
         </label>
@@ -131,7 +167,7 @@ export function VersionHistory({ projectId, chapterId, current, onRestore, onClo
           <textarea aria-label="快照备注" maxLength={200} disabled={creatingSnapshot} value={snapshotNote} onChange={e => setSnapshotNote(e.target.value)} rows={2} className="mt-1 w-full rounded border border-ink-700 bg-ink-900 px-2 py-1 text-12 text-ink-100" />
         </label>
         <Button size="sm" disabled={creatingSnapshot || restoring || snapshotsLoading || snapshotsReadFailed || !snapshotLabel.trim()} onClick={() => void doCreateSnapshot()}>{creatingSnapshot ? '保存中…' : '保存命名快照'}</Button>
-        <p className="text-11 text-ink-500">命名版本占用本章 12 版额度；手动项目包包含命名版本，自动备份不包含快照。</p>
+        <p className="text-11 text-ink-500">命名版本占用本章 {maxKeepNum} 版额度；手动项目包包含命名版本，自动备份不包含快照。</p>
       </div>
       {restoreError && <p role="alert" className="mb-2 text-11 text-danger">{restoreError}</p>}
       {snapshotsLoading ? <p role="status" className="text-12 text-ink-400">正在读取版本历史…</p> : snapshotsReadFailed ? null : snaps.length === 0 ? (
@@ -150,6 +186,32 @@ export function VersionHistory({ projectId, chapterId, current, onRestore, onClo
           对比基准「当前稿」＝编辑器里正在显示的内容（<b className="text-ink-400">包含尚未落库的草稿</b>）；
           恢复前会自动把这份内容存成一版「恢复前留档」，所以点错了也能找回。
         </p>
+        {timelineSnaps.length >= 2 && (
+          <div className="mb-3 rounded-lg border border-ink-700/70 bg-ink-900/50 px-3 py-2">
+            <div className="flex items-center justify-between text-10 text-ink-400 mb-1">
+              <span>时间轴：{fmt(timelineSnaps[0].createdAt)}</span>
+              <span className="text-amber tabular-nums">
+                {timelineIdx >= 0
+                  ? `${fmt(timelineSnaps[timelineIdx].createdAt)} · ${SNAP_SOURCE_LABEL[db.snapshotSourceOf(timelineSnaps[timelineIdx])]} · ${timelineSnaps[timelineIdx].wordCount} 字`
+                  : `拖动滑块回看（共 ${timelineSnaps.length} 版）`}
+              </span>
+              <span>{fmt(timelineSnaps[timelineSnaps.length - 1].createdAt)}</span>
+            </div>
+            <input
+              type="range"
+              aria-label="版本时间轴"
+              min={0}
+              max={timelineSnaps.length - 1}
+              value={timelineIdx >= 0 ? timelineIdx : timelineSnaps.length - 1}
+              onChange={e => {
+                const idx = Number(e.target.value)
+                const target = timelineSnaps[idx]
+                if (target) { setPreview(target); setRestoreError('') }
+              }}
+              className="w-full accent-amber cursor-pointer"
+            />
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1.5">
             {snaps.map(s => {

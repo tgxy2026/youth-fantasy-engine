@@ -43,6 +43,9 @@ import ProjectCreateForm, { type CreateFormValue } from '@/components/app/Projec
 import {
   collectionProjectSpec, matchesProjectCatalogFilter, projectShapeKeyOf, PROJECT_SHAPE_LABELS,
 } from '@/lib/app/projectPresets'
+import {
+  collectHubGroups, matchesHubGroupFilter, readHubGroupNames, writeHubGroupNames,
+} from '@/lib/app/projectHubGroups'
 import ProjectEditDialog, { type EditFormValue } from '@/components/app/ProjectEditDialog'
 import { ProjectHubNoProjects, ProjectHubNoSelection } from '@/components/app/ProjectHubEmptyStates'
 
@@ -83,6 +86,11 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
   const [query, setQuery] = useState('')
   const [filterType, setFilterType] = useState<FilterType>('all')
   const [sortBy, setSortBy] = useState<SortKey>('recent')
+  // 4.1.6 (M9)：项目中心书架自定义分组（工作区全局列表，不占用项目级 settingsKV）
+  const [savedHubGroups, setSavedHubGroups] = useState<string[]>(() => readHubGroupNames())
+  const [hubGroupFilter, setHubGroupFilter] = useState<string>('all')
+  const [hubGroupPrompt, setHubGroupPrompt] = useState<{ mode: 'create' | 'rename'; project?: Row; oldName?: string } | null>(null)
+  const hubGroups = useMemo(() => collectHubGroups(savedHubGroups, projects), [savedHubGroups, projects])
   const [recentBackups, setRecentBackups] = useState<BackupMeta[]>([])
   // 🔴 2.7.2：`genre` 加进编辑表单 —— 题材改到「新建项目 / 编辑项目」两处选了，
   //    页签里不再提供切换 ⇒ 这里成了老项目改题材的**唯一入口**，不能缺。
@@ -134,6 +142,7 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
     const kw = query.trim().toLowerCase()
     const base = projects.filter(p => {
       if (!matchesProjectCatalogFilter(p, filterType)) return false
+      if (!matchesHubGroupFilter(p, hubGroupFilter)) return false
       if (!kw) return true
       // 3.7.5：搜索也认《作品信息》里的简介（卡片显示的是它，搜不到就成了两套）
       return p.name.toLowerCase().includes(kw)
@@ -145,7 +154,55 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
       if (sortBy === 'name') return a.name.localeCompare(b.name, 'zh')
       return b.updatedAt - a.updatedAt
     })
-  }, [projects, query, filterType, sortBy])
+  }, [projects, query, filterType, hubGroupFilter, sortBy])
+
+  const setProjectHubGroup = useCallback(async (project: Row, group: string | null) => {
+    const nextGroup = group?.trim() || undefined
+    await db.updateProject({ id: project.id, hubGroup: nextGroup })
+    setProjects(prev => prev.map(p => (p.id === project.id ? { ...p, hubGroup: nextGroup } : p)))
+    showToast(nextGroup ? `已移入分组「${nextGroup}」` : '已移出分组', 'success')
+  }, [])
+
+  const submitHubGroupPrompt = async (raw: string) => {
+    const p = hubGroupPrompt
+    setHubGroupPrompt(null)
+    const name = raw.trim()
+    if (!p || !name) return
+    if (p.mode === 'create') {
+      const next = collectHubGroups([...savedHubGroups, name], projects)
+      writeHubGroupNames(next)
+      setSavedHubGroups(next)
+      if (p.project) await setProjectHubGroup(p.project, name)
+      else showToast(`已新建分组「${name}」`, 'success')
+    } else if (p.oldName && name !== p.oldName) {
+      const old = p.oldName
+      const next = collectHubGroups(savedHubGroups.map(g => (g === old ? name : g)), projects.map(x => (x.hubGroup === old ? { ...x, hubGroup: name } : x)))
+      writeHubGroupNames(next)
+      setSavedHubGroups(next)
+      const affected = projects.filter(x => x.hubGroup === old)
+      await Promise.all(affected.map(x => db.updateProject({ id: x.id, hubGroup: name })))
+      setProjects(prev => prev.map(x => (x.hubGroup === old ? { ...x, hubGroup: name } : x)))
+      if (hubGroupFilter === old) setHubGroupFilter(name)
+      showToast(`分组已改名为「${name}」`, 'success')
+    }
+  }
+
+  const removeHubGroup = async (name: string) => {
+    const affected = projects.filter(x => x.hubGroup === name)
+    if (!await confirmDialog({
+      title: '移除分组',
+      message: affected.length > 0
+        ? `移除分组「${name}」？其中的 ${affected.length} 本作品将回到「未分组」，不会删除任何作品。`
+        : `移除空分组「${name}」？`,
+    })) return
+    const next = savedHubGroups.filter(g => g !== name)
+    writeHubGroupNames(next)
+    setSavedHubGroups(next)
+    await Promise.all(affected.map(x => db.updateProject({ id: x.id, hubGroup: undefined })))
+    setProjects(prev => prev.map(x => (x.hubGroup === name ? { ...x, hubGroup: undefined } : x)))
+    if (hubGroupFilter === name) setHubGroupFilter('all')
+    showToast(`已移除分组「${name}」`, 'success')
+  }
 
   const selected = useMemo(
     () => filteredProjects.find(p => p.id === selectedId) ?? filteredProjects[0] ?? null,
@@ -529,6 +586,34 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
             onSortBy={setSortBy}
             projectCount={projects.length}
           />
+          {hubGroups.length > 0 && (
+            <div className="px-3 pb-2 flex flex-wrap items-center gap-1 border-b border-ink-700/40">
+              {[{ key: 'all', label: '全部分组' }, ...hubGroups.map(g => ({ key: g, label: g })), { key: '__ungrouped__', label: '未分组' }].map(it => (
+                <button
+                  key={it.key}
+                  type="button"
+                  onClick={() => setHubGroupFilter(it.key)}
+                  className={`px-2 py-0.5 rounded-full text-10 border transition-colors ${hubGroupFilter === it.key ? 'border-amber/40 bg-amber/15 text-amber' : 'border-ink-700/70 text-ink-400 hover:text-ink-200'}`}
+                >
+                  {it.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setHubGroupPrompt({ mode: 'create' })}
+                className="px-1.5 py-0.5 rounded-full text-10 text-ink-500 hover:text-amber"
+                title="新建书架分组"
+              >
+                + 分组
+              </button>
+              {hubGroupFilter !== 'all' && hubGroupFilter !== '__ungrouped__' && (
+                <>
+                  <button type="button" onClick={() => setHubGroupPrompt({ mode: 'rename', oldName: hubGroupFilter })} className="px-1 py-0.5 text-10 text-ink-500 hover:text-amber">改名</button>
+                  <button type="button" onClick={() => void removeHubGroup(hubGroupFilter)} className="px-1 py-0.5 text-10 text-ink-500 hover:text-danger">移除</button>
+                </>
+              )}
+            </div>
+          )}
 
           <div
             className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-2 space-y-1"
@@ -592,11 +677,14 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
                 onImport={() => fileRef.current?.click()}
               />
             ) : !selected ? (
-              <ProjectHubNoSelection onReset={() => { setQuery(''); setFilterType('all') }} />
+              <ProjectHubNoSelection onReset={() => { setQuery(''); setFilterType('all'); setHubGroupFilter('all') }} />
             ) : (
               <ProjectHubDetail
                 selected={selected}
                 recentBackups={recentBackups}
+                hubGroups={hubGroups}
+                onSetHubGroup={(p, g) => void setProjectHubGroup(p, g)}
+                onCreateHubGroupFor={p => setHubGroupPrompt({ mode: 'create', project: p })}
                 onOpen={onOpen}
                 onEdit={startEdit}
                 onExport={exportProject}
@@ -627,6 +715,15 @@ export default function ProjectHub({ onOpen, onReplayWelcome }: Props) {
         </main>
       </div>
 
+      <PromptModal
+        open={!!hubGroupPrompt}
+        title={hubGroupPrompt?.mode === 'rename' ? '重命名书架分组' : '新建书架分组'}
+        label="分组名称"
+        defaultValue={hubGroupPrompt?.oldName ?? ''}
+        placeholder="例如：连载中、完结归档、废稿脑洞"
+        onSubmit={v => void submitHubGroupPrompt(v)}
+        onCancel={() => setHubGroupPrompt(null)}
+      />
       {backupPid && (
         <BackupManager
           projectId={backupPid}

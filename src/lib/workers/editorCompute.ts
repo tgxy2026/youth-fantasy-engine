@@ -10,6 +10,9 @@ import { computeProseTelemetry, type ProseTelemetryResult } from '@/lib/editor/p
 export interface EditorScanRefsInput {
   text: string
   names: string[]
+  ignore?: string[]
+  caseSensitive?: boolean
+  toneByName?: Record<string, string>
 }
 
 export interface EditorProseTelemetryInput {
@@ -19,7 +22,11 @@ export interface EditorProseTelemetryInput {
 }
 
 export function runEditorScanRefs(payload: EditorScanRefsInput): RefRangeScanResult {
-  return scanRefRanges(payload.text, payload.names)
+  return scanRefRanges(payload.text, payload.names, {
+    ignore: payload.ignore,
+    caseSensitive: payload.caseSensitive,
+    toneByName: payload.toneByName,
+  })
 }
 
 export function runEditorProseTelemetry(payload: EditorProseTelemetryInput): ProseTelemetryResult {

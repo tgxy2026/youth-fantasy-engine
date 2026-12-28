@@ -36,6 +36,10 @@ interface Props {
   ttsPlayRequest?: TtsPlayRequest | null
   manualScrollPaused?: boolean
   onActiveSegmentChange?: (seg: TtsSegment | null) => void
+  ttsAutoNext?: boolean
+  onToggleTtsAutoNext?: (v: boolean) => void
+  onTtsChapterDone?: () => void
+  onTtsManualStop?: () => void
   selectedWords?: number
   chapterGoal: number
   onSetChapterGoal: (v: number) => void
@@ -56,6 +60,7 @@ export function NovelEditorStatusBar({
   draftContent, withPunct, onToggleWithPunct, todayWords, diskError, saving, diskPending, savedFlash,
   showPageWide, pageWide, setPageWide, typewriter, setTypewriter, fontSize, changeFontSize,
   chapterId, taRef, ttsOpen, setTtsOpen, ttsPlayRequest, manualScrollPaused, onActiveSegmentChange,
+  ttsAutoNext, onToggleTtsAutoNext, onTtsChapterDone, onTtsManualStop,
   selectedWords = 0, chapterGoal, onSetChapterGoal, wordsPerHour, sessionNetWords,
   focusDim, setFocusDim, telemetry, styleWarnOn, setStyleWarnOn, onLocateRange, onOpenFinishCheck,
 }: Props) {
@@ -76,7 +81,11 @@ export function NovelEditorStatusBar({
         playRequest={ttsPlayRequest}
         manualScrollPaused={manualScrollPaused}
         onActiveSegmentChange={onActiveSegmentChange}
-        onClose={() => setTtsOpen(false)}
+        autoNext={ttsAutoNext}
+        onToggleAutoNext={onToggleTtsAutoNext}
+        onChapterDone={onTtsChapterDone}
+        onManualStop={onTtsManualStop}
+        onClose={() => { onTtsManualStop?.(); setTtsOpen(false) }}
       />
     )}
     <div className="@container/statusbar h-10 shrink-0 border-t border-ink-700/60 bg-ink-900/80 flex items-center gap-1 px-2 text-11 text-ink-400 overflow-x-auto overflow-y-hidden [&>*]:shrink-0 [&>*]:whitespace-nowrap">
@@ -313,12 +322,12 @@ export function NovelEditorStatusBar({
           }`}
           trigger={<><SlidersHorizontal size={11} /> 模式 <ChevronDown size={10} /></>}
         >
-          {() => (
+          {close => (
             <div className="space-y-1.5 text-11">
               <button
                 type="button"
                 aria-pressed={ttsOpen}
-                onClick={() => setTtsOpen(!ttsOpen)}
+                onClick={() => { const next = !ttsOpen; setTtsOpen(next); if (next) close() }}
                 className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md border transition-colors ${
                   ttsOpen ? 'bg-amber/15 text-amber border-amber/30' : 'border-ink-700/70 text-ink-200 hover:bg-ink-800'
                 }`}

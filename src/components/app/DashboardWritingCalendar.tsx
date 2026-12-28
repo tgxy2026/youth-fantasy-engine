@@ -19,9 +19,12 @@ const isLeapYear = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 
 export default function DashboardWritingCalendar({
   statMap,
   todayWords,
+  onOpenWeeklyReport,
 }: {
   statMap: Map<string, number>
   todayWords: number
+  /** 4.1.6 (M10)：打开「本书本周周报」弹窗 */
+  onOpenWeeklyReport?: () => void
 }) {
   // ---- 年度网格（码字日历）----
   const [calYear, setCalYear] = useState(() => new Date().getFullYear())
@@ -103,12 +106,19 @@ export default function DashboardWritingCalendar({
             </div>
           </div>
         </div>
-        {/* 连续打卡 */}
-        <div className="flex items-center gap-2 ml-auto">
-          <Zap size={15} className={streak > 0 ? 'text-amber' : 'text-ink-600'} />
-          <div>
-            <div className="text-15 font-bold text-ink-50 leading-none">{streak} <span className="text-11 font-normal text-ink-400">天连续码字</span></div>
-            <div className="text-11 text-ink-500 mt-0.5">{todayWords > 0 ? '今日已打卡 ✓' : '今天还没动笔，去写两章？'}</div>
+        {/* 连续打卡 + 本周周报 */}
+        <div className="flex items-center gap-3 ml-auto">
+          {onOpenWeeklyReport && (
+            <Button variant="secondary" size="xs" onClick={onOpenWeeklyReport} title="查看本书本周码字净增、上周对比与活跃日统计（与码字日历同源）">
+              本周周报
+            </Button>
+          )}
+          <div className="flex items-center gap-2">
+            <Zap size={15} className={streak > 0 ? 'text-amber' : 'text-ink-600'} />
+            <div>
+              <div className="text-15 font-bold text-ink-50 leading-none">{streak} <span className="text-11 font-normal text-ink-400">天连续码字</span></div>
+              <div className="text-11 text-ink-500 mt-0.5">{todayWords > 0 ? '今日已打卡 ✓' : '今天还没动笔，去写两章？'}</div>
+            </div>
           </div>
         </div>
       </div>

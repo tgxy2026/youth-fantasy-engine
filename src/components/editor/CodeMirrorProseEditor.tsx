@@ -8,7 +8,7 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react'
 import { Annotation, Compartment, EditorState, Prec, Transaction, type Extension } from '@codemirror/state'
 import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap, redo, undo } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, isolateHistory, redo, undo } from '@codemirror/commands'
 import type { EditorCoords, EditorSurface } from '@/lib/editor/editorSurface'
 import { proseDecorationExtension, setProseDecorations, type Cm6GhostSpec } from '@/lib/editor/cm6Decorations'
 import type { TextDecorationRange } from '@/lib/editor/decorations'
@@ -569,7 +569,7 @@ export function CodeMirrorProseEditor({
             selection: { anchor, head },
           })
         },
-        replaceRange(from, to, text, selStart, selEnd) {
+        replaceRange(from, to, text, selStart, selEnd, isolateUndo) {
           const v = viewRef.current
           if (!v) return
           const len = v.state.doc.length
@@ -583,7 +583,7 @@ export function CodeMirrorProseEditor({
             changes: { from: a, to: b, insert: text },
             selection: { anchor: sa, head: sb },
             scrollIntoView: true,
-            annotations: apiReplaceAnn.of(true),
+            annotations: isolateUndo ? [apiReplaceAnn.of(true), isolateHistory.of('full')] : apiReplaceAnn.of(true),
           })
           cbRef.current.onChange(v.state.doc.toString())
         },
