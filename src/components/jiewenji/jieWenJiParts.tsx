@@ -91,11 +91,13 @@ export interface ProofState {
   unparsedChunks: number
   protocolIssues: string[]
   unlocated: number
+  /** 4.1.7：本轮已通过「替换此条」处理的条数 */
+  resolved: number
 }
 export const blankProof = (): ProofState => ({
   loading: false, issues: [], scanned: 0, skipped: 0, failedChunks: 0, totalChunks: 0,
   progress: { done: 0, total: 0 }, done: false, error: '', cancelled: false,
-  unparsedChunks: 0, protocolIssues: [], unlocated: 0,
+  unparsedChunks: 0, protocolIssues: [], unlocated: 0, resolved: 0,
 })
 
 /** 轻量 markdown 渲染：支持 ## 小标题 / 数字与 - 列表 / **加粗**，其余按段落展示 */

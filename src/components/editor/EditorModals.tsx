@@ -7,8 +7,8 @@ import { longTaskReuseKey } from '@/lib/agentHost/acpRegistry'
 import { useWritingReady } from '@/lib/agentHost/useWritingReady'
 import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
 import { aiProofreadText, aiProofreadLogic, isReplaceable, type ProofreadIssue, type ProofreadResult } from '@/lib/ai/aiTasks'
-import { applyProofReplacement, reanchorIssues, APPLY_FAILURE_TEXT } from '@/lib/editor/proofApply'
-import { useTaskRunner, taskChapter, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
+import { applyProofReplacement, reanchorIssues, dropNotFoundIssues, APPLY_FAILURE_TEXT } from '@/lib/editor/proofApply'
+import { useTaskRunner, taskChapter, updateTaskResult, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
 import { buildUiProjectContext as buildProjectContext } from '@/lib/ai/aiContextUi'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { CopyProofText, proofIssueKey } from '@/components/editor/CopyProofText'
@@ -119,13 +119,15 @@ interface ScopeState {
   protocolIssues: string[]
   /** 3.2.3 · R1：引文定位不到被忽略的条数 */
   unlocated: number
+  /** 4.1.7：本轮校对中已通过「替换此条」确认处理的条数 */
+  resolved: number
 }
 /** 任务中心的进度载荷（`ProofreadOptions.onProgress(done,total)` + 章节归属戳） */
 type ProofProgress = ChProgress & { done: number; total: number }
 const blankScope = (): ScopeState => ({
   issues: [], loading: false, done: false, cancelled: false,
   progress: { done: 0, total: 0 }, skipped: 0, scanned: 0, error: '',
-  failedChunks: 0, totalChunks: 0, unparsedChunks: 0, protocolIssues: [], unlocated: 0,
+  failedChunks: 0, totalChunks: 0, unparsedChunks: 0, protocolIssues: [], unlocated: 0, resolved: 0,
 })
 
 export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate, locateReturn }: {
@@ -212,6 +214,7 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
           failedChunks: r?.failedChunks ?? 0, totalChunks: r?.totalChunks ?? 0,
           unparsedChunks: r?.unparsedChunks ?? 0, protocolIssues: r?.protocolIssues ?? [],
           unlocated: r?.unlocated ?? 0,
+          resolved: r?.resolved ?? 0,
         }
       } else if (task.status === 'failed') {
         patches[scope] = { ...blankScope(), done: true, error: task.error }
@@ -297,19 +300,38 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
     const removed = iss.quote.length
     const inserted = removed + out.delta
     setText(next); onApply(next)
+    const edits: { scope: ProofScope; issues: ProofreadIssue[]; resolved: number }[] = []
+    for (const k of SCOPE_ORDER) {
+      const anchor = reanchorIssues(
+        scopes[k].issues,
+        { from: out.index, removed, inserted, next },
+        // 刚应用的那一条从它所属的块里移除（另一块里若有同一条也不该再点）
+        k === scope ? iss : undefined,
+      )
+      const pruned = dropNotFoundIssues(next, anchor.issues)
+      edits.push({
+        scope: k,
+        issues: pruned.issues,
+        resolved: scopes[k].resolved + (k === scope ? 1 : 0) + pruned.removed,
+      })
+    }
     setScopes(prev => {
       const updated = { ...prev }
-      for (const k of SCOPE_ORDER) {
-        const anchor = reanchorIssues(
-          prev[k].issues,
-          { from: out.index, removed, inserted, next },
-          // 刚应用的那一条从它所属的块里移除（另一块里若有同一条也不该再点）
-          k === scope ? iss : undefined,
-        )
-        updated[k] = { ...prev[k], issues: anchor.issues }
+      for (const e of edits) {
+        updated[e.scope] = { ...prev[e.scope], issues: e.issues, resolved: e.resolved }
       }
       return updated
     })
+    // 4.1.7：把已替换/重锚定后的列表同步回任务中心，避免「定位原文」收起弹窗后再返回时已处理项复活
+    for (const e of edits) {
+      const tk = runnerOf(e.scope).task
+      if (tk && tk.status === 'done' && taskChapter(tk) === ch && tk.result) {
+        updateTaskResult<ChOwned<ProofreadResult>>(tk.id, {
+          ch: tk.result.ch,
+          v: { ...tk.result.v, issues: e.issues, resolved: e.resolved },
+        })
+      }
+    }
   }
 
   const replaceTypoAll = () => {
@@ -410,6 +432,10 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
           const meta = SCOPE_META[scope]
           // 没跑过的块整段不出现 —— 界面上只留"我点过的那块"，没有空壳标题
           if (!st.loading && !st.done) return null
+          // 4.1.7：原文已不存在（not-found）说明作者已手动改掉，不再挂在列表中报「定位失败」
+          const visible = dropNotFoundIssues(text, st.issues)
+          const visibleIssues = visible.issues
+          const totalResolved = st.resolved + visible.removed
           return (
             <div key={scope} className="mb-3 last:mb-0">
               <div className="text-11 mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -424,7 +450,7 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
                 )}
                 {st.done && !st.error && (
                   <span className="text-ink-500">
-                    共 {st.issues.length} 处 · 已校对 {st.scanned} 字
+                    共 {visibleIssues.length} 处{totalResolved > 0 ? `（已处理 ${totalResolved} 处）` : ''} · 已校对 {st.scanned} 字
                     {st.skipped > 0 ? `（余 ${st.skipped} 字超出上限未校，可分段或精简后重校）` : ''}
                   </span>
                 )}
@@ -451,7 +477,7 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
               )}
               {st.done && st.cancelled && (
                 <div className="px-3 py-2 rounded-lg bg-ink-800/60 border border-ink-700 text-11 text-ink-400">
-                  已停止（保留已查出的 {st.issues.length} 处）
+                  已停止（保留已查出的 {visibleIssues.length} 处）
                 </div>
               )}
               {/* 3.2.3 · R1：模型返回读不懂 ≠ 没有问题；定位不到的条目也要说清数量 */}
@@ -467,17 +493,19 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
                   <AlertCircle size={12} className="mt-0.5 shrink-0" /> <span className="whitespace-pre-wrap">{applyError}</span>
                 </div>
               )}
-              {st.done && !st.error && !st.cancelled && st.failedChunks === 0 && st.scanned > 0 && st.unparsedChunks === 0 && st.protocolIssues.length === 0 && st.issues.length === 0 && (
+              {st.done && !st.error && !st.cancelled && st.failedChunks === 0 && st.scanned > 0 && st.unparsedChunks === 0 && st.protocolIssues.length === 0 && visibleIssues.length === 0 && (
                 <div className="py-2 text-12 text-success">
-                  {scope === 'text' ? '未发现错别字 / 语病 / 标点问题 ✓' : '未发现逻辑矛盾或设定冲突 ✓'}
+                  {totalResolved > 0
+                    ? `本轮检出的问题已全部处理 ✓（共 ${totalResolved} 处）`
+                    : (scope === 'text' ? '未发现错别字 / 语病 / 标点问题 ✓' : '未发现逻辑矛盾或设定冲突 ✓')}
                 </div>
               )}
               {st.done && !st.error && !st.cancelled && st.failedChunks === 0 && st.scanned === 0 && (
                 <div className="py-2 text-12 text-ink-400">没有可校对的正文（内容为空或太短）。</div>
               )}
-              {st.issues.length > 0 && (
+              {visibleIssues.length > 0 && (
                 <div className="space-y-2">
-                  {st.issues.map((iss, issueIndex) => {
+                  {visibleIssues.map((iss, issueIndex) => {
                     // 🔴 3.2.3 · R1：建议类与替换类分开渲染 —— 建议类不出现「替换此条」，
                     //    避免作者一点就把一句修改建议写进正文。
                     const repl = isReplaceable(iss)
@@ -520,7 +548,7 @@ export function ProofreadCheck({ content, chapterId, onApply, onClose, onLocate,
                               if (!located.ok || !ch || !onLocate) return
                               onLocate({
                                 chapterId: ch, source: 'tool', scope,
-                                index: issueIndex + 1, total: st.issues.length,
+                                index: issueIndex + 1, total: visibleIssues.length,
                                 start: located.start, end: located.end,
                                 quote: iss.quote, issueKey: key,
                               })

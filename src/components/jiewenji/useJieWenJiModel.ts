@@ -27,14 +27,14 @@ import * as db from '@/lib/db'
 import { saveOpeningSnapshot } from '@/lib/audit/openingSnapshot'
 import { useAIReady } from '@/lib/ai/useAIReady'
 import { LS_SPRITE_ENABLED } from '@/lib/constants'
-import { useTaskRunner, chapterOwned, taskChapter, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
+import { useTaskRunner, chapterOwned, taskChapter, updateTaskResult, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { acpWrite, assertAcpWritingCurrent } from '@/lib/agentHost/acpBridge'
 import { acpReportText } from '@/lib/agentHost/acpReport'
 import { acpStructuredText } from '@/lib/agentHost/acpStructured'
 import { longTaskReuseKey } from '@/lib/agentHost/acpRegistry'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
-import { applyProofReplacement, reanchorIssues, APPLY_FAILURE_TEXT } from '@/lib/editor/proofApply'
+import { applyProofReplacement, reanchorIssues, dropNotFoundIssues, APPLY_FAILURE_TEXT } from '@/lib/editor/proofApply'
 import { resolveActiveAiMode } from '@/lib/ai/aiOrigin'
 import type { Props } from '@/components/jiewenji/jieWenJiParts'
 import { useJieWenJiLedgerPost } from '@/components/jiewenji/useJieWenJiLedgerPost'
@@ -174,7 +174,7 @@ export function useJieWenJiModel(props: Props) {
           ...blankProof(), done: true, issues: r?.issues ?? [], scanned: r?.scanned ?? 0, skipped: r?.skipped ?? 0,
           failedChunks: r?.failedChunks ?? 0, totalChunks: r?.totalChunks ?? 0,
           // 3.2.3 · R1：协议层记账同样要同步，否则诊室这边仍会把"没读懂"显示成"没问题"
-          unparsedChunks: r?.unparsedChunks ?? 0, protocolIssues: r?.protocolIssues ?? [], unlocated: r?.unlocated ?? 0,
+          unparsedChunks: r?.unparsedChunks ?? 0, protocolIssues: r?.protocolIssues ?? [], unlocated: r?.unlocated ?? 0, resolved: r?.resolved ?? 0,
         }
       } else if (task.status === 'failed') {
         patches[scope] = { ...blankProof(), done: true, error: task.error }
@@ -194,22 +194,24 @@ export function useJieWenJiModel(props: Props) {
   const replaceOne = (scope: ProofScope, iss: ProofreadIssue) => {
     const out = applyProofReplacement(content, iss)
     if (!out.ok) { showToast(APPLY_FAILURE_TEXT[out.reason], 'error'); return }
-    const next = out.next
-    const removed = iss.quote.length
-    const inserted = removed + out.delta
+    const next = out.next, edit = { from: out.index, removed: iss.quote.length, inserted: iss.quote.length + out.delta, next }
     onApplyContent?.(next)
+    const edits: { scope: ProofScope; issues: ProofreadIssue[]; resolved: number }[] = []
+    for (const k of PROOF_ORDER) {
+      const pruned = dropNotFoundIssues(next, reanchorIssues(proofs[k].issues, edit, k === scope ? iss : undefined).issues)
+      edits.push({ scope: k, issues: pruned.issues, resolved: proofs[k].resolved + (k === scope ? 1 : 0) + pruned.removed })
+    }
     setProofs(prev => {
       const updated = { ...prev }
-      for (const k of PROOF_ORDER) {
-        const anchor = reanchorIssues(
-          prev[k].issues,
-          { from: out.index, removed, inserted, next },
-          k === scope ? iss : undefined,
-        )
-        updated[k] = { ...prev[k], issues: anchor.issues }
-      }
+      for (const e of edits) updated[e.scope] = { ...prev[e.scope], issues: e.issues, resolved: e.resolved }
       return updated
     })
+    for (const e of edits) {
+      const tk = e.scope === 'text' ? textProofT.task : logicProofT.task
+      if (tk && tk.status === 'done' && taskChapter(tk) === ch && tk.result) {
+        updateTaskResult<ChOwned<ProofreadOutcome>>(tk.id, { ch: tk.result.ch, v: { ...tk.result.v, issues: e.issues, resolved: e.resolved } })
+      }
+    }
   }
 
   const runProofread = (scope: ProofScope) => {

@@ -348,6 +348,8 @@ export interface ProofreadResult {
   protocolIssues: string[]
   /** 引文在正文里定位不到、被忽略的条数（作者看到的条数会比模型报的少，要说清） */
   unlocated: number
+  /** 4.1.7：本轮校对中已由作者通过「替换此条」确认处理的条数（随任务结果持久化） */
+  resolved?: number
 }
 
 /**

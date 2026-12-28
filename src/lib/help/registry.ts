@@ -85,7 +85,7 @@ import { PROSE_LIBRARY_ARTICLES } from '@/lib/help/articles/prose-library'
 export const CONTENT_VERSION = 82
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '4.1.6'
+export const SUPPORTED_APP_VERSION = '4.1.7'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [

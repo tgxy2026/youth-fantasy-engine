@@ -10,6 +10,7 @@ import { CopyProofText, proofIssueKey } from '@/components/editor/CopyProofText'
 import { requestProofLocate } from '@/components/editor/proofLocateChannel'
 import { showToast } from '@/components/dialogs/dialogs'
 import { locateFailureText, locateProofIssue } from '@/lib/editor/proofLocate'
+import { dropNotFoundIssues } from '@/lib/editor/proofApply'
 import { isReplaceable } from '@/lib/ai/aiTasks'
 import { PROOF_ORDER, PROOF_META, renderReport } from '@/components/jiewenji/jieWenJiParts'
 import type { JieWenJiModel } from '@/components/jiewenji/useJieWenJiModel'
@@ -68,6 +69,10 @@ export default function JieWenJiClinic({ m }: { m: JieWenJiModel }) {
               const completed = st.done && !st.error && !st.cancelled
               const fullyChecked = st.scanned > 0 && st.skipped === 0 && st.failedChunks === 0
                 && st.unparsedChunks === 0 && st.protocolIssues.length === 0 && st.unlocated === 0
+              // 4.1.7：原文已不存在（not-found）说明作者已手动改掉，不再挂在列表中报「定位失败」
+              const visible = dropNotFoundIssues(bodyText, st.issues)
+              const visibleIssues = visible.issues
+              const totalResolved = st.resolved + visible.removed
               return (
                 <div key={scope} className="space-y-1.5">
                   <div className="text-10 font-medium text-ink-300">{meta.label}</div>
@@ -78,11 +83,11 @@ export default function JieWenJiClinic({ m }: { m: JieWenJiModel }) {
                   )}
                   {st.error && <div className="text-11 text-danger px-1">{st.error}</div>}
                   {st.done && st.cancelled && (
-                    <div className="text-11 text-ink-300 px-1">已停止（保留已查出的 {st.issues.length} 处）</div>
+                    <div className="text-11 text-ink-300 px-1">已停止（保留已查出的 {visibleIssues.length} 处）</div>
                   )}
                   {completed && (
                     <div className="text-10 text-ink-500">
-                      共校对 {st.scanned} 字{st.skipped > 0 ? `，跳过 ${st.skipped} 字` : ''}，发现 {st.issues.length} 处
+                      共校对 {st.scanned} 字{st.skipped > 0 ? `，跳过 ${st.skipped} 字` : ''}，发现 {visibleIssues.length} 处{totalResolved > 0 ? `（已处理 ${totalResolved} 处）` : ''}
                     </div>
                   )}
                   {completed && st.failedChunks > 0 && (
@@ -92,9 +97,9 @@ export default function JieWenJiClinic({ m }: { m: JieWenJiModel }) {
                         : `本次有 ${st.failedChunks}/${st.totalChunks} 段校对失败，建议重试。`}
                     </div>
                   )}
-                  {st.issues.length > 0 && (
+                  {visibleIssues.length > 0 && (
                     <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                      {st.issues.map((iss, issueIndex) => {
+                      {visibleIssues.map((iss, issueIndex) => {
                         // 3.2.3 · R1：建议类只展示、不提供替换（`fix` 可能是一句建议，不是改写文本）
                         const repl = isReplaceable(iss)
                         const issueKey = proofIssueKey(iss)
@@ -124,13 +129,12 @@ export default function JieWenJiClinic({ m }: { m: JieWenJiModel }) {
                                 onClick={() => {
                                   if (!located.ok || !chapterId) return
                                   /**
-                                   * 🔴 面板**不收起**：诊室是右侧浮层，正文仍在左侧可见；收起会卸载本组件、
-                                   *    使「已替换的条目复活」（`proofs` 是本地 state，重挂载时按任务结果重建）。
-                                   *    若目标行恰好被面板压住，由下方 toast 提示可先收起面板。
+                                   * 面板保持展开：诊室是右侧浮层，正文仍在左侧可见，方便作者连续核对修改。
+                                   * （4.1.7 起已替换条目也会回写任务中心，收起再开不会复活。）
                                    */
                                   const handled = requestProofLocate({
                                     chapterId, source: 'clinic', scope,
-                                    index: issueIndex + 1, total: st.issues.length,
+                                    index: issueIndex + 1, total: visibleIssues.length,
                                     start: located.start, end: located.end,
                                     quote: iss.quote, issueKey,
                                   })
@@ -162,9 +166,9 @@ export default function JieWenJiClinic({ m }: { m: JieWenJiModel }) {
                       {st.unlocated > 0 && <div>有 {st.unlocated} 条引文定位不到，已忽略。</div>}
                     </div>
                   )}
-                  {completed && fullyChecked && st.issues.length === 0 && (
+                  {completed && fullyChecked && visibleIssues.length === 0 && (
                     <div className="text-center text-11 text-success py-1">
-                      <CheckCircle2 size={13} className="inline mr-1" /> 未发现问题
+                      <CheckCircle2 size={13} className="inline mr-1" /> {totalResolved > 0 ? `本轮检出的问题已全部处理（共 ${totalResolved} 处）` : '未发现问题'}
                     </div>
                   )}
                 </div>

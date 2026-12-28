@@ -19,7 +19,7 @@ import {
   type ImpactMark, type ReviewSuggestion,
 } from '@/lib/outline/futureImpact'
 import { markChapterFinishStep } from '@/lib/editor/chapterFinishCheck'
-import { useTaskRunner, taskChapter, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
+import { useTaskRunner, taskChapter, updateTaskResult, type ChOwned, type ChProgress } from '@/lib/ai/aiTaskCenter'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 import { acpStructuredText } from '@/lib/agentHost/acpStructured'
 import { resolveActiveAiMode } from '@/lib/ai/aiOrigin'
@@ -60,11 +60,14 @@ export function useJieWenJiLedgerPost({
 
   /** 任务状态 → `ledger`（只在任务引用变化时写；items 之后可被作者就地改写归属） */
   const lastLedgerTask = useRef<{ task: unknown; ch: string }>({ task: null, ch: '' })
+  const selfLedgerRef = useRef<LedgerItem[] | null>(null)
   useEffect(() => {
     const task = ledgerT.task
     const sig = lastLedgerTask.current
     if (sig.task === task && sig.ch === ch) return
     lastLedgerTask.current = { task, ch }
+    // 4.1.7：跳过自己刚回写的结果，避免重弹空列表 toast 或重置勾选
+    if (task?.status === 'done' && task.result?.v && task.result.v === selfLedgerRef.current) return
     // 🔴 归属键：不是本章的任务 ⇒ 补登结果当空（换章后不列出上一章抽出的实体）
     if (!task || taskChapter(task) !== ch) {
       setLedger({ loading: false, items: [], error: '', scannedAt: 0 }); setLedgerPicked(new Set()); return
@@ -108,8 +111,15 @@ export function useJieWenJiLedgerPost({
   }
 
   /** 人物专用：改一下要归入哪张角色卡（AI 只是建议，作者说了算） */
-  const setLedgerTargetTab = (key: string, tabId: string) =>
-    setLedger(s => ({ ...s, items: s.items.map(i => (i.key === key ? { ...i, targetTabId: tabId } : i)) }))
+  const setLedgerTargetTab = (key: string, tabId: string) => {
+    const nextItems = ledger.items.map(i => (i.key === key ? { ...i, targetTabId: tabId } : i))
+    setLedger(s => ({ ...s, items: nextItems }))
+    const tk = ledgerT.task
+    if (tk && tk.status === 'done' && taskChapter(tk) === ch && tk.result) {
+      selfLedgerRef.current = nextItems
+      updateTaskResult<ChOwned<LedgerItem[]>>(tk.id, { ch: tk.result.ch, v: nextItems })
+    }
+  }
 
   const commitLedger = async () => {
     const picked = ledger.items.filter(i => ledgerPicked.has(i.key) && i.status === 'new')
@@ -121,10 +131,16 @@ export function useJieWenJiLedgerPost({
       if (r.created > 0) {
         showToast(`已补登 ${r.created} 条设定，去对应表里补完细节即可${r.failed.length ? `（${r.failed.length} 条失败）` : ''}`, 'success')
         onLedgerCommitted?.(r.created)
-        // 重新比对：刚写入的条目应变为「已登记」
+        // 重新比对：刚写入的条目应变为「已登记」，并回写任务中心防止切页签/重开后复活为待补登
         const reg = await loadRegistry()
-        setLedger(s => ({ ...s, items: classify(s.items, reg) }))
+        const nextItems = classify(ledger.items, reg)
+        setLedger(s => ({ ...s, items: nextItems }))
         setLedgerPicked(new Set())
+        const tk = ledgerT.task
+        if (tk && tk.status === 'done' && taskChapter(tk) === ch && tk.result) {
+          selfLedgerRef.current = nextItems
+          updateTaskResult<ChOwned<LedgerItem[]>>(tk.id, { ch: tk.result.ch, v: nextItems })
+        }
       } else if (r.failed.length > 0) {
         showToast(`补登失败：${r.failed.join('、')}`, 'error')
       }
@@ -169,11 +185,14 @@ export function useJieWenJiLedgerPost({
 
   /** 任务状态 → `post`（只在任务引用变化时写；与 ledger 同一套「归属键」纪律） */
   const lastPostTask = useRef<{ task: unknown; ch: string }>({ task: null, ch: '' })
+  const selfPostRef = useRef<PostProcessItem[] | null>(null)
   useEffect(() => {
     const task = postT.task
     const sig = lastPostTask.current
     if (sig.task === task && sig.ch === ch) return
     lastPostTask.current = { task, ch }
+    // 4.1.7：跳过自己刚回写的结果，避免清空最后一条时重弹空列表 toast 或重置未勾选条目
+    if (task?.status === 'done' && task.result?.v && task.result.v === selfPostRef.current) return
     if (!task || taskChapter(task) !== ch) {
       setPost({ loading: false, items: [], error: '', scannedAt: 0 }); setPostPicked(new Set()); return
     }
@@ -260,8 +279,15 @@ export function useJieWenJiLedgerPost({
         (i.kind === 'entity' && !!i.raw && failedSet.has((i.raw as { name?: string }).name ?? '')) ||
         failedSet.has(i.key)
       const done = new Set(picked.filter(i => !didFail(i)).map(i => i.key))
-      setPost(s => ({ ...s, items: s.items.filter(i => !done.has(i.key)) }))
+      const nextItems = post.items.filter(i => !done.has(i.key))
+      setPost(s => ({ ...s, items: nextItems }))
       setPostPicked(prev => new Set([...prev].filter(k => !done.has(k))))
+      // 4.1.7：回写任务中心，避免切页签或关闭重开后已整理入库条目复活重复写入
+      const tk = postT.task
+      if (tk && tk.status === 'done' && taskChapter(tk) === ch && tk.result) {
+        selfPostRef.current = nextItems
+        updateTaskResult<ChOwned<PostProcessItem[]>>(tk.id, { ch: tk.result.ch, v: nextItems })
+      }
     } catch (e) {
       showToast('章后整理写入失败：' + (e instanceof Error ? e.message : String(e)), 'error')
     } finally {

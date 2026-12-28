@@ -190,6 +190,20 @@ function patchTask(id: string, patch: Partial<AiTask>) {
   if (hit) set({ tasks: next })
 }
 
+/**
+ * 4.1.7：更新一条**已结束**任务的结果。
+ *
+ * 校对等弹窗在「定位原文」收起后会卸载，重开时从任务中心重建列表；
+ * 用户已通过「替换此条」消耗的条目必须回写到任务结果，避免返回时复活。
+ * 仅允许更新 `status === 'done'` 的任务；运行中或不存在则返回 false。
+ */
+export function updateTaskResult<TResult = unknown>(id: string, result: TResult): boolean {
+  const t = snap.tasks.find(x => x.id === id)
+  if (!t || t.status !== 'done') return false
+  patchTask(id, { result })
+  return true
+}
+
 export function runningTaskCount(): number {
   return snap.tasks.filter(t => t.status === 'running').length
 }

@@ -8,7 +8,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseProofreadReply, isReplaceable, PROOFREAD_PROMPTS } from '../src/lib/aiTasks/proofread'
-import { applyProofReplacement, reanchorIssues, countOccurrences, resolveProofLocation, APPLY_FAILURE_TEXT } from '../src/lib/editor/proofApply'
+import { applyProofReplacement, reanchorIssues, dropNotFoundIssues, countOccurrences, resolveProofLocation, APPLY_FAILURE_TEXT } from '../src/lib/editor/proofApply'
+import { startTask, updateTaskResult, tasksSnapshot, resetTaskCenter } from '../src/lib/ai/aiTaskCenter'
 import type { ProofreadIssue } from '../src/lib/aiTasks/proofread'
 
 let pass = 0, fail = 0
@@ -178,6 +179,50 @@ const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
   ok('颉文姬替换走同一判据并给出原因', /applyProofReplacement\(content, iss\)/.test(model) && /APPLY_FAILURE_TEXT\[out\.reason\]/.test(model))
   ok('🔴 两处都不再"定位失败就回退 indexOf 改第一处"',
     !/else idx = .*indexOf\(iss\.quote\)/.test(ed) && !/indexOf\(iss\.quote\)/.test(model))
+}
+
+// ---------- ⑧ 4.1.7：替换持久化 + 手改原文（not-found）自动移出列表 ----------
+{
+  const body = '她推开木门走进屋里。他说好。他又说好。'
+  const fixed: ProofreadIssue = { kind: 'suggestion', type: '语病', quote: '早已不存在的旧句', suggestion: 'x', why: 'y', at: 0 }
+  const alive: ProofreadIssue = { kind: 'suggestion', type: '语病', quote: '推开木门', suggestion: 'x', why: 'y', at: 1 }
+  const ambig: ProofreadIssue = { kind: 'suggestion', type: '语病', quote: '说好', suggestion: 'x', why: 'y' }
+  const stale: ProofreadIssue = { kind: 'suggestion', type: '语病', quote: '早已不存在的旧句', suggestion: 'x', why: 'y', stale: true }
+  const pruned = dropNotFoundIssues(body, [fixed, alive, ambig, stale])
+  ok('dropNotFoundIssues 移除正文已找不到的 not-found 条目', pruned.removed === 1 && !pruned.issues.includes(fixed))
+  ok('dropNotFoundIssues 保留仍存在、多义（ambiguous）与相邻替换波及（stale）条目',
+    pruned.issues.length === 3 && pruned.issues.includes(alive) && pruned.issues.includes(ambig) && pruned.issues.includes(stale))
+
+  const ed = read('src/components/editor/EditorModals.tsx')
+  const model = read('src/components/jiewenji/useJieWenJiModel.ts')
+  const clinic = read('src/components/jiewenji/JieWenJiClinic.tsx')
+  ok('弹窗与诊室替换后都回写任务中心（返回校对结果不复活）',
+    /updateTaskResult</.test(ed) && /updateTaskResult</.test(model))
+  ok('设定补登与章后整理确认后也回写任务中心（切页签/关闭重开不复活）',
+    /selfLedgerRef/.test(read('src/components/jiewenji/useJieWenJiLedgerPost.ts'))
+    && /selfPostRef/.test(read('src/components/jiewenji/useJieWenJiLedgerPost.ts'))
+    && (read('src/components/jiewenji/useJieWenJiLedgerPost.ts').match(/updateTaskResult</g) ?? []).length >= 3)
+  ok('弹窗与诊室渲染前都过滤 not-found 条目（手改原文后不报定位失败）',
+    /dropNotFoundIssues\(text, st\.issues\)/.test(ed) && /dropNotFoundIssues\(bodyText, st\.issues\)/.test(clinic))
+  ok('弹窗与诊室全处理完后区分「已全部处理」与「未发现问题」',
+    /本轮检出的问题已全部处理/.test(ed) && /本轮检出的问题已全部处理/.test(clinic))
+
+  // updateTaskResult 行为校验
+  resetTaskCenter()
+  let finish!: (v: { n: number }) => void
+  const runningId = startTask<{ n: number }>({
+    ownerTab: 'editor', kind: 'proofread-test', title: 'test',
+    run: () => new Promise(res => { finish = res }),
+    notify: () => null,
+  })!
+  ok('updateTaskResult 拒绝修改不存在的任务', updateTaskResult('non-existent', { n: 9 }) === false)
+  ok('updateTaskResult 拒绝修改运行中的任务', updateTaskResult(runningId, { n: 9 }) === false)
+  finish({ n: 1 })
+  await new Promise(r => setTimeout(r, 20))
+  ok('updateTaskResult 可更新已完成任务结果', updateTaskResult(runningId, { n: 2 }) === true)
+  ok('updateTaskResult 更新结果已写入快照',
+    (tasksSnapshot().find(t => t.id === runningId)?.result as { n: number } | null)?.n === 2)
+  resetTaskCenter()
 }
 
 console.log(`\n—— proofreadProtocol 用例结束：${pass} 通过 / ${fail} 失败`)

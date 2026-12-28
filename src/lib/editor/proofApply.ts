@@ -150,3 +150,27 @@ export function reanchorIssues(
   out.sort((a, b) => (a.at ?? Number.MAX_SAFE_INTEGER) - (b.at ?? Number.MAX_SAFE_INTEGER))
   return { issues: out, invalidated }
 }
+
+/**
+ * 4.1.7：剔除原文已从正文中彻底消失（`not-found`）的条目。
+ *
+ * 作者点「定位原文」并手动改掉原文后，引文已不再出现在正文中 —— 视作已完成处理，
+ * 不再继续挂在列表中显示「定位失败：正文里已经找不到这段引文了，请重新校对」。
+ * 仅剔除 `not-found`；`ambiguous`（多处同名）与 `stale`（被相邻替换波及）仍保留提示。
+ */
+export function dropNotFoundIssues(
+  text: string,
+  issues: ProofreadIssue[],
+): { issues: ProofreadIssue[]; removed: number } {
+  const kept: ProofreadIssue[] = []
+  let removed = 0
+  for (const iss of issues) {
+    const loc = resolveProofLocation(text, iss)
+    if (!loc.ok && loc.reason === 'not-found') {
+      removed++
+      continue
+    }
+    kept.push(iss)
+  }
+  return { issues: kept, removed }
+}
