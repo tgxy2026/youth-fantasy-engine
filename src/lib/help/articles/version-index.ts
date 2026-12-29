@@ -37,6 +37,7 @@ import { VERSION_413_ARTICLES } from '@/lib/help/articles/version-413'
 import { VERSION_414_ARTICLES } from '@/lib/help/articles/version-414'
 import { VERSION_415_ARTICLES } from '@/lib/help/articles/version-415'
 import { VERSION_416_ARTICLES } from '@/lib/help/articles/version-416'
+import { VERSION_417_ARTICLES } from '@/lib/help/articles/version-417'
 
 /**
  * 全部版本变化篇（按版本号升序）。
@@ -75,4 +76,5 @@ export const ALL_VERSION_NOTES: HelpArticle[] = ([
   ...VERSION_414_ARTICLES,
   ...VERSION_415_ARTICLES,
   ...VERSION_416_ARTICLES,
+  ...VERSION_417_ARTICLES,
 ] as HelpArticle[]).map(a => ({ ...a, group: '更新日志' as const, tabIds: a.tabIds.filter(id => id !== 'guide') }))
