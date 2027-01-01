@@ -83,10 +83,11 @@ import { PROSE_LIBRARY_ARTICLES } from '@/lib/help/articles/prose-library'
 // 81（2026-12-27 · 4.1.5 发布）：补充非主题 UI/UX 精修、编辑器边距恢复与自适应状态栏说明。
 // 82（2026-12-28 · 4.1.6）：新增 whats-new-416（中长篇卷组 + 选区建角色设定/引用排除词与色标/大纲字数/跨章朗读/排版增强/分站点敏感词库/快照上限与时间轴/项目分组/每周周报/读者评审团）。
 // 83（2026-12-29 · 4.1.7）：新增 whats-new-417（校对/补登/章后整理防复活、not-found 自动消项与三套内置词库扩充）。
-export const CONTENT_VERSION = 83
+// 84（2027-01-01 · 4.1.8）：新增 whats-new-418（全局 AI 功能模式开关：全部可用 / 仅辅助创作）。
+export const CONTENT_VERSION = 84
 
 /** 这套内容核对时对应的软件版本 */
-export const SUPPORTED_APP_VERSION = '4.1.7'
+export const SUPPORTED_APP_VERSION = '4.1.8'
 
 /** 全部文章。顺序即同一分组内的展示顺序 */
 export const HELP_ARTICLES: HelpArticle[] = [
