@@ -25,6 +25,7 @@ import {
   type BioEventNode, type CharacterBiography,
 } from '@/lib/settings/charBiography'
 import { useWritingReady } from '@/lib/agentHost/useWritingReady'
+import { AI_ASSIST_ONLY_HINT, useAiModePolicy } from '@/lib/ai/aiModePolicy'
 import { useSaveHotkey } from '@/lib/app/useSaveHotkey'
 import { Button } from '@/components/common/Button'
 import CustomSelect, { CUSTOM_OPTIONS_EVENT } from '@/components/common/CustomSelect'
@@ -57,6 +58,7 @@ interface Props {
 export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNavigate, onNavigateReference }: Props) {
   const tabMeta = useMemo(() => TABS.find(t => t.id === 'char-bio'), [])
   const { ready: writingReady, viaAcp, agentName, generation, blockedHint } = useWritingReady()
+  const assistOnly = useAiModePolicy() === 'assist-only'
 
   const [loaded, setLoaded] = useState(false)
   const [cards, setCards] = useState<CardRecord[]>([])
@@ -486,8 +488,8 @@ export default function CharacterBioPage({ focusRowId, onFocusConsumed, onNaviga
                       <Button
                         variant="secondary"
                         size="sm"
-                        disabled={!writingReady || composing}
-                        title={!writingReady ? blockedHint : '根据角色卡、重要节点与状态演变生成小传'}
+                        disabled={assistOnly || !writingReady || composing}
+                        title={assistOnly ? AI_ASSIST_ONLY_HINT : (!writingReady ? blockedHint : '根据角色卡、重要节点与状态演变生成小传')}
                         onClick={() => void handleCompose(proseDraft.trim() ? 'continue' : 'draft')}
                       >
                         {composing ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}

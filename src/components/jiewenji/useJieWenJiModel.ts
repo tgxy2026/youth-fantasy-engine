@@ -50,6 +50,7 @@ import {
   type ContinuationManifestItem,
 } from '@/lib/creative/continuationPlan'
 import type { TokenSource } from '@/lib/ai/requestBudget'
+import { AI_ASSIST_ONLY_HINT, isAiAssistOnly } from '@/lib/ai/aiModePolicy'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 
 /** 校对返回（文字层 / 逻辑层同形状）：逐条问题 + 已扫 / 跳过数 + 失败与协议记账 */
@@ -294,7 +295,7 @@ export function useJieWenJiModel(props: Props) {
   }
 
   const runRewrite = () => {
-    if (!writingReady || !selText || rewriteT.running) return
+    if (isAiAssistOnly() || !writingReady || !selText || rewriteT.running) { if (isAiAssistOnly()) showToast(AI_ASSIST_ONLY_HINT, 'info'); return }
     const snapSel = getSelectionText?.()
     const range = getSelectionRange?.()
     if (!snapSel || !range || range.start >= range.end || content.slice(range.start, range.end) !== snapSel) {
@@ -500,7 +501,7 @@ export function useJieWenJiModel(props: Props) {
   }
 
   const runContinuation = () => {
-    if (!writingReady || contT.running) return
+    if (isAiAssistOnly() || !writingReady || contT.running) { if (isAiAssistOnly()) showToast(AI_ASSIST_ONLY_HINT, 'info'); return }
     const curPid = db.getCurrentProjectId()
     // 3.3.5 · B3 发送前核对冻结快照：若自预估后正文、章节或勾选项被篡改，拒绝盲目发送旧清单
     const validation = validateContinuationSnapshot(contSnapshot, {

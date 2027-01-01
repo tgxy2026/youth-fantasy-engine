@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
 import { useAIReady } from '@/lib/ai/useAIReady'
+import { useAiModePolicy } from '@/lib/ai/aiModePolicy'
 import { loadActiveId, loadProviders, AIProvider } from '@/lib/ai'
 import { clearSeed, consumeNotice, hydrateCreativeSession, updateInputs, useCreativeSession, CreativeLength, CreativeTarget, setCreativeAcpTextFor } from '@/lib/creative/creativeSession'
 import { useAcpWriting } from '@/lib/agentHost/useAcpWriting'
@@ -57,6 +58,7 @@ export function useCreativeWritingModel() {
   }, [acpReady, acpGeneration, acpName])
   /** 创意写作的可写就绪：ACP 就绪即可，不再要求先配 API 模型。 */
   const writingReady = acpWriting ? acpWriting.ready : aiReady
+  const assistOnly = useAiModePolicy() === 'assist-only'
   // ── 整章改写：选章 / 选动作 / 补充要求 / 目标字数 ──
   const [tree, setTree] = useState<RewriteTree>([])
   const [rwChapter, setRwChapter] = useState('')
@@ -224,8 +226,8 @@ export function useCreativeWritingModel() {
       : `${head} → 本次从第 ${probe.chapterCount + 1} 章接着往下写`
   })()
 
-  /** 可开始的条件：模型就绪；库里还没有大纲时，还得先写清楚想写什么 */
-  const canStart = writingReady && (!needSeed || !!inp.seed.trim())
+  /** 可开始的条件：模型就绪、未处于仅辅助模式；库里还没有大纲时，还得先写清楚想写什么 */
+  const canStart = !assistOnly && writingReady && (!needSeed || !!inp.seed.trim())
   const startLabel = s.resume
     ? '继续写作'
     : (outlineOnlyTarget
@@ -234,7 +236,7 @@ export function useCreativeWritingModel() {
 
 
   return {
-    s, inp, interview, setInterview, cap, setCap, aiReady, writingReady, acpWriting, tree, setTree, rwChapter, setRwChapter, rwAction, setRwAction, rwReq, setRwReq, rwWords, setRwWords, busy, probe, setProbe, refreshProbe, wasRunning, onPickLength, onClearSeed, reloadChapters, flatCands, latestId, pickInfo, pace, outlineOnlyTarget, targets, hasOutline, needSeed, hasOutlineCards, batchTotal, batchOversize, gap, gapTotal, gapWillFill, gapFillTo, probeNote, canStart, startLabel,
+    s, inp, interview, setInterview, cap, setCap, aiReady, writingReady, assistOnly, acpWriting, tree, setTree, rwChapter, setRwChapter, rwAction, setRwAction, rwReq, setRwReq, rwWords, setRwWords, busy, probe, setProbe, refreshProbe, wasRunning, onPickLength, onClearSeed, reloadChapters, flatCands, latestId, pickInfo, pace, outlineOnlyTarget, targets, hasOutline, needSeed, hasOutlineCards, batchTotal, batchOversize, gap, gapTotal, gapWillFill, gapFillTo, probeNote, canStart, startLabel,
   }
 }
 

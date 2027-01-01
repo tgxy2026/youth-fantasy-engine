@@ -6,6 +6,7 @@
 import { useState } from 'react'
 import { Archive, BookmarkPlus, Headphones, MessageSquarePlus, Sparkles, Wand2 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
+import { AI_ASSIST_ONLY_HINT, useAiModePolicy } from '@/lib/ai/aiModePolicy'
 import { Z } from '@/lib/app/zLayer'
 import type { SelectionBarState } from '@/components/editor/useEditorSelectionBar'
 import SelectionCaptureMenu from '@/components/editor/SelectionCaptureMenu'
@@ -29,6 +30,8 @@ export function EditorSelectionBar({
   bar, writingReady, onRewrite, onWcpPolish, onReadSelection, onAddNote, onMoveToScratchpad, chapterId, onClose,
 }: Props) {
   const range = { start: bar.start, end: bar.end }
+  const assistOnly = useAiModePolicy() === 'assist-only'
+  const rewriteAllowed = writingReady && !assistOnly
   const [captureOpen, setCaptureOpen] = useState(false)
   return (
     <div
@@ -48,10 +51,10 @@ export function EditorSelectionBar({
           key={act}
           variant="bare"
           size="xs"
-          disabled={!writingReady}
+          disabled={!rewriteAllowed}
           onClick={() => { onRewrite(act, range); onClose() }}
           className="px-1.5 py-0.5 rounded text-ink-200 hover:bg-ink-800 hover:text-amber disabled:opacity-40"
-          title={writingReady ? `用颉文姬对选中片段做「${act}」` : '请先在「模型设置」配置模型或连接 ACP Agent'}
+          title={assistOnly ? AI_ASSIST_ONLY_HINT : (writingReady ? `用颉文姬对选中片段做「${act}」` : '请先在「模型设置」配置模型或连接 ACP Agent')}
         >
           {act === '润色' && <Wand2 size={10} className="mr-0.5" />}
           {act === '去AI味' && <Sparkles size={10} className="mr-0.5" />}

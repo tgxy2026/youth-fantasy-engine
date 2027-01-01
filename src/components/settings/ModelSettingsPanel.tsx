@@ -6,6 +6,7 @@ import { PAGE_DESCRIPTION_CLASS, PAGE_HEADER_STICKY_CLASS, PAGE_TITLE_CLASS } fr
 import TranscribeSettings from '@/components/settings/TranscribeSettings'
 import IllustrationConfigSection from '@/components/illustration/IllustrationConfigSection'
 import AIConfigPanel from '@/components/settings/AIConfigPanel'
+import AiModePolicySection from '@/components/settings/AiModePolicySection'
 import AIWriterBudgetPanel from '@/components/settings/AIWriterBudgetPanel'
 import SearchSettingsPanel from '@/components/settings/SearchSettingsPanel'
 import AIPromptSettings from '@/components/settings/AIPromptSettings'
@@ -53,6 +54,9 @@ export default function ModelSettingsPanel() {
         <div data-guide="settings-models" className="space-y-4">
           <AIConfigPanel refreshSignal={providersVer} onChange={() => setCfgVer(v => v + 1)} />
         </div>
+
+        {/* 4.1.8：AI 功能模式（全部可用 / 仅辅助创作） */}
+        <AiModePolicySection />
 
         {/* 3.7.0 · W7：语音转写（低频区默认收起） */}
         <CollapsibleSection

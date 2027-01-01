@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react'
 import { PenLine, Wand2, Loader2, AlertTriangle, CheckCircle2, Trash2, Feather, ChevronDown, ChevronUp, Sparkles } from 'lucide-react'
 import { loadFingerprints, type StyleProfile } from '@/lib/ai/styleFingerprint'
 import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
+import { AI_ASSIST_ONLY_HINT, useAiModePolicy } from '@/lib/ai/aiModePolicy'
 import { Button } from '@/components/common/Button'
 import AutoTextarea from '@/components/common/AutoTextarea'
 import NumberField from '@/components/common/NumberField'
@@ -27,6 +28,7 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
     contSummaryCount, setContSummaryCount, contPrevTextCount, setContPrevTextCount,
     contPreview, cont, runContinuation, applyContinuation,
   } = m
+  const assistOnly = useAiModePolicy() === 'assist-only'
   const [showManifest, setShowManifest] = useState(false)
   const [skills, setSkills] = useState<StyleProfile[]>([])
   useEffect(() => {
@@ -73,6 +75,11 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
   const contOverLabel = contOverParts.length ? ` ${contOverParts.join(' / ')}` : '（估算超出模型可接受范围）'
   return (
           <>
+            {assistOnly && (
+              <div className="rounded-lg border border-amber/30 bg-amber/10 px-3 py-2 text-11 leading-relaxed text-amber">
+                {AI_ASSIST_ONLY_HINT}
+              </div>
+            )}
             <div className="rounded-lg border border-ink-700 bg-ink-900 px-3 py-2">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-10 text-ink-500">当前选区</span>
@@ -151,9 +158,9 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
 
             <Button variant="bare"
               onClick={() => void runRewrite()}
-              disabled={!writingReady || !selText || rewrite.loading}
+              disabled={assistOnly || !writingReady || !selText || rewrite.loading}
               className={`${aiBtnCls} bg-amber/15 border-amber/30 text-amber hover:bg-amber/25`}
-              title={!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : AI_DISABLED_HINT) : undefined}
+              title={assistOnly ? AI_ASSIST_ONLY_HINT : (!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : AI_DISABLED_HINT) : undefined)}
             >
               {rewrite.loading ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
               {/* ⚠️ 不能写成 `让颉文姬${instruction}选区` —— 动作改名为「语气 / 视角」后会变成
@@ -341,9 +348,9 @@ export default function JieWenJiEdit({ m }: { m: JieWenJiModel }) {
 
                   <Button variant="bare"
                     onClick={() => void runContinuation()}
-                    disabled={!writingReady || cont.loading || contPreview.loading || contOver}
+                    disabled={assistOnly || !writingReady || cont.loading || contPreview.loading || contOver}
                     className={`${aiBtnCls} bg-amber/15 border-amber/30 text-amber hover:bg-amber/25`}
-                    title={!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : AI_DISABLED_HINT) : undefined}
+                    title={assistOnly ? AI_ASSIST_ONLY_HINT : (!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : AI_DISABLED_HINT) : undefined)}
                   >
                     {cont.loading ? <Loader2 size={12} className="animate-spin" /> : <Feather size={12} />}
                     {cont.loading ? '续写中…' : '让颉文姬续写'}

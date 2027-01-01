@@ -12,6 +12,7 @@ import NumberField from '@/components/common/NumberField'
 import { Loader2, Square, Wand2 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
+import { AI_ASSIST_ONLY_HINT } from '@/lib/ai/aiModePolicy'
 import { applyRewrite, discardRewrite, startChapterRewrite, stopChapterRewrite } from '@/lib/creative/creativeSession'
 import { CHAPTER_REWRITE_META } from '@/lib/ai/aiTasks'
 import { countWords } from '@/lib/editor/textStats'
@@ -22,7 +23,7 @@ import { NUM_INPUT, RW_ACTIONS, RW_SCOPE_NOTE } from '@/components/creative/crea
 import type { CreativeWritingModel } from '@/components/creative/useCreativeWritingModel'
 
 export default function CreativeRewriteSection({ m }: { m: CreativeWritingModel }) {
-  const { s, writingReady, acpWriting, tree, rwChapter, setRwChapter, rwAction, setRwAction, rwReq, setRwReq, rwWords, setRwWords, busy, reloadChapters, latestId, pickInfo } = m
+  const { s, writingReady, assistOnly, acpWriting, tree, rwChapter, setRwChapter, rwAction, setRwAction, rwReq, setRwReq, rwWords, setRwWords, busy, reloadChapters, latestId, pickInfo } = m
   /**
    * 3.6.0 · 审计项 12：从「检查报告 → 以此发起修订」带过来的要求与报告 id。
    *
@@ -116,7 +117,7 @@ export default function CreativeRewriteSection({ m }: { m: CreativeWritingModel 
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="primary" solid disabled={!writingReady || !rwChapter || busy}
+          <Button size="sm" variant="primary" solid disabled={assistOnly || !writingReady || !rwChapter || busy}
             // 🔴 文案别用「开始改写」：上面那排动作里就有一个叫「改写」，两者撞车 ——
             //    更糟的是选了「润色」时按钮仍说"开始改写"，读起来像要执行另一个动作。
             //    改成「开始生成 / 重新生成」（与 AITemplateFill、颉文姬的措辞一致），
@@ -138,6 +139,7 @@ export default function CreativeRewriteSection({ m }: { m: CreativeWritingModel 
             </Button>
           )}
           {!writingReady && <span className="text-11 text-amber">{acpWriting ? '请先在模型设置中连接 ACP Agent' : AI_DISABLED_HINT}</span>}
+          {writingReady && assistOnly && <span className="text-11 text-amber">{AI_ASSIST_ONLY_HINT}</span>}
         </div>
 
         {s.rewrite && (

@@ -5,6 +5,7 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Download, ListChecks, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { Button } from '@/components/common/Button'
+import { AI_ASSIST_ONLY_HINT, useAiModePolicy } from '@/lib/ai/aiModePolicy'
 import type { SceneBeat } from '@/lib/editor/chapterBeats'
 
 export interface BeatsController {
@@ -31,6 +32,7 @@ interface Props {
 export function ChapterBeatsBar({ open, setOpen, ctrl, writingReady, onExpandWithAi, onExpandWithWcp }: Props) {
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
+  const assistOnly = useAiModePolicy() === 'assist-only'
 
   const doneCount = ctrl.beats.filter(b => b.done).length
   const add = async () => {
@@ -111,10 +113,10 @@ export function ChapterBeatsBar({ open, setOpen, ctrl, writingReady, onExpandWit
                     <Button
                       variant="bare"
                       size="xs"
-                      disabled={!writingReady}
+                      disabled={assistOnly || !writingReady}
                       onClick={() => onExpandWithAi(b.text)}
                       className="px-1.5 py-0.5 rounded text-11 text-ink-300 hover:bg-ink-800 hover:text-amber disabled:opacity-40"
-                      title={writingReady ? '带入颉文姬续写面板展开成建议段' : '请先配置模型或连接 ACP'}
+                      title={assistOnly ? AI_ASSIST_ONLY_HINT : (writingReady ? '带入颉文姬续写面板展开成建议段' : '请先配置模型或连接 ACP')}
                     >
                       <Sparkles size={10} className="mr-0.5" /> 展开
                     </Button>

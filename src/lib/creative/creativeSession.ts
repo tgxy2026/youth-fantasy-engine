@@ -42,6 +42,7 @@ import { summarizeResult } from '@/lib/creative/resultSummary'
 import { createContextLoadGate } from '@/lib/creative/loadGate'
 import { CreativeCheckpointError, flushCreativeCheckpoint, persistCreativeSnapshot } from '@/lib/creative/serialPersist'
 import { deAiPromptOf } from '@/lib/creative/inputHelpers'
+import { AI_ASSIST_ONLY_HINT, isAiAssistOnly } from '@/lib/ai/aiModePolicy'
 import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 import { storageWriteContext } from '@/lib/storage/writeOwner'
 import { onProjectChanged } from '@/lib/app/projectChangeBus'
@@ -437,6 +438,7 @@ function captureSummaries(p: FlowProgress) {
 
 export async function startCreativeRun(opts: { fromScratch?: boolean; forceCheckpoint?: boolean } = {}) {
   if (snap.running) return
+  if (isAiAssistOnly()) { notice(AI_ASSIST_ONLY_HINT, 'info'); return }
   const project = db.getCurrentProjectId(), epoch = db.getProjectContextEpoch(), context = storageWriteContext()
   await bindProject()
   if (db.getCurrentProjectId() !== project || db.getProjectContextEpoch() !== epoch || storageWriteContext() !== context) return

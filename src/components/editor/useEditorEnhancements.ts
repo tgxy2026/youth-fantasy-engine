@@ -27,6 +27,7 @@ import { captureOwnedOperation } from '@/lib/storage/ownedOperation'
 import { mutateChapterSetting } from '@/lib/editor/chapterKvStore'
 import { chapterContextSettingKey, normalizeChapterContextBinding } from '@/lib/revision/chapterContext'
 import { copyText, showToast } from '@/components/dialogs/dialogs'
+import { AI_ASSIST_ONLY_HINT, isAiAssistOnly } from '@/lib/ai/aiModePolicy'
 import { measureCaretPopup, type RefName } from '@/components/editor/novelEditorHelpers'
 import type { TtsSegment } from '@/lib/editor/ttsReader'
 import type { TtsPlayRequest } from '@/components/editor/TtsPlayerBar'
@@ -265,6 +266,7 @@ export function useEditorEnhancements(args: Args) {
   const jwNonce = useRef(0)
 
   const triggerSelectionRewrite = useCallback((act: SelectionRewriteAction, range: { start: number; end: number }) => {
+    if (isAiAssistOnly()) { showToast(AI_ASSIST_ONLY_HINT, 'info'); return }
     selRef.current = range
     setJieWenJiOpen(true)
     setJieWenJiAction({
@@ -421,6 +423,7 @@ export function useEditorEnhancements(args: Args) {
     telemetry, styleWarnOn, setStyleWarnOn,
     selBar, jieWenJiAction,
     expandBeatWithAi: (beatText: string) => {
+      if (isAiAssistOnly()) { showToast(AI_ASSIST_ONLY_HINT, 'info'); return }
       setJieWenJiOpen(true)
       setJieWenJiAction({ nonce: ++jwNonce.current, mode: 'edit', beatText })
     },

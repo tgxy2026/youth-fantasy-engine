@@ -11,6 +11,7 @@ import { Eraser, GitBranch, Loader2, Play, Save, Sparkles, Square, Wand2 } from 
 import { Button } from '@/components/common/Button'
 import { copyText } from '@/components/dialogs/dialogs'
 import { AI_DISABLED_HINT } from '@/lib/ai/aiScope'
+import { AI_ASSIST_ONLY_HINT } from '@/lib/ai/aiModePolicy'
 import InspirationPicker from '@/components/creative/InspirationPicker'
 import ReferencePicker from '@/components/creative/ReferencePicker'
 import RollingStateCard from '@/components/creative/RollingStateCard'
@@ -25,7 +26,7 @@ import { NUM_INPUT, fmtSavedAt, LENGTH_META, LENGTHS, TARGET_META, STRATEGY_META
 import type { CreativeWritingModel } from '@/components/creative/useCreativeWritingModel'
 
 export default function CreativeSetupSection({ m }: { m: CreativeWritingModel }) {
-  const { s, inp, setInterview, writingReady, acpWriting, busy, probe, onPickLength, onClearSeed, pace, outlineOnlyTarget, targets, hasOutline, needSeed, hasOutlineCards, batchTotal, batchOversize, gap, gapTotal, gapWillFill, gapFillTo, probeNote, canStart, startLabel } = m
+  const { s, inp, setInterview, writingReady, assistOnly, acpWriting, busy, probe, onPickLength, onClearSeed, pace, outlineOnlyTarget, targets, hasOutline, needSeed, hasOutlineCards, batchTotal, batchOversize, gap, gapTotal, gapWillFill, gapFillTo, probeNote, canStart, startLabel } = m
   // 3.6.0 · F：剧情候选面板（只改细纲字段；首版只在创意写作页展示与保存）
   const [plotOpen, setPlotOpen] = useState(false)
   if (!s.hydrated) return (
@@ -343,7 +344,7 @@ export default function CreativeSetupSection({ m }: { m: CreativeWritingModel })
             </Button>
           )}
           {!s.running && s.resume && (
-            <Button size="sm" variant="secondary" onClick={() => void startCreativeRun({ fromScratch: true })}>
+            <Button size="sm" variant="secondary" disabled={assistOnly} onClick={() => void startCreativeRun({ fromScratch: true })}>
               从头重写（丢弃断点）
             </Button>
           )}
@@ -365,6 +366,7 @@ export default function CreativeSetupSection({ m }: { m: CreativeWritingModel })
           )}
           {s.running && <span className="text-11 text-ink-400">{s.progress?.message ?? ''}</span>}
           {!writingReady && <span className="text-11 text-amber">{acpWriting ? '请先在模型设置中连接 ACP Agent' : AI_DISABLED_HINT}</span>}
+          {writingReady && assistOnly && <span className="text-11 text-amber">{AI_ASSIST_ONLY_HINT}</span>}
         </div>
 
         {!s.running && (s.resume || s.resumeBlockedReason) && (

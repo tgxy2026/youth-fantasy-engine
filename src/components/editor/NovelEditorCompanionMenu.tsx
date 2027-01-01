@@ -3,6 +3,7 @@ import HelpPopover from '@/components/common/HelpPopover'
 import AIDataSourceNote from '@/components/ai/AIDataSourceNote'
 import { Button } from '@/components/common/Button'
 import { INLINE_SUGGEST_LIMITS, type InlineSuggestLength } from '@/lib/ai/aiTasks'
+import { AI_ASSIST_ONLY_HINT, useAiModePolicy } from '@/lib/ai/aiModePolicy'
 import { dimLabels, type STYLE_DIM_IDS } from '@/lib/tavern/companionStyle'
 type StyleDimId = (typeof STYLE_DIM_IDS)[number]
 
@@ -35,6 +36,10 @@ export function NovelEditorCompanionMenu(p: Props) {
     companionStyleSpec, setCompanionStyleSpec, companionStyleNote, companionStyleDims,
     setStyleNotePrompt,
   } = p
+  const assistOnly = useAiModePolicy() === 'assist-only'
+  const effectiveReady = !assistOnly && writingReady
+  const blockedReason = assistOnly ? AI_ASSIST_ONLY_HINT : (acpWriting ? '请先在模型设置中连接 ACP Agent' : '未配置模型')
+  const blockedBadge = assistOnly ? '已禁用' : (acpWriting ? '未连接' : '未配置')
 
   return (
     <HelpPopover
@@ -42,13 +47,13 @@ export function NovelEditorCompanionMenu(p: Props) {
       width="22rem"
       triggerVariant="secondary"
       triggerClassName="shrink-0 !bg-transparent !border-transparent hover:!bg-ink-800/70 hover:!border-ink-700/60 !shadow-none"
-      triggerDisabled={!writingReady}
-      triggerTitle={!writingReady
-        ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '未配置模型')
+      triggerDisabled={!effectiveReady}
+      triggerTitle={!effectiveReady
+        ? blockedReason
         : companion ? 'AI 伴写已开启（默认关闭），点击调整或关闭' : '点击开启 AI 伴写'}
       trigger={<>
         {ghostBusy ? <Loader2 size={14} className="animate-spin" /> : <PenTool size={14} />} AI 伴写
-        <span className="text-11 text-ink-500">{!writingReady ? (acpWriting ? '未连接' : '未配置') : companion ? '已开启' : '已关闭'}</span>
+        <span className="text-11 text-ink-500">{!effectiveReady ? blockedBadge : companion ? '已开启' : '已关闭'}</span>
         <ChevronDown size={12} />
       </>}
     >
@@ -98,12 +103,12 @@ export function NovelEditorCompanionMenu(p: Props) {
           </div>
           <div className="flex items-center gap-2 mt-1 pt-2 border-t border-ink-700">
             <span className="text-ink-200 shrink-0">总开关</span>
-            <Button variant="toggle" size="xs" selected={companion} aria-pressed={companion} disabled={!writingReady}
+            <Button variant="toggle" size="xs" selected={companion} aria-pressed={companion} disabled={!effectiveReady}
               onClick={() => setCompanion(o => { const v = !o; try { localStorage.setItem('novel-companion', v ? '1' : '0') } catch { /* ignore */ } if (!v) dismissGhost(); return v })}
-              title={!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '未配置模型') : companion ? '点击关闭 AI 伴写（默认关闭）' : '点击开启 AI 伴写'}>
+              title={!effectiveReady ? blockedReason : companion ? '点击关闭 AI 伴写（默认关闭）' : '点击开启 AI 伴写'}>
               {companion ? '已开启' : '已关闭'}
             </Button>
-            <span className="text-ink-500 text-11">{!writingReady ? (acpWriting ? '请先在模型设置中连接 ACP Agent' : '需先接入模型') : companion ? '停笔即续写一句话' : '默认关闭'}</span>
+            <span className="text-ink-500 text-11">{!effectiveReady ? (assistOnly ? '仅辅助模式已禁用' : acpWriting ? '请先在模型设置中连接 ACP Agent' : '需先接入模型') : companion ? '停笔即续写一句话' : '默认关闭'}</span>
           </div>
           <div className="text-ink-500 text-11 leading-relaxed">
             全部为本机记忆，换章不重置。

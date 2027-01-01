@@ -22,6 +22,7 @@ import DiffView from '@/components/editor/DiffView'
 import { Modal } from '@/components/dialogs/Modal'
 import { showToast } from '@/components/dialogs/dialogs'
 import { useWritingReady } from '@/lib/agentHost/useWritingReady'
+import { AI_ASSIST_ONLY_HINT, isAiAssistOnly, useAiModePolicy } from '@/lib/ai/aiModePolicy'
 import { confirmDialog } from '@/components/dialogs/dialogs'
 import { acpGateMessage, acpGatedText } from '@/lib/agentHost/acpGate'
 import { useTaskRunner } from '@/lib/ai/aiTaskCenter'
@@ -82,6 +83,7 @@ function statusText(i: Item): string {
 export default function OptimizeTicketPanel() {
   // 3.5.6：逐章改写与最新章设定整理都支持 ACP，判据合流为写作就绪
   const { ready: writingReady, viaAcp, agentName, generation, acpConfigured, blockedHint } = useWritingReady()
+  const assistOnly = useAiModePolicy() === 'assist-only'
   const [items, setItems] = useState<Item[]>([])
   const [onlyError, setOnlyError] = useState(false)
   /** 正在对照的章（空串＝没开弹窗） */
@@ -244,6 +246,7 @@ export default function OptimizeTicketPanel() {
 
   const executeNow = () => {
     if (exe.running) return
+    if (isAiAssistOnly()) { showToast(AI_ASSIST_ONLY_HINT, 'info'); return }
     if (!writingReady) { showToast((acpConfigured ? 'ACP 未连接，无法执行改写' : '还没接入模型，无法执行改写'), 'info'); return }
     if (!runnable.length) { showToast('先勾选要处理的条目（「需手动处理」的不会自动改）', 'info'); return }
     // 🔴 逐章串行：按章分组合并成一次改写（同章多条绝不反复覆写，见 lib/optimizeTicket 纪律 ①）
@@ -372,9 +375,9 @@ export default function OptimizeTicketPanel() {
               ? <><Loader2 size={12} className="animate-spin" /> 诊断中…</>
               : <><ClipboardList size={12} /> {items.length ? '重新生成工单' : '生成工单'}</>}
           </Button>
-          <Button variant="primary" size="sm" disabled={!writingReady || exe.running || !runnable.length}
+          <Button variant="primary" size="sm" disabled={assistOnly || !writingReady || exe.running || !runnable.length}
             onClick={executeNow}
-            title={!writingReady ? blockedHint : (runnable.length ? `按章合并改写 ${runnable.length} 条` : '先勾选要处理的条目')}>
+            title={assistOnly ? AI_ASSIST_ONLY_HINT : (!writingReady ? blockedHint : (runnable.length ? `按章合并改写 ${runnable.length} 条` : '先勾选要处理的条目'))}>
             {exe.running
               ? <><Loader2 size={12} className="animate-spin" /> 修订中…</>
               : <><Sparkles size={12} /> 执行选中{runnable.length ? `（${runnable.length}）` : ''}</>}

@@ -13,6 +13,7 @@ import { buildInlineBriefing } from '@/lib/ai/aiContext'
 import { buildStyleNote, loadStyleDims, saveStyleDims } from '@/lib/tavern/companionStyle'
 import { isCancelled } from '@/lib/ai'
 import { resolveActiveAiMode } from '@/lib/ai/aiOrigin'
+import { isAiAssistOnly, useAiModePolicy } from '@/lib/ai/aiModePolicy'
 import type { AiModeTag } from '@/lib/types'
 import { isRefusal } from '@/lib/aiCore/transport'
 import {
@@ -58,8 +59,9 @@ type GhostArgs = {
 export function useNovelEditorGhost({
   activeId, draftContent, aiReady, acp = null, caret, setCaret, selRef, taRef, ghostDismissed, draftRef, onContentChange, onAiAssist, onAiInsert, prevChapterTail = '',
 }: GhostArgs) {
-  /** 伴写就绪：API 模型已配置，或桌面 ACP 已连接 */
-  const ready = aiReady || acp?.ready === true
+  /** 伴写就绪：API 模型已配置或桌面 ACP 已连接，且未处于「仅辅助创作」模式 */
+  const assistOnly = useAiModePolicy() === 'assist-only'
+  const ready = !assistOnly && (aiReady || acp?.ready === true)
 
   // ---- 2.2.0 AI 伴写（ghost 逐句续写）----
   // 默认关闭：写作者主导权优先。开启后停笔自动在光标后透出一句浅灰建议；Ctrl+Enter 采纳才落进正文，继续打字即丢弃。
@@ -164,6 +166,7 @@ export function useNovelEditorGhost({
 
   /** 发起一次伴写请求（防抖后调用）。连续失败到阈值即熔断，不再打扰作者 */
   const fireGhost = useCallback(async (before: string, at: number, key: string, avoid = '') => {
+    if (isAiAssistOnly()) return
     /** 本次伴写实际走的调用模式：ACP 已连接走 ACP，否则走内置 API 模型 */
     const ghostMode: AiModeTag = resolveActiveAiMode(!!acp?.generation)
     ghostAbort.current?.abort()

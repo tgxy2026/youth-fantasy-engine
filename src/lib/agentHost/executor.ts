@@ -55,6 +55,7 @@ import { createExecutorResourceOps } from '@/lib/agentHost/resourceOps'
 import { createExecutorContextOps } from '@/lib/agentHost/contextOps'
 import { AgentInputError, num, str } from '@/lib/agentHost/executorArgs'
 import { AUTONUM_GROUPS } from '@/lib/ai/autoCode'
+import { AI_ASSIST_ONLY_MCP_HINT, isMcpToolBlockedByPolicy } from '@/lib/ai/aiModePolicy'
 import type { OwnedOperation } from '@/lib/storage/ownedOperation'
 import type { CardRecord, Chapter, FormData, Project, TabDef, TableRow, Volume } from '@/lib/types'
 import {
@@ -633,6 +634,7 @@ export function createAgentExecutor(deps: AgentExecutorDeps): AgentExecutor {
     async call(call: AgentToolCall, scope: AgentScope): Promise<AgentToolResult> {
       const invoke = async (): Promise<AgentToolResult> => {
         try {
+          if (isMcpToolBlockedByPolicy(call.tool)) return fail('SCOPE_DENIED', AI_ASSIST_ONLY_MCP_HINT)
           switch (call.tool) {
             case AGENT_TOOL_NAMES.listProjects: return await listProjects(scope)
             case AGENT_TOOL_NAMES.getProject: return await getProject(call.args, scope)

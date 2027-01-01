@@ -31,6 +31,7 @@ import { countWords } from '@/lib/editor/textStats'
 import { isCancelled } from '@/lib/ai'
 import { chapterFingerprint } from '@/lib/ai/aiRunLedger'
 import { checkRewriteTarget, formatGap } from '@/lib/audit/evidenceGate'
+import { AI_ASSIST_ONLY_HINT, isAiAssistOnly } from '@/lib/ai/aiModePolicy'
 import {
   createAttemptBudget, isRequestBudgetExhausted, ONE_SHOT_ATTEMPT_BUDGET, REWRITE_ATTEMPT_BUDGET,
 } from '@/lib/ai/requestLedger'
@@ -81,6 +82,7 @@ export async function startChapterRewrite(p: {
   words: number
 }) {
   if (H().getSnap().running || H().getSnap().rewrite?.running) return
+  if (isAiAssistOnly()) { H().notice(AI_ASSIST_ONLY_HINT, 'info'); return }
   await H().bindProject()
   // 🔴 改写同样是"跑在某个项目里"的任务：它也会登记候选、写正文（见 B 档待办）
   H().setRunProjectId(db.getCurrentProjectId() ?? '')

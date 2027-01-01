@@ -25,6 +25,7 @@ import type { StateRecord } from '@/lib/settings/stateTrack'
 import { aiComposeBiography, aiExtractBioNodes } from '@/lib/aiTasks/charBiographyAI'
 import { acpStructuredText } from '@/lib/agentHost/acpStructured'
 import { confirmDialog, showToast } from '@/components/dialogs/dialogs'
+import { AI_ASSIST_ONLY_HINT, isAiAssistOnly } from '@/lib/ai/aiModePolicy'
 import type { ScanCandidate } from '@/components/world/CharacterBioPanels'
 import { summarizeCardData, tierLabelOf } from '@/lib/settings/charBioText'
 
@@ -227,6 +228,7 @@ export function useCharacterBioNodes({
   }
 
   const handleCompose = async (mode: 'draft' | 'continue') => {
+    if (isAiAssistOnly()) { showToast(AI_ASSIST_ONLY_HINT, 'info'); return }
     if (!selectedCard || composing || !writingReady) return
     const ctrl = new AbortController()
     abortRef.current = ctrl
